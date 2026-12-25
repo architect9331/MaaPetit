@@ -3612,6 +3612,8 @@ export default {
     autoCookPortions: "인분",
     autoCookPortionsLabel: "인분",
     autoCookPortionsUnit: "({{rounds}}회)",
+    autoCookPortionsMost: "(최대 {{rounds}}회)",
+    autoCookPortionsAbout: "(약 {{rounds}}회)",
     autoCookPortionsAll: "(소진 시까지)",
     autoCookPortionsSkip: "(건너뛰기)",
     autoCookPortionsHint: "만들 총 인분 수입니다. 0은 건너뛰고 -1 또는 inf는 ∞로 표시되며 재료를 다 쓸 때까지 만듭니다.\n재료를 지정하면 해당 재고로 만들 수 있는 만큼만 만듭니다.",

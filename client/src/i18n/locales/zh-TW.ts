@@ -3582,6 +3582,8 @@ export default {
     autoCookPortions: "份數",
     autoCookPortionsLabel: "份",
     autoCookPortionsUnit: "（{{rounds}} 輪）",
+    autoCookPortionsMost: "（最多 {{rounds}} 輪）",
+    autoCookPortionsAbout: "（約 {{rounds}} 輪）",
     autoCookPortionsAll: "（用完為止）",
     autoCookPortionsSkip: "（跳過）",
     autoCookPortionsHint: "數字為一共要做的份數。0 代表不做，-1 或 inf 顯示為 ∞，代表做到可用食材用完。\n指定了食材時，份數不會超過它庫存能做的數量。",

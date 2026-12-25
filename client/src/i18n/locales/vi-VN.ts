@@ -3659,6 +3659,8 @@ export default {
     autoCookPortions: "Số phần",
     autoCookPortionsLabel: "phần",
     autoCookPortionsUnit: "({{rounds}} lượt)",
+    autoCookPortionsMost: "(tối đa {{rounds}} lượt)",
+    autoCookPortionsAbout: "(khoảng {{rounds}} lượt)",
     autoCookPortionsAll: "(đến khi hết)",
     autoCookPortionsSkip: "(bỏ qua)",
     autoCookPortionsHint: "Nhập tổng số phần muốn nấu. 0 để bỏ qua. -1 hoặc inf hiển thị là ∞ và nấu đến khi hết nguyên liệu có thể dùng.\nKhi đã chọn nguyên liệu, số phần tối đa phụ thuộc vào lượng nguyên liệu có thể dùng.",

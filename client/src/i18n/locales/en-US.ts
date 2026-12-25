@@ -3656,6 +3656,8 @@ export default {
     autoCookPortions: "Portions",
     autoCookPortionsLabel: "portions",
     autoCookPortionsUnit: "({{rounds}} rounds)",
+    autoCookPortionsMost: "(up to {{rounds}} rounds)",
+    autoCookPortionsAbout: "(about {{rounds}} rounds)",
     autoCookPortionsAll: "(until out)",
     autoCookPortionsSkip: "(skip)",
     autoCookPortionsHint: "Enter the total number of portions. 0 skips this dish. -1 or inf displays as ∞ and cooks until usable ingredients run out.\nWith chosen ingredients, the available stock limits how many portions are cooked.",

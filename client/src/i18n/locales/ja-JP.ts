@@ -3624,6 +3624,8 @@ export default {
     autoCookPortions: "人前",
     autoCookPortionsLabel: "人前",
     autoCookPortionsUnit: "（{{rounds}} 回）",
+    autoCookPortionsMost: "（最大 {{rounds}} 回）",
+    autoCookPortionsAbout: "（約 {{rounds}} 回）",
     autoCookPortionsAll: "（なくなるまで）",
     autoCookPortionsSkip: "（スキップ）",
     autoCookPortionsHint: "作る合計の人数分を入力します。0 でスキップし、-1 または inf は ∞ と表示され、使える食材がなくなるまで作ります。\n食材を指定した場合は、その在庫で作れる分まで作ります。",
