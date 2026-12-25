@@ -165,13 +165,14 @@ export function AggregatorRoute() {
 
 export default function AggregatorPage() {
   const shell = useOptionalShell();
-  return <MarketContent initialSearch={shell?.aggregatorInitialSearch ?? ''}
+  return <MarketContent initialSearch={shell?.aggregatorInitialSearch ?? ''} initialChannel={shell?.aggregatorInitialChannel ?? 'shop'}
     initialPanel={shell?.aggregatorInitialPanel} clearInitialSearch={shell?.clearAggregatorInitialSearch} />;
 }
 
 // Keep shell-only changes (especially automatic sidebar collapse) out of the catalog.
-const MarketContent = memo(function MarketContent({ initialSearch, initialPanel, clearInitialSearch }: {
+const MarketContent = memo(function MarketContent({ initialSearch, initialChannel, initialPanel, clearInitialSearch }: {
   initialSearch: string;
+  initialChannel: AggregatorChannel;
   initialPanel?: ShellContextValue['aggregatorInitialPanel'];
   clearInitialSearch?: () => void;
 }) {
@@ -187,9 +188,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const [notificationConfigured, setNotificationConfigured] = useState<boolean | null>(null);
   const starVisit = useStarVisitStore();
   const starVisitAvailability = useStarVisitAvailability();
-  // 从花朵图鉴「去聚合站搜」跳来时，格连商店频道直接带着种子名搜索
+  // 从图鉴的「聚合站」按钮跳来时，直接在它给的频道带着物品名搜索
   const initialQuery = initialSearch ? marketItemName(initialSearch, i18n.language) : '';
-  const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(initialQuery), [debounced, setDebounced] = useState(initialQuery);
+  const [channel, setChannel] = useState<AggregatorChannel>(initialSearch ? initialChannel : 'shop'), [search, setSearch] = useState(initialQuery), [debounced, setDebounced] = useState(initialQuery);
   const [exactShopTarget, setExactShopTarget] = useState<{ display: string; canonical: string } | null>(null);
   const currentSiteUrl = getChannelSiteUrl(channel, aggregatorSource, i18n.language);
   const handlePublishClick = () => {
@@ -450,10 +451,10 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     store.setSettingsTargetSection('notification');
     store.setCurrentPage('settings');
   };
-  // 页面已经开着时也要换到格连商店频道搜：每次跳来都按当前语言的物品名精确搜这种种子
+  // 页面已经开着时也要换频道搜：每次跳来都按当前语言的物品名精确搜
   useEffect(() => {
     if (!initialSearch) return;
-    switchChannel('shop');
+    switchChannel(initialChannel);
     setHabitat(false);
     clearShopFiltersOnly();
     setShopFilterOpen(false);

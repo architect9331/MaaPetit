@@ -2,32 +2,24 @@
 //! piece that can be both crafted and bought is to be bought. Furniture and clothing never share
 //! an item id, so one list holds both.
 //!
-//! Stored in `config/wishlist/CN/<uid>.json`, or `config/wishlist/default.json` before any
-//! game account is known; the first account that is known then takes that list over, as soon as its
-//! wishes are read or edited. The desktop and web clients edit it.
-use std::path::{Path, PathBuf};
+//! Stored in `config/wishlist` (`account_files`). The desktop and web clients edit it.
+use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use super::account_rules::valid_account_key;
-use super::cuisine::{active_key, now};
-use super::lock::lock_file;
-use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
+use super::account_files::AccountFiles;
+use super::cuisine::now;
+use maapetit_storage::get_app_data_dir;
 
 const SCHEMA_VERSION: u64 = 1;
-const DEFAULT_KEY: &str = "default";
+const FILES: AccountFiles = AccountFiles {
+    folder: "wishlist",
+    label: "愿望单",
+};
 const MAX_WISHES: usize = 2048;
 const MAX_COUNT: u64 = 999;
 const MAX_ID_LEN: usize = 10;
 const WAYS: [&str; 2] = ["craft", "glenn"];
-
-fn wishes_path(root: &Path, key: &str) -> PathBuf {
-    let dir = root.join("config/wishlist");
-    match key.strip_prefix("CN:") {
-        Some(uid) => dir.join("CN").join(format!("{uid}.json")),
-        None => dir.join("default.json"),
-    }
-}
 
 fn valid_item_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID_LEN && id.bytes().all(|b| b.is_ascii_digit())
@@ -49,59 +41,15 @@ fn clean_wish(value: &Value) -> Option<Value> {
     }
 }
 
-/// The wishes in a file, or `None` without one. A file that does not read is refused as a whole:
-/// the next edit would otherwise drop what was left out.
-fn read_file(path: &Path) -> Result<Option<Map<String, Value>>, String> {
-    let Some(value) = read_json(path)? else {
-        return Ok(None);
-    };
-    let clean = |value: &Value| {
-        if value.get("schema_version")?.as_u64()? != SCHEMA_VERSION {
-            return None;
-        }
-        let wishes = value.get("wishes")?.as_object()?;
-        wishes
-            .iter()
-            .map(|(id, wish)| valid_item_id(id).then(|| Some((id.clone(), clean_wish(wish)?)))?)
-            .collect::<Option<Map<_, _>>>()
-    };
-    clean(&value)
-        .map(Some)
-        .ok_or_else(|| "愿望单文件格式无效。".to_string())
-}
-
-/// The account's wishes. An account without a list of its own takes over the one made before any
-/// account was known: the file is moved in one step, so no other account can have it as well, and
-/// when that fails nothing has changed. The caller holds the lock.
-fn load(root: &Path, key: &str) -> Result<Map<String, Value>, String> {
-    let path = wishes_path(root, key);
-    if let Some(own) = read_file(&path)? {
-        return Ok(own);
+fn parse(value: &Value) -> Option<Map<String, Value>> {
+    if value.get("schema_version")?.as_u64()? != SCHEMA_VERSION {
+        return None;
     }
-    let default = wishes_path(root, DEFAULT_KEY);
-    if key == DEFAULT_KEY {
-        return Ok(Map::new());
-    }
-    let Some(left) = read_file(&default)? else {
-        return Ok(Map::new());
-    };
-    create_dir(&path)?;
-    std::fs::rename(&default, &path).map_err(|_| "无法把愿望单转到当前账号。")?;
-    Ok(left)
-}
-
-fn create_dir(path: &Path) -> Result<(), String> {
-    let Some(dir) = path.parent() else {
-        return Ok(());
-    };
-    std::fs::create_dir_all(dir).map_err(|_| "无法创建愿望单目录。".to_string())
-}
-
-/// Hold `config/wishlist/store.lock` (creating the folder) until the returned file is dropped.
-fn lock(root: &Path) -> Result<std::fs::File, String> {
-    let path = root.join("config/wishlist/store.lock");
-    create_dir(&path)?;
-    lock_file(&path, "愿望单")
+    let wishes = value.get("wishes")?.as_object()?;
+    wishes
+        .iter()
+        .map(|(id, wish)| valid_item_id(id).then(|| Some((id.clone(), clean_wish(wish)?)))?)
+        .collect()
 }
 
 fn response(key: &str, wishes: Map<String, Value>) -> Value {
@@ -109,27 +57,22 @@ fn response(key: &str, wishes: Map<String, Value>) -> Value {
 }
 
 fn read_wishlist_in(root: &Path) -> Result<Value, String> {
-    let _lock = lock(root)?;
-    let key = active_key(root).unwrap_or_else(|| DEFAULT_KEY.to_string());
-    let wishes = load(root, &key)?;
+    let _lock = FILES.lock(root)?;
+    let key = FILES.shown_key(root);
+    let wishes = FILES.load(root, &key, parse)?.unwrap_or_default();
     Ok(response(&key, wishes))
 }
 
 /// Apply `{item id: {"count", "way"?} | null}` to one account's list: each piece is set or
-/// removed on its own, so two clients editing different pieces keep each other's changes. An edit
-/// of the default list that arrives after an account became known belongs to that account.
+/// removed on its own, so two clients editing different pieces keep each other's changes.
 fn update_wishlist_in(
     root: &Path,
     key: &str,
     changes: &Map<String, Value>,
 ) -> Result<Value, String> {
-    if key != DEFAULT_KEY && !valid_account_key(key) {
-        return Err("账号 UID 无效。".into());
-    }
-    let _lock = lock(root)?;
-    let active = active_key(root).filter(|_| key == DEFAULT_KEY);
-    let key = active.as_deref().unwrap_or(key);
-    let mut wishes = load(root, key)?;
+    let _lock = FILES.lock(root)?;
+    let key = FILES.changed_key(root, key)?;
+    let mut wishes = FILES.load(root, &key, parse)?.unwrap_or_default();
     for (id, change) in changes {
         if !valid_item_id(id) {
             return Err("物品编号无效。".into());
@@ -143,12 +86,9 @@ fn update_wishlist_in(
     if wishes.len() > MAX_WISHES {
         return Err(format!("愿望单最多 {MAX_WISHES} 种物品。"));
     }
-    let path = wishes_path(root, key);
-    create_dir(&path)?;
     let file = json!({ "schema_version": SCHEMA_VERSION, "wishes": wishes, "updated_at": now() });
-    let bytes = serde_json::to_vec_pretty(&file).map_err(|_| "愿望单编码失败。")?;
-    write_atomic(&path, bytes).map_err(|_| "无法保存愿望单。")?;
-    Ok(response(key, wishes))
+    FILES.save(root, &key, &file)?;
+    Ok(response(&key, wishes))
 }
 
 pub async fn get_wishlist() -> Result<Value, String> {
@@ -176,7 +116,10 @@ pub async fn update_wishlist(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::account_files::DEFAULT_KEY;
 
     const ACCOUNT: &str = "CN:100000001";
 
@@ -268,7 +211,7 @@ mod tests {
         let saved = update(root, DEFAULT_KEY, json!({ "1103": { "count": 1 } })).unwrap();
         assert_eq!(saved["account_key"], ACCOUNT);
         assert_eq!(wishes(), json!({ "1101": { "count": 2 }, "1103": { "count": 1 } }));
-        assert!(!wishes_path(root, DEFAULT_KEY).exists());
+        assert!(!FILES.path(root, DEFAULT_KEY).exists());
         sign_in(root, other);
         assert_eq!(wishes(), json!({ "1102": { "count": 1 } }));
     }
@@ -278,11 +221,11 @@ mod tests {
         let temp = TempRoot(crate::make_temp_root("wishes-default-bad"));
         let root = &temp.0;
         update(root, DEFAULT_KEY, json!({ "1101": { "count": 2 } })).unwrap();
-        let path = wishes_path(root, DEFAULT_KEY);
+        let path = FILES.path(root, DEFAULT_KEY);
         std::fs::write(&path, r#"{"schema_version": 2, "wishes": {}}"#).unwrap();
         sign_in(root, ACCOUNT);
         assert!(read_wishlist_in(root).is_err());
-        assert!(path.exists() && !wishes_path(root, ACCOUNT).exists());
+        assert!(path.exists() && !FILES.path(root, ACCOUNT).exists());
     }
 
     #[test]
@@ -290,7 +233,7 @@ mod tests {
         let temp = TempRoot(crate::make_temp_root("wishes-bad"));
         let root = &temp.0;
         update(root, ACCOUNT, json!({ "1001": { "count": 2 } })).unwrap();
-        let path = wishes_path(root, ACCOUNT);
+        let path = FILES.path(root, ACCOUNT);
         let before = std::fs::read(&path).unwrap();
         for changes in [
             json!({ "../x": { "count": 1 } }),

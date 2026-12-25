@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import enUS from '@/i18n/locales/en-US';
 import zhCN from '@/i18n/locales/zh-CN';
+import furnitureData from '@/data/handbook/furniture.json';
 import { clothingCatalog } from '@/utils/clothingCatalog';
 import { craftProfit } from '@/utils/craftProfit';
 import { furnitureCatalog } from '@/utils/furnitureCatalog';
 import { resolveHandbookIcon } from '@/utils/handbookIcons';
 import { neighborById, neighbors } from '@/utils/handbookNeighbors';
-import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/utils/neighborGifts';
+import { giftTagItems } from '@/utils/handbookGiftTags';
+import { loadLivingEntries } from '@/utils/livingLookup';
+import { EMPTY_NEIGHBOR_GIFT_FILTER, GIFT_REACTIONS } from '@/utils/neighborGifts';
 import {
   ANY,
   CRAFT_WAY,
@@ -94,6 +97,11 @@ describe('where an item comes from', () => {
     expect(Object.keys(byName(furnitureCatalog, '人和家顺红包塔').craft!).map(furnitureCatalog.materialName)).toEqual(['新春红包封面']);
   });
 
+  it('calls a material what the game calls it, also where the data has another name', () => {
+    const [id] = Object.entries(furnitureData.materials).find(([, name]) => name === '石制')!;
+    expect(furnitureCatalog.materialName(id)).toBe('碎石');
+  });
+
   it('translates every crafting material', () => {
     const names = new Set(furnitureCatalog.items.flatMap((item) => Object.keys(item.craft ?? {})).map(furnitureCatalog.materialName));
     const left = [...names].filter((name) => /[\u4e00-\u9fff]/.test(livingMaterialName(name, 'en-US')));
@@ -160,6 +168,36 @@ describe('neighbor reactions', () => {
     expect(loved.length).toBeGreaterThan(0);
     expect(loved.length).toBeLessThan(clothingCatalog.items.length);
     expect(livingGiftReactions(clothingCatalog, loved[0], 'nobody')).toEqual([]);
+  });
+
+  it('are given only by outfits with a version for neighbors', () => {
+    const giftable = clothingCatalog.items.filter((item) => item.neighbor);
+    expect(find(clothingCatalog, { neighborOnly: true })).toEqual(giftable);
+    expect(giftable.length).toBeLessThan(clothingCatalog.items.length / 2);
+    for (const { id } of neighbors) {
+      const found = filterLiving(clothingCatalog, DEFAULT_LIVING_FILTERS, new Set(), 'zh-CN', { neighbor: id, reactions: [] });
+      expect(found.filter((item) => !item.neighbor), id).toEqual([]);
+      const wide = found.filter(({ kind }) => kind === 'bottoms' || kind === 'footwear'); // these have no large size
+      if (neighborById.get(id)!.size === 'large') expect(wide, id).toEqual([]);
+    }
+  });
+
+  it('are the same in the handbook filter and in the lists of the neighbor page', async () => {
+    const living = await loadLivingEntries();
+    for (const neighbor of neighbors) {
+      for (const reaction of GIFT_REACTIONS) {
+        const listed = new Set(neighbor.gifts[reaction].flatMap((gift) =>
+          (gift.kind === 'tag' ? giftTagItems(gift.name, living, neighbor.id)?.items ?? [] : [gift.name]).filter((name) => living.has(name))));
+        const filtered = [furnitureCatalog, clothingCatalog].flatMap((catalog) =>
+          filterLiving(catalog, DEFAULT_LIVING_FILTERS, new Set(), 'zh-CN', { neighbor: neighbor.id, reactions: [reaction] }));
+        expect(new Set(filtered.map((item) => item.name)), `${neighbor.id} ${reaction}`).toEqual(listed);
+      }
+    }
+  });
+
+  it('sort by the price of the version for neighbors while choosing one', () => {
+    const prices = find(clothingCatalog, { neighborOnly: true, sortBy: 'priceAsc' }).map((item) => item.neighborPrice ?? Infinity);
+    expect(prices).toEqual([...prices].sort((a, b) => (a === b ? 0 : a - b)));
   });
 });
 

@@ -386,7 +386,6 @@ export function CookingCollectionPanel({
               {owned} / {total} ({percent}%)
             </span>
           </h3>
-          <p className="mt-0.5 text-xs text-text-secondary">{t('cookingWorkbench.collectionHint')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={onMarkZeroRare} className="mp-btn mp-btn-sm mp-btn-ghost">

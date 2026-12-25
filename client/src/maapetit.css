@@ -1108,21 +1108,44 @@ table.mp-table.mp-table-compact td {
   background: var(--mp-accent-soft);
   color: var(--mp-tint-text);
 }
-.mp-cook-thumb-normal {
-  background: var(--color-bg-tertiary);
-  border-color: var(--color-border);
-}
 .mp-chip-blue {
   background: var(--mp-chip-blue-bg);
   border-color: var(--mp-chip-blue-border);
   color: var(--mp-chip-blue-text);
 }
-.mp-chip-gold, .mp-cook-thumb-gold, .mp-cook-tag.is-gold {
+.mp-chip-gold, .mp-cook-tag.is-gold {
   background: var(--mp-chip-gold-bg);
   border-color: var(--mp-chip-gold-border);
   color: var(--mp-chip-gold-text);
 }
-.mp-chip-purple, .mp-cook-thumb-purple, .mp-cook-tag.is-purple {
+.mp-chip-miracle {
+  background: linear-gradient(135deg, #ffe3ef, #ece4ff 34%, #dff1ff 62%, #fff3cf);
+  border-color: #e3bfe6;
+}
+html.dark .mp-chip-miracle {
+  background: linear-gradient(135deg, rgb(244 114 182 / 0.34), rgb(168 122 255 / 0.3) 34%, rgb(96 165 250 / 0.28) 62%, rgb(245 177 74 / 0.3));
+  border-color: rgb(240 171 252 / 0.5);
+}
+/* 图标右下角的件数，外面的框要是 relative */
+.mp-icon-count {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding-inline: 6px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.mp-chip-purple, .mp-cook-tag.is-purple {
   background: var(--mp-chip-purple-bg);
   border-color: var(--mp-chip-purple-border);
   color: var(--mp-chip-purple-text);
@@ -2381,10 +2404,6 @@ html.dark .mp-scale-rail[popover]::before {
   animation: mpHeartPop 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Recipe quality uses the same swatches as the handbook. */
-.mp-cook-thumb-normal, .mp-cook-thumb-purple, .mp-cook-thumb-gold {
-  border-width: 1px;
-}
 .mp-cook-tag {
   white-space: nowrap;
   flex-shrink: 0;

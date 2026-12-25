@@ -1,4 +1,5 @@
 //! Account journals, fishing history and redemption catalogs shared by both transports.
+mod account_files;
 mod account_rules;
 mod account_state;
 mod backpack;
@@ -11,14 +12,17 @@ mod harvest_stats;
 mod ingredient_groups;
 mod ledger;
 mod lock;
+mod neighbors;
 mod redeem_codes;
 mod report_stats;
 mod sessions;
 mod stats_query;
 mod wishlist;
 
-pub use account_state::{ScanReportError, get_account_state, read_album_sync, read_bag_scan};
-pub use backpack_counts::{get_backpack, save_backpack_scan};
+pub use account_state::{
+    ScanReportError, get_account_state, read_album_sync, read_bag_scan, read_craft_queue,
+};
+pub use backpack_counts::{edit_backpack, get_backpack, save_backpack_scan};
 pub use bot_stats::{resolve_bot_stats_account, BotStatsAccount};
 pub use cuisine::{get_cuisine_record, update_cuisine_record};
 pub use fishing_report::{fishing_report_stats, fishing_report_totals};
@@ -31,6 +35,7 @@ pub use harvest_stats::{
     get_harvest_stats, island_harvest_keys, island_harvest_session,
 };
 pub use ingredient_groups::{get_ingredient_groups, update_ingredient_groups};
+pub use neighbors::{get_neighbors, update_neighbors};
 pub use redeem_codes::{get_redeem_codes_state, set_redeem_code_status};
 pub use report_stats::{FishingMetric, FishingReportStats, FishingStop};
 pub use sessions::{FishingRun, track_fishing_run};

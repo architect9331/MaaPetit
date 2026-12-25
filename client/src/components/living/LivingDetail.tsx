@@ -12,15 +12,18 @@ import { handbookName } from '@/utils/handbook';
 import { neighbors } from '@/utils/handbookNeighbors';
 import { GIFT_REACTIONS } from '@/utils/neighborGifts';
 import { HandbookHero, HandbookLink, HandbookSection } from '../handbook/HandbookUI';
-import { bagCountText, bagTime } from './BagControls';
+import { BagLine } from './BagControls';
+import { CraftButton } from './CraftButton';
 import { craftProfitText } from './livingCardInfo';
+import { LivingThumb } from './LivingThumb';
 import { LivingWays } from './LivingWays';
 import { WishButton } from './WishButton';
 
-/** 一件家具或服饰的详情：基本信息、怎么获得、同套组的物品、友邻的反应 */
-export function LivingDetail({ catalog, item, owned, bag, onToggle, onOpen, onSearchAggregator, onJumpToNeighbor }: {
+/** 一件家具或服饰的详情：基本信息、怎么获得、同套组的物品、友邻的反应。`named`：外面的窗口标题已经写了名字 */
+export function LivingDetail({ catalog, item, named, owned, bag, onToggle, onOpen, onSearchAggregator, onJumpToNeighbor }: {
   catalog: LivingCatalog;
   item: LivingItem;
+  named: boolean;
   owned: ReadonlySet<string>;
   bag: BagShelf | undefined;
   onToggle: (id: string) => void;
@@ -32,12 +35,12 @@ export function LivingDetail({ catalog, item, owned, bag, onToggle, onOpen, onSe
   const language = i18n.resolvedLanguage ?? i18n.language;
   const text = (value: string) => livingLabel(value, language);
   const id = String(item.id);
+  const name = livingItemName(item, language);
+  const inBag = bagEntry(bag, id);
   const isOwned = owned.has(id);
   const profit = craftProfitText(item, t);
-  const inBag = bagEntry(bag, id);
   const members = item.set ? catalog.sets.get(item.set) ?? [] : [];
   const facts: [string, string][] = [
-    [t('handbook.living.kind'), [text(catalog.kindName(item.kind)), ...(item.sub ? [text(item.sub)] : [])].join(' · ')],
     ...(item.size ? [[t('handbook.living.size'), t('handbook.living.sizeValue', { width: item.size[0], depth: item.size[1] })] as [string, string]] : []),
     ...(item.colors ? [[t('handbook.living.color'), item.colors.map(text).join(' · ')] as [string, string]] : []),
     ...(item.materials ? [[t('handbook.living.material'), item.materials.map(text).join(' · ')] as [string, string]] : []),
@@ -54,24 +57,30 @@ export function LivingDetail({ catalog, item, owned, bag, onToggle, onOpen, onSe
 
   return (
     <div key={id} className="space-y-4" data-living-detail={id}>
-      <HandbookHero name={livingItemName(item, language)} icon={item.name}>
+      <HandbookHero
+        name={named ? undefined : name}
+        icon={item.name}
+        thumb={<LivingThumb item={item} size={80} checked={isOwned} onToggle={() => onToggle(id)} bag={inBag} />}
+      >
         <p className="text-sm text-text-secondary">
-          {[t(`handbook.living.qualities.${item.quality}`), ...(item.dye ? [t('handbook.living.dye')] : [])].join(' · ')}
+          {[
+            text(catalog.kindName(item.kind)),
+            ...(item.sub ? [text(item.sub)] : []),
+            ...(item.dye ? [t('handbook.living.dye')] : []),
+          ].join(' · ')}
         </p>
-        <button type="button" onClick={() => onToggle(id)} aria-pressed={isOwned} className="mp-btn mp-btn-sm">
-          {t(isOwned ? 'handbook.labels.owned' : 'handbook.markOwned')}
-        </button>
-        {inBag && (
-          <p className="text-xs text-text-secondary" data-living-bag>
-            {`${bagCountText(inBag, t)} · ${t('bag.scannedAt', { time: bagTime(inBag.at, language) })}`}
-            {inBag.old && <span className="block">{t('bag.oldNote')}</span>}
-          </p>
-        )}
+        <BagLine entry={inBag} />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" onClick={() => onToggle(id)} aria-pressed={isOwned} className="mp-btn mp-btn-xs">
+            {t(isOwned ? 'handbook.labels.owned' : 'handbook.markOwned')}
+          </button>
+          <WishButton id={id} name={name} />
+          <CraftButton item={item} name={name} />
+        </div>
       </HandbookHero>
 
       <HandbookSection title={t('handbook.living.howToGet')}>
         <LivingWays catalog={catalog} item={item} onSearchAggregator={onSearchAggregator} />
-        <WishButton id={id} name={livingItemName(item, language)} />
       </HandbookSection>
 
       <HandbookSection title={t('handbook.living.facts')}>
@@ -116,7 +125,6 @@ export function LivingDetail({ catalog, item, owned, bag, onToggle, onOpen, onSe
               </Fragment>
             ))}
           </dl>
-          <p className="text-xs text-text-secondary">{t('handbook.living.neighborsHint')}</p>
         </HandbookSection>
       )}
     </div>

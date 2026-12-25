@@ -12,10 +12,12 @@ import {
 import { loggers } from '@/utils/logger';
 
 const POLL_MS = 1000;
-/** 原图逐张下载，总大小事先不知道，这是 2026-12 的大小 */
-const WIKI_MEGABYTES = 81;
 
-/** 扫描窗口里的「图标」一栏：缺图标时给两个下载来源，下载时显示进度 */
+const isReady = ({ pack, saved, total }: LivingIcons) => pack === 'current' || saved >= total;
+/** 原图逐张下载，总大小事先不知道，这是 2026-12 的大小 */
+const WIKI_MEGABYTES = 120;
+
+/** 扫描窗口里的「图标」一栏：缺图标时给两个下载来源，下载时显示进度，下完说一声；本来就齐全时不显示 */
 export function LivingIconDownloads() {
   const { t } = useTranslation();
   const [icons, setIcons] = useState<LivingIcons | null>(null);
@@ -23,6 +25,7 @@ export function LivingIconDownloads() {
   const [sending, setSending] = useState(false);
   /** 上次知道的是正在下载，或者刚开始下载：读不到状态时接着问，不能停在「正在下载」 */
   const running = useRef(false);
+  const [lacking, setLacking] = useState(false);
 
   useEffect(() => {
     let left = false;
@@ -32,6 +35,7 @@ export function LivingIconDownloads() {
         const next = await fetchLivingIcons();
         if (left) return;
         setIcons(next);
+        if (!isReady(next)) setLacking(true);
         running.current = next.downloading !== null;
       } catch (error) {
         loggers.app.warn('读取图标下载状态失败:', error);
@@ -58,10 +62,9 @@ export function LivingIconDownloads() {
     setRound((value) => value + 1);
   };
 
-  if (!icons) return null;
+  if (!icons || !lacking) return null;
   const { pack, saved, total, downloading, failed } = icons;
-  const complete = saved >= total;
-  const ready = pack === 'current' || complete;
+  const ready = isReady(icons);
   const sources: { source: LivingIconSource; label: string }[] = [
     { source: 'repository', label: t('bag.icons.fromRepository', { size: (icons.packBytes / 1e6).toFixed(1) }) },
     { source: 'wiki', label: t('bag.icons.fromWiki', { size: WIKI_MEGABYTES }) },

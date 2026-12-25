@@ -51,6 +51,8 @@ export function CookingSale({ recipe }: { recipe: CuisineRecipe }) {
       return next;
     });
 
+  /** 搭配 2 碎钱食材时，鱼价尾数为 1 或 6 能多进一位 */
+  const roundsUpFish = items.length === 2 && items.some((item, i) => item?.cookingTags?.includes('any_fish') && prices[1 - i] === 2);
   return (
     <div className="space-y-2 pt-2 tabular-nums">
       {recipe.ingredients.map((slot, index) => {
@@ -97,12 +99,9 @@ export function CookingSale({ recipe }: { recipe: CuisineRecipe }) {
           <div aria-live="polite" className="flex flex-wrap items-baseline gap-2 rounded-lg bg-bg-elevated p-2">
             <span>{total} × 1.2 = {tenths / 10} →</span>
             <strong className="text-sm text-accent">{t('cookingWorkbench.priceLabel', { price: sale })}</strong>
-            <span>{t('cookingWorkbench.saleRound', { delta: signed(adjustment) })}</span>
+            <span data-mp-tooltip={roundsUpFish ? t('cookingWorkbench.saleFish') : undefined}>{t('cookingWorkbench.saleRound', { delta: signed(adjustment) })}</span>
             <span data-sale-profit>{t('cookingWorkbench.saleProfit', { cost, profit: signed(sale - cost) })}</span>
           </div>
-          {items.length === 2 && items.some((item, i) => item?.cookingTags?.includes('any_fish') && prices[1 - i] === 2) && (
-            <p>{t('cookingWorkbench.saleFish')}</p>
-          )}
           <p className="leading-relaxed text-text-muted">{t('cookingWorkbench.saleRule')}</p>
         </>
       )}

@@ -124,6 +124,10 @@ const BAG_SCAN: ScanReport = ScanReport {
     file: "bag-scan.json",
     label: "背包扫描",
 };
+const CRAFT_QUEUE: ScanReport = ScanReport {
+    file: "craft-queue.json",
+    label: "家具制作",
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScanReportError {
@@ -266,6 +270,11 @@ pub async fn read_album_sync(session: String) -> Result<Option<Value>, ScanRepor
 /// 读取与当前会话匹配的背包扫描结果（桌面端与 Web API 共用）。
 pub async fn read_bag_scan(session: String) -> Result<Option<Value>, ScanReportError> {
     read_scan_report(&BAG_SCAN, session).await
+}
+
+/// 读取与当前会话匹配的家具制作进度（桌面端与 Web API 共用）。
+pub async fn read_craft_queue(session: String) -> Result<Option<Value>, ScanReportError> {
+    read_scan_report(&CRAFT_QUEUE, session).await
 }
 
 #[cfg(test)]

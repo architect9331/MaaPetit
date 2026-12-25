@@ -118,6 +118,9 @@ pub enum WsEvent {
     /// Per-account cooking records changed.
     #[serde(rename = "cuisine-record-changed")]
     CuisineRecordChanged,
+    /// What an account knows about its neighbors changed.
+    #[serde(rename = "neighbors-changed")]
+    NeighborsChanged,
     /// Per-account wishlists changed.
     #[serde(rename = "wishlist-changed")]
     WishlistChanged,
@@ -172,6 +175,8 @@ pub enum CoreEvent {
     FertilizerTimerChanged,
     /// 按账号的料理记录更新。
     CuisineRecordChanged,
+    /// 按账号的友邻记录更新。
+    NeighborsChanged,
     /// 按账号的愿望单更新。
     WishlistChanged,
     /// 客户端完整性校验状态更新。
@@ -211,6 +216,7 @@ impl CoreEvent {
             Self::RedeemCodesChanged => Some(WsEvent::RedeemCodesChanged),
             Self::FertilizerTimerChanged => Some(WsEvent::FertilizerTimerChanged),
             Self::CuisineRecordChanged => Some(WsEvent::CuisineRecordChanged),
+            Self::NeighborsChanged => Some(WsEvent::NeighborsChanged),
             Self::WishlistChanged => Some(WsEvent::WishlistChanged),
             Self::IntegrityChanged => Some(WsEvent::IntegrityChanged),
             Self::ExitAfterRun { .. } | Self::MouseHotkey { .. } => None,
@@ -349,6 +355,7 @@ mod tests {
                 CoreEvent::RedeemCodesChanged => "redeem".to_string(),
                 CoreEvent::FertilizerTimerChanged => "fertilizer".to_string(),
                 CoreEvent::CuisineRecordChanged => "cuisine".to_string(),
+                CoreEvent::NeighborsChanged => "neighbors".to_string(),
                 CoreEvent::WishlistChanged => "wishlist".to_string(),
                 CoreEvent::IntegrityChanged => "integrity".to_string(),
                 CoreEvent::MouseHotkey { action } => format!("hotkey:{action}"),
