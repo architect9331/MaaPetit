@@ -149,10 +149,18 @@ function CountFields({
   );
 }
 
-/** 库存卡片的编辑状态：数量输入和删除按钮 */
-export function StockItemEditor({ id, name, counts, carried }: { id: string; name: string; counts: number[]; carried?: number[] }) {
+/** 库存卡片的编辑状态：数量输入和删除按钮。`onChange` 存改过的数量，不传时存进料理「库存」 */
+export function StockItemEditor({ id, name, counts, carried, onChange, removable = true }: {
+  id: string;
+  name: string;
+  counts: number[];
+  carried?: number[];
+  onChange?: (id: string, counts: number[] | null) => void;
+  removable?: boolean;
+}) {
   const { t } = useTranslation();
   const setInventoryItem = useCuisineRecordStore((state) => state.setInventoryItem);
+  const save = onChange ?? setInventoryItem;
   return (
     <>
       <CountFields
@@ -160,15 +168,15 @@ export function StockItemEditor({ id, name, counts, carried }: { id: string; nam
         counts={counts}
         hints={carried}
         onCommit={(next, changed) => {
-          if (changed) void setInventoryItem(id, next);
+          if (changed) void save(id, next);
         }}
       />
       <button
         type="button"
-        onClick={() => void setInventoryItem(id, null)}
+        onClick={() => void save(id, null)}
         aria-label={t('cookingWorkbench.inventoryRemove', { name })}
         data-mp-tooltip=""
-        className="shrink-0 rounded-xs p-0.5 text-text-muted hover:bg-bg-hover hover:text-error"
+        className={clsx('shrink-0 rounded-xs p-0.5 text-text-muted hover:bg-bg-hover hover:text-error', !removable && 'invisible')}
         data-stock-remove={id}
       >
         <Trash2 className="h-3.5 w-3.5" />

@@ -12,6 +12,8 @@ import {
 import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
 import type { CropWorkbenchTab } from '@/components/CropWorkbenchModal';
+import type { SearchMarket } from '@/components/aggregator/ShopSearchButton';
+import type { AggregatorChannel } from '@/market/contract';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
 import { useMediaQuery } from '@/hooks/useIsMobile';
 
@@ -97,7 +99,9 @@ export interface ShellContextValue {
   aggregatorInitialPanel: 'channel' | SubscriptionPanel;
   /** Search the aggregator's shop channel starts with once (a 格连商店 seed from the flower handbook). */
   aggregatorInitialSearch: string;
-  openAggregatorSearch: (query: string) => void;
+  /** 在哪个频道搜 aggregatorInitialSearch */
+  aggregatorInitialChannel: AggregatorChannel;
+  openAggregatorSearch: SearchMarket;
   clearAggregatorInitialSearch: () => void;
   navigateRootPage: (page: PageView, panel?: SubscriptionPanel) => void;
 
@@ -226,6 +230,7 @@ export function ShellProvider({
 
   const [aggregatorInitialPanel, setAggregatorInitialPanel] = useState<'channel' | SubscriptionPanel>('channel');
   const [aggregatorInitialSearch, setAggregatorInitialSearch] = useState('');
+  const [aggregatorInitialChannel, setAggregatorInitialChannel] = useState<AggregatorChannel>('shop');
   const clearAggregatorInitialSearch = useCallback(() => setAggregatorInitialSearch(''), []);
   const navigateRootPage = useCallback(
     (page: PageView, panel?: SubscriptionPanel) => {
@@ -243,9 +248,10 @@ export function ShellProvider({
     [setCurrentPage],
   );
 
-  const openAggregatorSearch = useCallback(
-    (query: string) => {
+  const openAggregatorSearch = useCallback<SearchMarket>(
+    (query, channel = 'shop') => {
       navigateRootPage('aggregator');
+      setAggregatorInitialChannel(channel);
       setAggregatorInitialSearch(query);
     },
     [navigateRootPage],
@@ -364,6 +370,7 @@ export function ShellProvider({
       clearBackStack,
       aggregatorInitialPanel,
       aggregatorInitialSearch,
+      aggregatorInitialChannel,
       openAggregatorSearch,
       clearAggregatorInitialSearch,
       navigateRootPage,
@@ -415,6 +422,7 @@ export function ShellProvider({
       clearBackStack,
       aggregatorInitialPanel,
       aggregatorInitialSearch,
+      aggregatorInitialChannel,
       openAggregatorSearch,
       clearAggregatorInitialSearch,
       navigateRootPage,

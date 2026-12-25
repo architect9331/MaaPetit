@@ -110,6 +110,32 @@ pub(super) struct BackpackScanPayload {
     #[serde(rename = "accountKey")]
     account_key: String,
     sections: serde_json::Map<String, serde_json::Value>,
+    ingredients: Option<serde_json::Value>,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct BackpackEditPayload {
+    #[serde(rename = "accountKey")]
+    account_key: String,
+    changes: serde_json::Map<String, serde_json::Value>,
+}
+
+pub(super) async fn edit_backpack(
+    State(state): State<WebState>,
+    Json(payload): Json<BackpackEditPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::edit_backpack(
+        || {
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        payload.account_key,
+        payload.changes,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 pub(super) async fn save_backpack_scan(
@@ -124,6 +150,7 @@ pub(super) async fn save_backpack_scan(
         },
         payload.account_key,
         payload.sections,
+        payload.ingredients,
     )
     .await
     .map(Json)
@@ -161,10 +188,36 @@ pub(super) async fn update_ingredient_groups(
 }
 
 #[derive(serde::Deserialize)]
-pub(super) struct WishlistPayload {
+pub(super) struct AccountChanges {
     #[serde(rename = "accountKey")]
     account_key: String,
     changes: serde_json::Map<String, serde_json::Value>,
+}
+
+pub(super) async fn get_neighbors()
+-> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::get_neighbors()
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+pub(super) async fn update_neighbors(
+    State(state): State<WebState>,
+    Json(payload): Json<AccountChanges>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::update_neighbors(
+        || {
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::NeighborsChanged);
+        },
+        payload.account_key,
+        payload.changes,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 pub(super) async fn get_wishlist()
@@ -177,7 +230,7 @@ pub(super) async fn get_wishlist()
 
 pub(super) async fn update_wishlist(
     State(state): State<WebState>,
-    Json(payload): Json<WishlistPayload>,
+    Json(payload): Json<AccountChanges>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::update_wishlist(
         || {
@@ -312,6 +365,24 @@ pub(super) async fn read_album_sync(Query(query): Query<ScanReportQuery>) -> Sca
 
 pub(super) async fn read_bag_scan(Query(query): Query<ScanReportQuery>) -> ScanReportResponse {
     maapetit_account::read_bag_scan(query.session)
+        .await
+        .map(Json)
+        .map_err(scan_report_error)
+}
+
+pub(super) async fn read_neighbor_scan(
+    Query(query): Query<ScanReportQuery>,
+) -> ScanReportResponse {
+    maapetit_account::read_neighbor_scan(query.session)
+        .await
+        .map(Json)
+        .map_err(scan_report_error)
+}
+
+pub(super) async fn read_craft_queue(
+    Query(query): Query<ScanReportQuery>,
+) -> ScanReportResponse {
+    maapetit_account::read_craft_queue(query.session)
         .await
         .map(Json)
         .map_err(scan_report_error)

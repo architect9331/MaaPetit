@@ -10,7 +10,7 @@ import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Flame, X, Zap } from 'lucide-react';
 
-import { cookingDetails, cuisineById } from '@/utils/handbookCooking';
+import { cuisineById } from '@/utils/handbookCooking';
 import {
   getApplianceLabel,
   getCategoryLabel,
@@ -36,7 +36,7 @@ interface Props {
 const chip = 'inline-flex items-center gap-1 rounded-md bg-bg-tertiary px-2 py-0.5 text-xs text-text-primary';
 
 export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   const open = Boolean(recipeId);
   useModalFocusTrap({ active: open, containerRef: dialog, onEscape: onClose });
@@ -45,9 +45,6 @@ export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
   const recipe = cuisineById.get(recipeId);
   if (!recipe) return null;
   const name = getRecipeName(recipe);
-  // cookingDetails is keyed by the Chinese recipe name; only show the English name as a caption when it adds info.
-  const enName = cookingDetails[recipe.name]?.enName;
-  const caption = (i18n.language || '').toLowerCase().startsWith('zh') && enName && enName !== name ? enName : undefined;
 
   const qualitySuffix = (slot: IngredientSlot) =>
     slot.quality === 'purple'
@@ -58,10 +55,10 @@ export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
 
   return (
     <ModalPortal>
-      {/* z-[160]：必须压在 HandbookModal(130) 与其上的 DialogFrame(150) 之上，
+      {/* z-[165]：必须压在 HandbookModal(130) 与其上的 DialogFrame(150) 之上，
           否则整页模式下的友邻详情会把浮层盖住，用户得先关掉详情才看得见卡片。 */}
       <div
-        className="fixed inset-0 z-[160] grid place-items-center bg-black/50 p-4"
+        className="fixed inset-0 z-[165] grid place-items-center bg-black/50 p-4"
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onClose();
         }}
@@ -79,7 +76,6 @@ export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
               <HandbookItemIcon name={recipe.name} size={40} rounded />
               <div className="min-w-0">
                 <p className="truncate font-bold">{name}</p>
-                {caption && <p className="truncate text-xs text-text-secondary">{caption}</p>}
               </div>
             </div>
             <button

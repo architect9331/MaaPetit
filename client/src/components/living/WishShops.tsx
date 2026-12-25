@@ -1,4 +1,4 @@
-/** 愿望单「格连商店」一段下面的「去哪几家买」：点了才查，列出今天跑得最少的几家店 */
+/** 愿望单「格连商店」标题下面的「去哪几家买」：点了才查，列出今天跑得最少的几家店 */
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Loader2, Shuffle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -60,7 +60,7 @@ export function WishShops() {
   const pieces = stops.reduce((sum, { items }) => sum + items.reduce((count, item) => count + item.count, 0), 0);
 
   return (
-    <div className="mt-3 space-y-2 border-t border-border/60 pt-3" data-wish-shops>
+    <div className="space-y-2 border-b border-border/60 pb-3" data-wish-shops>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <button type="button" className="mp-btn mp-btn-sm" disabled={progress !== null} onClick={() => void findShops()} data-wish-shops-find>
           {progress && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -71,7 +71,6 @@ export function WishShops() {
           <NumberInput value={left} min={0} max={DAILY_PURCHASES} onChange={setPurchasesLeft}
             className="!w-12 !px-1 text-center tabular-nums" />
         </label>
-        <p className="text-caption text-text-secondary">{t('handbook.living.shops.rule', { max: DAILY_PURCHASES })}</p>
       </div>
       {search && !today && !progress && (
         <p role="note" className="text-sm text-text-secondary" data-wish-shops-expired>{t('handbook.living.shops.expired')}</p>
@@ -89,7 +88,7 @@ export function WishShops() {
             </ol>
           )}
           <p className="text-caption text-text-secondary">
-            {t('handbook.living.shops.checked', { time: new Date(today.at).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' }), kinds: today.items.size })}
+            {t('handbook.living.shops.checked', { time: new Date(today.at).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' }) })}
             {unsold.length > 0 && ` ${t('handbook.living.shops.unsold', { names: names(unsold) })}`}
             {failed.length > 0 && ` ${t('handbook.living.shops.failed', { names: names(failed) })}`}
           </p>

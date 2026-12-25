@@ -8,11 +8,17 @@ import {
   type LivingCatalog,
   type LivingItem,
 } from '@/utils/livingCatalog';
+import { limitedSizes } from '@/utils/handbookGiftTags';
+import { neighborVersionId } from '@/utils/neighborVersion';
 import { ShopSearchButton } from '../aggregator/ShopSearchButton';
 import { HandbookLink } from '../handbook/HandbookUI';
-import { livingWayLabel } from './livingCardInfo';
+import { BagCount, useBagEntry } from './BagControls';
+import { livingWayLabel, neighborWay } from './livingCardInfo';
 
-/** 一件家具或服饰的全部来源：自己做的列出材料，格连商店的可以去聚合站找谁在卖 */
+/**
+ * 一件家具或服饰的全部来源：自己做的列出材料，格连商店的可以去聚合站找谁在卖。
+ * 有友邻版的，最后写友邻版在哪买；要先有普通款，友邻衣橱才会刷出来，而普通款不能直接送，这两点写在下面。
+ */
 export function LivingWays({ catalog, item, onSearchAggregator }: {
   catalog: LivingCatalog;
   item: LivingItem;
@@ -20,6 +26,8 @@ export function LivingWays({ catalog, item, onSearchAggregator }: {
 }) {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
+  const sizes = limitedSizes(item);
+  const neighborVersion = useBagEntry(item.neighbor ? neighborVersionId(item.id) : null);
   return (
     <ul className="space-y-2">
       {livingWays(item).map((way) => (
@@ -44,6 +52,17 @@ export function LivingWays({ catalog, item, onSearchAggregator }: {
           )}
         </li>
       ))}
+      {item.neighbor && (
+        <li className="flex flex-wrap items-center gap-2 text-sm" data-living-way="neighbor">
+          <span className="font-semibold text-text-primary">{t('handbook.living.neighborOutfits')}</span>
+          <span className="tabular-nums text-text-secondary">{neighborWay(item, t)}</span>
+          {sizes && <span className="text-text-secondary">{t('handbook.living.neighborSizes', { sizes })}</span>}
+          <BagCount entry={neighborVersion} compact />
+          <p className="basis-full text-caption text-text-secondary" data-neighbor-note>
+            {t(onSearchAggregator && item.glenn !== undefined ? 'handbook.living.neighborMarket' : 'handbook.living.neighborFirst')}
+          </p>
+        </li>
+      )}
     </ul>
   );
 }

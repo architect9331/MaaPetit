@@ -139,10 +139,12 @@ export function AutoCookToggleButton({
   recipe,
   info,
   collected = null,
+  look = planToggle,
 }: {
   recipe: CuisineRecipe;
   info: RecipeStatusInfo | undefined;
   collected?: boolean | null;
+  look?: (added: boolean) => string;
 }) {
   const { t } = useTranslation();
   const added = useAutoCookPlanStore((state) => state.plan.entries.some((entry) => entry.recipe === recipe.id));
@@ -162,7 +164,7 @@ export function AutoCookToggleButton({
         disabled={!added && full && !needsUnlock(info)}
         aria-pressed={added}
         data-mp-tooltip={t(added ? 'cookingWorkbench.autoCookAddedTip' : full ? 'cookingWorkbench.autoCookFull' : 'cookingWorkbench.autoCookAddTip', { count: AUTO_COOK_MAX_DISHES })}
-        className={planToggle(added)}
+        className={look(added)}
         data-autocook-toggle={recipe.id}
       >
         {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
@@ -175,9 +177,9 @@ export function AutoCookToggleButton({
 
 /**
  * 料理卡片、料理详情和友邻轻量食谱卡共用的「+自动做菜」：自动做菜做得了的菜才放（自由烹饪专属的菜也算）。
- * 没给 info 时按当前料理记录算（友邻那边没有工作台的状态表），记录还没读过就先读一次。
+ * 没给 info 时按当前料理记录算（友邻那边没有工作台的状态表），记录还没读过就先读一次。和别的按钮排在一起时用 look 换样子。
  */
-export function PlanButton({ recipe, info }: { recipe: CuisineRecipe; info?: RecipeStatusInfo }) {
+export function PlanButton({ recipe, info, look }: { recipe: CuisineRecipe; info?: RecipeStatusInfo; look?: (added: boolean) => string }) {
   const record = useCuisineRecordStore((state) => state.view?.record ?? null);
   const loaded = useCuisineRecordStore((state) => state.view !== null);
   useEffect(() => {
@@ -187,7 +189,7 @@ export function PlanButton({ recipe, info }: { recipe: CuisineRecipe; info?: Rec
   // 自由烹饪专属菜只认图鉴收集：没同步过万象收藏时不知道（null）
   const collected = hasCuisineAlbumData(record, owned) ? owned.has(recipe.id) : null;
   const status = info ?? getRecipeStatus(recipe, record, owned.has(recipe.id));
-  return plannable(recipe) ? <AutoCookToggleButton recipe={recipe} info={status} collected={collected} /> : null;
+  return plannable(recipe) ? <AutoCookToggleButton recipe={recipe} info={status} collected={collected} look={look} /> : null;
 }
 
 /**
@@ -335,7 +337,7 @@ export function CookingAutoCookPanel({
         onExplore={toExplore}
         collected={collected}
       />
-      <p className="whitespace-pre-line text-caption text-text-muted">{t(explore ? 'cookingWorkbench.exploreNote' : 'cookingWorkbench.autoCookNote')}</p>
+      {explore && <p className="text-caption text-text-muted">{t('cookingWorkbench.exploreNote')}</p>}
     </section>
   );
 }
