@@ -708,7 +708,7 @@
   "task.beachcombing.label": "Coastal Patrol Auto-Beachcombing",
   "task.beachcombing.description": "Catches shrimp, crabs (including hermit crabs), sea urchins, shells, langoustines, spiny lobsters and clawed lobsters. Start in the shallows with open water in view. The patrol equips tongs via the Tab wheel and follows the coastal fishing route. It regularly turns toward the shallows and waits for the yellow tongs icon before catching an identified target. It can eat automatically at zero hunger and record catches in Shore Harvest Stats.",
   "option.NeighborChatLoop_ChatCount.label": "대화 횟수",
-  "option.NeighborChatLoop_ChatCount.description": "'볼일이 있다'는 선택지를 클릭할 최대 횟수입니다. 이 횟수만큼 대화하면 대화를 끝내고 작업을 종료합니다. 1~250, 기본값 150.",
+  "option.NeighborChatLoop_ChatCount.description": "대화할 최대 횟수입니다. 이 횟수만큼 대화하면 대화를 끝내고 작업을 종료합니다. 1~250, 기본값 150.",
   "option.NeighborChatLoop_ChatCount.input.chat_count.label": "대화 횟수",
   "option.NeighborChatLoop_ChatCount.input.chat_count.pattern_msg": "1~250 사이의 정수를 입력하세요.",
   "option.Beachcombing_MaxCatches.label": "Catch Limit",

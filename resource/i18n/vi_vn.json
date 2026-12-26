@@ -741,7 +741,7 @@
   "task.beachcombing.label": "Tự động bắt hải sản ven bờ",
   "task.beachcombing.description": "Đứng ở vùng nước nông, hướng camera ra biển rồi bắt đầu. Trợ lý mở vòng chọn công cụ bằng phím Tab để trang bị kẹp, sau đó đi theo tuyến câu cá ven bờ.\n\nTrợ lý thường xuyên quay về phía nước nông để tìm tôm, cua, ốc mượn hồn, nhum biển, sò ốc, tôm càng biển, tôm hùm gai và tôm hùm càng rồng. Khi thấy mục tiêu, trợ lý đợi biểu tượng kẹp màu vàng xuất hiện rồi mới bắt.\n\nBạn có thể bật tự động ăn khi thanh đói về 0 và xem kết quả trong Báo cáo sinh vật bờ biển.",
   "option.NeighborChatLoop_ChatCount.label": "Số lần trò chuyện",
-  "option.NeighborChatLoop_ChatCount.description": "Số lần tối đa nhấp lựa chọn “có việc tìm bạn”. Đủ số lần thì thoát hội thoại và kết thúc tác vụ. Từ 1 đến 250, mặc định 150.",
+  "option.NeighborChatLoop_ChatCount.description": "Số lần trò chuyện tối đa. Đủ số lần thì thoát hội thoại và kết thúc tác vụ. Từ 1 đến 250, mặc định 150.",
   "option.NeighborChatLoop_ChatCount.input.chat_count.label": "Số lần trò chuyện",
   "option.NeighborChatLoop_ChatCount.input.chat_count.pattern_msg": "Nhập số nguyên từ 1 đến 250.",
   "option.Beachcombing_MaxCatches.label": "Giới hạn số lần bắt",

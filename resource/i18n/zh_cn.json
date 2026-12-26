@@ -741,7 +741,7 @@
   "task.beachcombing.label": "海岸巡逻自动赶海",
   "task.beachcombing.description": "可捕捉普通虾、蟹（含寄居蟹）、海胆、海螯虾、龙虾、螯龙虾和贝壳。在能看到外海的浅滩启动，自动通过 Tab 工具轮盘装备赶海钳。沿海钓路线巡逻，定时转向浅滩寻找目标。识别到目标后，等待黄色赶海钳图标出现再出钳。支持饥饿值归零时自动进食，收获计入赶海报告。",
   "option.NeighborChatLoop_ChatCount.label": "聊天次数",
-  "option.NeighborChatLoop_ChatCount.description": "点击「有点事找你」的最多次数，聊够后退出对话并结束任务。可填 1–250，默认 150。",
+  "option.NeighborChatLoop_ChatCount.description": "最多聊几次，聊够后退出对话并结束任务。可填 1–250，默认 150。",
   "option.NeighborChatLoop_ChatCount.input.chat_count.label": "聊天次数",
   "option.NeighborChatLoop_ChatCount.input.chat_count.pattern_msg": "请输入 1–250 的整数。",
   "option.Beachcombing_MaxCatches.label": "捕获次数上限",

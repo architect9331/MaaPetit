@@ -741,7 +741,7 @@
   "task.beachcombing.label": "Coastal Patrol Auto-Beachcombing",
   "task.beachcombing.description": "Catches shrimp, crabs (including hermit crabs), sea urchins, shells, langoustines, spiny lobsters and clawed lobsters. Start in the shallows with open water in view. The patrol equips tongs via the Tab wheel and follows the coastal fishing route. It regularly turns toward the shallows and waits for the yellow tongs icon before catching an identified target. It can eat automatically at zero hunger and record catches in Shore Harvest Stats.",
   "option.NeighborChatLoop_ChatCount.label": "Number of Chats",
-  "option.NeighborChatLoop_ChatCount.description": "How many times to pick \"I need something\" at most. After that many chats, the task leaves the dialogue and ends. 1 to 250, 150 by default.",
+  "option.NeighborChatLoop_ChatCount.description": "How many times to chat at most. After that many chats, the task leaves the dialogue and ends. 1 to 250, 150 by default.",
   "option.NeighborChatLoop_ChatCount.input.chat_count.label": "Number of Chats",
   "option.NeighborChatLoop_ChatCount.input.chat_count.pattern_msg": "Enter a whole number from 1 to 250.",
   "option.Beachcombing_MaxCatches.label": "Catch Limit",
