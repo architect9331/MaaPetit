@@ -417,11 +417,16 @@
       "pickup_hold_s": 1.0,
       "auto_pickup": true,
       "pickup_on_move": false,
-      "pickup_return": false,
       "auto_eat": true,
       "align_camera": true,
       "max_trees": 0
     },
+    "timeout": 3600000
+  },
+  "MaaPetit_TreeChoppingPickup": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.tree_chopping_pickup",
     "timeout": 3600000
   },
   "MaaPetit_ShopBulkBuy": {

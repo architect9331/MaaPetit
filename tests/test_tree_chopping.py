@@ -2108,7 +2108,6 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertIsNone(captured["tile_preset"])
         self.assertEqual(captured["pickup_hold_s"], 1.0)
         self.assertIs(captured["pickup_on_move"], False)
-        self.assertIs(captured["pickup_return"], False)
         # The pipeline leaves the step budget per tree to the code's default.
         self.assertNotIn("max_steps_without_tree", common["MaaPetit_TreeChopping"]["custom_action_param"])
         self.assertEqual(captured["max_steps_without_tree"], tc.DEFAULT_MAX_STEPS_WITHOUT_TREE)
@@ -2131,15 +2130,6 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 self.assertIsNone(captured["pickup_hold_s"])
                 self.assertIs(captured["pickup_on_move"], False)
                 fake_argv.custom_action_param = json.dumps({"route_style": route, "pickup_on_move": "false"})
-                self.assertFalse(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
-                # Going back for the drops at the end does not depend on the pickup after every tree.
-                fake_argv.custom_action_param = json.dumps(
-                    {"route_style": route, "auto_pickup": False, "pickup_return": True}
-                )
-                captured.clear()
-                self.assertTrue(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
-                self.assertEqual(captured.get("pickup_return"), None if route == "tiles" else True)
-                fake_argv.custom_action_param = json.dumps({"route_style": route, "pickup_return": "true"})
                 self.assertFalse(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
 
 

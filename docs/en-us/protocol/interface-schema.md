@@ -146,7 +146,7 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `DailyClaims` | Daily Claims | `Gift` | `claim_mail` (`true`), `claim_events` (`true`), `claim_footprints` (`true`), `claim_encyclopedia` (`true`), `close_game` (`false`) |
 | `InlandLakeFishing` | Pond Auto-Fishing | `Compass` | `fishing_inland_lake` (`true`), `close_game` (`false`) |
 | `AutoCook` | Auto-Cooking | `ChefHat` | `auto_cook` (`true`), `close_game` (`false`) |
-| `TreeChopping` | Auto Tree Chopping | `TreePine` | `tree_chopping` (`true`), `close_game` (`false`) |
+| `TreeChopping` | Auto Tree Chopping | `TreePine` | `tree_chopping` (`true`), `tree_chopping_pickup` (`false`), `close_game` (`false`) |
 | `CoastalFishing` | Coastal Patrol Fishing | `Compass` | `fishing_coastal` (`true`), `close_game` (`false`) |
 | `BazaarBridgeFishing` | Bazaar Bridge Fishing | `Compass` | `fishing_bazaar_bridge` (`true`), `close_game` (`false`) |
 
@@ -318,6 +318,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `shop_item_scan` | Scan Items at Glenn's Goods | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
 | `recipe_explore` | Recipe discovery and hints | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | Auto Tree Chopping | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
+| `tree_chopping_pickup` | Pick Up Tree Drops | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChoppingPickup` | — |
 | `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
 | `island_map_update` | Island Map Update (Automated Incremental Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_ExportDiagnostic` |
 | `map_player_locate` | Map Player Locator Test | `tasks/Navigation.json` | task | `MaaPetit_MapPlayerLocate` | `MapLocate_TargetName`, `MapLocate_CloseOnFinish` |
@@ -446,7 +447,6 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `TreeChopping_AutoPickup` | Auto Pickup | switch | Yes | `Yes`, `No` |
 | `TreeChopping_PickupOnMove` | Pick Up Along the Way | switch | No | `Yes`, `No` |
 | `TreeChopping_AutoEat` | Auto-Eat Food at 0 Strength | switch | Yes | `Yes`, `No` |
-| `TreeChopping_PickupReturn` | Go Back for Drops After Chopping | switch | No | `Yes`, `No` |
 | `TreeChopping_BlindSide` | First column side | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | Grid and route | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |
 | `TreeChopping_BlindTiming` | Key holds (ms) | input | — | `up_ms`, `down_ms`, `side_ms`, `turn_ms`, `pickup_ms` |

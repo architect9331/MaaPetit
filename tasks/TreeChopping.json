@@ -47,8 +47,7 @@
             "TreeChopping_LineWalk",
             "TreeChopping_ChopHold",
             "TreeChopping_AutoPickup",
-            "TreeChopping_AutoEat",
-            "TreeChopping_PickupReturn"
+            "TreeChopping_AutoEat"
           ],
           "pipeline_override": {
             "MaaPetit_TreeChopping": {
@@ -65,8 +64,7 @@
             "TreeChopping_LowAnglePitchUp",
             "TreeChopping_ChopHold",
             "TreeChopping_AutoPickup",
-            "TreeChopping_AutoEat",
-            "TreeChopping_PickupReturn"
+            "TreeChopping_AutoEat"
           ],
           "pipeline_override": {
             "MaaPetit_TreeChopping": {
@@ -322,36 +320,6 @@
             "MaaPetit_TreeChopping": {
               "custom_action_param": {
                 "auto_eat": false
-              }
-            }
-          }
-        }
-      ]
-    },
-    "TreeChopping_PickupReturn": {
-      "type": "switch",
-      "label": "$option.TreeChopping_PickupReturn.label",
-      "description": "$option.TreeChopping_PickupReturn.description",
-      "default_case": "No",
-      "cases": [
-        {
-          "name": "Yes",
-          "label": "$option.common.on",
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "pickup_return": true
-              }
-            }
-          }
-        },
-        {
-          "name": "No",
-          "label": "$option.common.off",
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "pickup_return": false
               }
             }
           }
@@ -639,6 +607,22 @@
       "option": [
         "TreeChopping_Route",
         "TreeChopping_IntervalNotify"
+      ]
+    },
+    {
+      "name": "tree_chopping_pickup",
+      "label": "$task.tree_chopping_pickup.label",
+      "description": "$task.tree_chopping_pickup.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_TreeChoppingPickup",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
       ]
     }
   ]

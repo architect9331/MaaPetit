@@ -1,11 +1,15 @@
-"""「完成砍树后，回头拾取掉落物」: at the end of a white line every route walks it back its own way and picks up drops."""
+"""「拾取砍树掉落物」: walks the white line of a chopping route the way the chopping does and picks up the drops."""
 
 from __future__ import annotations
 
+import json
 import math
 import time
 import unittest
+from itertools import product
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import cv2
@@ -13,12 +17,15 @@ import numpy as np
 
 from maapetit.agent.action import tree_chopping as tc
 from maapetit.agent.action import tree_chopping_low_angle as low
+from maapetit.agent.action import tree_chopping_pickup as pickup
 from maapetit.agent.action import tree_chopping_side as side
-from maapetit.agent.action.tree_chopping import TreeChoppingResult, run_tree_chopping_loop
+from maapetit.agent.action.tree_chopping import TreeChoppingAction, run_tree_chopping_loop
+from maapetit.agent.action.tree_chopping_pickup import DropPickup, PickupResult, TreeChoppingPickupAction
 from maapetit.agent.daily.exploration import Exploration, PickupHit
 from maapetit.agent.img_types import OCRHit
 from maapetit.agent.navigation.line_contour import LineContour2DPlan, smooth_white_line_turnaround
 from maapetit.agent.navigation.line_route import END_PROBE_S
+from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.tree_chopping.low_angle import LOWANGLE_FEET_X, LOWANGLE_FEET_Y, analyze_low_angle_masks
 from maapetit.agent.tree_chopping.viewgen_ai import (
     ViewGenSegResult,
@@ -32,7 +39,7 @@ from .test_tree_chopping_line import _patched_camera
 from .test_tree_chopping_side import _side_sim
 
 Cell = tuple[int, int]
-BACK_LOG = "开始往回走"
+ROOT = Path(__file__).resolve().parents[1]
 W, A, S, D = (ord(k) for k in "WASD")
 
 
@@ -64,21 +71,25 @@ class _DropWorld(_VirtualTileWorld):
         self.loose_drops = [(float(x), float(y)) for x, y in loose_drops]
         self.picked: list[tuple[float, float]] = []
         self.looks: list[tuple[float, float]] = []  # Where the character stood at every look for the prompt.
-        self.looks_at_turn = 0
-        self.key_holds_at_turn = 0
-        self.blocked_on_the_way_back = False
+        self.picking_up = False  # The chopping is over.
+        self.trees = 0  # Chopped before that.
+        self.key_holds_before = 0
+        self.blocked = False  # While picking up.
+        self.at_end = False
         self.fetched_facing: int | None = None
         self.ready = True  # This world is its own pickup detector.
 
-    @property
-    def going_back(self) -> bool:
-        return any(BACK_LOG in m for m in self.logs)
+    def chopped_up_to(self, x: float, y: float, yaw: float) -> _DropWorld:
+        """As a chopping run leaves it: the character at the line's end, the camera as on the last leg."""
+        self.wx, self.wy, self.camera_yaw_deg = float(x), float(y), yaw
+        self.at_end = True
+        return self
 
-    def log(self, msg: str, detail: bool = False, **kwargs) -> None:
-        if BACK_LOG in msg:
-            self.looks_at_turn = len(self.looks)
-            self.key_holds_at_turn = len(self.key_holds)
-        super().log(msg, detail, **kwargs)
+    def pick_up(self, params: dict[str, Any], *, back: bool) -> PickupResult:
+        self.picking_up = True
+        self.looks.clear()
+        self.key_holds_before = len(self.key_holds)
+        return pickup.run_pickup(self, self, TreeChoppingVision(), self, NetworkReconnectGuard(), params, back=back)
 
     def _drop_here(self) -> tuple[float, float] | None:
         near = [d for d in self.drops if math.dist(d, (self.wx, self.wy)) <= self.REACH]
@@ -127,12 +138,12 @@ class _DropWorld(_VirtualTileWorld):
         cv2.add(frame, cv2.merge([ground] * 3), dst=frame, dtype=cv2.CV_8U)
 
     def _move(self, dxs: float, dys: float) -> None:
-        if not (self.blocked_on_the_way_back and self.going_back):
+        if not (self.blocked and self.picking_up):
             super()._move(dxs, dys)
 
-    def holds_back(self, *codes: int) -> list[float]:
-        """How long the given keys were held on the way back."""
-        return [s for code, s in self.key_holds[self.key_holds_at_turn:] if code in codes]
+    def holds_of(self, *codes: int) -> list[float]:
+        """How long the given keys were held while picking up."""
+        return [s for code, s in self.key_holds[self.key_holds_before:] if code in codes]
 
 
 class _GameDropWorld(_DropWorld):
@@ -184,24 +195,26 @@ class _GameDropWorld(_DropWorld):
         super().wait(seconds, restore)
 
 
-def _forward(world: _DropWorld, **kwargs) -> TreeChoppingResult:
-    kwargs.setdefault("max_steps_without_tree", 200)
-    kwargs.setdefault("pickup_hold_s", None)
-    with _patched_camera(world):
-        return run_tree_chopping_loop(
-            world, world, TreeChoppingVision(), route_style="line", line_detector="cv", chop_hold_s=2.0,
-            walk_step_s=0.22, pickup_detector=world, **{"pickup_return": True, **kwargs},
-        )
+def _forward(world: _DropWorld, *, alone: bool = False, **chop) -> PickupResult:
+    """Chop along the line, then the pickup. `alone`: only that, from where the character stands."""
+    hour = 23.0 if world.lighting == "night" else 12.0
+    with _patched_camera(world), patch.object(pickup, "game_hour_now", return_value=hour):
+        if not alone and not world.at_end:
+            world.trees = run_tree_chopping_loop(
+                world, world, TreeChoppingVision(), route_style="line", line_detector="cv", chop_hold_s=2.0,
+                walk_step_s=0.22, **{"max_steps_without_tree": 200, "pickup_hold_s": None, **chop},
+            ).trees_chopped
+        return world.pick_up({"route_style": "line", "line_detector": "cv", "walk_step_s": 0.22}, back=not alone)
 
 
-def _sideways(world: _DropWorld, tree_side: str = "left", **kwargs) -> TreeChoppingResult:
-    kwargs.setdefault("max_steps_without_tree", 200)
-    kwargs.setdefault("pickup_hold_s", None)
+def _sideways(world: _DropWorld, tree_side: str = "left", *, alone: bool = False, **chop) -> PickupResult:
     with _side_sim(world):
-        return run_tree_chopping_loop(
-            world, world, TreeChoppingVision(), route_style="line", line_walk="side", tree_side=tree_side,
-            line_detector="cv", chop_hits=3, pickup_detector=world, **{"pickup_return": True, **kwargs},
-        )
+        if not alone and not world.at_end:
+            world.trees = run_tree_chopping_loop(
+                world, world, TreeChoppingVision(), route_style="line", line_walk="side", tree_side=tree_side,
+                line_detector="cv", chop_hits=3, **{"max_steps_without_tree": 200, "pickup_hold_s": None, **chop},
+            ).trees_chopped
+        return world.pick_up({"route_style": "line", "line_walk": "side", "tree_side": tree_side}, back=not alone)
 
 
 class _LowCamera:
@@ -246,63 +259,62 @@ class _LowCamera:
         return ViewGenSegResult(line, soil, chop, np.zeros_like(line), px[0], px[1], px[2], 0)
 
 
-def _backwards(world: _DropWorld, **kwargs) -> tuple[TreeChoppingResult, list[tuple[float, float]]]:
-    """The low-angle route; its chop (tested on its own) only records where the character stood."""
-    kwargs.setdefault("max_steps_without_tree", 200)
-    kwargs.setdefault("pickup_hold_s", None)
-    chops: list[tuple[float, float]] = []
+def _backwards(world: _DropWorld, *, alone: bool = False, **chop) -> PickupResult:
+    """The low-angle route; its chop (tested on its own) only counts."""
 
     def _turn(_controller, dx: int, dy: int, **_kwargs) -> bool:
         assert dy == 0, "the low camera's pitch was moved"
         world.camera_yaw_deg += float(dx) * 90.0 / low._QUARTER_TURN_TOTAL_DX
         return True
 
-    def _chop(*_args, **_kwargs):
-        chops.append((world.wx, world.wy))
-        return "ok", 0, None
-
+    camera = _LowCamera(world)
     with (
         patch.object(low, "relative_camera", side_effect=_turn),
-        patch.object(low, "_execute_side_chop", side_effect=_chop),
+        patch.object(low, "_execute_side_chop", return_value=("ok", 0, None)),
+        patch.object(pickup, "get_chop_viewgen_segmenter", return_value=camera),
     ):
-        result = low.run_low_angle_backward_route(
-            world, world, TreeChoppingVision(), pitch_u=0.0, segmenter=_LowCamera(world), pickup_detector=world,
-            sample_collector=SimpleNamespace(submit=lambda *a, **k: True, maybe_capture_lighting_shift=lambda f: False),
-            **{"pickup_return": True, **kwargs},
-        )
-    return result, chops
+        if not alone and not world.at_end:
+            world.trees = low.run_low_angle_backward_route(
+                world, world, TreeChoppingVision(), pitch_u=0.0, segmenter=camera,
+                sample_collector=SimpleNamespace(submit=lambda *a, **k: True, maybe_capture_lighting_shift=lambda f: False),
+                **{"max_steps_without_tree": 200, "pickup_hold_s": None, **chop},
+            ).trees_chopped
+        return world.pick_up({"route_style": "low_angle_backward", "pitch_u": "0"}, back=not alone)
 
 
 class _RouteTests(unittest.TestCase):
     def _assert_walked_back(
-        self, res: TreeChoppingResult, world: _DropWorld, *, trees: int, drops: int, end: tuple[float, float] = (0, 0)
+        self, res: PickupResult, world: _DropWorld, *, trees: int, drops: int, end: tuple[float, float] = (0, 0)
     ) -> None:
-        tail = "\n".join(world.logs[-12:])
-        self.assertTrue(res.succeeded, tail)
-        self.assertEqual((res.stop_reason, res.trees_chopped), ("route_end", trees), tail)
-        self.assertEqual(sum(BACK_LOG in m for m in world.logs), 1)
-        self.assertEqual(world.drops, [], f"left lying: {world.drops}\n{tail}")
+        self.assertEqual(world.trees, trees)
+        self._assert_picked_up(res, world, world.picked, end)
+        self.assertEqual(world.drops, [], "left lying")
         self.assertEqual(len(world.picked), drops)
-        self.assertTrue(any(f"回头拾取完成（长按拾取 {drops} 次）" in m for m in world.logs), tail)
+
+    def _assert_picked_up(self, res: PickupResult, world: _DropWorld, picked, end: tuple[float, float]) -> None:
+        tail = "\n".join(world.logs[-12:])
+        self.assertEqual((res.succeeded, res.stop_reason), (True, "route_end"), tail)
+        self.assertEqual(sorted(world.picked), sorted((float(x), float(y)) for x, y in picked), tail)
+        self.assertEqual(res.holds, len(world.picked), tail)
+        self.assertTrue(any(f"拾取完成（长按拾取 {res.holds} 次）" in m for m in world.logs), tail)
         self.assertFalse(any("捡不起来" in m for m in world.logs), tail)
         self._assert_reached(world, end)
 
     def _assert_reached(self, world: _DropWorld, end: tuple[float, float] = (0, 0)) -> None:
-        """The way back went on to the line's other end and stopped there (fetching a last drop may leave it)."""
-        nearest = min(math.dist(p, end) for p in world.looks[world.looks_at_turn:])
+        """It went on to the line's end and stopped there (fetching a last drop may leave it)."""
+        nearest = min(math.dist(p, end) for p in world.looks)
         at = (round(world.wx, 2), round(world.wy, 2))
         self.assertLessEqual(nearest, 0.75, f"got no closer than {nearest:.2f}, stopped at {at}")
         self.assertLessEqual(math.dist(at, end), 0.75 + world.REACH)
 
     def _assert_looked_everywhere(self, world: _DropWorld, step_cells: float) -> None:
-        """No stretch of the way back longer than one step went by without a look for the prompt."""
-        looks = world.looks[world.looks_at_turn:]
-        gaps = [math.dist(a, b) for a, b in zip(looks, looks[1:])]
+        """No stretch longer than one step went by without a look for the prompt."""
+        gaps = [math.dist(a, b) for a, b in zip(world.looks, world.looks[1:])]
         self.assertLessEqual(max(gaps), step_cells, [round(g, 2) for g in gaps])
 
 
-class ForwardReturnTests(_RouteTests):
-    """Facing forward: turn round at the line's end, `W` back along it."""
+class ForwardTests(_RouteTests):
+    """Facing forward: turn round where the chopping stopped, `W` back along the line."""
 
     SPURS = {(-1, -2): (-2, -2), (1, -4): (2, -4), (-1, -7): (-2, -7)}
     ROAD = {(0, y): "path" for y in range(0, -10, -1)}
@@ -319,7 +331,7 @@ class ForwardReturnTests(_RouteTests):
                 self.assertEqual(world.interact_holds, [Exploration.PICKUP_HOLD_SECONDS] * len(self.DROPS))
                 self.assertEqual(len(records), 3 * 3, "chopped again on the way back")
                 # One step at a time, no long strides; only the look past the line's end takes a longer one.
-                self.assertLessEqual(max(world.holds_back(W)), END_PROBE_S)
+                self.assertLessEqual(max(world.holds_of(W)), END_PROBE_S)
                 self._assert_looked_everywhere(world, 1.8)
 
     def test_comes_back_round_a_corner(self) -> None:
@@ -336,8 +348,8 @@ class ForwardReturnTests(_RouteTests):
                       # Two fetched in a row: the corner seen before them is not where it was any more.
                       [(-1.1, -6), (0, -6)], [(-0.7, -6.3), (0.5, -5.9), (1.2, -5.4)]):
             with self.subTest(drops=drops):
-                world = _DropWorld(road, {(-1, -2): (-2, -2), (3, -7): (3, -8)}, drops)
-                self._assert_walked_back(_forward(world), world, trees=2, drops=len(drops))
+                world = _DropWorld(road, {(-1, -2): (-2, -2), (3, -7): (3, -8)}, drops).chopped_up_to(7, -6, 90.0)
+                self._assert_walked_back(_forward(world), world, trees=0, drops=len(drops))
 
     def test_drops_lead_from_one_corner_to_the_next_on_the_same_side(self) -> None:
         # From one row over to the next: fetching goes the whole way across, hardly a step of it is walked.
@@ -374,22 +386,62 @@ class ForwardReturnTests(_RouteTests):
         world = _DropWorld(self.ROAD, {(-1, -7): (-2, -7)}, self.DROPS, start_xy=(0.0, -5.0))
         self._assert_walked_back(_forward(world), world, trees=1, drops=len(self.DROPS))
 
-    def test_the_way_back_has_no_step_limit_and_never_eats(self) -> None:
-        road = {(0, y): "path" for y in range(0, -26, -1)}
-        spurs = {(-1, y): (-2, y) for y in range(-2, -26, -4)}
-        world = _DropWorld(road, spurs, [(1, -1)])
-        steps_back: list[int] = []
-        real = tc._ensure_stamina
+    def test_a_long_way_without_drops_and_it_never_eats(self) -> None:
+        world = _DropWorld({(0, y): "path" for y in range(0, -26, -1)}, {}, [(1, -1)], start_xy=(0.0, -25.0), camera_yaw_deg=180.0)
+        with patch.object(tc, "_ensure_stamina", side_effect=AssertionError("checked the stamina")):
+            self._assert_picked_up(_forward(world, alone=True), world, [(1, -1)], (0, 0))
+        self.assertGreater(len(world.looks), 40)
 
-        def _stamina(*args, **kwargs):
-            self.assertFalse(world.going_back, "checked the stamina on the way back")
+    def test_started_alone_it_goes_on_from_where_the_character_stands(self) -> None:
+        # The walk before strayed off about here. Which way is left to do, the camera says.
+        for yaw, left, end in (
+            (180.0, [(0.2, -5.6), (1, -4), (-1.1, -2.2), (0.9, 0.2)], (0, 0)),
+            (0.0, [(0.2, -5.6), (-1, -7), (1, -9)], (0, -9)),
+        ):
+            with self.subTest(yaw=yaw):
+                world = _DropWorld(self.ROAD, self.SPURS, self.DROPS, start_xy=(0.0, -5.0), camera_yaw_deg=yaw)
+                res = _forward(world, alone=True)
+                self._assert_picked_up(res, world, left, end)
+                self.assertFalse(any(pickup.OTHER_WAY in m for m in world.logs))
+
+    def test_started_alone_at_an_end_it_turns_round(self) -> None:
+        for start, yaw in (((0.0, -9.0), 0.0), ((0.0, -6.8), 0.0), ((0.0, -9.0), 180.0)):
+            with self.subTest(start=start, yaw=yaw):
+                world = _DropWorld(self.ROAD, self.SPURS, self.DROPS, start_xy=start, camera_yaw_deg=yaw)
+                self._assert_picked_up(_forward(world, alone=True), world, self.DROPS, (0, 0))
+
+    def test_blocked_and_started_again_it_picks_up_the_rest(self) -> None:
+        world = _DropWorld(self.ROAD, self.SPURS, self.DROPS)
+        real, looks = world.probe, [0]
+
+        def _probe(*args, **kwargs):
+            looks[0] += 1
+            world.blocked = looks[0] > 5
             return real(*args, **kwargs)
 
-        with patch.object(tc, "_ensure_stamina", side_effect=_stamina):
-            res = _forward(world, max_steps_without_tree=20)
-        steps_back.append(len(world.looks) - world.looks_at_turn)
-        self._assert_walked_back(res, world, trees=6, drops=1)
-        self.assertGreater(steps_back[0], 40)
+        with patch.object(world, "probe", side_effect=_probe):
+            res = _forward(world)
+        self.assertEqual((res.succeeded, res.stop_reason), (False, "blocked"), world.logs[-6:])
+        self.assertTrue(world.drops and world.picked)
+        self.assertTrue(any("要接着捡：站回白线上" in m for m in world.logs), world.logs[-2:])
+        world.blocked = False
+        res = _forward(world, alone=True)
+        self.assertEqual((res.succeeded, res.stop_reason, world.drops), (True, "route_end", []), world.logs[-8:])
+        self._assert_reached(world)
+
+    def test_chopping_stopped_half_way_the_pickup_walks_back_from_there(self) -> None:
+        world = _DropWorld(self.ROAD, self.SPURS, self.DROPS)
+        res = _forward(world, max_trees=2)
+        self.assertEqual((res.succeeded, res.stop_reason, world.trees), (True, "route_end", 2), world.logs[-6:])
+        self._assert_reached(world)
+        self.assertEqual(sorted(world.drops), [(-1.0, -7.0), (0.2, -5.6), (1.0, -9.0)])
+
+    def test_a_line_that_closes_on_itself_ends_once_nothing_is_left(self) -> None:
+        ring = {(x, y): "path" for x in range(8) for y in range(-7, 1) if x in (0, 7) or y in (0, -7)}
+        world = _DropWorld(ring, {}, [(1, -4), (6, -3)])
+        with patch.object(pickup, "NO_DROP_CELLS", 34.0):
+            res = _forward(world, alone=True)
+        self.assertEqual((res.succeeded, res.stop_reason, world.drops), (True, "no_more_drops", []), world.logs[-6:])
 
     def test_picks_up_a_whole_pile_before_it_walks_on(self) -> None:
         pile = [(0.9, -4.6), (0.7, -5.4), (1.1, -5.0), (-0.8, -5.2), (-0.6, -4.8)]
@@ -408,55 +460,42 @@ class ForwardReturnTests(_RouteTests):
     def test_drops_that_cannot_be_picked_up_do_not_hold_it_back_forever(self) -> None:
         # Holding F walks the character back to such a drop from every step it makes away from it.
         corner = {**{(0, y): "path" for y in range(0, -7, -1)}, **{(x, -6): "path" for x in range(1, 8)}}
-        for road, spurs, drops in (
-            (self.ROAD, self.SPURS, [(1, -5), (0.8, 0.9)]),
+        for road, spurs, drops, end in (
+            (self.ROAD, self.SPURS, [(1, -5), (0.8, 0.9)], (0, -9, 0.0)),
             # A few steps past one of them the next draws it back again: every time it has to walk on for longer.
-            (corner, {(-1, -2): (-2, -2), (3, -7): (3, -8)}, [(-1.1, 1.2), (-0.6, -1), (0.5, 0.6)]),
+            (corner, {(-1, -2): (-2, -2), (3, -7): (3, -8)}, [(-1.1, 1.2), (-0.6, -1), (0.5, 0.6)], (7, -6, 90.0)),
         ):
             with self.subTest(drops=drops):
-                world = _DropWorld(road, spurs, drops, stuck_drops="pull")
+                world = _DropWorld(road, spurs, drops, stuck_drops="pull").chopped_up_to(*end)
                 res = _forward(world)
                 self.assertEqual((res.succeeded, res.stop_reason), (True, "route_end"), world.logs[-6:])
                 self._assert_reached(world)
                 self.assertLessEqual(len(world.interact_holds), 16)
                 self.assertTrue(any("捡不起来" in m for m in world.logs))
 
-    def test_stops_when_blocked_on_the_way_back(self) -> None:
+    def test_stops_when_blocked(self) -> None:
         world = _DropWorld(self.ROAD, self.SPURS, [])
-        world.blocked_on_the_way_back = True
+        world.blocked = True
         res = _forward(world)
-        self.assertEqual((res.succeeded, res.stop_reason, res.trees_chopped), (False, "blocked", 3))
-        self.assertTrue(any("回头拾取时" in m and "几乎没往前走" in m for m in world.logs), world.logs[-3:])
+        self.assertEqual((res.succeeded, res.stop_reason, world.trees), (False, "blocked", 3))
+        self.assertTrue(any("几乎没往前走" in m for m in world.logs), world.logs[-3:])
 
-    def test_switched_off_the_run_ends_at_the_line_end_as_before(self) -> None:
-        for kwargs in ({"pickup_return": False}, {"pickup_return": True, "max_trees": 3}):
-            with self.subTest(**kwargs):
+    def test_without_the_prompt_detector_or_a_white_line_it_says_so_and_stays_put(self) -> None:
+        for ready, route, reason, text in (
+            (False, "line", "detector_unavailable", "拾取检测器不可用"),
+            (True, "blind", "no_white_line", "不走白线"),
+            (True, "orchard_select", "no_white_line", "不走白线"),
+        ):
+            with self.subTest(ready=ready, route=route):
                 world = _DropWorld(self.ROAD, self.SPURS, self.DROPS)
-                res = _forward(world, **kwargs)
-                self.assertTrue(res.succeeded, world.logs[-6:])
-                self.assertEqual(res.stop_reason, "max_trees_reached" if "max_trees" in kwargs else "route_end")
-                self.assertFalse(world.going_back)
-                self.assertEqual((world.looks, world.interact_holds), ([], []))
-                self.assertLess(world.wy, -6.0)
-
-    def test_without_the_prompt_detector_it_says_so_and_only_chops(self) -> None:
-        world = _DropWorld(self.ROAD, self.SPURS, self.DROPS)
-        world.ready = False
-        res = _forward(world)
-        self.assertEqual((res.succeeded, res.stop_reason, res.trees_chopped), (True, "route_end", 3))
-        self.assertTrue(any("拾取检测器不可用" in m for m in world.logs))
-        self.assertFalse(world.going_back)
-
-    def test_adds_to_the_pickup_after_every_tree(self) -> None:
-        world = _DropWorld(self.ROAD, self.SPURS, self.DROPS)
-        res = _forward(world, pickup_hold_s=1.0)
-        self.assertTrue(res.succeeded, world.logs[-6:])
-        self.assertEqual(world.drops, [])
-        self.assertIn(1.0, world.interact_holds)
-        self.assertIn(Exploration.PICKUP_HOLD_SECONDS, world.interact_holds)
+                world.ready = ready
+                res = world.pick_up({"route_style": route}, back=False)
+                self.assertEqual((res.succeeded, res.stop_reason), (False, reason))
+                self.assertTrue(any(text in m for m in world.logs), world.logs)
+                self.assertEqual((world.looks, world.key_holds), ([], []))
 
 
-class SidewaysReturnTests(_RouteTests):
+class SidewaysTests(_RouteTests):
     """Sideways: the camera stays on the trees, the opposite key walks the road back."""
 
     def _road(self, sx: int) -> tuple[dict, dict, list]:
@@ -474,7 +513,7 @@ class SidewaysReturnTests(_RouteTests):
                 res = _sideways(world, tree_side)
                 self._assert_walked_back(res, world, trees=5, drops=len(drops))
                 self.assertEqual(len(records), 5 * 3, "chopped again on the way back")
-                self.assertGreater(sum(world.holds_back(back_key)), 3 * sum(world.holds_back(out_key)))
+                self.assertGreater(sum(world.holds_of(back_key)), 3 * sum(world.holds_of(out_key)))
                 self.assertAlmostEqual(world.camera_yaw_deg % 360.0, records[0][2] % 360.0, delta=6.0)
                 self._assert_looked_everywhere(world, 2.0)
 
@@ -497,8 +536,8 @@ class SidewaysReturnTests(_RouteTests):
         spurs = {(-1, -2): (-2, -2), (-1, -4): (-2, -4), (3, -7): (3, -8), (5, -7): (5, -8), (7, -7): (7, -8)}
         for drops in ([(3.2, -6.3), (-1.1, -6), (0, 0.9)], [(1.4, -5.6), (0.6, 0.7)], [(0.3, -6.2), (0.2, -4.2)], [(-0.9, -5.2)]):
             with self.subTest(drops=drops):
-                world = _DropWorld(road, spurs, drops)
-                self._assert_walked_back(_sideways(world), world, trees=5, drops=len(drops))
+                world = _DropWorld(road, spurs, drops).chopped_up_to(8, -6, 0.0)
+                self._assert_walked_back(_sideways(world), world, trees=0, drops=len(drops))
 
     def test_a_drop_toward_the_next_row_leads_back_to_the_row_it_was_seen_from(self) -> None:
         # Too far below the road to see it, on the far side from the trees and on the leg past the corner: straight on
@@ -523,66 +562,49 @@ class SidewaysReturnTests(_RouteTests):
         world = _DropWorld(road, {(-1, y): (-2, y) for y in (-8, -10)}, drops, start_xy=(0.0, -6.0))
         self._assert_walked_back(_sideways(world), world, trees=2, drops=len(drops))
 
-    def test_the_way_back_has_no_step_limit_and_never_eats(self) -> None:
-        road = {(0, y): "path" for y in range(0, -26, -1)}
-        world = _DropWorld(road, {(-1, y): (-2, y) for y in range(-2, -26, -3)}, [(1, -1)])
-        real = tc._ensure_stamina
+    def test_a_long_way_without_drops_and_it_never_eats(self) -> None:
+        world = _DropWorld({(0, y): "path" for y in range(0, -26, -1)}, {}, [(1, -1)], start_xy=(0.0, -25.0), camera_yaw_deg=-90.0)
+        with patch.object(tc, "_ensure_stamina", side_effect=AssertionError("checked the stamina")):
+            self._assert_picked_up(_sideways(world, alone=True), world, [(1, -1)], (0, 0))
+        self.assertGreater(len(world.looks), 20)
 
-        def _stamina(*args, **kwargs):
-            self.assertFalse(world.going_back, "checked the stamina on the way back")
-            return real(*args, **kwargs)
+    def test_started_alone_it_goes_on_from_where_the_character_stands(self) -> None:
+        # Against the way the chopping goes, whichever way that is.
+        for sx, tree_side in ((-1, "left"), (1, "right")):
+            with self.subTest(tree_side=tree_side):
+                road, spurs, drops = self._road(sx)
+                world = _DropWorld(road, spurs, drops, start_xy=(0.0, -7.0), camera_yaw_deg=90.0 * sx)
+                res = _sideways(world, tree_side, alone=True)
+                self._assert_picked_up(res, world, [d for d in drops if d[1] > -7], (0, 0))
+                self.assertFalse(any(pickup.OTHER_WAY in m for m in world.logs))
 
-        with patch.object(tc, "_ensure_stamina", side_effect=_stamina):
-            res = _sideways(world, max_steps_without_tree=16)
-        self._assert_walked_back(res, world, trees=8, drops=1)
-        self.assertGreater(len(world.looks) - world.looks_at_turn, 20)
+    def test_started_alone_at_the_start_of_the_route_it_walks_the_other_way(self) -> None:
+        for sx, tree_side in ((-1, "left"), (1, "right")):
+            for start in ((0.0, 0.0), (0.0, -1.6)):
+                with self.subTest(tree_side=tree_side, start=start):
+                    road, spurs, drops = self._road(sx)
+                    world = _DropWorld(road, spurs, drops, start_xy=start, camera_yaw_deg=90.0 * sx)
+                    self._assert_picked_up(_sideways(world, tree_side, alone=True), world, drops, (0, -11))
 
     def test_drops_that_cannot_be_picked_up_do_not_hold_it_back_forever(self) -> None:
         road = {**{(0, y): "path" for y in range(0, -7, -1)}, **{(x, -6): "path" for x in range(1, 9)}}
         spurs = {(-1, -2): (-2, -2), (-1, -4): (-2, -4), (3, -7): (3, -8), (5, -7): (5, -8), (7, -7): (7, -8)}
-        world = _DropWorld(road, spurs, [(4, -5.2), (-1, -6), (0.5, 1)], stuck_drops="pull")
+        world = _DropWorld(road, spurs, [(4, -5.2), (-1, -6), (0.5, 1)], stuck_drops="pull").chopped_up_to(8, -6, 0.0)
         res = _sideways(world)
         self.assertEqual((res.succeeded, res.stop_reason), (True, "route_end"), world.logs[-6:])
         self._assert_reached(world)
         self.assertLessEqual(len(world.interact_holds), 24)
 
-    def test_stops_when_blocked_on_the_way_back(self) -> None:
+    def test_stops_when_blocked(self) -> None:
         road, spurs, _ = self._road(-1)
-        world = _DropWorld(road, spurs, [])
-        world.blocked_on_the_way_back = True
+        world = _DropWorld(road, spurs, []).chopped_up_to(0, -11, -90.0)
+        world.blocked = True
         res = _sideways(world)
-        self.assertEqual((res.succeeded, res.stop_reason, res.trees_chopped), (False, "blocked", 5), world.logs[-4:])
-
-    def test_switched_off_the_run_ends_at_the_road_end_as_before(self) -> None:
-        road, spurs, drops = self._road(-1)
-        world = _DropWorld(road, spurs, drops)
-        res = _sideways(world, pickup_return=False)
-        self.assertEqual((res.succeeded, res.stop_reason, res.trees_chopped), (True, "route_end", 5), world.logs[-4:])
-        self.assertFalse(world.going_back)
-        self.assertEqual((world.looks, world.interact_holds), ([], []))
-
-    def test_after_a_long_stretch_without_trees_it_goes_back_too(self) -> None:
-        route = object.__new__(side._SideRoute)
-        logs: list[str] = []
-        route.runtime = SimpleNamespace(stopped=False, log=lambda text, detail=False: logs.append(text), sleep=lambda s: None)
-        route.back = tc.PickupReturn(route.runtime, None, SimpleNamespace(ready=True), enabled=True)
-        route.trees = 4
-        route.ahead = 1
-        route.corners = 2
-        route.mover = SimpleNamespace(ahead=1)
-        route.no_tile_px = 3250.0
-        route._route_done("no_more_trees", "message")
-        self.assertTrue(route.back.active)
-        self.assertEqual((route.ahead, route.mover.ahead, route.track.ahead), (-1, -1, -1))
-        self.assertEqual(route.no_tile_px, -3250.0)  # The same stretch comes again first.
-        with self.assertRaises(side._Stop) as stop:
-            route._route_done("no_more_trees", "message", "往回走了 33 格都没看到砍树点，按路线走完处理")
-        self.assertEqual((stop.exception.ok, stop.exception.reason), (True, "no_more_trees"))
-        self.assertIn("往回走了 33 格都没看到砍树点", stop.exception.message)
+        self.assertEqual((res.succeeded, res.stop_reason), (False, "blocked"), world.logs[-4:])
 
 
-class LowAngleReturnTests(_RouteTests):
-    """Low camera, walking backwards: turn round at the line's end and walk it back backwards as well."""
+class LowAngleTests(_RouteTests):
+    """Low camera, walking backwards: turn round where the chopping stopped and walk back backwards as well."""
 
     SPURS = {(-1, 2): (-2, 2), (1, 4): (2, 4), (-1, 7): (-2, 7)}
     ROAD = {(0, y): "path" for y in range(0, 11)}
@@ -594,13 +616,11 @@ class LowAngleReturnTests(_RouteTests):
 
     def test_turns_round_and_picks_up_every_drop_walking_backwards(self) -> None:
         world = self._world(self.ROAD, self.SPURS, self.DROPS)
-        res, chops = _backwards(world)
-        self._assert_walked_back(res, world, trees=3, drops=len(self.DROPS))
-        self.assertEqual(len(chops), 3)
+        self._assert_walked_back(_backwards(world), world, trees=3, drops=len(self.DROPS))
         self.assertAlmostEqual(world.camera_yaw_deg % 360.0, 180.0, delta=12.0)
         # Forward only to see the line again after the drop beside its very end.
-        self.assertLessEqual(sum(world.holds_back(W)), 4 * low._BACK_FROM_DROP_STEP_S)
-        self.assertGreater(sum(world.holds_back(S)), 2 * sum(world.holds_back(W)))
+        self.assertLessEqual(sum(world.holds_of(W)), 4 * low._BACK_FROM_DROP_STEP_S)
+        self.assertGreater(sum(world.holds_of(S)), 2 * sum(world.holds_of(W)))
         self._assert_looked_everywhere(world, 2.2)
 
     def test_comes_back_round_a_corner(self) -> None:
@@ -614,9 +634,7 @@ class LowAngleReturnTests(_RouteTests):
                     {(mirror * x, y): (mirror * tx, ty) for (x, y), (tx, ty) in spurs.items()},
                     [(mirror * x, y) for x, y in drops],
                 )
-                res, chops = _backwards(world)
-                self._assert_walked_back(res, world, trees=2, drops=len(drops))
-                self.assertEqual(len(chops), 2)
+                self._assert_walked_back(_backwards(world), world, trees=2, drops=len(drops))
 
     def test_two_corners_close_together_are_both_turned_the_right_way(self) -> None:
         # Two turns the same way and two opposite ones, with the drops lying between them.
@@ -637,14 +655,14 @@ class LowAngleReturnTests(_RouteTests):
                         {(mirror * x, y): (mirror * tx, ty) for (x, y), (tx, ty) in spurs.items()},
                         [(mirror * x, y) for x, y in drops],
                     )
-                    res, _ = _backwards(world, max_trees=9)  # A cap, or going round and round would never end.
+                    res = _backwards(world, max_trees=9)  # A cap, or going round and round would never end.
                     self._assert_walked_back(res, world, trees=2, drops=len(drops))
 
     def test_picks_up_a_whole_pile_before_it_turns_at_the_corner_in_sight(self) -> None:
         road = {**{(0, y): "path" for y in range(0, 8)}, **{(x, 7): "path" for x in range(1, 9)}}
         pile = [(1.4, 7.1), (1.6, 7.6), (2.1, 6.5), (2.3, 7.3), (1.5, 6.3)]
         world = self._world(road, {(-1, 2): (-2, 2), (4, 8): (4, 9)}, pile)
-        res, _ = _backwards(world)
+        res = _backwards(world)
         self._assert_walked_back(res, world, trees=2, drops=len(pile))
 
     def test_a_drop_past_a_corner_or_past_the_end_does_not_lose_the_line(self) -> None:
@@ -654,53 +672,49 @@ class LowAngleReturnTests(_RouteTests):
                       # From drop to drop round the corner: seen from half way up the next leg it would lead either way.
                       [(0.6, 6.9), (0.5, 5.9), (0.5, 4.9), (0.5, 3.9), (0.5, 2.9)]):
             with self.subTest(drops=drops):
-                world = self._world(road, {(-1, 2): (-2, 2), (4, 8): (4, 9)}, drops)
-                res, _ = _backwards(world)
-                self._assert_walked_back(res, world, trees=2, drops=len(drops))
+                world = self._world(road, {(-1, 2): (-2, 2), (4, 8): (4, 9)}, drops).chopped_up_to(8, 7, -90.0)
+                self._assert_walked_back(_backwards(world), world, trees=0, drops=len(drops))
 
     def test_started_half_way_it_still_walks_the_whole_line_back(self) -> None:
         world = self._world(self.ROAD, {(-1, 7): (-2, 7)}, self.DROPS, start_xy=(0.0, 5.0))
-        res, _ = _backwards(world)
+        res = _backwards(world)
         self._assert_walked_back(res, world, trees=1, drops=len(self.DROPS))
 
-    def test_the_way_back_has_no_step_limit_and_never_eats(self) -> None:
-        world = self._world(
-            {(0, y): "path" for y in range(0, 31)}, {(-1, y): (-2, y) for y in range(2, 30, 4)}, [(0.7, 1)]
-        )
-        real = low._ensure_stamina
+    def test_a_long_way_without_drops_and_it_never_eats(self) -> None:
+        world = self._world({(0, y): "path" for y in range(0, 31)}, {}, [(0.7, 1)], start_xy=(0.0, 30.0), camera_yaw_deg=180.0)
+        with patch.object(tc, "_ensure_stamina", side_effect=AssertionError("checked the stamina")):
+            self._assert_picked_up(_backwards(world, alone=True), world, [(0.7, 1)], (0, 0))
+        self.assertGreater(len(world.looks), 24)
 
-        def _stamina(*args, **kwargs):
-            self.assertFalse(world.going_back, "checked the stamina on the way back")
-            return real(*args, **kwargs)
+    def test_started_alone_it_goes_on_from_where_the_character_stands(self) -> None:
+        for yaw, end in ((180.0, 0), (0.0, 10)):
+            with self.subTest(yaw=yaw):
+                world = self._world(self.ROAD, self.SPURS, self.DROPS, start_xy=(0.0, 5.0), camera_yaw_deg=yaw)
+                left = [d for d in self.DROPS if (d[1] > 5.0) == (end > 5) or d == (0.2, 5.6)]  # That one is within reach.
+                self._assert_picked_up(_backwards(world, alone=True), world, left, (0, end))
+                self.assertFalse(any(pickup.OTHER_WAY in m for m in world.logs))
 
-        with patch.object(low, "_ensure_stamina", side_effect=_stamina):
-            res, _ = _backwards(world, max_steps_without_tree=12)
-        self._assert_walked_back(res, world, trees=7, drops=1)
-        self.assertGreater(len(world.looks) - world.looks_at_turn, 24)
+    def test_started_alone_at_an_end_it_turns_round(self) -> None:
+        for start in (10.0, 8.4):
+            with self.subTest(start=start):
+                world = self._world(self.ROAD, self.SPURS, self.DROPS, start_xy=(0.0, start))
+                self._assert_picked_up(_backwards(world, alone=True), world, self.DROPS, (0, 0))
 
     def test_drops_that_cannot_be_picked_up_do_not_hold_it_back_forever(self) -> None:
         road = {**{(0, y): "path" for y in range(0, 8)}, **{(x, 7): "path" for x in range(1, 9)}}
         for drops in ([(5, 6.3), (-1, 7), (0.5, -1)], [(0, -1.1), (0.1, 1), (0.9, 0.6)]):
             with self.subTest(drops=drops):
                 world = self._world(road, {(-1, 2): (-2, 2), (4, 8): (4, 9)}, drops, stuck_drops="pull")
-                res, _ = _backwards(world)
+                res = _backwards(world)
                 self.assertEqual((res.succeeded, res.stop_reason), (True, "route_end"), world.logs[-6:])
                 self._assert_reached(world)
                 self.assertLessEqual(len(world.interact_holds), 24)
 
-    def test_stops_when_blocked_on_the_way_back(self) -> None:
+    def test_stops_when_blocked(self) -> None:
         world = self._world(self.ROAD, self.SPURS, [])
-        world.blocked_on_the_way_back = True
-        res, _ = _backwards(world)
-        self.assertEqual((res.succeeded, res.stop_reason, res.trees_chopped), (False, "blocked", 3), world.logs[-4:])
-
-    def test_switched_off_the_run_ends_at_the_line_end_as_before(self) -> None:
-        world = self._world(self.ROAD, self.SPURS, self.DROPS)
-        res, _ = _backwards(world, pickup_return=False)
-        self.assertEqual((res.succeeded, res.stop_reason, res.trees_chopped), (True, "route_end", 3), world.logs[-4:])
-        self.assertFalse(world.going_back)
-        self.assertEqual((world.looks, world.interact_holds), ([], []))
-        self.assertAlmostEqual(world.camera_yaw_deg, 0.0, delta=6.0)
+        world.blocked = True
+        res = _backwards(world)
+        self.assertEqual((res.succeeded, res.stop_reason, world.trees), (False, "blocked", 3), world.logs[-4:])
 
     def test_another_row_beside_either_end_is_no_corner(self) -> None:
         for mirror in (1, -1):
@@ -712,10 +726,9 @@ class LowAngleReturnTests(_RouteTests):
                     {(-mirror, 3): (-2 * mirror, 3), (5 * mirror, 3): (6 * mirror, 3)},
                     [(mirror * x, y) for x, y in drops],
                 )
-                res, _ = _backwards(world, max_trees=9)  # A cap, or going round and round would never end.
-                self._assert_walked_back(res, world, trees=res.trees_chopped, drops=len(drops))
-                turned = world.looks[world.looks_at_turn]
-                self.assertLessEqual(math.dist(turned, (4 * mirror, 0)), 1.6, "turned back before the line's end")
+                res = _backwards(world, max_trees=9)  # A cap, or going round and round would never end.
+                self._assert_walked_back(res, world, trees=world.trees, drops=len(drops))
+                self.assertLessEqual(math.dist(world.looks[0], (4 * mirror, 0)), 1.6, "turned back before the line's end")
 
     def test_after_a_drop_it_steps_toward_where_the_line_is(self) -> None:
         line, soil, chop = (np.zeros((720, 1280), np.uint8) for _ in range(3))
@@ -770,8 +783,8 @@ class OtherSideTests(unittest.TestCase):
                 if low_camera:
                     world.AHEAD, world.CELL_X = -1, _LowCamera.CELL_X
                 clock = SimpleNamespace(monotonic=lambda: world.clock, perf_counter=time.perf_counter)
-                with patch.object(tc, "time", clock):
-                    res = _backwards(world)[0] if low_camera else _forward(world)
+                with patch.object(pickup, "time", clock):
+                    res = _backwards(world) if low_camera else _forward(world)
                 self.assertEqual((res.succeeded, res.stop_reason), (True, "route_end"), world.logs[-6:])
                 self.assertEqual(world.drops, [], world.logs[-12:])
                 self.assertEqual(len(world.interact_holds), 3)
@@ -796,22 +809,22 @@ class OtherSideTests(unittest.TestCase):
             sleep=lambda s: now.__setitem__(0, now[0] + s),
         )
         adapter = SimpleNamespace(generation=0, foreground=lambda: True)
-        back = tc.PickupReturn(runtime, adapter, SimpleNamespace(ready=True, probe=_probe), enabled=True, **kwargs)
+        drops = DropPickup(runtime, adapter, SimpleNamespace(ready=True, probe=_probe), **kwargs)
         steps = []
         with (
-            patch.object(tc, "time", SimpleNamespace(monotonic=lambda: now[0])),
+            patch.object(pickup, "time", SimpleNamespace(monotonic=lambda: now[0])),
             patch.object(tc, "_hold_binding_timed"),
-            patch.object(back, "_drop_stays", return_value=False),
+            patch.object(drops, "_drop_stays", return_value=False),
         ):
             for _ in range(4):
                 start = now[0]
-                held = back.pick(runtime.capture(), 1.0)
-                steps.append((held, round(now[0] - start - tc.PICKUP_RETURN_SETTLE_S * held, 2)))
+                held = drops.pick(runtime.capture(), 1.0)
+                steps.append((held, round(now[0] - start - pickup.HOLD_SETTLE_S * held, 2)))
         return steps
 
     def test_waits_only_after_a_drop_beside_the_line_and_only_once(self) -> None:
         no_wait = [(True, 0.0), (False, 0.0), (False, 0.0), (False, 0.0)]
-        longest = round(tc.PICKUP_RETURN_PROMPT_BACK_S - tc.PICKUP_RETURN_SETTLE_S, 2)
+        longest = round(pickup.PROMPT_BACK_S - pickup.HOLD_SETTLE_S, 2)
         for name, offers, steps in (
             ("on the line", [12.0], no_wait),
             ("its name is not shown", [math.nan], no_wait),
@@ -838,20 +851,24 @@ class BlockedTests(unittest.TestCase):
             ("steps across and back", True, [0.4, -0.4], True),
             ("steps away from a drop that draws it back", True, [drop, 0.4, 0.0], True),
         ):
-            with self.subTest(name), patch.object(tc.PickupReturn, "_drop_stays", return_value=False):
-                back = tc.PickupReturn(None, None, SimpleNamespace(ready=True), enabled=True)
-                steps = [gone[i % len(gone)] for i in range(tc.PICKUP_RETURN_BLOCKED_LOOKS * len(gone))]
-                for i, cells in enumerate(steps):
-                    with patch.object(back, "_hold", return_value=cells is drop):
-                        held = back.pick(np.roll(view, 40 * i, axis=0) if moves else view, cells or 0.0)
+            with self.subTest(name), patch.object(DropPickup, "_drop_stays", return_value=False):
+                drops = DropPickup(None, None, SimpleNamespace(ready=True))
+                stopped = None
+                for i, cells in enumerate(gone[i % len(gone)] for i in range(pickup.BLOCKED_LOOKS * len(gone))):
+                    with patch.object(drops, "_hold", return_value=cells is drop):
+                        try:
+                            held = drops.pick(np.roll(view, 40 * i, axis=0) if moves else view, cells or 0.0)
+                        except side._Stop as stop:
+                            stopped = (stop.ok, stop.reason)
+                            self.assertGreaterEqual(i + 1, pickup.BLOCKED_LOOKS)
+                            break
                     self.assertEqual(held, cells is drop)
-                    self.assertFalse(back.blocked and i + 1 < tc.PICKUP_RETURN_BLOCKED_LOOKS, i)
-                self.assertEqual(back.blocked, blocked)
+                self.assertEqual(stopped, (False, "blocked") if blocked else None)
 
 
 class SpotTests(unittest.TestCase):
     def test_tells_a_character_that_stands_still_from_one_that_moved_a_little(self) -> None:
-        world = _DropWorld(ForwardReturnTests.ROAD, ForwardReturnTests.SPURS, [])
+        world = _DropWorld(ForwardTests.ROAD, ForwardTests.SPURS, [])
 
         def look(x: float, y: float, notices: int = 0) -> list[tuple[np.ndarray, np.ndarray]]:
             world.wx, world.wy = x, y
@@ -859,24 +876,24 @@ class SpotTests(unittest.TestCase):
             for top in range(300, 300 + 48 * notices, 48):  # They stay put on the screen, wherever the character is.
                 cv2.rectangle(frame, (150, top), (400, top + 40), (40, 30, 30), -1)
                 cv2.putText(frame, "Wood x1", (180, top + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
-            return tc._ground_detail(frame)
+            return pickup._ground_detail(frame)
 
         spot = look(0.6, -5.2)
-        self.assertTrue(tc._same_spot(spot, look(0.6, -5.2), tc.SPOT_STILL_PX))
-        self.assertTrue(tc._same_spot(spot, look(0.7, -5.3), tc.SPOT_NEAR_PX))
+        self.assertTrue(pickup._same_spot(spot, look(0.6, -5.2), pickup.SPOT_STILL_PX))
+        self.assertTrue(pickup._same_spot(spot, look(0.7, -5.3), pickup.SPOT_NEAR_PX))
         for x, y in ((0.75, -5.2), (0.6, -5.4), (0.9, -5.2), (0.6, -4.2)):
-            self.assertFalse(tc._same_spot(spot, look(x, y), tc.SPOT_STILL_PX), (x, y))
-        self.assertFalse(tc._same_spot(spot, look(0.2, -5.8), tc.SPOT_NEAR_PX))
-        self.assertTrue(tc._same_spot(spot, look(0.6, -5.2, notices=3), tc.SPOT_STILL_PX))
-        self.assertFalse(tc._same_spot(look(0.6, -5.2, notices=3), look(0.2, -4.6, notices=3), tc.SPOT_NEAR_PX))
+            self.assertFalse(pickup._same_spot(spot, look(x, y), pickup.SPOT_STILL_PX), (x, y))
+        self.assertFalse(pickup._same_spot(spot, look(0.2, -5.8), pickup.SPOT_NEAR_PX))
+        self.assertTrue(pickup._same_spot(spot, look(0.6, -5.2, notices=3), pickup.SPOT_STILL_PX))
+        self.assertFalse(pickup._same_spot(look(0.6, -5.2, notices=3), look(0.2, -4.6, notices=3), pickup.SPOT_NEAR_PX))
         for yaw in (0.0, 90.0):  # The road runs up the screen, or across it: along itself it looks the same everywhere.
             world.camera_yaw_deg = yaw
             on_the_road = look(0.0, -5.0)
-            self.assertTrue(tc._same_spot(on_the_road, look(0.0, -5.0), tc.SPOT_STILL_PX))
+            self.assertTrue(pickup._same_spot(on_the_road, look(0.0, -5.0), pickup.SPOT_STILL_PX))
             for y in (-5.1, -4.8, -4.5, -4.0, -3.0):
-                self.assertFalse(tc._same_spot(on_the_road, look(0.0, y), tc.SPOT_STILL_PX), (yaw, y))
+                self.assertFalse(pickup._same_spot(on_the_road, look(0.0, y), pickup.SPOT_STILL_PX), (yaw, y))
                 if abs(y + 5.0) > 0.25:
-                    self.assertFalse(tc._same_spot(on_the_road, look(0.0, y), tc.SPOT_NEAR_PX), (yaw, y))
+                    self.assertFalse(pickup._same_spot(on_the_road, look(0.0, y), pickup.SPOT_NEAR_PX), (yaw, y))
 
 
 class TurnaroundTests(unittest.TestCase):
@@ -892,6 +909,143 @@ class TurnaroundTests(unittest.TestCase):
             self.assertTrue(done)
             self.assertEqual(any(dy for _, dy in moves), pitched)
             self.assertGreaterEqual(sum(dx for dx, _ in moves), 1350)
+
+
+class SettingsTests(unittest.TestCase):
+    """How to walk is set in 自动砍树: as its last run in this queue had it, or else as saved in the client."""
+
+    WALKS = ("route_style", "line_walk", "tree_side", "sunrise", "sunset", "pitch_u")
+
+    @staticmethod
+    def _client_params(options: dict, values: dict) -> dict[str, Any]:
+        """What the client puts into the chopping's params for these option values."""
+        params: dict[str, Any] = {}
+
+        def add(override: dict, fill=lambda v: v) -> None:
+            for key, value in override.get("MaaPetit_TreeChopping", {}).get("custom_action_param", {}).items():
+                params[key] = fill(value)
+
+        def walk(names) -> None:
+            for name in names:
+                option, value = options[name], values.get(name, {})
+                if option["type"] == "input":
+                    entered = {i["name"]: i["default"] for i in option["inputs"]} | value.get("values", {})
+                    add(option.get("pipeline_override", {}), lambda v: entered.get(str(v).strip("{}"), v))
+                    continue
+                default = option["default_case"]
+                chosen = value.get("caseName", {True: "Yes", False: "No"}.get(value.get("value"), default))
+                case = next(c for c in option["cases"] if c["name"] == chosen)
+                add(case.get("pipeline_override", {}))
+                walk(case.get("option", ()))
+
+        walk(["TreeChopping_Route"])
+        return params
+
+    def test_reads_the_same_settings_as_the_client_hands_to_the_chopping(self) -> None:
+        options = json.loads((ROOT / "tasks" / "TreeChopping.json").read_text(encoding="utf-8"))["option"]
+        cases = [[c["name"] for c in options[name]["cases"]] for name in ("TreeChopping_Route", "TreeChopping_LineWalk")]
+        typed = {
+            "TreeChopping_SunHours": {"type": "input", "values": {"sunrise": "06:30", "sunset": "18:00"}},
+            "TreeChopping_LowAnglePitchUp": {"type": "input", "values": {"pitch_u": "0.4"}},
+        }
+        seen = set()
+        for route, walk in product(*cases):
+            with self.subTest(route=route, walk=walk):
+                values = {
+                    "TreeChopping_Route": {"type": "select", "caseName": route},
+                    "TreeChopping_LineWalk": {"type": "select", "caseName": walk},
+                    **typed,
+                }
+                task = {"taskName": "tree_chopping", "enabled": True, "optionValues": values}
+                saved = pickup.saved_walk({"instances": [{"id": "a", "tasks": [task]}]}, "a")
+                handed = self._client_params(options, values)
+                self.assertEqual(saved, {k: v for k, v in handed.items() if k in self.WALKS})
+                seen.add(pickup.walk_of(saved))
+        self.assertEqual(seen, {"forward", "side", "low_angle", None})
+        self.assertEqual(pickup.saved_walk({}, None), {"route_style": "line", "line_walk": "forward"})
+
+    def test_of_several_chopping_tasks_the_one_on_this_page_counts_and_a_ticked_one_first(self) -> None:
+        def task(walk: str, enabled: bool, name: str = "tree_chopping") -> dict:
+            return {"taskName": name, "enabled": enabled, "optionValues": {"TreeChopping_LineWalk": {"type": "select", "caseName": walk}}}
+
+        here = {"id": "here", "tasks": [task("side_left", False), task("side_right", True)]}
+        other = {"id": "other", "tasks": [task("forward", True)]}
+        none = {"id": "none", "tasks": [task("side_left", True, "tree_chopping_pickup")]}
+        for pages, page_id, tree_side in (
+            ([other, here], "here", "right"),
+            ([other, {**here, "tasks": here["tasks"][:1]}], "here", "left"),
+            ([none, here, other], "none", "right"),
+            ([here, other], "other", None),
+        ):
+            with self.subTest(page=page_id, pages=[p["id"] for p in pages]):
+                self.assertEqual(pickup.saved_walk({"instances": pages}, page_id).get("tree_side"), tree_side)
+
+    def test_the_run_before_comes_first_then_the_client_then_the_defaults(self) -> None:
+        self.addCleanup(setattr, tc, "last_run", tc.last_run)
+        defaults = {"route_style": "line", "line_walk": "forward", "sunrise": "07:00"}
+        context = SimpleNamespace(get_node_data=lambda name: {"action": {"param": {"custom_action_param": dict(defaults)}}})
+        config = {"instances": [{"id": "a", "tasks": [{
+            "taskName": "tree_chopping", "enabled": True,
+            "optionValues": {"TreeChopping_LineWalk": {"type": "select", "caseName": "side_right"}},
+        }]}]}
+        with patch.object(pickup, "mxu_config", return_value=config):
+            tc.last_run = {"route_style": "low_angle_backward"}
+            self.assertEqual(pickup.chopping_params(context), ({"route_style": "low_angle_backward"}, True))
+            # Used up: a second pickup in the queue starts from where the first one ended.
+            self.assertEqual(
+                pickup.chopping_params(context), ({**defaults, "line_walk": "side", "tree_side": "right"}, False)
+            )
+        for broken in (OSError("gone"), ValueError("no JSON")):
+            with patch.object(pickup, "mxu_config", side_effect=broken):
+                self.assertEqual(pickup.chopping_params(context), (defaults, False))
+        with patch.object(pickup, "mxu_config", return_value={"instances": [{"tasks": ["?"]}]}):
+            self.assertEqual(pickup.chopping_params(context), (defaults, False))
+
+
+class TaskTests(unittest.TestCase):
+    def test_the_chopping_leaves_its_params_for_the_pickup_after_it(self) -> None:
+        self.addCleanup(setattr, tc, "last_run", tc.last_run)
+        params = {"route_style": "line", "line_walk": "side", "tree_side": "right"}
+        argv = SimpleNamespace(custom_action_param=json.dumps(params), task_detail=None)
+        runtime = SimpleNamespace(log=lambda *a, **k: None, _foreground_input=lambda: None)
+        runs: list[tuple[dict, bool]] = []
+
+        def _run(*args, back: bool) -> PickupResult:
+            runs.append((args[5], back))
+            return PickupResult(len(runs) == 1, "route_end")
+
+        with (
+            patch.object(TreeChoppingAction, "_run_route", side_effect=RuntimeError("stopped half way")),
+            self.assertRaises(RuntimeError),
+        ):
+            TreeChoppingAction.run.__wrapped__(TreeChoppingAction(), None, argv)
+        with (
+            patch.object(pickup, "Runtime", return_value=runtime),
+            patch.object(pickup, "display_profile", return_value=None),
+            patch.object(pickup, "node_action_params", return_value={"route_style": "line"}),
+            patch.object(pickup, "mxu_config", return_value=None),
+            patch.object(pickup, "run_pickup", side_effect=_run),
+        ):
+            context = SimpleNamespace(get_node_data=lambda name: {})
+            action = TreeChoppingPickupAction()
+            self.assertIs(TreeChoppingPickupAction.run.__wrapped__(action, context, argv), True)
+            self.assertIs(TreeChoppingPickupAction.run.__wrapped__(action, context, argv), False)
+        self.assertEqual(runs, [(params, True), ({"route_style": "line", "line_walk": "forward"}, False)])
+
+    def test_is_listed_right_below_the_chopping_and_in_its_preset(self) -> None:
+        fragment = json.loads((ROOT / "tasks" / "TreeChopping.json").read_text(encoding="utf-8"))
+        chop, pick = fragment["task"]
+        self.assertEqual((chop["name"], pick["name"]), ("tree_chopping", "tree_chopping_pickup"))
+        self.assertEqual((pick["group"], pick["controller"]), (chop["group"], chop["controller"]))
+        self.assertNotIn("option", pick)
+        node = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))[pick["entry"]]
+        self.assertEqual((node["action"], node["custom_action"]), ("Custom", "maapetit.tree_chopping_pickup"))
+        presets = json.loads((ROOT / "tasks" / "Presets.json").read_text(encoding="utf-8"))["preset"]
+        preset = next(p for p in presets if p["name"] == "TreeChopping")
+        self.assertEqual(
+            [(t["name"], t["enabled"]) for t in preset["task"]],
+            [("tree_chopping", True), ("tree_chopping_pickup", False), ("close_game", False)],
+        )
 
 
 if __name__ == "__main__":

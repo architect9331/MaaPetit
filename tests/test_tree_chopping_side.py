@@ -36,14 +36,6 @@ def _sight(tiles=(), right=("edge", 1276.0, None, None), left=("edge", 4.0, None
     return sv.SideSight(road, [sv.SideTile(float(x), 383.0, 85, "full", 1) for x in tiles], 20.0)
 
 
-def _bare_route() -> side._SideRoute:
-    """A route that skipped its constructor, on its way out: each test fills in what it needs."""
-    route = object.__new__(side._SideRoute)
-    route.back = side.tc.PickupReturn(None, None, None, enabled=False)  # type: ignore[arg-type]
-    route.back_at_end = False
-    return route
-
-
 class SideVisionTests(unittest.TestCase):
     def test_road_and_tiles_by_day_and_night(self) -> None:
         for lighting in ("day", "night"):
@@ -206,7 +198,7 @@ class NoStepLimitTests(unittest.TestCase):
     """A route has no step limit; only a long run of steps without chopping stops it as stuck."""
 
     def _route(self, chop_every: int | None, **options: int) -> side._SideRoute:
-        route = _bare_route()
+        route = object.__new__(side._SideRoute)
         route.logs = []
         route.runtime = SimpleNamespace(stopped=False, log=route.logs.append)
         route.opt = side.SideRouteOptions(**options)
@@ -255,7 +247,7 @@ class StepOntoTileTests(unittest.TestCase):
     def _route(self, offs: list[float]) -> tuple[side._SideRoute, list[tuple[str, float]], list[str]]:
         it = iter(offs)
         keys: list[tuple[str, float]] = []
-        route = _bare_route()
+        route = object.__new__(side._SideRoute)
 
         def hold(key: str, seconds: float) -> float:
             keys.append((key, seconds))
@@ -453,7 +445,7 @@ if __name__ == "__main__":
 
 def _decider(track: sv.LegTrack, sight: sv.SideSight) -> tuple[side._SideRoute, list[float]]:
     """A route that only decides: walks are recorded, nothing is pressed."""
-    route = _bare_route()
+    route = object.__new__(side._SideRoute)
     walks: list[float] = []
     route.ahead = track.ahead
     route.track = track
@@ -662,7 +654,7 @@ class PausedPressTests(unittest.TestCase):
 
 class MeasuredTravelTests(unittest.TestCase):
     def test_no_tile_count_follows_measured_travel(self) -> None:
-        route = _bare_route()
+        route = object.__new__(side._SideRoute)
         route.track = sv.LegTrack(+1)
         route.no_tile_px = 0.0
         route.walk_mark = (None, 0.0)
@@ -677,7 +669,7 @@ class MeasuredTravelTests(unittest.TestCase):
         self.assertEqual(route.no_tile_px, 190.0)
 
     def test_walking_speed_calibration_stays_in_range(self) -> None:
-        route = _bare_route()
+        route = object.__new__(side._SideRoute)
         route.ahead = 1
         route.track = sv.LegTrack(+1)
         route.track.moved(1500.0)
@@ -752,7 +744,7 @@ class LongStraightLegTests(unittest.TestCase):
         blocked: bool = False,
         max_steps_without_tree: int = side.tc.DEFAULT_MAX_STEPS_WITHOUT_TREE,
     ) -> tuple[side._SideRoute, list[float], list[str]]:
-        route = _bare_route()
+        route = object.__new__(side._SideRoute)
         logs: list[str] = []
         pos = [0.0]
         chopped_us: list[float] = []
@@ -896,7 +888,7 @@ class ReconnectStateResetTests(unittest.TestCase):
     """Network recovery replaces `track` and must clear turn-verification state so stale turns never roll back."""
 
     def test_network_recovered_clears_pending_turn_and_never_rolls_back_camera_or_track(self) -> None:
-        route = _bare_route()
+        route = object.__new__(side._SideRoute)
         logs: list[str] = []
         quarter_turns: list[int] = []
         aligned: list[int] = []
@@ -982,7 +974,7 @@ class ReconnectStateResetTests(unittest.TestCase):
     def test_network_recovered_breaks_vo_before_align_yaw_so_new_track_has_no_bogus_shift(self) -> None:
         pre_frame = _side_frame("day")
         post_frame = np.roll(pre_frame, -40, axis=1)  # Shifted ground relative to pre-disconnect frame.
-        route = _bare_route()
+        route = object.__new__(side._SideRoute)
         route.runtime = SimpleNamespace(  # type: ignore[assignment]
             stopped=False,
             log=lambda text, detail=False: None,

@@ -1081,10 +1081,7 @@ class SunHoursOptionTests(unittest.TestCase):
         cases = {c["name"]: c for c in task_cfg["option"]["TreeChopping_Route"]["cases"]}
         self.assertEqual(
             cases["line"]["option"],
-            [
-                "TreeChopping_LineWalk", "TreeChopping_ChopHold", "TreeChopping_AutoPickup", "TreeChopping_AutoEat",
-                "TreeChopping_PickupReturn",
-            ],
+            ["TreeChopping_LineWalk", "TreeChopping_ChopHold", "TreeChopping_AutoPickup", "TreeChopping_AutoEat"],
         )
         # The daylight hours only apply to the forward walk.
         walk = {c["name"]: c for c in task_cfg["option"]["TreeChopping_LineWalk"]["cases"]}
@@ -1496,6 +1493,49 @@ class RecallAndNavigationOptimizationTests(unittest.TestCase):
             self.assertAlmostEqual(world.wx, 0.0, delta=0.55)
         finally:
             nav.close()
+
+    def test_a_start_back_the_way_it_came_looks_behind_first(self) -> None:
+        from maapetit.agent.navigation.line_route import start_quarter_turns
+        from maapetit.agent.tree_chopping.line import LineBranch, LineRouteView
+
+        corner = (LineBranch("east", 0.0, 200),)
+        for ahead, branches, behind, onward, back in (
+            (300.0, (), 200.0, 0, 2),
+            (0.0, corner, 200.0, 1, 2),
+            (300.0, corner, 0.0, 0, 1),
+            (0.0, (), 200.0, 2, 2),
+            (300.0, (), 0.0, 0, 0),  # At the line's end, facing the way back already.
+        ):
+            with self.subTest(ahead=ahead, corner=bool(branches), behind=behind):
+                view = LineRouteView(float(OX), 0.0, ahead, behind, branches, False, False, 5000)
+                self.assertEqual((start_quarter_turns(view), start_quarter_turns(view, back=True)), (onward, back))
+
+    def test_a_corner_only_remembered_is_not_turned_at_while_the_line_goes_on(self) -> None:
+        # Live 12-27 03:56, a snowed-in road at night: its edge read as a branch, a step on it was gone. The line went on
+        # ahead past a gap, and the camera turned off it all the same.
+        from maapetit.agent.navigation.line_route import LineRouteNavigator
+        from maapetit.agent.tree_chopping.line import LineBranch, LineRouteView
+
+        further_on = (LineBranch("east", -302.0, 200), LineBranch("west", -104.0, 200))
+        for name, branches, ahead, turns in (
+            ("remembered", further_on, 358.0, False),
+            ("remembered, nothing ahead", (), 0.0, True),
+            ("in sight", (LineBranch("east", -3.0, 200),), 358.0, True),
+        ):
+            with self.subTest(name):
+                view = LineRouteView(
+                    float(OX) + 11, -0.3, ahead, 269.0, branches, False, False, 5000, under_feet=True, leg_rows=280, ahead_gap_px=40.0
+                )
+                nav = LineRouteNavigator(observe=lambda _frame, view=view: view)
+                try:
+                    nav.corner, nav.pending_progress_px = LineBranch("east", -57.0, 200), 54.0
+                    state = nav.observe_frame(
+                        None, None, None, probe=None, chain_before=0, light=LineLight(), align_camera=False  # type: ignore[arg-type]
+                    )
+                finally:
+                    nav.close()
+                assert state.br_here is not None
+                self.assertEqual((state.br_here.side, state.br_here.dy, state.corner_here), ("east", -3.0, turns))
 
     def test_diagonal_camera_drift_recovers_instead_of_line_lost(self) -> None:
         # Start rotated 35° off the line: vertical leg fit only catches a short stub (`leg_rows < 60`) with

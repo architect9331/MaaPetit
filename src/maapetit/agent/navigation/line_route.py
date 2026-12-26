@@ -745,18 +745,20 @@ def track_corner(
     return max(ahead, key=lambda b: b.dy) if ahead else None
 
 
-def start_quarter_turns(view: LineRouteView) -> int | None:
-    """Camera turn that puts the route's way on from the start tile up the screen; `None` if no line at feet."""
+def start_quarter_turns(view: LineRouteView, *, back: bool = False) -> int | None:
+    """Camera turn that puts the route's way on from the start tile up the screen; `None` if no line at feet.
+
+    `back`: rather the way back, for a character that has just come along the line.
+    """
     ox = float(PLAYER_TILE_CENTER_XY[0])
     on_leg = view.rail_x is not None and abs(view.rail_x - ox) <= START_RAIL_MAX_PX
-    if on_leg and (view.ahead_px >= LEG_GOES_ON_PX or view.resume_ahead_px is not None):
-        return 0
     br = branch_at_feet(view)
-    if br is not None:
-        return -1 if br.side == "west" else 1
-    if on_leg and view.behind_px >= LEG_GOES_ON_PX:
-        return 2
-    return None
+    ways = [
+        0 if on_leg and (view.ahead_px >= LEG_GOES_ON_PX or view.resume_ahead_px is not None) else None,
+        None if br is None else -1 if br.side == "west" else 1,
+        2 if on_leg and view.behind_px >= LEG_GOES_ON_PX else None,
+    ]
+    return next((k for k in (reversed(ways) if back else ways) if k is not None), None)
 
 
 def quarter_turn_zh(k: int) -> str:
@@ -1015,12 +1017,16 @@ class LineRouteNavigator:
         adapter: ForegroundInput,
         *,
         align_camera: bool = True,
+        back: bool = False,
         missing_line_msg: str | None = None,
         no_camera_msg: str | None = None,
         on_start_frame: Callable[[Frame], None] | None = None,
         on_aligned_frame: Callable[[Frame], None] | None = None,
     ) -> LineStartupResult:
-        """Disable sprint, lock top-down pitch, align yaw onto the white line, and orient forward (`W`)."""
+        """Disable sprint, lock top-down pitch, align yaw onto the white line, and orient forward (`W`).
+
+        `back`: the character has just come along the line, start with the way back.
+        """
         light = line_light(self.clock_hour_fn(), self.sunrise_h, self.sunset_h)
         set_line_light(light)
         ensure_walk_mode(runtime, adapter, runtime.capture())
@@ -1041,7 +1047,7 @@ class LineRouteNavigator:
             )
             frame = _capture_or(runtime, frame)
         view = self._observe_line(frame)
-        k_start = start_quarter_turns(view)
+        k_start = start_quarter_turns(view, back=back)
 
         ox = float(PLAYER_TILE_CENTER_XY[0])
 
@@ -1061,7 +1067,7 @@ class LineRouteNavigator:
                     or cur_view.resume_ahead_px is not None
                 )
             ):
-                return cur_frame, cur_view, start_quarter_turns(cur_view), False
+                return cur_frame, cur_view, start_quarter_turns(cur_view, back=back), False
             if log_offset:
                 runtime.log(f"启动位置偏离白线 {cur_view.rail_x - ox:+.0f}px，先横移回到线上。", detail=True)
             recenter_on_rail(
@@ -1074,7 +1080,7 @@ class LineRouteNavigator:
             )
             next_frame = _capture_or(runtime, cur_frame)
             next_view = self._observe_line(next_frame)
-            return next_frame, next_view, start_quarter_turns(next_view), True
+            return next_frame, next_view, start_quarter_turns(next_view, back=back), True
 
         # Startup recovery 1: player started ~0.7–1.7 tiles beside a visible white line (e.g. on a chop tile).
         if k_start is None:
@@ -1096,7 +1102,7 @@ class LineRouteNavigator:
                 )
                 probe_frame = _capture_or(runtime, frame)
                 probe_view = self._observe_line(probe_frame)
-                probe_k = start_quarter_turns(probe_view)
+                probe_k = start_quarter_turns(probe_view, back=back)
                 if probe_k is None:
                     probe_frame, probe_view, probe_k, _ = _try_recenter_off_line(
                         probe_frame, probe_view, log_tag="启动转角后"
@@ -1250,13 +1256,14 @@ class LineRouteNavigator:
             self.back_steps = 0
             self.end_confirmed = False
 
-        br_here = branch_at_feet(view, self.came_from)
+        br_here = seen_here = branch_at_feet(view, self.came_from)
         if br_here is None and self.corner is not None and -CORNER_AT_FEET_DY_PX <= self.corner.dy <= CORNER_PASSED_DY_PX:
             br_here = self.corner
         # A line ahead that only starts past open ground (not under the sprite) is another stretch beyond the
-        # turn (a lane right next to this one), not this leg going on.
+        # turn (a lane right next to this one), not this leg going on. That takes a turn in sight: one only remembered
+        # may never have been there (the edge of a snowed-in road read as a branch), so any line ahead is walked on.
         corner_here = br_here is not None and (
-            view.ahead_px < LEG_GOES_ON_PX or view.ahead_gap_px > LEG_MAX_GAP_ROWS
+            view.ahead_px < LEG_GOES_ON_PX or (seen_here is not None and view.ahead_gap_px > LEG_MAX_GAP_ROWS)
         )
 
         return LineFrameState(
