@@ -63,10 +63,11 @@ from .tree_chopping_controls import ensure_walk_mode, hold_binding_timed
 
 HOLD_SETTLE_S: float = 0.14
 # A hold takes what lies in the 3x3 cells around the drop offered. If that one lay beside the line, drops on the other
-# side are still there: their prompt shows again once the character has got up, and no more when it has walked up beside
-# them. So wait for it this long after the hold: live it was never back within 0.7 s, and 1.1-1.2 s after the hold it
-# was there with the character a step further on. (A drop on the line leaves nothing on either side.)
-PROMPT_BACK_S: float = 1.4
+# side are still there, but the character faces away from them now, and the game offers only what lies before it: waiting
+# does not help. A tap of the key for that side turns the character there.
+KEYS_AGAIN_S: float = 0.8  # After a hold it gets up first: live, the earliest taps after one hardly moved it.
+OTHER_SIDE_TAP_S: float = tc.REVERSE_TURN_S  # Long enough to turn, too short to walk off the line.
+PROMPT_SHOWS_S: float = 0.45  # Then wait this long for the prompt.
 # The name of the drop offered shows above it, on a tag whose tip points at the drop.
 DROP_NAME_ROI: tuple[int, int, int, int] = (440, 250, 390, 400)  # Around the character, up to the prompt.
 DROP_NAME_TIP_PX: int = 18  # The tip is this far left of where the name ends, however long it is.
@@ -225,7 +226,7 @@ class DropPickup:
         self._held = False  # The last look held `F`.
         self._held_at = 0.0  # When the last hold ended.
         self._trees_both_sides = trees_both_sides  # Left and right of the line, as seen on the screen.
-        self._sides: set[int] = set()  # Those the holds since the last step have taken the drops from (left -1, right 1).
+        self._sides: set[int] = set()  # Those looked at since the last step (left -1, right 1).
         self._gone: deque[float] = deque(maxlen=BLOCKED_LOOKS)  # Cells got on in each of the last steps.
         self._ends: list[list[tuple[Frame, Frame]]] = []  # Where the last holds ended (`_ground_detail`).
         self._pass_looks = 0  # How long the last drop was passed by, and until which look.
@@ -249,7 +250,7 @@ class DropPickup:
         self.walked += gone
         self._since_drop += gone
         from_drop = self._held
-        self._held = self._looks > self._pass_until and (self._hold(frame) or from_drop and self._hold_other_side())
+        self._held = self._looks > self._pass_until and self._hold(frame)
         if not self._held:
             self._sides.clear()
             if not from_drop:  # The step away from a drop does not count: one that stays draws the character back.
@@ -283,17 +284,25 @@ class DropPickup:
         self.runtime.sleep(HOLD_SETTLE_S)
         return True
 
-    def _hold_other_side(self) -> bool:
-        """After holds for drops on one side of the line only: wait for the prompt of one on the other side."""
-        remaining = PROMPT_BACK_S - (time.monotonic() - self._held_at) if len(self._sides) == 1 else 0.0
-        while remaining > 0.0:
-            wait = min(0.12, remaining)
-            self.runtime.sleep(wait)
+    def face_other_side(self) -> None:
+        """After holds for drops on one side of the line only: turn to the other side, for the next look to pick up there."""
+        if len(self._sides) != 1 or self._looks < self._pass_until:
+            return
+        key, taken, other = ("left", "右", "左") if 1 in self._sides else ("right", "左", "右")
+        self._sides = {-1, 1}
+        if (lying := KEYS_AGAIN_S - (time.monotonic() - self._held_at)) > 0.0:
+            self.runtime.sleep(lying)
+        hold_binding_timed(self.adapter, key, OTHER_SIDE_TAP_S)
+        tapped_at, waited, offered = time.monotonic(), 0.0, False
+        while not offered and waited < PROMPT_SHOWS_S and not self.runtime.stopped:
+            self.runtime.sleep(0.05)
             frame = self.runtime.capture()
-            if frame is not None and self._hold(frame):
-                return True
-            remaining = min(remaining - wait, PROMPT_BACK_S - (time.monotonic() - self._held_at))
-        return False
+            offered = frame is not None and tc._pickup_offered(self.runtime, self.detector, frame)
+            waited = time.monotonic() - tapped_at
+        self.runtime.log(
+            f"捡了{taken}侧，轻点一下转向{other}侧：{waited:.2f}s 后{'出现「拾取」' if offered else '没有「拾取」，继续走'}。",
+            detail=True,
+        )
 
     def _drop_stays(self) -> bool:
         """After a hold: whether the drop cannot be picked up."""
@@ -347,7 +356,8 @@ def _walk_forward(
                 nav.reset_after_activity(runtime, adapter)
                 continue
             if drops.pick(frame, nav.pending_progress_px / GRID_STEP_Y):
-                nav.return_from_detour(runtime, adapter, first_turn_s=tc.REVERSE_TURN_S, log_tag="拾取后")
+                if nav.return_from_detour(runtime, adapter, first_turn_s=tc.REVERSE_TURN_S, log_tag="拾取后"):
+                    drops.face_other_side()
                 continue
             state = nav.observe_frame(runtime, adapter, frame, probe=probe, chain_before=chain_before, light=light)
             runtime.log(f"步{nav.grid_steps} 走了 {drops.walked:.1f} 格 {view_log(state.view)}", detail=True)
@@ -612,7 +622,9 @@ def _walk_low_angle(
         if held:
             if not at_end:
                 seen = low._return_to_rail(runtime, adapter, seg, None)
-                if seen is not None and not seen.bottom_continues:
+                if seen is not None and seen.bottom_continues:
+                    drops.face_other_side()
+                elif seen is not None:
                     corner = corner or seen.branch_side
                     # Led round the corner by the drop: turned right away, as the next one can lead on along this leg,
                     # even past its end. Before the corner the rest of a pile comes first.

@@ -23,9 +23,11 @@ from maapetit.agent.action.tree_chopping import TreeChoppingAction, run_tree_cho
 from maapetit.agent.action.tree_chopping_pickup import DropPickup, PickupResult, TreeChoppingPickupAction
 from maapetit.agent.daily.exploration import Exploration, PickupHit
 from maapetit.agent.img_types import OCRHit
+from maapetit.agent.navigation import line_route
 from maapetit.agent.navigation.line_contour import LineContour2DPlan, smooth_white_line_turnaround
-from maapetit.agent.navigation.line_route import END_PROBE_S
+from maapetit.agent.navigation.line_route import END_PROBE_S, LineRouteNavigator
 from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.tree_chopping.line import LineRouteView
 from maapetit.agent.tree_chopping.low_angle import LOWANGLE_FEET_X, LOWANGLE_FEET_Y, analyze_low_angle_masks
 from maapetit.agent.tree_chopping.viewgen_ai import (
     ViewGenSegResult,
@@ -147,26 +149,35 @@ class _DropWorld(_VirtualTileWorld):
 
 
 class _GameDropWorld(_DropWorld):
-    """Holding F takes the drops in the 3x3 cells around the one offered, and the character stays where it is. The game
-    offers one a little ahead, not beside or behind, with its name above it, and none until the character has got up."""
+    """Holding F takes the drops in the 3x3 cells around the one offered; the character stays where it is, turned to that
+    one. The game offers only a drop close before the character, with its name above it. Until it has got up, keys are
+    lost."""
 
-    GET_UP_S = 1.2
-    AHEAD = 1  # Up the screen, or down it (-1).
+    GET_UP_S = 0.65
+    REACH = 1.3  # Of two drops beside the line one step on from the first the second is no longer before the character.
+    WAYS = {W: (0.0, -1.0), S: (0.0, 1.0), A: (-1.0, 0.0), D: (1.0, 0.0)}  # On the screen: right, down.
     CELL_X = 100.0
 
     clock = 100.0
     ready_at = 0.0
+    faces = (0.0, -1.0)
+    lost = False  # The keys pressed now.
 
     def _on_screen(self, drop: tuple[float, float]) -> tuple[float, float]:
-        """How many cells right of the character and ahead of it."""
+        """How many cells right of the character and below it."""
         rad = math.radians(self.camera_yaw_deg)
         dx, dy = drop[0] - self.wx, drop[1] - self.wy
-        return dx * math.cos(rad) + dy * math.sin(rad), self.AHEAD * (dx * math.sin(rad) - dy * math.cos(rad))
+        return dx * math.cos(rad) + dy * math.sin(rad), dy * math.cos(rad) - dx * math.sin(rad)
+
+    def _is_before(self, drop: tuple[float, float]) -> bool:
+        right, down = self._on_screen(drop)
+        far, ahead = math.hypot(right, down), right * self.faces[0] + down * self.faces[1]
+        return 0.5 <= ahead and far <= self.REACH and ahead >= far * math.cos(math.radians(62.0))
 
     def _drop_here(self) -> tuple[float, float] | None:
         if self.clock < self.ready_at:
             return None
-        near = [d for d in self.drops if self._on_screen(d)[1] >= 0.5 and math.dist(d, (self.wx, self.wy)) <= 1.7]
+        near = [d for d in self.drops if self._is_before(d)]
         return min(near, key=lambda d: (math.dist(d, (self.wx, self.wy)), d), default=None)
 
     def ocr(self, roi=None, frame=None, anchor="auto"):
@@ -181,6 +192,8 @@ class _GameDropWorld(_DropWorld):
             taken = [d for d in self.drops if max(abs(d[0] - drop[0]), abs(d[1] - drop[1])) <= 1.5]
             self.drops = [d for d in self.drops if d not in taken]
             self.picked += taken
+            right, down = self._on_screen(drop)
+            self.faces = (right / math.hypot(right, down), down / math.hypot(right, down))
             self.ready_at = self.clock + self.GET_UP_S
 
     def sleep(self, seconds: float) -> None:
@@ -191,8 +204,17 @@ class _GameDropWorld(_DropWorld):
         return super().capture()
 
     def wait(self, seconds: float, restore: bool = False) -> None:
+        ways = [self.WAYS[code] for code in self._active_key_codes if code in self.WAYS]
+        self.lost = bool(ways) and self.clock < self.ready_at
+        if ways and not self.lost:
+            right, down = (sum(way[i] for way in ways) for i in (0, 1))
+            self.faces = (right / math.hypot(right, down), down / math.hypot(right, down))
         self.clock += seconds
         super().wait(seconds, restore)
+
+    def _move(self, dxs: float, dys: float) -> None:
+        if not self.lost:
+            super()._move(dxs, dys)
 
 
 def _forward(world: _DropWorld, *, alone: bool = False, **chop) -> PickupResult:
@@ -767,34 +789,40 @@ class LowAngleTests(_RouteTests):
 
 
 class OtherSideTests(unittest.TestCase):
-    """A drop beside the line leaves the ones on the other side: look for those as well, but wait nowhere else."""
-
-    DROPS = [(-1, 4), (1, 4), (0, 2)]  # From two trees that face each other across the line.
+    """After a drop beside the line the character faces that side: a tap turns it to the other one."""
 
     def test_takes_the_drops_on_both_sides_forward_and_backward(self) -> None:
+        # Row 7: from two trees that face each other across the line. Row 5: on the line. Row 2: on one side only.
+        drops = [(-1, 7), (1, 7), (0, 5), (1, 2)]
         for low_camera in (False, True):
             with self.subTest(low_camera=low_camera):
                 sign = 1 if low_camera else -1
                 world = _GameDropWorld(
-                    {(0, sign * y): "path" for y in range(0, 7)}, {(-1, sign * 2): (-2, sign * 2)},
-                    [(x, sign * y) for x, y in self.DROPS],
+                    {(0, sign * y): "path" for y in range(0, 10)}, {(-1, sign * 3): (-2, sign * 3)},
+                    [(x, sign * y) for x, y in drops],
                     **({"speed_cells_s": 4.0, "turn_dead_s": 0.09} if low_camera else {}),
                 )
                 if low_camera:
-                    world.AHEAD, world.CELL_X = -1, _LowCamera.CELL_X
+                    world.CELL_X, world.REACH = _LowCamera.CELL_X, 1.7  # Its steps are almost twice as long.
                 clock = SimpleNamespace(monotonic=lambda: world.clock, perf_counter=time.perf_counter)
                 with patch.object(pickup, "time", clock):
                     res = _backwards(world) if low_camera else _forward(world)
                 self.assertEqual((res.succeeded, res.stop_reason), (True, "route_end"), world.logs[-6:])
                 self.assertEqual(world.drops, [], world.logs[-12:])
-                self.assertEqual(len(world.interact_holds), 3)
+                self.assertEqual(len(world.interact_holds), 4)
+                taps = [m.split("：")[1].split("s 后")[1] for m in world.logs if "轻点一下" in m]
+                self.assertEqual(taps, ["出现「拾取」。", "没有「拾取」，继续走。"], world.logs[-12:])
 
-    def _looks(self, offers: list[float | None], **kwargs) -> list[tuple[bool, float]]:
-        """`offers`: where the drop offered at each look lies beside the line (px), `None`: no prompt, `nan`: no name.
-        Returns for every step whether `F` was held and how long it waited for a prompt."""
+    def _looks(self, *offers: list[float | None], stays: bool = False, **kwargs) -> list[tuple[bool, list, float]]:
+        """`offers`: for each look of the walk, where the drop offered lies beside the line (px; `None`: no prompt, `nan`:
+        no name), and then at each look while waiting after the tap.
+        Returns for each look of the walk: whether `F` was held, the keys tapped then and how long after the hold, and
+        how long it waited for a prompt after that."""
         now = [50.0]
-        left = iter(offers)
+        held_at = [0.0]
+        left = iter(())
         offered: list[float | None] = [None]
+        taps: list[tuple[str, float]] = []
 
         def _probe(*_args, **_kwargs):
             offered[0] = next(left, None)
@@ -803,6 +831,11 @@ class OtherSideTests(unittest.TestCase):
         def _ocr(**_kwargs):
             x = offered[0]
             return [] if x is None or math.isnan(x) else [OCRHit("碎木", (int(640 + x + 18 - 42), 340, 42, 24), 1.0)]
+
+        def _tap(_adapter, key: str, seconds: float) -> None:
+            self.assertEqual(seconds, pickup.OTHER_SIDE_TAP_S)
+            taps.append((key, round(now[0] - held_at[0], 2)))
+            now[0] += seconds
 
         runtime = SimpleNamespace(
             stopped=False, log=lambda *a, **k: None, capture=lambda: np.zeros((720, 1280, 3), np.uint8), ocr=_ocr,
@@ -813,29 +846,63 @@ class OtherSideTests(unittest.TestCase):
         steps = []
         with (
             patch.object(pickup, "time", SimpleNamespace(monotonic=lambda: now[0])),
-            patch.object(tc, "_hold_binding_timed"),
-            patch.object(drops, "_drop_stays", return_value=False),
+            patch.object(pickup, "hold_binding_timed", _tap),
+            patch.object(tc, "_hold_binding_timed", lambda *_args: held_at.__setitem__(0, now[0])),
+            patch.object(drops, "_drop_stays", return_value=stays),
         ):
-            for _ in range(4):
-                start = now[0]
+            for at_this_look in (*offers, [], []):
+                left = iter(at_this_look)
+                taps.clear()
                 held = drops.pick(runtime.capture(), 1.0)
-                steps.append((held, round(now[0] - start - pickup.HOLD_SETTLE_S * held, 2)))
+                now[0] += 0.3 * held  # Getting back onto the line.
+                if held:
+                    drops.face_other_side()
+                waited = now[0] - held_at[0] - taps[0][1] - pickup.OTHER_SIDE_TAP_S if taps else 0.0
+                self.assertLess(waited, pickup.PROMPT_SHOWS_S + 0.06)
+                steps.append((held, list(taps), round(min(waited, pickup.PROMPT_SHOWS_S), 2)))
         return steps
 
-    def test_waits_only_after_a_drop_beside_the_line_and_only_once(self) -> None:
-        no_wait = [(True, 0.0), (False, 0.0), (False, 0.0), (False, 0.0)]
-        longest = round(pickup.PROMPT_BACK_S - pickup.HOLD_SETTLE_S, 2)
+    def test_taps_once_after_a_drop_beside_the_line_and_waits_for_the_prompt(self) -> None:
+        nothing = (False, [], 0.0)
+        when, longest = pickup.KEYS_AGAIN_S, pickup.PROMPT_SHOWS_S
         for name, offers, steps in (
-            ("on the line", [12.0], no_wait),
-            ("its name is not shown", [math.nan], no_wait),
-            ("nothing on the other side", [-90.0], [(True, 0.0), (False, longest), (False, 0.0), (False, 0.0)]),
-            # Offered at the third look while waiting; then both sides are done.
-            ("one on the other side", [-90.0, None, None, None, 95.0], [(True, 0.0), (True, 0.36), (False, 0.0), (False, 0.0)]),
-            ("offered at once", [90.0, -95.0], [(True, 0.0), (True, 0.0), (False, 0.0), (False, 0.0)]),
+            ("on the line", [[12.0]], [(True, [], 0.0)]),
+            ("its name is not shown", [[math.nan]], [(True, [], 0.0)]),
+            ("nothing on the other side", [[-90.0]], [(True, [("right", when)], longest)]),
+            ("one on the other side", [[90.0, None, None, -95.0], [-95.0]], [(True, [("left", when)], 0.15), (True, [], 0.0)]),
+            ("the same side again", [[90.0, 80.0], [80.0]], [(True, [("left", when)], 0.05), (True, [], 0.0)]),
+            (
+                "the next row", [[90.0], [], [-95.0]],
+                [(True, [("left", when)], longest), nothing, (True, [("right", when)], longest)],
+            ),
         ):
             with self.subTest(name):
-                self.assertEqual(self._looks(offers), steps)
-        self.assertEqual(self._looks([-90.0], trees_both_sides=False), no_wait)  # Sideways: trees on one side only.
+                self.assertEqual(self._looks(*offers), [*steps, nothing, nothing])
+        no_tap = [(True, [], 0.0), nothing, nothing]
+        self.assertEqual(self._looks([-90.0], trees_both_sides=False), no_tap)  # Sideways.
+        self.assertEqual(self._looks([-90.0], stays=True), no_tap)  # Cannot be picked up: walks past the drops here.
+
+    def test_turns_only_where_the_line_goes_straight_on(self) -> None:
+        def view(ahead_px: float, **kwargs) -> LineRouteView:
+            return LineRouteView(
+                rail_x=640.0, skew_deg=0.0, ahead_px=ahead_px, behind_px=200.0, branches=(), end_ahead=False,
+                hidden_ahead=False, line_px=5000, **{"under_feet": True, "gap_behind_px": 0.0, **kwargs},
+            )
+
+        for name, here, straight in (
+            ("straight", view(358.0), True),
+            ("at a corner or the end", view(10.0), False),
+            ("past the end, another row further on", view(358.0, under_feet=False, gap_behind_px=60.0), False),
+            ("no line", None, False),
+        ):
+            nav = LineRouteNavigator(observe=lambda frame: None)
+            with (
+                self.subTest(name),
+                patch.object(line_route, "recenter_on_rail"),
+                patch.object(line_route, "settled_line_view", return_value=here),
+                patch.object(nav, "_back_onto_end"),
+            ):
+                self.assertIs(nav.return_from_detour(SimpleNamespace(stopped=False), None), straight)
 
 
 class BlockedTests(unittest.TestCase):

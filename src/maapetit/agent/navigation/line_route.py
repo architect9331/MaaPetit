@@ -984,14 +984,15 @@ class LineRouteNavigator:
 
     def return_from_detour(
         self, runtime: Runtime, adapter: ForegroundInput, *, first_turn_s: float = 0.0, log_tag: str | None = None
-    ) -> None:
+    ) -> bool:
         """Get back onto the line after something else than walking took the character off it (fetching a drop).
 
         That went along the leg as well: a corner or the end seen before is no longer where it was, and the corner last
-        turned at can lie well behind by now.
+        turned at can lie well behind by now. Returns whether the line goes straight on ahead from here.
         """
         recenter_on_rail(runtime, adapter, self._observe_line, first_turn_s=first_turn_s, log_tag=log_tag)
         here = settled_line_view(runtime, self._observe_line)
+        straight = here is not None and here.rail_x is not None and here.ahead_px >= LEG_GOES_ON_PX
         if (
             here is not None
             and here.gap_behind_px is not None
@@ -1001,11 +1002,13 @@ class LineRouteNavigator:
         ):
             # Past a corner or the line's end. A line further ahead is another stretch, whatever it looks like.
             self._back_onto_end(runtime, adapter, here)
+            straight = False
         self.reset_leg()
         self.reset_after_activity(runtime, adapter, align_camera=False)
         self.since_turn_known = False
         if here is not None and (bend := next((br for br in here.branches if br.back), None)) is not None:
             self.came_from = bend.side  # Carried over it: right past a Z bend it would pass for a corner to turn at.
+        return straight
 
     def _walk(self, runtime: Runtime, adapter: ForegroundInput, binding: str, seconds: float) -> None:
         hold_binding_timed(adapter, binding, seconds)
