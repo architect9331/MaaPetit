@@ -3380,6 +3380,7 @@ export default {
     cellAlien: '奇异',
     cellEmpty: '留空',
     cellPending: '待冲',
+    cellPendingTip: '差一天成熟、已浇精品提质肥的同种普通苗',
     cellKingShort: '王',
     cellGiantShort: '丰',
     cellAlienShort: '奇',

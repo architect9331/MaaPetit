@@ -3409,6 +3409,7 @@ export default {
     cellAlien: '奇異',
     cellEmpty: '空欄',
     cellPending: '候補',
+    cellPendingTip: 'あと1日で成熟する、上質肥料を与えた同種の普通の苗',
     cellKingShort: '王',
     cellGiantShort: '豊',
     cellAlienShort: '奇',

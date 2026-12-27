@@ -294,6 +294,19 @@ describe('workbench detail navigation', () => {
     expect(holder.elements('button').filter((entry) => entry.getAttribute('data-collect-icon') !== null).length).toBeGreaterThan(1);
   });
 
+  it('shows the pending explanation only on seed cells in the king formation', async () => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose }));
+    await click(button(i18n.t('cropWorkbench.formKing')));
+    const pendingCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellPending'));
+    expect(pendingCells).toHaveLength(2);
+    expect(pendingCells.every((entry) => entry.getAttribute('data-mp-tooltip') === i18n.t('cropWorkbench.cellPendingTip'))).toBe(true);
+    const nonPendingCells = dom.document.body.elements('div').filter((entry) =>
+      ['cellGiant', 'cellAlien', 'cellEmpty'].some((key) => text(entry) === i18n.t(`cropWorkbench.${key}`)),
+    );
+    expect(nonPendingCells.length).toBeGreaterThan(0);
+    expect(nonPendingCells.every((entry) => entry.getAttribute('data-mp-tooltip') === null)).toBe(true);
+  });
+
   it('folds the fruit index and level roadmap into the crop page', async () => {
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
     // No separate index tab any more: its progress, forms and level roadmap sit above the cards.

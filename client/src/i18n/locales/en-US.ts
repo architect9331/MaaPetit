@@ -3441,6 +3441,7 @@ export default {
     cellAlien: 'Alien',
     cellEmpty: 'Empty',
     cellPending: 'Target',
+    cellPendingTip: 'A same-crop normal seedling one day from maturity, watered with Superior Fertilizer',
     cellKingShort: 'King',
     cellGiantShort: 'Giant',
     cellAlienShort: 'Alien',

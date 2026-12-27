@@ -3317,6 +3317,7 @@ export default {
     cellAlien: 'Kỳ Dị',
     cellEmpty: 'Trống',
     cellPending: 'Mục tiêu',
+    cellPendingTip: 'Cây giống thường cùng loại, còn một ngày nữa là chín, đã bón Phân Thượng Hạng',
     cellKingShort: 'Vua',
     cellGiantShort: 'Tốt',
     cellAlienShort: 'Kỳ Dị',

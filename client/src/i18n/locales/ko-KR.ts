@@ -3397,6 +3397,7 @@ export default {
     cellAlien: '기이',
     cellEmpty: '비움',
     cellPending: '후보',
+    cellPendingTip: '하루 뒤 성숙하는, 고급 비료를 준 같은 작물의 일반 묘종',
     cellKingShort: '왕',
     cellGiantShort: '풍',
     cellAlienShort: '기',
