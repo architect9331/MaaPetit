@@ -699,6 +699,225 @@
         }
       }
     },
+    "ValueCook_Fruit": {
+      "type": "select",
+      "label": "$option.ValueCook_Fruit.label",
+      "description": "$option.ValueCook_Fruit.description",
+      "default_case": "tree",
+      "cases": [
+        {
+          "name": "tree",
+          "label": "$option.ValueCook_Fruit.case.tree",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "fruit": "tree"
+              }
+            }
+          }
+        },
+        {
+          "name": "islet_tree",
+          "label": "$option.ValueCook_Fruit.case.islet_tree",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "fruit": "islet_tree"
+              }
+            }
+          }
+        },
+        {
+          "name": "crop",
+          "label": "$option.ValueCook_Fruit.case.crop",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "fruit": "crop"
+              }
+            }
+          }
+        },
+        {
+          "name": "bred",
+          "label": "$option.ValueCook_Fruit.case.bred",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "fruit": "bred"
+              }
+            }
+          }
+        },
+        {
+          "name": "limited",
+          "label": "$option.ValueCook_Fruit.case.limited",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "fruit": "limited"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ValueCook_Vegetable": {
+      "type": "select",
+      "label": "$option.ValueCook_Vegetable.label",
+      "description": "$option.ValueCook_Vegetable.description",
+      "default_case": "crop",
+      "cases": [
+        {
+          "name": "bamboo",
+          "label": "$option.ValueCook_Vegetable.case.bamboo",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "vegetable": "bamboo"
+              }
+            }
+          }
+        },
+        {
+          "name": "crop",
+          "label": "$option.ValueCook_Vegetable.case.crop",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "vegetable": "crop"
+              }
+            }
+          }
+        },
+        {
+          "name": "mushroom",
+          "label": "$option.ValueCook_Vegetable.case.mushroom",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "vegetable": "mushroom"
+              }
+            }
+          }
+        },
+        {
+          "name": "bred",
+          "label": "$option.ValueCook_Vegetable.case.bred",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "vegetable": "bred"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ValueCook_Fish": {
+      "type": "select",
+      "label": "$option.ValueCook_Fish.label",
+      "description": "$option.ValueCook_Fish.description",
+      "default_case": "home",
+      "cases": [
+        {
+          "name": "home",
+          "label": "$option.ValueCook_Fish.case.home",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "fish": "home"
+              }
+            }
+          }
+        },
+        {
+          "name": "beach",
+          "label": "$option.ValueCook_Fish.case.beach",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "fish": "beach"
+              }
+            }
+          }
+        },
+        {
+          "name": "islet",
+          "label": "$option.ValueCook_Fish.case.islet",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "fish": "islet"
+              }
+            }
+          }
+        },
+        {
+          "name": "limited",
+          "label": "$option.ValueCook_Fish.case.limited",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "fish": "limited"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ValueCook_Flower": {
+      "type": "select",
+      "label": "$option.ValueCook_Flower.label",
+      "description": "$option.ValueCook_Flower.description",
+      "default_case": "shop",
+      "cases": [
+        {
+          "name": "shop",
+          "label": "$option.ValueCook_Flower.case.shop",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "flower": "shop"
+              }
+            }
+          }
+        },
+        {
+          "name": "islet",
+          "label": "$option.ValueCook_Flower.case.islet",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "flower": "islet"
+              }
+            }
+          }
+        },
+        {
+          "name": "bred",
+          "label": "$option.ValueCook_Flower.case.bred",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "flower": "bred"
+              }
+            }
+          }
+        },
+        {
+          "name": "limited",
+          "label": "$option.ValueCook_Flower.case.limited",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "flower": "limited"
+              }
+            }
+          }
+        }
+      ]
+    },
     "ValueCook_MaxQuality": {
       "type": "select",
       "label": "$option.ValueCook_MaxQuality.label",
@@ -1054,6 +1273,10 @@
       "option": [
         "ValueCook_Least",
         "ValueCook_Portions",
+        "ValueCook_Fruit",
+        "ValueCook_Vegetable",
+        "ValueCook_Fish",
+        "ValueCook_Flower",
         "ValueCook_MaxQuality",
         "ValueCook_MaxStars",
         "ValueCook_Keep",

@@ -168,7 +168,7 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `fishing_coastal` | `tasks/Fishing.json` | `MaaPetit_CoastalFishing` | `periodic` | `false` | `CoastalFishing_MaxCatches`, `CoastalFishing_CustomStop`, `CoastalFishing_AutoRecover`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
 | `fishing_bazaar_bridge` | `tasks/Fishing.json` | `MaaPetit_BazaarBridgeFishing` | `periodic` | `false` | `BazaarFishing_MaxCatches`, `BazaarFishing_AvoidCompetition`, `BazaarFishing_AutoEat`, `BazaarFishing_RecordHarvest` |
 | `auto_cook` | `tasks/Cooking.json` | `MaaPetit_AutoCook` | `periodic` | `false` | `AutoCook_Scope` (case `selected` reveals `AutoCook_MaxRounds`, case `plan` reveals `AutoCook_Plan`, `AutoCook_MaxStars`, `AutoCook_Reserve`), `AutoCook_MaxQuality`, `AutoCook_MaxBatch`, `AutoCook_StopWhenFull`, `AutoCook_MiracleFeastScreenshot` |
-| `value_cook` | `tasks/Cooking.json` | `MaaPetit_ValueCook` | `periodic` | `false` | `ValueCook_Least`, `ValueCook_Portions`, `ValueCook_MaxQuality`, `ValueCook_MaxStars`, `ValueCook_Keep`, `ValueCook_Preview` |
+| `value_cook` | `tasks/Cooking.json` | `MaaPetit_ValueCook` | `periodic` | `false` | `ValueCook_Least`, `ValueCook_Portions`, `ValueCook_Fruit`, `ValueCook_Vegetable`, `ValueCook_Fish`, `ValueCook_Flower`, `ValueCook_MaxQuality`, `ValueCook_MaxStars`, `ValueCook_Keep`, `ValueCook_Preview` |
 | `shop_bulk_buy` | `tasks/Cooking.json` | `MaaPetit_ShopBulkBuy` | `periodic` | `false` | `ShopBuy_Items`, `ShopBuy_Loops`, `ShopBuy_CustomLoops` |
 | `close_game` | `tasks/CloseGame.json` | `MaaPetit_CloseGame` | `game_control` | `false` | `CloseGame_Mode` |
 | `coastal_patrol_test` | `tasks/Fishing.json` | `MaaPetit_CoastalPatrolTest` | `developer` (hidden) | `false` | None |
@@ -276,6 +276,10 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `AutoCook_StopWhenFull` | `auto_cook` | `switch` | `Yes`, `No` | `"No"` |
 | `ValueCook_Least` | `value_cook` | `select` | `best` (+0.4 only), `good` (+0.2 and up), `even` (0 and up), sent as `least` | `"good"` |
 | `ValueCook_Portions` | `value_cook` | `input` | `portions` (`pipeline_type: "int"`, 0–999), sent as `max_portions`; 0 means no limit | `"0"` |
+| `ValueCook_Fruit` | `value_cook` | `select` | `tree` (Plum, Mango), `islet_tree` (Apple, Avocado, Cactus Fruit), `crop` (Strawberry, Pineapple, Melon), `bred` (Dragon Fruit, Passion Fruit, and Strange, Plump and Dreamcrown fruit), `limited` (Blueberry), sent as `fruit`. The values of these four options are the tiers in `resource/data/ingredient_tiers.json`; each includes those before it | `"tree"` |
+| `ValueCook_Vegetable` | `value_cook` | `select` | `bamboo` (Bamboo Shoot), `crop` (common crops), `mushroom` (mushrooms), `bred` (Garlic, and Strange, Plump and Dreamcrown vegetables), sent as `vegetable` | `"crop"` |
+| `ValueCook_Fish` | `value_cook` | `select` | `home` (common lake and sea fish), `beach` (beachcombing seafood), `islet` (from the permanent islets), `limited` (from the Season of Snowfall), sent as `fish` | `"home"` |
+| `ValueCook_Flower` | `value_cook` | `select` | `shop` (with seeds in the shop), `islet` (from the permanent islets), `bred` (bred colors), `limited` (Winter Adonis), sent as `flower` | `"shop"` |
 | `ValueCook_MaxQuality` | `value_cook` | `select` | `white`, `blue`, `purple`, `gold`, sent as `max_quality` | `"white"` |
 | `ValueCook_MaxStars` | `value_cook` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars` | `"3"` |
 | `ValueCook_Keep` | `value_cook` | `input` | `keep` (`pipeline_type: "int"`, 0–999): how many of each ingredient to keep at each star level | `"0"` |

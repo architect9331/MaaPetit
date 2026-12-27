@@ -8,9 +8,11 @@ ingredient in two slots, until none is left that adds as much as 凑整要求 as
 are made.
 
 What may be used: the qualities of 食材品质范围 and the star levels of 可用星级, less what 每种食材保留几个
-keeps of each ingredient at each star level. Every slot is a chosen one, so 自动做菜's own steps do
-the cooking (``cook_dish``): a slot is filled through its list, and nothing is cooked while one shows
-another ingredient than the chosen one, a quality out of range or a batch that does not read.
+keeps of each ingredient at each star level. Fruit, vegetables, fish and flowers each are open up to
+a tier (水果放开到 and the like, ``allowed``): the harder ones to come by stay in the bag. Every slot
+is a chosen one, so 自动做菜's own steps do the cooking (``cook_dish``): a slot is filled through its
+list, and nothing is cooked while one shows another ingredient than the chosen one, a quality out of
+range or a batch that does not read.
 
 The stock is one reading, less what the rounds since used. It can only be short of what is there
 (a stack in a slot can hide its stars, a count may not read), so the lists are read once more
@@ -24,7 +26,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from maapetit.agent.cooking_text import CookingText
-from maapetit.agent.cuisine_catalog import load_catalog
+from maapetit.agent.cuisine_catalog import Material, Tier, load_catalog, load_tiers
 from maapetit.agent.next.l3 import STAR_LEVELS, CookRun, MacroFailed, Reserve, SlotChoice, StoveMacros
 from maapetit.agent.next.l3.cooking_slots import Survey
 from maapetit.agent.task_control import TaskStopped
@@ -46,10 +48,14 @@ from .cooking_value_plan import Combo, Unit, best, only_choice, schedule, signed
 TASK = "性价比做饭"
 PERFECT = 4  # proficiency 完美: only then a dish sells for more than its ingredients
 LEAST = {"best": 4, "good": 2, "even": 0}  # 凑整要求: the least the rounding is to add, in tenths
+# What each kind of ingredient is open to when the task does not say (a tier of ``load_tiers``).
+OPEN_TO = {"fruit": "tree", "vegetable": "crop", "fish": "home", "flower": "shop"}
+KIND_NAMES = {"fruit": "水果", "vegetable": "蔬菜", "fish": "鱼和海鲜", "flower": "花"}
 NO_PAIR = "no_pair"
 NO_PAIR_TEXT = "没有划算的搭配了"
 MISSES = 3  # combinations in a row the slots could not be filled with: the reading must be wrong
 PLAN_LINES = 20  # combinations of the plan the log names
+NAMES = 6  # ingredients of a slot the log names
 QUALITY_NAMES = ("白色", "蓝色", "紫色", "金色")
 
 
@@ -59,37 +65,66 @@ class Takings:
 
     rounds: int = 0
     portions: int = 0
-    worth: int = 0  # the resale value of the ingredients
+    worth: int = 0  # what the ingredients sell for, those from the shop what they cost
     sale: int = 0  # what the dishes sell for
     extra: int = 0  # what the rounding adds to that, in tenths
+    bought: bool = False  # some of them came from the shop
 
     def add(self, combo: Combo, portions: int, rounds: int = 0) -> None:
         self.rounds += rounds
         self.portions += portions
-        self.worth += combo.total * portions
+        self.worth += combo.cost * portions
         self.sale += combo.sale * portions
         self.extra += combo.rounding * portions
+        self.bought = self.bought or any(unit.bought for unit in combo.units)
 
     def describe(self) -> str:
-        return (f"{self.portions} 份，食材回收价共 {self.worth} 碎钱，成品共卖 {self.sale} 碎钱，"
+        value = "食材成本（肉、蛋、奶按买价，其余按回收价）" if self.bought else "食材回收价"
+        return (f"{self.portions} 份，{value}共 {self.worth} 碎钱，成品共卖 {self.sale} 碎钱，"
                 f"多赚 {self.sale - self.worth}，其中凑整 {signed(self.extra)}")
+
+
+def allowed(names: Sequence[str], tiers: Mapping[str, Tier], limits: Mapping[str, int]) -> tuple[list[str], bool]:
+    """Which of a slot's ``names`` may go in: those as easy to come by as the ``limits`` say (the
+    level each kind is open to). A slot that takes none of them gets the easiest of what it does
+    take, for the dish cannot be made without, and the second value is True. 肉, 蛋 and 奶 are of no
+    kind: they cost five times what they sell for and only go where nothing else does."""
+    ranked = [name for name in names if name in tiers]
+    within = [name for name in ranked if tiers[name].level <= limits[tiers[name].kind]]
+    if within or not ranked:
+        return within or list(names), False
+    easiest = min(tiers[name].level for name in ranked)
+    return [name for name in ranked if tiers[name].level == easiest], True
 
 
 class Pantry:
     """What the bag holds for one dish: the units each slot may take (``slots``), how many of each
     may still be used (``stock``), and the reading of the lists behind it (``readings``), which
-    ``cook_dish`` finds the stacks by. ``keep`` is how many to leave of each unit."""
+    ``cook_dish`` finds the stacks by. ``keep`` is how many to leave of each unit, ``limits`` the
+    level each kind of ingredient is open to, and ``beyond`` what goes in the slots that take nothing
+    within them."""
 
-    def __init__(self, recipes: Recipes, prices: Mapping[str, Sequence[int]], dish: str, *,
-                 keep: int, max_rank: int, max_stars: int):
+    def __init__(self, recipes: Recipes, materials: Mapping[str, Material], dish: str, *,
+                 keep: int, max_rank: int, max_stars: int, limits: Mapping[str, int]):
         self._keep, self._max_rank, self._max_stars, self._quality = keep, max_rank, max_stars, recipes.quality
         self.names = [tuple(dict.fromkeys(names)) for names in recipes.slots.get(dish, ())]
         self.twice = only_choice(self.names)
-        self.slots = tuple(tuple(
-            Unit(price, name, stars)
-            for name in names if name in prices and recipes.quality[name] <= max_rank
-            for stars, price in (zip(STAR_LEVELS, prices[name]) if name in recipes.starred else [(0, prices[name][0])])
-            if stars <= max_stars) for names in self.names)
+        self.beyond: dict[int, list[str]] = {}
+        tiers = {name: tier for steps in load_tiers().values() for tier in steps for name in tier.names}
+        slots: list[tuple[Unit, ...]] = []
+        for index, names in enumerate(self.names):
+            usable = [name for name in names if name in materials and recipes.quality[name] <= max_rank]
+            usable, forced = allowed(usable, tiers, limits)
+            if forced:
+                self.beyond[index] = usable
+            units = []
+            for name in usable:
+                prices, tier = materials[name].sell_prices, tiers.get(name)
+                for stars, price in zip(STAR_LEVELS, prices) if name in recipes.starred else [(0, prices[0])]:
+                    if stars <= max_stars:
+                        units.append(Unit(price, name, stars, tier.level if tier else 1, materials[name].buy_price or 0))
+            slots.append(tuple(units))
+        self.slots = tuple(slots)
         # The lists are read with every ingredient a slot may take, those with stars apart from the others.
         self._lists = []
         for index, units in enumerate(self.slots):
@@ -145,8 +180,8 @@ class Pantry:
 
     def used(self, combo: Combo, portions: int, spent: Sequence[int] = ()) -> None:
         """Take ``portions`` of ``combo`` off the stock, and all of what the list had no more of (the
-        slots ``spent``). ``cook_dish`` counts the readings down too, but by the quality colour it
-        sees on each slot, and one misread would let the next round into what is to be left. The
+        slots ``spent``). ``cook_dish`` counts the readings down too, but only by what it could read
+        off the slots, and that must not let the next round into what is to be left. The
         slots were filled anew, so which stacks they showed when the lists were read is forgotten."""
         for unit in combo.units:
             self.stock[unit] = max(0, self.stock[unit] - portions)
@@ -243,6 +278,20 @@ def _short_slot(recipes: Recipes, names: Sequence[str], index: int, max_rank: in
     return f"第 {index + 1} 格能放的食材没有价格资料"
 
 
+def _some(names: Sequence[str]) -> str:
+    """``names`` for the log, the first few of many."""
+    return "、".join(names[:NAMES]) + (f" 等 {len(names)} 种" if len(names) > NAMES else "")
+
+
+def _stock_text(pantry: Pantry) -> str:
+    """What there is for each slot, the most first: why nothing goes together."""
+    lines = []
+    for index, units in enumerate(pantry.slots, 1):
+        there = sorted((unit for unit in units if pantry.stock.get(unit, 0)), key=lambda unit: -pantry.stock[unit])
+        lines.append(f"第 {index} 格：" + (_some([f"{unit} × {pantry.stock[unit]}" for unit in there]) or "没有"))
+    return "放开的食材里能用的：\n" + "\n".join(lines)
+
+
 def _count(value: Any) -> int | None:
     """A whole number of 0 or more, as a number or its digits; None for anything else."""
     text = str(value).strip()
@@ -275,6 +324,12 @@ def value_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
     keep = _count(params.get("keep", 0))
     if keep is None:
         errors.append(f"保留个数「{params.get('keep')}」不是 0 或正整数")
+    limits: dict[str, int] = {}
+    for kind, tiers in load_tiers().items():
+        to = params.get(kind, OPEN_TO[kind])
+        limits.update((kind, tier.level) for tier in tiers if tier.id == to)
+        if kind not in limits:
+            errors.append(f"「{KIND_NAMES[kind]}放开到」的「{to}」认不出")
     if errors or keep is None:
         for error in errors:
             stove.log(error)
@@ -312,8 +367,9 @@ def value_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
         if tier != PERFECT:
             return end(f"「{dish}」" + ("的熟练度没读出来" if tier is None else "还没到「完美」，售价就是食材回收价，怎么搭配都一样"),
                        done=False)
-        prices = {material.name: material.sell_prices for material in catalog.materials.values() if material.sell_prices}
-        pantry = Pantry(recipes, prices, dish, keep=keep, max_rank=max_rank, max_stars=settings.max_stars)
+        materials = {material.name: material for material in catalog.materials.values() if material.sell_prices}
+        pantry = Pantry(recipes, materials, dish, keep=keep, max_rank=max_rank, max_stars=settings.max_stars,
+                        limits=limits)
         if not pantry.slots:
             return end(f"没有「{dish}」的槽位资料", done=False)
         for index, units in enumerate(pantry.slots):
@@ -324,11 +380,14 @@ def value_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
         stove.log(f"{TASK}已启动：「{dish}」，"
                   + (f"最多做 {settings.max_portions} 份" if settings.max_portions else "做到没有划算的搭配为止")
                   + f"，每份凑整至少 {signed(least)}" + (f"，每种食材的每个星级各留 {keep} 个" if keep else "") + "。")
+        for index, names in pantry.beyond.items():
+            stove.log(f"第 {index + 1} 格不收放开的食材，用它收的最容易得到的一档：{_some(names)}。")
+        for unit in dict.fromkeys(unit for units in pantry.slots for unit in units if unit.bought):
+            stove.log(f"「{unit.name}」按买价 {unit.bought} 碎钱一个算成本，算下来不赚的搭配不做。")
         try:
             pantry.read(stove, account)
             plan = schedule(pantry.slots, pantry.stock, least=least, twice=pantry.twice, limit=settings.max_portions)
-            if plan:
-                stove.log(_plan_text(plan, settings.max_portions))
+            stove.log(_plan_text(plan, settings.max_portions) if plan else _stock_text(pantry))
             if preview:
                 for combo in plan:
                     takings.add(combo, combo.portions)

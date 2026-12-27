@@ -58,11 +58,26 @@ A dish at Perfect sells for the total resale value of its ingredients plus 20%, 
 | --- | --- | --- |
 | **Rounding gain** | `+0.4 only`, `+0.2 and up (default)`, `No loss (0 and up)` | How much a portion must gain to be cooked. Combinations that lose are never cooked |
 | **Maximum portions** | 0–999, 0 by default | Stops after this many; 0 means no limit. Each round makes up to 5 |
+| **Fruit Up To**, **Vegetables Up To**, **Fish & Seafood Up To**, **Flowers Up To** | See the steps below | How far down the steps each kind of ingredient may be used. The defaults are steps 1, 2, 1 and 1 |
 | **Ingredient Quality Range** | `White Only (Default)`, `Blue & Below`, `Purple & Below`, `Gold & Below` | Uses only ingredients of this quality and below. A dish with a slot that takes only purple ingredients, such as Fruit-Infused Fish Stew, needs Purple & Below |
 | **Star levels** | `1★ only`, `2★ & below`, `Any stars (default)` | Uses only ingredients up to this star level. Each level has its own resale value, so allowing more levels gives more combinations |
 | **Keep of each ingredient** | 0–999, 0 by default | Leaves at least this many of every ingredient at each star level |
 | **Plan only** | Off (default), On | Only reads your stock and writes the plan to the log; cooks nothing and uses no ingredients |
 
+Ingredients are sorted into steps by how hard they are to come by, the hardest at the bottom. The task uses the step you pick and every step above it:
+
+| Step | Fruit | Vegetables | Fish & seafood | Flowers |
+| --- | --- | --- | --- | --- |
+| 1 | Plum, Mango | Bamboo Shoot | Common lake and sea fish: all that can be caught on the home planets, seasonal ones included | Those the shop sells seeds for, such as Lily, Mooncycle Rose and Sunflower |
+| 2 | Apple, Avocado, Cactus Fruit | Common crops, grain included: 10 kinds such as Tomato, Potato and Wheat, stunted and normal | Seafood from beachcombing on the home planets | Those of the permanent islets, such as Bellflower and Canna |
+| 3 | Strawberry, Pineapple, Melon, stunted and normal | Mushrooms | Fish and seafood of the permanent islets | Bred blue, purple and gold flowers |
+| 4 | Dragon Fruit, Passion Fruit, and Strange, Plump and Dreamcrown fruit | Garlic, and Strange, Plump and Dreamcrown vegetables | Fish and seafood of the Season of Snowfall | Winter Adonis (Season of Snowfall) |
+| 5 | Blueberry (Season of Snowfall) | | | |
+
+- When combinations gain the same, the upper steps are used first, and within a step the ingredient you have the most of.
+- Some slots take nothing from the steps you allow, such as a slot that only takes Blueberry. Such a slot gets the uppermost step it takes, as the dish could not be cooked otherwise, and the log says so.
+- Meat, Egg and Milk have no steps. They only go into slots that take nothing else, and they count at their shop price of 10 Dough each. Combinations that do not make up for it are not cooked, so a dish with one of them may not be cooked at all when its other ingredients are cheap.
+- The limits on quality and stars still apply on top of this.
 - The task chooses the ingredient of every slot. Filling the slots and the checks before each round are the same as in Auto-Cooking, see [Checks and Portions](#checks-and-portions) and [Chosen Ingredients](#chosen-ingredients).
 - Every slot gets a different ingredient. With the same fish in two slots, the game may refill one of them with another fish for the next round, so one fish never goes into two slots, not even at two star levels. The only exception is a dish with several slots that take nothing but the same ingredient.
 - An ingredient whose count does not read is left out at first. When the combinations it found are used up, the task looks through the lists once more and goes on with anything it missed.

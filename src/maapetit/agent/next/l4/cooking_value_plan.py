@@ -10,6 +10,11 @@ cook, and a slot keeps its ingredient only while the others hold different ones:
 in both, the next cook may be made of another fish. Two slots that take nothing else (竹笋 in
 珍蟹腌笃鲜) are the exception (``only_choice``).
 
+Among combinations that round alike, the one of the ingredients easiest to come by goes first
+(``Unit.tier``), so that 李子 and 芒果 from the trees go in before the 蓝莓 of a season.
+肉, 蛋 and 奶 cost more in the shop than they sell for (``Unit.bought``): a combination has to make up
+for that.
+
 ``best`` picks the next combination; the task cooks it as far as it says and asks again with what is
 left. Taking the best rounding first loses little or nothing: when two dishes swap an ingredient,
 what the rounding adds to both together stays the same or changes by a whole coin, and it cannot
@@ -22,7 +27,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import permutations, product
 
 BATCH = 5  # dishes of a full round: a combination for fewer waits for the others of its rounding
@@ -50,6 +55,13 @@ class Unit:
     price: int
     name: str
     stars: int = 0
+    tier: int = field(default=1, compare=False)  # how hard it is to come by among its kind: 1 is the easiest
+    bought: int = field(default=0, compare=False)  # what it costs in the shop, when it comes from there
+
+    @property
+    def cost(self) -> int:
+        """What one less of it is worth: what it sells for, or what another one costs."""
+        return max(self.price, self.bought)
 
     def __str__(self) -> str:
         return f"{self.name} {self.stars}★" if self.stars else self.name
@@ -75,6 +87,10 @@ class Combo:
         return sale(self.total)
 
     @property
+    def cost(self) -> int:
+        return sum(unit.cost for unit in self.units)
+
+    @property
     def key(self) -> tuple[Unit, ...]:
         """The units whatever slot each is in, for ``best``'s ``skip``."""
         return tuple(sorted(self.units))
@@ -82,8 +98,10 @@ class Combo:
     def describe(self) -> str:
         """For the log, e.g. ``草鱼 1★ + 罗非鱼 1★（14 + 14 = 28，卖 34，凑整 +0.4）``."""
         prices = " + ".join(str(unit.price) for unit in self.units)
+        bought = "".join(f"，{unit.name}买来要 {unit.bought}" for unit in dict.fromkeys(self.units) if unit.bought)
         return (" + ".join(map(str, self.units))
-                + f"（{prices} = {self.total}，卖 {self.sale}，凑整 {signed(self.rounding)}）")
+                + f"（{prices} = {self.total}，卖 {self.sale}，凑整 {signed(self.rounding)}{bought}"
+                + (f"，多赚 {self.sale - self.cost}）" if bought else "）"))
 
 
 def only_choice(accepts: Sequence[Sequence[str]]) -> frozenset[str]:
@@ -97,14 +115,24 @@ def portions(units: Sequence[Unit], stock: Mapping[Unit, int]) -> int:
     return min(stock.get(unit, 0) // units.count(unit) for unit in units)
 
 
+def _first(units: Sequence[Unit], stock: Mapping[Unit, int], need: int, count: int, bought: bool) -> list[Unit]:
+    """The units of a slot that ``_fill`` is to look at: the first ``count`` there are ``need`` of. With
+    something ``bought`` in the dish these may be too cheap to make up for it: then the dearest too."""
+    there = [unit for unit in units if stock[unit] >= need]
+    dearest = sorted(there, key=lambda unit: -unit.price)[:count] if bought else ()
+    return [unit for index, unit in enumerate(there) if index < count or unit in dearest]
+
+
 def _fill(lists: Sequence[Sequence[Unit]], stock: Mapping[Unit, int], need: int, twice: Collection[str],
           skip: Collection[tuple[Unit, ...]]) -> tuple[Unit, ...] | None:
     """One unit out of each slot's list, for ``need`` portions: the first there is in the order of
-    the lists, with a different ingredient in every slot (one of ``twice``: the same star level)."""
+    the lists, with a different ingredient in every slot (one of ``twice``: the same star level), that
+    sells for more than it costs."""
     for units in product(*lists):
         names = [unit.name for unit in units]
         if (portions(units, stock) >= need and tuple(sorted(units)) not in skip
-                and all(names.count(unit.name) == (units.count(unit) if unit.name in twice else 1) for unit in units)):
+                and all(names.count(unit.name) == (units.count(unit) if unit.name in twice else 1) for unit in units)
+                and sale(sum(unit.price for unit in units)) > sum(unit.cost for unit in units)):
             return units
     return None
 
@@ -131,14 +159,16 @@ def _seated(units: Sequence[Unit], slots: Sequence[Collection[Unit]], current: S
 
 def best(slots: Sequence[Collection[Unit]], stock: Mapping[Unit, int], *, least: int, twice: Collection[str] = (),
          current: Sequence[Unit] = (), skip: Collection[tuple[Unit, ...]] = ()) -> Combo | None:
-    """The combination to cook next: the best rounding of at least ``least`` tenths, then one that
-    fills a round, then one that keeps what a narrower slot takes (any freshwater fish) out of a
-    wider one (any fish), then the one for the most portions. None when nothing is left. ``twice``
+    """The combination to cook next: the best rounding of at least ``least`` tenths, then the one whose
+    ingredients are the easiest to come by, then one that fills a round, then one that keeps what a
+    narrower slot takes (any freshwater fish) out of a wider one (any fish), then the one for the most
+    portions. None when nothing is left, or nothing that sells for more than it costs. ``twice``
     are the ingredients that may go in several slots (``only_choice``), ``current`` is what the slots
     hold, and ``skip`` are combinations the kitchen could not make (``Combo.key``)."""
     # Units whose prices have the same remainder by 5 round alike, so only the remainder of each slot
-    # is gone through, and the order of its units says which one it gets: the ingredient there is
-    # the most of. Another slot may have that one, at any of its star levels, so a few are looked at.
+    # is gone through, and the order of its units says which one it gets: the easiest to come by, and
+    # of those the ingredient there is the most of. Another slot may have that one, at any of its star
+    # levels, so a few are looked at.
     kept = 3 * len(slots) - 2 + len(skip)
     narrower = [{unit for other in slots if len(other) < len(units) for unit in other} for units in slots]
     classes: list[dict[int, list[Unit]]] = []
@@ -151,25 +181,35 @@ def best(slots: Sequence[Collection[Unit]], stock: Mapping[Unit, int], *, least:
             held: Counter[str] = Counter()
             for unit in group:
                 held[unit.name] += stock[unit]
-            group.sort(key=lambda unit: (unit in wanted, -held[unit.name], -stock[unit], unit))
+            group.sort(key=lambda unit: (unit.tier, unit in wanted, -held[unit.name], -stock[unit], unit))
         classes.append(groups)
-    found: list[tuple[tuple[int, bool, int, int, tuple[Unit, ...]], Combo]] = []
-    for need in (BATCH, 1):
-        for remainders in product(*classes):
-            if rounding(sum(remainders)) < least:
-                continue
-            lists = [groups[remainder] for groups, remainder in zip(classes, remainders)]
-            units = _fill([[unit for unit in group if stock[unit] >= need][:kept] for group in lists],
-                          stock, need, twice, skip)
-            if units is None:
-                continue
-            made = portions(units, stock)
-            if len(slots) == 2:  # in whole rounds, and at least one
-                made = min(made, max(1, -(-_room(units, lists, stock) // BATCH)) * BATCH)
-            combo = Combo(_seated(units, slots, current), made)
-            taken = sum(unit in wanted for unit, wanted in zip(units, narrower))
-            found.append(((-combo.rounding, made < BATCH, taken, -made, combo.key), combo))
-    return min(found, key=lambda item: item[0])[1] if found else None
+    ways: dict[int, list[tuple[int, ...]]] = {}
+    for remainders in product(*classes):
+        ways.setdefault(rounding(sum(remainders)), []).append(remainders)
+    # A slot counts from the easiest tier it takes: one for 蓝莓 alone does not open the others to
+    # fish that are as hard to come by.
+    easiest = [min((unit.tier for unit in units), default=1) for units in slots]
+    steps = sorted({unit.tier - tier for units, tier in zip(slots, easiest) for unit in units})
+    bought = any(unit.bought for units in slots for unit in units)
+    for extra, step in product(sorted((extra for extra in ways if extra >= least), reverse=True), steps):
+        found: list[tuple[tuple[list[int], bool, int, int, tuple[Unit, ...]], Combo]] = []
+        for remainders in ways[extra]:
+            lists = [[unit for unit in groups[remainder] if unit.tier - tier <= step]
+                     for groups, remainder, tier in zip(classes, remainders, easiest)]
+            for need in (BATCH, 1):
+                units = _fill([_first(group, stock, need, kept, bought) for group in lists], stock, need, twice, skip)
+                if units is None:
+                    continue
+                made = portions(units, stock)
+                if len(slots) == 2:  # in whole rounds, and at least one
+                    made = min(made, max(1, -(-_room(units, lists, stock) // BATCH)) * BATCH)
+                combo = Combo(_seated(units, slots, current), made)
+                rare = sorted((unit.tier - tier for unit, tier in zip(units, easiest)), reverse=True)
+                taken = sum(unit in wanted for unit, wanted in zip(units, narrower))
+                found.append(((rare, made < BATCH, taken, -made, combo.key), combo))
+        if found:
+            return min(found, key=lambda item: item[0])[1]
+    return None
 
 
 def schedule(slots: Sequence[Collection[Unit]], stock: Mapping[Unit, int], *, least: int,

@@ -15,12 +15,13 @@ from unittest.mock import patch
 
 import numpy as np
 
+from maapetit.agent.cuisine_catalog import load_catalog, load_tiers
 from maapetit.agent.next.l1 import Observation
 from maapetit.agent.next.l2.cooking_catalog import CookingCatalogVision
 from maapetit.agent.next.l2.cooking_picker import SlotIcon
 from maapetit.agent.next.l3 import PENDING, CookRun, RecipeCatalogMacros
 from maapetit.agent.next.l4.cooking_auto_cook import Recipes
-from maapetit.agent.next.l4.cooking_value_cook import value_cook_task
+from maapetit.agent.next.l4.cooking_value_cook import OPEN_TO, Pantry, value_cook_task
 from maapetit.agent.next.l4.cooking_value_plan import (
     Combo, Unit, best, only_choice, portions, rounding, sale, schedule,
 )
@@ -111,6 +112,54 @@ class PairingTest(unittest.TestCase):
         stock = {river: 10, sea: 10, both: 10}
         plan = schedule(((river, both), (river, both, sea)), stock, least=4)
         self.assertEqual([(combo.units, combo.portions) for combo in plan], [((river, sea), 10)])
+
+    def test_what_is_easiest_to_come_by_goes_first(self):
+        """李子 and 芒果 come from the trees at home, 蓝莓 from the islets of a season."""
+        plum, mango = Unit(2, "李子"), Unit(2, "芒果")
+        apple, berry = Unit(2, "苹果", tier=2), Unit(2, "瘦小蓝莓", tier=5)
+        fruit, fish = (berry, apple, mango, plum), (self.BLACK,)
+        stock = {plum: 3, mango: 20, apple: 40, berry: 300, self.BLACK: 500}
+        plan = schedule((fruit, fish), stock, least=4)
+        self.assertEqual([(combo.units[0], combo.portions) for combo in plan],
+                         [(mango, 20), (plum, 3), (apple, 40), (berry, 300)])
+        # What rounds up more is still worth more: 6 + 17 = 23 before 2 + 17 = 19.
+        dear = Unit(6, "蓝莓", tier=5)
+        combo = best(((dear, plum), (self.CRUCIAN,)), dict.fromkeys((dear, plum, self.CRUCIAN), 9), least=2)
+        self.assertEqual((combo.units, combo.rounding), ((dear, self.CRUCIAN), 4))
+        # The rarest ingredient in a combination says how hard it is to make.
+        winter, islet = Unit(16, "写鲤", 1, tier=4), Unit(16, "三色锦鲤", 1, tier=3)
+        crop = Unit(2, "瘦小草莓", tier=3)
+        stock = {winter: 90, islet: 9, plum: 90, crop: 90}
+        self.assertEqual(best(((plum, crop), (winter, islet)), stock, least=4).units, (plum, islet))
+
+    def test_a_slot_for_something_rare_does_not_open_the_others(self):
+        berry, winter = Unit(2, "瘦小蓝莓", tier=5), Unit(16, "写鲤", 1, tier=4)
+        plan = schedule(((berry,), (winter, self.BLACK)), {berry: 60, winter: 50, self.BLACK: 20}, least=4)
+        self.assertEqual([(combo.units[1], combo.portions) for combo in plan], [(self.BLACK, 20), (winter, 40)])
+
+    def test_fish_easy_to_come_by_do_not_wait_for_rare_ones(self):
+        """``_room`` keeps some of a fish back for others left without a partner, but not for rare ones."""
+        winter = Unit(14, "银鱼", 1, tier=4)
+        fish = (self.GRASS, self.TILAPIA, winter)
+        plan = schedule((fish, fish), {self.GRASS: 300, self.TILAPIA: 40, winter: 280}, least=4)
+        self.assertEqual([(combo.key, combo.portions) for combo in plan],
+                         [((self.TILAPIA, self.GRASS), 40), ((self.GRASS, winter), 260)])
+
+    def test_what_comes_from_the_shop_has_to_be_made_up_for(self):
+        """蛋 costs 10 and sells for 2: a dish needs some 40 worth of other things to bring anything in."""
+        egg = Unit(2, "蛋", bought=10)
+        cheap = [Unit(11 + 5 * (index % 5), f"便宜{index}") for index in range(12)]  # up to 31, all of them +0.4
+        dear = Unit(41, "丰硕番茄", tier=4)
+        slots, stock = ((egg,), (*cheap, dear)), {egg: 99, **dict.fromkeys(cheap, 50), dear: 8}
+        plan = schedule(slots, stock, least=4)
+        self.assertEqual([(combo.units, combo.portions, combo.sale - combo.cost) for combo in plan], [((egg, dear), 8, 1)])
+        self.assertEqual(plan[0].describe(), "蛋 + 丰硕番茄（2 + 41 = 43，卖 52，凑整 +0.4，蛋买来要 10，多赚 1）")
+        # Two others make up for it together, though the first there are of each are too cheap.
+        fish = [Unit(3 + 5 * (index % 3), f"小鱼{index}", 1) for index in range(12)] + [Unit(28, "大鱼", 1)]
+        slots = ((egg,), (*cheap, dear), tuple(fish))
+        combo = best(slots, {egg: 99, **dict.fromkeys((*cheap, *fish), 50)}, least=-4)
+        self.assertGreater(combo.sale, combo.cost)
+        self.assertIsNone(best(((egg,), tuple(cheap)), stock, least=-4))
 
     def test_two_slots_hardly_lose_anything_against_every_other_way_to_cook(self):
         """What the rounding adds to small random bags against the most there is. 3 of 1,500 such bags
@@ -338,7 +387,8 @@ class ValueCookTaskTest(unittest.TestCase):
         """果香鱼壶: a purple fish and a fruit. The fish decides, by the last digit of its price. The
         slots of this kitchen always look white: what is to be left is left all the same."""
         recipes = Recipes.load()
-        fruit, fish = recipes.slots["果香鱼壶"]
+        fish = recipes.slots["果香鱼壶"][1]
+        fruit = "芒果",
         prices = {item["name"]: item["sellPrices"] for item in
                   json.loads((ROOT / "resource/data/material_prices.json").read_text(encoding="utf-8"))["items"]}
         self.assertNotIn(fruit[0], recipes.starred)
@@ -351,6 +401,62 @@ class ValueCookTaskTest(unittest.TestCase):
         self.assertEqual(self.stove.batches, [5, 5])
         self.assertFalse(self.run_task(screen, dish="果香鱼壶"))
         self.assertIn("第 2 格至少要用紫色食材，超出了「食材品质范围」", screen.logs[-1])
+
+    def test_only_what_the_task_is_open_to_goes_in(self):
+        """果酥烤鱼 takes any fruit and any purple fish, and all of these round up by 0.4. 彩石鳑鲏 lives in
+        the rivers at home, 写鲤 only on the islets of a season."""
+        stacks = ("芒果", 0, 0, 8), ("苹果", 0, 0, 9), ("瘦小蓝莓", 0, 0, 20), ("彩石鳑鲏", 1, 2, 30), ("写鲤", 2, 2, 30)
+        for opened, left in (({}, [0, 9, 20, 22, 30]),
+                             ({"fruit": "islet_tree"}, [0, 0, 20, 13, 30]),
+                             ({"fruit": "limited"}, [0, 0, 7, 0, 30]),
+                             ({"fruit": "limited", "fish": "limited"}, [0, 0, 0, 0, 23])):
+            with self.subTest(opened):
+                screen = self.kitchen(*stacks, other=[FISH[3]] * 5)
+                self.assertTrue(self.run_task(screen, dish="果酥烤鱼", max_quality="purple", **opened), screen.logs)
+                self.assertEqual(list(self.left(screen).values()), left, screen.logs)
+                self.assertFalse(any("不收放开的食材" in line for line in screen.logs))
+        # Nothing it is open to is there: the log says what each slot has.
+        screen = self.kitchen(("苹果", 0, 0, 9), ("彩石鳑鲏", 1, 2, 30), other=[FISH[1]] * 5)
+        self.assertTrue(self.run_task(screen, dish="果酥烤鱼", max_quality="purple"))
+        self.assertIn("放开的食材里能用的：\n第 1 格：没有\n第 2 格：彩石鳑鲏 1★ × 30", screen.logs)
+        self.assertEqual((screen.starts, screen.logs[-1]), (0, "性价比做饭结束：没有划算的搭配了。"))
+
+    def test_every_dish_has_something_for_each_slot_at_the_narrowest(self):
+        """A slot that takes nothing the task is open to gets the easiest of what it takes, and 肉, 蛋 and
+        奶 go only where nothing else does."""
+        catalog, recipes = load_catalog(), Recipes.load()
+        materials = {material.name: material for material in catalog.materials.values() if material.sell_prices}
+        level = {name: (tier.kind, tier.level) for tiers in load_tiers().values() for tier in tiers for name in tier.names}
+        shop = {"肉", "蛋", "奶"}
+        seen = set()
+        for dish, slots in recipes.slots.items():
+            pantry = Pantry(recipes, materials, dish, keep=0, max_rank=3, max_stars=3, limits=dict.fromkeys(OPEN_TO, 1))
+            for index, (names, units) in enumerate(zip(slots, pantry.slots)):
+                used = {unit.name for unit in units}
+                self.assertTrue(used, dish)
+                if used & shop:
+                    self.assertEqual((used, set(names) <= shop, {unit.bought for unit in units}), (set(names), True, {10}), dish)
+                    continue
+                easiest = min(level[name][1] for name in names if name in level)
+                self.assertEqual({level[name][1] for name in used}, {easiest}, dish)
+                self.assertEqual(index in pantry.beyond, easiest > 1, dish)
+                seen.add(easiest)
+        self.assertEqual(seen, {1, 2, 3, 4, 5})
+        screen = self.kitchen(("瘦小蓝莓", 0, 0, 9), ("蓝莓", 0, 1, 9))
+        berries = next(dish for dish, slots in recipes.slots.items() if len(slots) == 2
+                       and any(set(names) == {name for name in names if name.endswith("蓝莓")} for names in slots))
+        self.run_task(screen, dish=berries, max_quality="gold", preview=True)
+        self.assertTrue(any("不收放开的食材，用它收的最容易得到的一档：" in line and "蓝莓" in line for line in screen.logs), screen.logs)
+
+    def test_what_comes_from_the_shop_counts_at_what_it_costs(self):
+        """花果罐罐奶: 奶 costs 10 and sells for 2. With 芒果 (2 + 2 = 4) a dish sells for 5, less than the 奶
+        alone; with a flower at 48 it sells for 60."""
+        screen = self.kitchen(("芒果", 0, 0, 9), ("奶", 0, 1, 30), ("黑绒百合", 0, 2, 7), other=[FISH[1]] * 5)
+        self.assertTrue(self.run_task(screen, dish="花果罐罐奶", max_quality="purple", flower="bred", least="even"), screen.logs)
+        self.assertEqual(list(self.left(screen).values()), [9, 23, 0], screen.logs)
+        self.assertIn("「奶」按买价 10 碎钱一个算成本，算下来不赚的搭配不做。", screen.logs)
+        self.assertIn("「花果罐罐奶」做了 7 份，食材成本（肉、蛋、奶按买价，其余按回收价）共 406 碎钱，成品共卖 420 碎钱，"
+                      "多赚 14，其中凑整 0。", screen.logs)
 
     def test_a_count_that_does_not_read_is_left_alone_until_it_does(self):
         screen = self.kitchen(("草鱼", 1, 0, 20), ("罗非鱼", 1, 0, 10), ("鲑鱼", 1, 0, 10))
@@ -387,7 +493,8 @@ class ValueCookTaskTest(unittest.TestCase):
         self.assertEqual((screen.starts, screen.opened), (0, 1))
 
     def test_wrong_values_cook_nothing(self):
-        for params in ({"keep": -1}, {"keep": "几个"}, {"keep": True}, {"max_portions": -3}, {"least": "most"}):
+        for params in ({"keep": -1}, {"keep": "几个"}, {"keep": True}, {"max_portions": -3}, {"least": "most"},
+                       {"fruit": "all"}, {"fish": 4}):
             with self.subTest(params):
                 screen = self.kitchen(("草鱼", 1, 0, 30))
                 self.assertFalse(self.run_task(screen, **params))
@@ -457,9 +564,11 @@ class ValueCookWiringTest(unittest.TestCase):
             "max_stars": {"1": 1, "2": 2, "3": 3},
             "max_portions": {"": "{portions}"},
             "keep": {"": "{keep}"},
+            **{kind: {tier.id: tier.id for tier in tiers} for kind, tiers in load_tiers().items()},
             "preview": {"Yes": True, "No": False},
         })
         self.assertEqual(set(choices), set(node["custom_action_param"]))
+        self.assertEqual({kind: node["custom_action_param"][kind] for kind in OPEN_TO}, OPEN_TO)
         for name in ("ValueCook_Portions", "ValueCook_Keep"):
             field, = options[name]["inputs"]
             self.assertEqual((field["default"], field["pipeline_type"], options[name]["min_filled"]), ("0", "int", 1))

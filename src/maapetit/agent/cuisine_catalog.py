@@ -8,6 +8,7 @@ reads the data through here instead of opening the files itself.
 - ``cuisine_recipes.json``: recipes and their slot definitions
 - ``cuisine_slot_items.json``: the materials each slot accepts, by name
 - ``cuisine_unlocks.json``: how each recipe is unlocked
+- ``ingredient_tiers.json``: how hard each ingredient is to come by (``load_tiers``)
 
 Recipes have no numeric id in the data yet, so they are keyed by name; the name
 is also the recipe's id in ``cuisine_recipes.json`` and in the account record.
@@ -60,6 +61,16 @@ class Slot:
     # does not know yet are left out here and listed in ``unknown``.
     candidates: tuple[int, ...] | None
     unknown: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Tier:
+    """A step in how hard the ingredients of one kind are to come by."""
+
+    kind: str  # fruit, vegetable, fish or flower
+    id: str
+    level: int  # from 1, the easiest of the kind
+    names: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,3 +258,17 @@ def _load(data_dir: Path) -> CuisineCatalog:
 def load_catalog(data_dir: Path | None = None) -> CuisineCatalog:
     """The bundled catalog, read once per directory."""
     return _load((data_dir or app_root() / "resource" / "data").resolve())
+
+
+@cache
+def _load_tiers(path: Path) -> Mapping[str, tuple[Tier, ...]]:
+    kinds = json.loads(path.read_text(encoding="utf-8-sig"))["kinds"]
+    return MappingProxyType({kind: tuple(
+        Tier(kind, str(tier["id"]), level, tuple(tier["names"])) for level, tier in enumerate(tiers, 1)
+    ) for kind, tiers in kinds.items()})
+
+
+def load_tiers(data_dir: Path | None = None) -> Mapping[str, tuple[Tier, ...]]:
+    """The tiers of each kind of ingredient, the easiest to come by first. An ingredient is in one
+    of them; 肉, 蛋 and 奶 are in none, they come from the shop (``Material.buy_price``)."""
+    return _load_tiers((data_dir or app_root() / "resource" / "data").resolve() / "ingredient_tiers.json")
