@@ -52,7 +52,7 @@ A dish at Perfect sells for the total resale value of its ingredients plus 20%, 
 
 1. In the game, open the recipe list at a stove and **select a dish at Perfect proficiency**, such as Catch of the Day Soup. A dish below Perfect sells for exactly what its ingredients are worth, so no combination is better than another and the task ends at once.
 2. Add **Best-Value Cooking** to your current tab, change the options if you like, and click **Start Tasks**.
-3. The task opens the ingredient lists of the slots on the right, reads how many of each usable ingredient you have, and writes its plan to the log. It then starts with the combination that gains the most. When an ingredient runs out it moves on to the next combination, until no worthwhile combination is left, the portions are made, or the backpack is full.
+3. The task opens the ingredient lists of the slots on the right, reads how many of each usable ingredient you have, and writes its plan to the log. It then starts with the combination that gains the most. When one combination is done it moves on to the next, until no worthwhile combination is left, the portions are made, or the backpack is full.
 
 | Option | Values | Description |
 | --- | --- | --- |
@@ -64,6 +64,7 @@ A dish at Perfect sells for the total resale value of its ingredients plus 20%, 
 | **Plan only** | Off (default), On | Only reads your stock and writes the plan to the log; cooks nothing and uses no ingredients |
 
 - The task chooses the ingredient of every slot. Filling the slots and the checks before each round are the same as in Auto-Cooking, see [Checks and Portions](#checks-and-portions) and [Chosen Ingredients](#chosen-ingredients).
+- Every slot gets a different ingredient. With the same fish in two slots, the game may refill one of them with another fish for the next round, so one fish never goes into two slots, not even at two star levels. The only exception is a dish with several slots that take nothing but the same ingredient.
 - An ingredient whose count does not read is left out at first. When the combinations it found are used up, the task looks through the lists once more and goes on with anything it missed.
 - Only dishes on the recipe list are supported, not the ones made only in Free cooking.
 

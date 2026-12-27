@@ -3,8 +3,9 @@
 A dish at 完美 sells for the sum of its ingredients' resale prices × 1.2, rounded for each dish. Which
 ingredients go together therefore decides up to 0.4 more or less a dish; ``cooking_value_plan`` has
 the arithmetic. The task reads what the bag holds of everything the dish's slots take (each tab of the slot
-list once), then cooks one combination after the other, each as far as the stock goes, the best
-rounding first, until none is left that adds as much as 凑整要求 asks for or the portions are made.
+list once), then cooks one combination after the other, the best rounding first and never one
+ingredient in two slots, until none is left that adds as much as 凑整要求 asks for or the portions
+are made.
 
 What may be used: the qualities of 食材品质范围 and the star levels of 可用星级, less what 每种食材保留几个
 keeps of each ingredient at each star level. Every slot is a chosen one, so 自动做菜's own steps do
@@ -40,7 +41,7 @@ from .cooking_auto_cook import (
     settings_from,
 )
 from .cooking_unlock import LISTED, QUALITY_RANK
-from .cooking_value_plan import Combo, Unit, best, schedule, seated, signed
+from .cooking_value_plan import Combo, Unit, best, only_choice, schedule, signed
 
 TASK = "性价比做饭"
 PERFECT = 4  # proficiency 完美: only then a dish sells for more than its ingredients
@@ -83,6 +84,7 @@ class Pantry:
                  keep: int, max_rank: int, max_stars: int):
         self._keep, self._max_rank, self._max_stars = keep, max_rank, max_stars
         self.names = [tuple(dict.fromkeys(names)) for names in recipes.slots.get(dish, ())]
+        self.twice = only_choice(self.names)
         self.slots = tuple(tuple(
             Unit(price, name, stars)
             for name in names if name in prices and recipes.quality[name] <= max_rank
@@ -169,13 +171,10 @@ class Board:
 
 def cook_combinations(stove: StoveMacros, pantry: Pantry, account: Account, settings: Settings, least: int,
                       takings: Takings, board: Board) -> tuple[str, str]:
-    """Cook the best combination there is (``cooking_value_plan.best``) as far as it goes, then the
-    next one. One that could not be put in the slots is left out. When none is left, or ``MISSES`` in a
-    row failed, the lists are read again and all may be tried once more, unless nothing was cooked
-    since. Returns why it ended and, for some reasons, the detail.
-
-    A ``split`` combination is cooked a round at a time, so that its two units can change places
-    for the next one (``seated``)."""
+    """Cook the best combination there is (``cooking_value_plan.best``) for the portions it says, then
+    the next one. One that could not be put in the slots is left out. When none is left, or
+    ``MISSES`` in a row failed, the lists are read again and all may be tried once more, unless
+    nothing was cooked since. Returns why it ended and, for some reasons, the detail."""
     current: tuple[Unit, ...] = ()
     skip: set[tuple[Unit, ...]] = set()
     misses, detail = 0, ""
@@ -186,7 +185,8 @@ def cook_combinations(stove: StoveMacros, pantry: Pantry, account: Account, sett
         left = settings.max_portions - takings.portions
         if settings.max_portions and left <= 0:
             return "portions_reached", ""
-        combo = best(pantry.slots, pantry.stock, least=least, current=current, skip=skip) if misses < MISSES else None
+        combo = None if misses >= MISSES else best(pantry.slots, pantry.stock, least=least, twice=pantry.twice,
+                                                   current=current, skip=skip)
         if combo is None:
             if takings.portions == read_at:
                 return ("ingredient_choice_failed", detail) if misses else (NO_PAIR, "")
@@ -197,7 +197,6 @@ def cook_combinations(stove: StoveMacros, pantry: Pantry, account: Account, sett
             stove.log("读到的库存里没有能做的搭配了，再看一遍有没有漏掉的。")
             pantry.read(stove, account)
             continue
-        combo = seated(combo, pantry.slots, current)
         portions = min(combo.portions, left) if settings.max_portions else combo.portions
         if set(combo.units) != set(current):
             stove.log(f"现在做 {combo.describe()}，{portions} 份。")
@@ -212,16 +211,17 @@ def cook_combinations(stove: StoveMacros, pantry: Pantry, account: Account, sett
 
         run = cook_dish(stove, settings, portions, progress, wait_for_menu=False, choices=pantry.choices(combo),
                         stage=lambda step: board.update(takings, step), bar_expected=True, account=account,
-                        slot_names=pantry.names, rounds=1 if combo.split else 0, selected=pantry.readings)
+                        slot_names=pantry.names, selected=pantry.readings)
         pantry.used(combo, run.portions, run.spent)
-        current = combo.units
+        current = combo.units if run.portions else ()
         misses = 0 if run.portions else misses + 1
         detail = run.notes[-1] if run.notes else ""
-        if run.stop_reason in ("portions_reached", "max_rounds_reached") or run.spent:
+        if run.stop_reason == "portions_reached" or run.spent:
             continue
         if run.stop_reason not in ("ingredient_choice_failed", "ingredients_exhausted"):
             return run.stop_reason, detail
         skip.add(combo.key)
+        stove.log("这种搭配没放好，先不做它了。")
 
 
 def _short_slot(recipes: Recipes, names: Sequence[str], index: int, max_rank: int) -> str:
@@ -315,7 +315,7 @@ def value_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
                   + f"，每份凑整至少 {signed(least)}" + (f"，每种食材的每个星级各留 {keep} 个" if keep else "") + "。")
         try:
             pantry.read(stove, account)
-            plan = schedule(pantry.slots, pantry.stock, least=least, limit=settings.max_portions)
+            plan = schedule(pantry.slots, pantry.stock, least=least, twice=pantry.twice, limit=settings.max_portions)
             if plan:
                 stove.log(_plan_text(plan, settings.max_portions))
             if preview:
