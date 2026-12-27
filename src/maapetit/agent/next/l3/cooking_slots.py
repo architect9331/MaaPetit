@@ -10,7 +10,7 @@ of the cooking screen is ``StoveView``, which has no start; ``StoveMacros`` deci
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
@@ -960,8 +960,10 @@ class SlotMacros:
                     badges[name] = _Badge(stars, cell.rank, taken, cell.count)
         return cells
 
-    def survey_selected(self, choices: Sequence[SlotChoice], wanted: set[str]) -> dict[str, Survey]:
-        """Read the selected ingredients together, once per compatible picker and tab."""
+    def survey_selected(self, choices: Sequence[SlotChoice], wanted: set[str],
+                        plain: Collection[str] = ()) -> dict[str, Survey]:
+        """Read the selected ingredients together, once per compatible picker and tab. ``plain`` are
+        those without star levels: a stack of any other that shows no stars has them covered."""
         readings: dict[str, Survey] = {}
         for choice in choices:
             for name in choice.names:
@@ -998,7 +1000,7 @@ class SlotMacros:
                     cell = ring.cell
                     if cell.name is None:
                         continue
-                    if not cell.stars:
+                    if not cell.stars and cell.name not in plain:
                         covered.setdefault(cell.name, []).append((cell.rank, cell.count))
                         continue
                     found[cell.name].append((cell.stars, cell.rank, cell.count))

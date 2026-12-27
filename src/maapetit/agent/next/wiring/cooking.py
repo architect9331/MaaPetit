@@ -1,10 +1,10 @@
 """Shared assembly of the cooking components over one L1 adapter.
 
-The task modules (``cooking_inventory_scan``, ``cooking_recipe_scan``, ``cooking_auto_cook``)
-call these per callback. Every component built for one callback shares the adapter passed
-in, so an input sent through any of them makes the others' observations stale. The read-only
-pictures come from ``l2.cooking_resources``, loaded once per process and shared by every
-callback; what changes during a run is built anew for each.
+The task modules (``cooking_inventory_scan``, ``cooking_recipe_scan``, ``cooking_auto_cook``,
+``cooking_value_cook``) call these per callback. Every component built for one callback shares
+the adapter passed in, so an input sent through any of them makes the others' observations stale.
+The read-only pictures come from ``l2.cooking_resources``, loaded once per process and shared by
+every callback; what changes during a run is built anew for each.
 """
 
 from __future__ import annotations

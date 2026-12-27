@@ -36,6 +36,37 @@ Game stoves automatically fill ingredient slots with higher-rarity items once lo
 > [!TIP]
 > Looking for dishes that restore plenty of Strength for AFK fishing without using rare ingredients? Open the **Recipes** tab of the Cooking Recipe Workbench, turn on **In stock** and sort by Strength.
 
+## Best-Value Cooking
+
+**Best-Value Cooking** (`value_cook`) under **Add Task -> Fishing & Cooking** cooks one dish that is already at Perfect and picks the ingredient combinations whose sale price rounds in your favor.
+
+A dish at Perfect sells for the total resale value of its ingredients plus 20%, rounded to a whole number. The 20% is the same for every combination. Only the rounding differs, and it depends on the last digit of the total resale value:
+
+| Last digit of the total | Per portion | Example |
+| --- | --- | --- |
+| 3, 8 | gains 0.4 Dough | 14 + 14 = 28, plus 20% is 33.6, sells for 34 |
+| 4, 9 | gains 0.2 Dough | 16 + 18 = 34, plus 20% is 40.8, sells for 41 |
+| 0, 5 | no difference | 15 + 15 = 30, plus 20% is 36, sells for 36 |
+| 1, 6 | loses 0.2 Dough | 14 + 17 = 31, plus 20% is 37.2, sells for 37 |
+| 2, 7 | loses 0.4 Dough | 16 + 16 = 32, plus 20% is 38.4, sells for 38 |
+
+1. In the game, open the recipe list at a stove and **select a dish at Perfect proficiency**, such as Catch of the Day Soup. A dish below Perfect sells for exactly what its ingredients are worth, so no combination is better than another and the task ends at once.
+2. Add **Best-Value Cooking** to your current tab, change the options if you like, and click **Start Tasks**.
+3. The task opens the ingredient lists of the slots on the right, reads how many of each usable ingredient you have, and writes its plan to the log. It then starts with the combination that gains the most. When an ingredient runs out it moves on to the next combination, until no worthwhile combination is left, the portions are made, or the backpack is full.
+
+| Option | Values | Description |
+| --- | --- | --- |
+| **Rounding gain** | `+0.4 only`, `+0.2 and up (default)`, `No loss (0 and up)` | How much a portion must gain to be cooked. Combinations that lose are never cooked |
+| **Maximum portions** | 0–999, 0 by default | Stops after this many; 0 means no limit. Each round makes up to 5 |
+| **Ingredient Quality Range** | `White Only (Default)`, `Blue & Below`, `Purple & Below`, `Gold & Below` | Uses only ingredients of this quality and below. A dish with a slot that takes only purple ingredients, such as Fruit-Infused Fish Stew, needs Purple & Below |
+| **Star levels** | `1★ only`, `2★ & below`, `Any stars (default)` | Uses only ingredients up to this star level. Each level has its own resale value, so allowing more levels gives more combinations |
+| **Keep of each ingredient** | 0–999, 0 by default | Leaves at least this many of every ingredient at each star level |
+| **Plan only** | Off (default), On | Only reads your stock and writes the plan to the log; cooks nothing and uses no ingredients |
+
+- The task chooses the ingredient of every slot. Filling the slots and the checks before each round are the same as in Auto-Cooking, see [Checks and Portions](#checks-and-portions) and [Chosen Ingredients](#chosen-ingredients).
+- An ingredient whose count does not read is left out at first. When the combinations it found are used up, the task looks through the lists once more and goes on with anything it missed.
+- Only dishes on the recipe list are supported, not the ones made only in Free cooking.
+
 ## Shop Bulk Buy Ingredients
 
 When stocking up on Meat, Egg, and Milk in the grocery shop before a batch cooking session, add `shop_bulk_buy` (**Shop Bulk Buy Ingredients**) from **Add Task -> Fishing & Cooking**:

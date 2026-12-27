@@ -20,6 +20,8 @@ from maapetit.agent.next.l2 import (
 from .cooking import STALE_FAILURE, MacroFailed
 
 MAX_PAGES = 40
+SELECTED_LOOKS = 5  # pictures looked at for the selected dish's title, ``SELECTED_WAIT`` s apart
+SELECTED_WAIT = 0.4
 # (label, record category) of each tab, in the order the scan opens them.
 RECIPE_TABS = tuple((label, category) for label, category, _, _ in CATALOG_TABS)
 
@@ -83,6 +85,21 @@ class RecipeCatalogMacros:
 
     def account_key(self) -> str | None:
         return self._stove.account_key(self._stove.observe())
+
+    # ── questions ───────────────────────────────────────────────────────
+    def selected_dish(self, names: Collection[str]) -> tuple[str, int | str | None] | None:
+        """The dish selected on the cooking screen, one of ``names``, and its proficiency (1 入门 to
+        4 完美, ``PENDING``, or None when it does not read). None when no such dish is selected."""
+        for look in range(SELECTED_LOOKS):
+            if self.stopped:
+                raise TaskStopped("任务已停止")
+            if look:
+                self._catalog.wait(SELECTED_WAIT)
+            observation = self._catalog.observe()
+            name = self._catalog.selected_name(observation, names)
+            if name is not None:
+                return name, self._catalog.selected_tier(observation)
+        return None
 
     # ── macros ──────────────────────────────────────────────────────────
     def enter_catalog(self) -> int | None:

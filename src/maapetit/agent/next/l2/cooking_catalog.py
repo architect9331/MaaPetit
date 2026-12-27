@@ -61,6 +61,8 @@ LABEL_ROI = (0, 33, 62, 24)  # x comes from the tab
 COUNT_ROI = (0, 55, 62, 18)
 LEVEL_ROI = (994, 29, 36, 26)  # the number in the Lv badge, top right
 TITLE_ROI = (450, 173, 230, 51)  # the selected dish's name on the centre panel
+TIER_ROI = (510, 252, 130, 28)  # its proficiency there, the word under 熟练度等级
+TIER_WORDS = {"入门": 1, "掌握": 2, "熟练": 3, "完美": 4}
 THUMB_TOP, THUMB_BOTTOM = 94, 651
 PENDING = "pending"  # 待掌握: known recipe that was never cooked
 CARD_SLACK = 8  # px a card's centre may differ between two pictures of a list that did not move
@@ -305,6 +307,19 @@ class CookingCatalogVision:
                 if name in names:
                     return name
         return None
+
+    def selected_tier(self, observation: Observation) -> int | str | None:
+        """The proficiency of the dish on the centre panel, 1 入门 to 4 完美: the word there, else
+        the badge of the selected card (``card_tier``) when the list shows it. None when neither reads."""
+        sx, sy = observation.scales
+        roi = dish_title_roi(TIER_ROI, sx, sy)
+        for zoom in (1.0, 2.0):
+            for text in self._read(observation, roi, zoom=zoom):
+                tier = TIER_WORDS.get(text_key(text))
+                if tier is not None:
+                    return tier
+        return next((card.tier for card in self.page(observation).cards
+                     if card_selected(observation.frame, *card.center, observation.scales)), None)
 
     def overlap(self, observation: Observation, page: CatalogPage, previous: dict[tuple[int, int], tuple[str, bool]],
                 anchor: tuple[int, int, str] | None, prior_thumb: tuple[int, int] | None,

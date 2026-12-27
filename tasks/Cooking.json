@@ -634,6 +634,218 @@
         }
       ]
     },
+    "ValueCook_Least": {
+      "type": "select",
+      "label": "$option.ValueCook_Least.label",
+      "description": "$option.ValueCook_Least.description",
+      "default_case": "good",
+      "cases": [
+        {
+          "name": "best",
+          "label": "$option.ValueCook_Least.case.best",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "least": "best"
+              }
+            }
+          }
+        },
+        {
+          "name": "good",
+          "label": "$option.ValueCook_Least.case.good",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "least": "good"
+              }
+            }
+          }
+        },
+        {
+          "name": "even",
+          "label": "$option.ValueCook_Least.case.even",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "least": "even"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ValueCook_Portions": {
+      "type": "input",
+      "label": "$option.ValueCook_Portions.label",
+      "description": "$option.ValueCook_Portions.description",
+      "min_filled": 1,
+      "min_filled_msg": "$option.ValueCook_Portions.input.portions.pattern_msg",
+      "inputs": [
+        {
+          "name": "portions",
+          "label": "$option.ValueCook_Portions.label",
+          "default": "0",
+          "pipeline_type": "int",
+          "verify": "^(?:0|[1-9][0-9]{0,2})$",
+          "pattern_msg": "$option.ValueCook_Portions.input.portions.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_ValueCook": {
+          "custom_action_param": {
+            "max_portions": "{portions}"
+          }
+        }
+      }
+    },
+    "ValueCook_MaxQuality": {
+      "type": "select",
+      "label": "$option.ValueCook_MaxQuality.label",
+      "description": "$option.ValueCook_MaxQuality.description",
+      "default_case": "white",
+      "cases": [
+        {
+          "name": "white",
+          "label": "$option.ValueCook_MaxQuality.case.white",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "max_quality": "white"
+              }
+            }
+          }
+        },
+        {
+          "name": "blue",
+          "label": "$option.ValueCook_MaxQuality.case.blue",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "max_quality": "blue"
+              }
+            }
+          }
+        },
+        {
+          "name": "purple",
+          "label": "$option.ValueCook_MaxQuality.case.purple",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "max_quality": "purple"
+              }
+            }
+          }
+        },
+        {
+          "name": "gold",
+          "label": "$option.ValueCook_MaxQuality.case.gold",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "max_quality": "gold"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ValueCook_MaxStars": {
+      "type": "select",
+      "label": "$option.ValueCook_MaxStars.label",
+      "description": "$option.ValueCook_MaxStars.description",
+      "default_case": "3",
+      "cases": [
+        {
+          "name": "1",
+          "label": "$option.ValueCook_MaxStars.case.1",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "max_stars": 1
+              }
+            }
+          }
+        },
+        {
+          "name": "2",
+          "label": "$option.ValueCook_MaxStars.case.2",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "max_stars": 2
+              }
+            }
+          }
+        },
+        {
+          "name": "3",
+          "label": "$option.ValueCook_MaxStars.case.3",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "max_stars": 3
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ValueCook_Keep": {
+      "type": "input",
+      "label": "$option.ValueCook_Keep.label",
+      "description": "$option.ValueCook_Keep.description",
+      "min_filled": 1,
+      "min_filled_msg": "$option.ValueCook_Keep.input.keep.pattern_msg",
+      "inputs": [
+        {
+          "name": "keep",
+          "label": "$option.ValueCook_Keep.label",
+          "default": "0",
+          "pipeline_type": "int",
+          "verify": "^(?:0|[1-9][0-9]{0,2})$",
+          "pattern_msg": "$option.ValueCook_Keep.input.keep.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_ValueCook": {
+          "custom_action_param": {
+            "keep": "{keep}"
+          }
+        }
+      }
+    },
+    "ValueCook_Preview": {
+      "type": "switch",
+      "label": "$option.ValueCook_Preview.label",
+      "description": "$option.ValueCook_Preview.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "preview": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_ValueCook": {
+              "custom_action_param": {
+                "preview": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "ShopBuy_Items": {
       "type": "checkbox",
       "label": "$option.ShopBuy_Items.label",
@@ -822,6 +1034,30 @@
         "AutoCook_MaxBatch",
         "AutoCook_StopWhenFull",
         "AutoCook_MiracleFeastScreenshot"
+      ]
+    },
+    {
+      "name": "value_cook",
+      "label": "$task.value_cook.label",
+      "description": "$task.value_cook.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_ValueCook",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
+      ],
+      "option": [
+        "ValueCook_Least",
+        "ValueCook_Portions",
+        "ValueCook_MaxQuality",
+        "ValueCook_MaxStars",
+        "ValueCook_Keep",
+        "ValueCook_Preview"
       ]
     },
     {

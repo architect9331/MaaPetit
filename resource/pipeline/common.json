@@ -398,6 +398,20 @@
     },
     "timeout": 7200000
   },
+  "MaaPetit_ValueCook": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.value_cook",
+    "custom_action_param": {
+      "least": "good",
+      "max_portions": 0,
+      "max_quality": "white",
+      "max_stars": 3,
+      "keep": 0,
+      "preview": false
+    },
+    "timeout": 7200000
+  },
   "MaaPetit_TreeChopping": {
     "recognition": "DirectHit",
     "action": "Custom",
