@@ -22,7 +22,7 @@ set_text = api(u, "SetWindowTextW", t.BOOL, t.HWND, t.LPCWSTR)
 destroy = api(u, "DestroyWindow", t.BOOL, t.HWND)
 
 class Overlay:
-    def __init__(self):
+    def __init__(self, left=.56):
         create = api(u, "CreateWindowExW", t.HWND, t.DWORD, t.LPCWSTR, t.LPCWSTR,
                      t.DWORD, win.c_int, win.c_int, win.c_int, win.c_int, t.HWND,
                      t.HMENU, t.HINSTANCE, t.LPVOID)
@@ -33,6 +33,7 @@ class Overlay:
         if not self.hwnd:
             raise RuntimeError("无法创建菜谱提示窗口。")
         self.surface = None
+        self.left = left
 
     def display(self, game, card):
         origin, area = t.POINT(), t.RECT()
@@ -42,7 +43,7 @@ class Overlay:
         width, height = area.right, area.bottom
         font_size = max(15, min(27, round(height * 0.023)))
         card_width = min(round(width * 0.31), 480)
-        x = origin.x + round(width * 0.56)
+        x = origin.x + round(width * self.left)
         y = origin.y + round(height * 0.085)
         surface = (x, y, card_width, font_size, card)
         if surface != self.surface:

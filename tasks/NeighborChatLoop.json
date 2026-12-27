@@ -29,6 +29,7 @@
         }
       ],
       "pipeline_override": {
+        "MaaPetit_NeighborChatLoop": {"custom_action_param": {"chat_count": "{chat_count}"}},
         "MaaPetit_NeighborChatLoop_Ask": {"max_hit": "{chat_count}"},
         "MaaPetit_NeighborChatLoop_Chat": {"max_hit": "{chat_count}"}
       }

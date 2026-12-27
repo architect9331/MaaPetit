@@ -57,6 +57,8 @@ Stand in front of a Neighbor and start once the `F` prompt appears. The task kee
 
 **Number of Chats** accepts 1 to 250 and defaults to 150. Once the count is reached, the task leaves the dialogue the next time a chat choice appears, then ends. Sometimes a Neighbor skips 有点事找你 and offers the 聊 choice right away; those chats count as well.
 
+On Windows, the progress shows over the upper part of the game while the task runs, for example 第 3 / 150 次聊天 (chat 3 of 150). It starts at 0, goes up by one with each click on 聊, and hides while another window is in front.
+
 The task does not walk or switch Neighbors. Stay at the computer while it runs, because another Neighbor passing by can disrupt the dialogue. It currently supports only Simplified Chinese game text and a 16:9 picture, and the in-game interact key must stay at the default `F`. To find a specific Neighbor on the map, use **Auto-Chat with Neighbor** instead.
 
 ## Adding Tasks & Special Actions

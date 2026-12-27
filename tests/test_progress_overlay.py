@@ -28,6 +28,7 @@ def test_overlay_tracks_focus_and_restores_dpi_even_when_close_fails(monkeypatch
     with pytest.raises(OSError, match="close"), progress_overlay(rt) as show:
         show("1/2")
         show("2/2")
+    window.Overlay.assert_called_once_with(.56)
     overlay.display.assert_called_once_with(42, "1/2")
     overlay.hide.assert_called_once()
     window.restore_dpi.assert_called_once_with(window.configure_dpi.return_value)

@@ -115,6 +115,8 @@ Custom actions live in the `maapetit.*` namespace, beside a few PascalCase utili
 | `maapetit.feature_settings` | `FeatureSettingsAction` | `agent/action/daily_config.py` | Telemetry-silent | No-op carrier action storing `pipeline_override` settings on `MaaPetit_FocusLost`, `MaaPetit_DisplayProfile`, `MaaPetit_MouseMotion`, and `MaaPetit_Assist_*` |
 | `maapetit.daily_module` | `DailyModuleAction` | `agent/action/daily_tasks.py` | Standard | Dispatches single `[daily]` placeholder modules (`crop_market`, `galactic_bazaar`) |
 | `maapetit.shop_item_scan` | `ShopItemScanAction` | `agent/action/shop_item_scan.py` | Standard | Runs the Glenn's Goods item-scan key pipeline, including title/item OCR and aggregator publishing |
+| `maapetit.neighbor_chat_loop` | `NeighborChatLoopAction` | `agent/action/neighbor_chat_loop.py` | Standard | Neighbor Chat Loop: runs `MaaPetit_NeighborChatLoop_Loop` nested and shows the chat count over the game |
+| `maapetit.neighbor_chat_next` | `NeighborChatNextAction` | `agent/action/neighbor_chat_loop.py` | Telemetry-silent | Raises that count after each click on 聊 |
 | `maapetit.game_key` | `GameKeyAction` | `agent/action/game_key.py` | Telemetry-silent | Resolves and sends configured logical game key actions |
 | `PressConfiguredKeyAction` | `PressConfiguredKeyAction` | `agent/action/game_key.py` | Telemetry-silent | Sends the key configured on `MaaPetit_Key_*` nodes in `game_keys.json` |
 | `LogMessageAction` | `LogMessageAction` | `agent/action/daily_config.py` | Telemetry-silent | Writes `message` to `message_log` via `MaaPetit_Daily_Message` |
@@ -122,7 +124,7 @@ Custom actions live in the `maapetit.*` namespace, beside a few PascalCase utili
 | `InspectUIAction` | `InspectUIAction` | `agent/action/daily_tasks.py` | Telemetry-silent | Captures tagged UI frames and OCR dumps for `inspect_daily_ui` (`developer` group) |
 
 > [!NOTE]
-> `agent/registration.py` also lists `"maapetit.daily_config"` in `_TELEMETRY_SILENT_ACTIONS` alongside `LogMessageAction`, `InspectUIAction`, `PressConfiguredKeyAction`, `maapetit.feature_settings`, and `maapetit.game_key` as reserved silent names. `maapetit.shop_item_scan` is a user-facing task and is not telemetry-silent.
+> `agent/registration.py` also lists `"maapetit.daily_config"` in `_TELEMETRY_SILENT_ACTIONS` alongside `LogMessageAction`, `InspectUIAction`, `PressConfiguredKeyAction`, `maapetit.feature_settings`, `maapetit.game_key`, and `maapetit.neighbor_chat_next` as reserved silent names. `maapetit.shop_item_scan` is a user-facing task and is not telemetry-silent.
 
 ### Custom Recognition (`maapetit.ui_template`)
 

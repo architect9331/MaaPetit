@@ -65,6 +65,8 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `maapetit.feature_settings` | `agent/action/daily_config.py:19` | `False` | `MaaPetit_FocusLost`, `MaaPetit_Assist_*` | 静态遥测豁免的配置载体动作，供运行时查询 `pipeline_override` 参数 |
 | `maapetit.daily_module` | `agent/action/daily_tasks.py:116` | `False` | `MaaPetit_CropMarket`, `MaaPetit_GalacticBazaar` | 单独运行 `MODULE_REGISTRY` 中的指定开发中日常子模块 |
 | `maapetit.shop_item_scan` | `agent/action/shop_item_scan.py` | `False` | `MaaPetit_ShopItemScan` | 执行格连商店识别按键流水线：标题与商品 OCR、卡片扫描和聚合站自动发布 |
+| `maapetit.neighbor_chat_loop` | `agent/action/neighbor_chat_loop.py` | `False` | `MaaPetit_NeighborChatLoop` | 刷友邻聊天：嵌套运行 `MaaPetit_NeighborChatLoop_Loop`，期间在游戏画面上显示聊到第几次 |
+| `maapetit.neighbor_chat_next` | `agent/action/neighbor_chat_loop.py` | `False` | `MaaPetit_NeighborChatLoop_Next` | 点完「聊」后把上面的次数加一（静态遥测豁免） |
 | `maapetit.game_key` | `agent/action/game_key.py:28` | `False` | 自定义按键节点 | 按逻辑动作名或键名执行单击/长按（与 `PressConfiguredKeyAction` 共用实现） |
 | `PressConfiguredKeyAction` | `agent/action/game_key.py:34` | `False` | `MaaPetit_Key_*` | `resource/pipeline/game_keys.json` 使用的按键派发注册名（静态遥测豁免） |
 | `LogMessageAction` | `agent/action/daily_config.py:10` | `False` | `MaaPetit_Daily_Message` | 将消息写入运行日志与客户端焦点提示流（静态遥测豁免） |
@@ -72,7 +74,7 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `InspectUIAction` | `agent/action/daily_tasks.py:137` | `False` | `MaaPetit_InspectUI` | 开发者采图动作：导出遮黑右下角 UID 后的 `1280x720` 截图与全屏 OCR 框 JSON |
 
 > [!NOTE]
-> `agent/registration.py` 中的 `_TELEMETRY_SILENT_ACTIONS` 集合包含 `LogMessageAction`、`InspectUIAction`、`PressConfiguredKeyAction`、`maapetit.daily_config`、`maapetit.feature_settings` 与 `maapetit.game_key`，这些高频辅助动作执行完毕后不会触发 `task_summary` 遥测事件。`maapetit.shop_item_scan` 作为正式用户任务不在静默名单中。
+> `agent/registration.py` 中的 `_TELEMETRY_SILENT_ACTIONS` 集合包含 `LogMessageAction`、`InspectUIAction`、`PressConfiguredKeyAction`、`maapetit.daily_config`、`maapetit.feature_settings`、`maapetit.game_key` 与 `maapetit.neighbor_chat_next`，这些高频辅助动作执行完毕后不会触发 `task_summary` 遥测事件。`maapetit.shop_item_scan` 作为正式用户任务不在静默名单中。
 
 ### Custom Recognition（1 个）
 

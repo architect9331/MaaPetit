@@ -5,7 +5,10 @@ import sys
 
 
 @contextmanager
-def progress_overlay(runtime, *, on_focus_loss: Callable[[], None] | None = None) -> Generator[Callable[[str], None], None, None]:
+def progress_overlay(
+    runtime, *, on_focus_loss: Callable[[], None] | None = None, left: float = .56,
+) -> Generator[Callable[[str], None], None, None]:
+    """`left`: where the window starts, as a share of the game's width."""
     info = runtime.controller.info
     hwnd = info.get("hwnd") if isinstance(info, dict) else None
     if sys.platform != "win32" or not hwnd:
@@ -18,7 +21,7 @@ def progress_overlay(runtime, *, on_focus_loss: Callable[[], None] | None = None
 
     prev_dpi = configure_dpi()
     try:
-        with closing(Overlay()) as overlay:
+        with closing(Overlay(left)) as overlay:
             def show(text: str) -> None:
                 service_messages()
                 if game_is_foreground(hwnd):

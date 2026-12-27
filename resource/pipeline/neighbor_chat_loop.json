@@ -1,6 +1,14 @@
 {
   "MaaPetit_NeighborChatLoop": {
     "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.neighbor_chat_loop",
+    "custom_action_param": {"chat_count": 150},
+    "pre_delay": 0,
+    "post_delay": 0
+  },
+  "MaaPetit_NeighborChatLoop_Loop": {
+    "recognition": "DirectHit",
     "action": "DoNothing",
     "pre_delay": 0,
     "post_delay": 0,
@@ -59,7 +67,15 @@
     "expected": ["聊"],
     "action": "Click",
     "pre_delay": 0,
-    "post_delay": 200
+    "post_delay": 200,
+    "next": ["MaaPetit_NeighborChatLoop_Next"]
+  },
+  "MaaPetit_NeighborChatLoop_Next": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.neighbor_chat_next",
+    "pre_delay": 0,
+    "post_delay": 0
   },
   "MaaPetit_NeighborChatLoop_ChatDone": {
     "recognition": "OCR",

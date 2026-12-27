@@ -44,6 +44,7 @@ _TELEMETRY_SILENT_ACTIONS = frozenset(
         "maapetit.daily_config",
         "maapetit.feature_settings",
         "maapetit.game_key",
+        "maapetit.neighbor_chat_next",
     }
 )
 
