@@ -291,6 +291,14 @@ class ValueCookTaskTest(unittest.TestCase):
         items = read_record("default", root=self.root)["inventory"]["items"]
         self.assertEqual([sum(count or 0 for count in counts) for counts in items.values()], [20, 0])
 
+    def test_a_fish_that_runs_out_is_not_made_up_for_by_another(self):
+        """The game tops the slot up with 写鲤 for the last 2 portions. The slots of this kitchen always look white,
+        and the fish is purple: what was used of it is taken off its stack all the same."""
+        screen = self.kitchen(("芒果", 0, 0, 9), ("李子", 0, 0, 8), ("彩石鳑鲏", 1, 2, 16), ("写鲤", 1, 2, 30),
+                              other=[FISH[2]] * 5)
+        self.assertTrue(self.run_task(screen, dish="果酥烤鱼", max_quality="purple", least="best"), screen.logs)
+        self.assertEqual(list(self.left(screen).values()), [0, 1, 0, 30], screen.logs)
+
     def test_only_the_best_rounding_when_asked_for(self):
         stacks = ("青鱼", 1, 0, 20), ("鲫鱼", 1, 0, 6), ("水虎鱼", 2, 0, 6)
         for least, portions_ in (("best", 6), ("good", 12), ("even", 12)):

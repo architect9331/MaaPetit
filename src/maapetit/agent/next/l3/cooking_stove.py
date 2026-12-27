@@ -1015,8 +1015,10 @@ class StoveMacros:
         """Note what the round just cooked took: one unit a dish from each slot, of the ingredient
         the slot showed on the picture the round was started from. The dishes are the batch read
         before the click, or read off that picture now when the batch was not limited. A slot or
-        a batch that does not read is left out, and said once. Returns what each slot showed
-        (None where it did not read; empty when nothing was read)."""
+        a batch that does not read is left out, and said once. A chosen slot counts by the stack
+        that filled it, not by the colour behind it: with one misread the stack would seem to hold
+        more than it does, and a slot the game topped up with something else would be cooked as it
+        is. Returns what each slot showed (None where it did not read; empty when nothing was read)."""
         slots = self.slots
         if slots is None:
             return []
@@ -1044,11 +1046,12 @@ class StoveMacros:
                     self._stove.log(f"第 {seen.index + 1} 格的食材认不准，这一格用掉的没有记进库存记录（已尝试保存这一轮开火前的画面）。")
                 continue
             plan = chosen.get(seen.index)
-            stars = plan.stack[0] if plan is not None and plan.stack is not None and plan.choice.name == name else None
-            run.used.append(Used(name, seen.rank, stars, dishes))
+            stack = plan.stack if plan is not None and plan.choice.name == name else None
+            stars, rank = stack if stack is not None else (None, seen.rank)
+            run.used.append(Used(name, rank, stars, dishes))
             if name in selected:
-                count = plan.drawn_from if plan is not None and stars is not None else None
-                selected[name] = selected[name].after(stars, seen.rank, dishes, count)
+                count = plan.drawn_from if plan is not None and stack is not None else None
+                selected[name] = selected[name].after(stars, rank, dishes, count)
         return [seen.name for seen in shown]
 
     def _prepare_choices(self, run: CookRun, plans: Sequence[SlotPlan], tier: str, max_portions: int, cooked: int,
