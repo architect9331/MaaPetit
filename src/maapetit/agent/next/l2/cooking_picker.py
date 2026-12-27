@@ -2,10 +2,12 @@
 
 Clicking a slot on the right of the cooking screen opens the picker: the title reads
 ``需放入<类>`` and the left list shows every ingredient, the ones the slot does not accept
-greyed out. A stack in use carries an orange ``N −`` badge (``−`` takes one unit back out);
-clicking a stack puts one unit into the active slot and opens a small bar under its card,
-``− n +``, with the slot's count in a yellow bubble. Each slot shows ``placed/portions``
-under its icon, and the arrow at the top right goes back to the cooking screen.
+greyed out (under a category's tab they come after all the others). A stack in use carries an
+orange ``N −`` badge (``−`` takes one unit back out); clicking a stack puts one unit into the
+active slot and opens a small bar under its card, ``− n +``, with the slot's count in a yellow
+bubble. Each slot shows ``placed/portions`` under its icon, and the arrow at the top right goes
+back to the cooking screen. A slot can hold several ingredients: the game tops a short one up
+with others, and the icon is that of one of them.
 
 Swapping a slot, as players do it: take the game's units out with the badge ``−`` (the
 badge counts every slot's use of that stack), click the wanted stack, then ``+`` up to the
@@ -33,6 +35,7 @@ from maapetit.agent.next.l1.ops import text_key
 
 from .cooking_ingredients import INVENTORY_TABS, SWATCHES, stack_stars, star_mask
 from .cooking_inventory import (
+    COLUMN_X,
     DETAIL_NAME_AREA,
     FREE_LIST,
     MIN_THUMB_DRAG,
@@ -71,6 +74,11 @@ SLOT_ICON_MARGIN = 0.08  # its lead in shape over every other candidate
 TWIN_COLOUR_MAX = 16.0
 TWIN_COLOUR_GAP = 12.0
 SLOT_COUNT_BOX = (-8, 14, 52, 22)  # "placed/portions" under a slot icon, from its centre
+# What shows of the icon above that text (left, top, right, bottom from the centre). The mean change there
+# between two pictures: 0.9 at most with the same ingredient in the slot (4 once; pictures of 2026-12-28),
+# 4.5 and up between any two one slot can take (computed from their pictures).
+SLOT_ICON_BOX = (-24, -26, 24, 12)
+SAME_ICON = 3.0
 EMPTY_SLOT_RADIUS = 25  # an empty slot is a dark disc with the category's outline and no count
 EMPTY_SLOT_DARK = 0.5
 # That disc on pictures of 2026-12-28: 64 px across, (53, 65, 77), its thin edge grey. The outline and the
@@ -243,6 +251,24 @@ def _greyed(panel: Frame, center: tuple[int, int]) -> bool:
     return float(cv2.cvtColor(area, cv2.COLOR_BGR2HSV)[..., 2].std()) < GREYED_STD
 
 
+# The largest such spread anywhere in the list's four columns, on pictures of 2026-12-28: 12 and 15 on the
+# pages with greyed stacks only, 41 and up on those with three stacks or more the slot takes. A list that
+# has not drawn its stacks yet shows next to none.
+BLANK_STD = 6.0
+SPREAD_WINDOW = (44, 40)  # the part of a stack's icon ``_greyed`` looks at
+
+
+def _spread(panel: Frame, layout: ListLayout) -> float:
+    """The brightness spread at the most vivid spot of the list, whether or not a ring is found there."""
+    width, height = SPREAD_WINDOW
+    (top, bottom), left = layout.view, COLUMN_X[0] - width // 2
+    value = panel[top:bottom, left:COLUMN_X[-1] + width // 2, :3].max(axis=2).astype(np.float32)
+    mean, square = cv2.blur(value, SPREAD_WINDOW), cv2.blur(value * value, SPREAD_WINDOW)
+    columns = [x - left for x in COLUMN_X]
+    variance = (square - mean * mean)[height // 2:-(height // 2), columns]
+    return float(np.sqrt(max(0.0, float(variance.max()))))
+
+
 def _ring_rank(panel: Frame, center: tuple[int, int]) -> int:
     """The background rank of a stack whose ring the search missed (the picked one's ring is
     bright): the swatch most pixels around its edge match, white (0) when none does."""
@@ -360,6 +386,14 @@ class IngredientPicker:
         others = max(placed.score for placed in found if placed is not winner)
         return SlotIcon(winner.name, winner.score, winner.score - others, colours[winner.name],
                         nearest - colours[winner.name], ranking)
+
+    def same_icon(self, before: Observation, after: Observation, center: tuple[int, int]) -> bool:
+        """The slot at ``center`` surely shows one ingredient on both pictures. Much quicker than naming
+        it (``slot_icon``), which tries every candidate."""
+        (x, y), (sx, sy) = center, after.scales
+        left, top, right, bottom = SLOT_ICON_BOX
+        area = slice(max(0, y + round(top * sy)), y + round(bottom * sy)), slice(x + round(left * sx), x + round(right * sx))
+        return float(cv2.absdiff(before.frame[area], after.frame[area]).mean()) <= SAME_ICON
 
     def slot_counts(self, observation: Observation, center: tuple[int, int]) -> tuple[int, int] | None:
         """``placed/portions`` under a slot's icon."""
@@ -611,6 +645,11 @@ class IngredientPicker:
     def thumb(self, observation: Observation) -> tuple[int, int] | None:
         """The list's scroll thumb as (top, bottom) in panel px, or None (the list fits)."""
         return self._inventory.thumb(observation)
+
+    def only_greyed(self, observation: Observation) -> bool:
+        """The page shows stacks, and the slot takes none of them."""
+        return (self.thumb(observation) is not None
+                and BLANK_STD <= _spread(observation.panel(), self._list) < GREYED_STD)
 
     def at_top(self, observation: Observation) -> bool:
         thumb = self.thumb(observation)

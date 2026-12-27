@@ -61,6 +61,7 @@
     "选择": ["Chọn", "Select", "選擇", "選択", "선택"],
     "检查": ["Kiểm tra", "Check", "檢查", "確認", "확인"],
     "正在为第 {slot} 格{action}「{name}」": ["{action} {name} cho ô {slot}", "{action} {name} in slot {slot}", "正在為第 {slot} 格{action}「{name}」", "枠 {slot} で「{name}」を{action}", "{slot}번 칸에서 {name} {action}"],
+    "正在取出第 {slot} 格的「{name}」": ["Lấy {name} ra khỏi ô {slot}", "Take {name} out of slot {slot}", "正在取出第 {slot} 格的「{name}」", "枠 {slot} から「{name}」を取り出す", "{slot}번 칸에서 {name} 꺼내기"],
     "第 {n} 格": ["Ô {n}", "Slot {n}", "第 {n} 格", "枠 {n}", "{n}번 칸"],
     "、": [", ", ", ", "、", "、", ", "],
     "{slots}没有能用的食材，跳过": ["{slots} không có nguyên liệu phù hợp, bỏ qua", "No usable ingredients for {slots}. Skipping.", "{slots}沒有可用食材，跳過", "{slots}に使用可能な食材がないためスキップ", "{slots}에 사용 가능한 재료가 없어 건너뜁니다"],

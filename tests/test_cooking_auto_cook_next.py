@@ -5,6 +5,7 @@ import dataclasses
 import json
 import re
 import unittest
+from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -1093,6 +1094,8 @@ class FakeKitchen:
         # off; each page turn goes in ``turns`` ("down", "top", "seek").
         self.page_of = {}
         self.page = 0
+        self.greyed = None  # the first page of nothing but stacks the slot does not take
+        self.pictures = {}  # what the slots showed on each picture taken, by its ``seq``
         self.drift = 0
         self.turns = []
 
@@ -1113,7 +1116,9 @@ class FakeKitchen:
 
     # stove side
     def observe(self):
-        return Observation(np.zeros((720, 1280, 3), np.uint8))
+        seen = Observation(np.zeros((720, 1280, 3), np.uint8))
+        self.pictures[seen.seq] = {self.SLOT: self.slot[:1], self.OTHER: self.other[:1]}
+        return seen
 
     def slots(self, observation, tier):
         """The slots with the cream edge: an empty one has it only while its list is open."""
@@ -1170,6 +1175,10 @@ class FakeKitchen:
             return SlotIcon(self.stacks[center][0], 0.9, 0.3)
         units = self.slot if center == self.SLOT else self.other
         return SlotIcon(self.stacks[units[0]][0] if units else None, 0.9 if units else 0.2, 0.3)
+
+    def same_icon(self, before, after, center):
+        was, now = (self.pictures.get(seen.seq, {}).get(center) for seen in (before, after))
+        return was == now
 
     def slot_counts(self, observation, center):
         units = self.slot if center == self.SLOT else self.other
@@ -1247,6 +1256,9 @@ class FakeKitchen:
 
     def at_top(self, observation):
         return self.page == 0
+
+    def only_greyed(self, observation):
+        return self.greyed is not None and self.page >= self.greyed
 
     def seek(self, observation, top, *, before=0):
         page = max(0, min(self.last_page(), round((top - 140) / self.PAGE_STEP) - before + self.drift))
@@ -1512,9 +1524,9 @@ class ChooseIngredientTest(unittest.TestCase):
             gone, missing[0] = missing[0], False
             return None if gone else thumb(observation)
 
-        def turn(macros):
+        def turn(macros, tab):
             missing[0] = kitchen.page == 5
-            return page_down(macros)
+            return page_down(macros, tab)
 
         kitchen.thumb = flicker  # type: ignore[method-assign]
         # As the real one: without a thumb there is nothing to page down.
@@ -1698,6 +1710,57 @@ class ChooseIngredientTest(unittest.TestCase):
         self.assertEqual(self.prepare(kitchen, 3), (3, None))
         self.assertEqual(kitchen.clicks.count((moved[0] + 13, moved[1] - 24)), 4)
         self.assertEqual((kitchen.slot, kitchen.turns.count("down")), ([self.SALMON1] * 3, 1))  # the survey's
+
+    def test_a_slot_the_game_topped_up_with_other_fish_is_emptied_of_them_all(self):
+        """The game had put four 红纹鳜 and one 云纹蛇鳝 into a slot, which showed the first (realtest 2026-12-28).
+        With the four out the program went on looking for 红纹鳜, down to the end of the list and again from
+        the top."""
+        carp = (272, 265)
+        for slot in ([self.BLUE] * 4 + [self.PERCH], [self.BLUE, self.PERCH, self.BLUE, carp, carp], [self.PERCH, self.SALMON1]):
+            for page_of, tab_of in (({}, {}), ({self.PERCH: 4, carp: 2, self.SALMON_GOLD: 6}, {}), ({}, {"黄脚立": 5})):
+                for other in ([self.PERCH] * 5, []):
+                    with self.subTest(slot=slot, page_of=page_of, tab_of=tab_of, other=other):
+                        kitchen = self.kitchen(slot=slot, other=other)
+                        kitchen.stacks[carp] = ["鲫鱼", 1, 0, 9]
+                        kitchen.page_of = page_of
+                        kitchen.tab_of |= {"鲫鱼": 3} | tab_of
+                        names = "蓝带荷包鱼", "鲑鱼", "黄脚立", "鲫鱼"
+                        choice = SlotChoice(0, "鲑鱼", names, tuple((name, kitchen.tab_of[name]) for name in names))
+                        self.assertEqual(self.prepare(kitchen, 3, choice=choice), (3, None), kitchen.logs)
+                        self.assertEqual((kitchen.slot, kitchen.other), ([self.SALMON1] * 3, other))
+                        self.assertNotIn("食材列表在记下的位置附近没找到，从顶上重新找。", kitchen.logs)
+                        said = [line for line in kitchen.logs if line.startswith("正在取出第 1 格的")]
+                        self.assertEqual(said, [f"正在取出第 1 格的「{kitchen.stacks[center][0]}」。" for center, _ in groupby(slot)])
+
+    def test_a_slot_with_more_in_it_than_its_stack_has_left_is_filled_anew(self):
+        """The round left two of the seven, and the game topped the slot up. It still shows the 鲑鱼."""
+        kitchen = self.kitchen(salmon=(0, 7, 0))
+        macros, plan = SlotMacros(kitchen, kitchen), SlotPlan(self.CHOICE)
+        self.assertEqual(macros.prepare(plan, 5, 1), (5, None))
+        for left, slot in ((7, [self.SALMON1] * 5), (2, [self.SALMON1] * 2 + [self.BLUE] * 3)):
+            kitchen.stacks[self.SALMON1][3] = plan.left = left
+            kitchen.slot[:] = slot
+            self.assertEqual(macros.prepare(plan, 2, 1), (2, None))
+            self.assertEqual(kitchen.slot, [self.SALMON1] * (5 if left == 7 else 2))
+        self.assertEqual(kitchen.opened, 2)  # nothing to do while the stack has all the slot holds
+
+    def test_a_slot_that_keeps_its_fish_is_given_up_on(self):
+        kitchen = self.kitchen(slot=[self.BLUE] * 4 + [self.PERCH])
+        click = kitchen.click
+        kitchen.click = lambda observation, point, *, delay=0.18: (  # the minus on 黄脚立 does nothing
+            SENT if point == (self.PERCH[0] + 13, self.PERCH[1] - 24) else click(observation, point, delay=delay))
+        self.assertEqual(self.prepare(kitchen, 3), (0, "没能把「黄脚立」从槽位里拿出来"))
+        self.assertEqual(kitchen.slot, [self.PERCH])
+
+    def test_the_greyed_end_of_a_tab_is_not_walked(self):
+        """Behind the last fish the slot takes the list goes on for pages with those it does not (realtest
+        2026-12-28). How 全部 sorts them is not known: it is still walked to its end."""
+        for tabs, downs in ((self.CHOICE.tabs, 3), ((), 9)):
+            with self.subTest(tabs=tabs):
+                kitchen = self.paged(salmon_page=1)
+                kitchen.greyed = 3
+                self.assertEqual(self.prepare(kitchen, 3, choice=SlotChoice(0, "鲑鱼", self.CHOICE.candidates, tabs)), (3, None))
+                self.assertEqual((kitchen.slot, kitchen.turns.count("down")), ([self.SALMON1] * 3, downs))
 
     def test_the_slot_is_emptied_even_though_an_empty_slot_shows_no_count(self):
         kitchen = self.kitchen(slot=[self.BLUE] * 2)
@@ -2852,6 +2915,59 @@ class PickerDetectorsTest(unittest.TestCase):
                 (found_x, found_y), = self.picker().empty_slots(view)
                 self.assertLess(abs(found_x - x) + abs(found_y - 415), 4)
                 self.assertEqual(self.picker().empty_slots(view, [(x + 2, 412)]), [])  # its list is open
+
+    def test_a_slot_that_shows_another_ingredient_is_seen_at_a_glance(self):
+        icons = self.picker()._icons
+        noise = np.random.default_rng(3)
+        for scales in ((1.0, 1.0), (0.75, 0.9)):
+            def slot(name, scales=scales):
+                size = round(58 * scales[0]), round(58 * scales[1])
+                icon = cv2.resize(icons[name], size, interpolation=cv2.INTER_AREA).astype(np.float32)
+                left, top = 1204 - size[0] // 2, 414 - size[1] // 2
+                frame = np.full((720, 1280, 3), (217, 142, 176), np.float32)
+                area = frame[top:top + size[1], left:left + size[0]]
+                area += (icon[..., :3] - area) * (icon[..., 3:] / 255)
+                frame += noise.integers(-1, 2, frame.shape)
+                frame[430:450] = noise.integers(0, 255, (20, 1280, 3))  # the count under the icon
+                return Observation(frame.clip(0, 255).astype(np.uint8), scales=scales)
+
+            picker = self.picker()
+            self.assertTrue(picker.same_icon(slot("彩石鳑鲏"), slot("彩石鳑鲏"), (1204, 414)))
+            for name in ("云纹蛇鳝", "红纹鳜"):
+                self.assertFalse(picker.same_icon(slot("彩石鳑鲏"), slot(name), (1204, 414)))
+            self.assertFalse(picker.same_icon(slot("青鱼"), slot("草鱼"), (1204, 414)))  # one picture in two colours
+
+    def test_a_page_of_greyed_stacks_only_is_known(self):
+        from maapetit.agent.next.l2 import CookingInventoryVision
+        from maapetit.agent.next.l2.cooking_inventory import COLUMN_X, LIST_BACKGROUND, SLOT_LIST, THUMB_COLOR
+        from maapetit.agent.next.l2.cooking_picker import IngredientPicker
+        inventory = CookingInventoryVision(self.Ops(""), SimpleNamespace())  # type: ignore[arg-type]
+        inventory.layout = SLOT_LIST
+        picker = IngredientPicker(self.Ops(""), inventory, SimpleNamespace(atlas=None, by_name={}))  # type: ignore[arg-type]
+        greyed, vivid = ((196, 214, 216), (172, 190, 192)), ((217, 142, 176), (60, 70, 90))
+
+        def page(stacks, scales, thumb=(352, 420)):
+            panel = np.full((720, 700, 3), LIST_BACKGROUND, np.uint8)
+            for index, (ring, icon) in enumerate(stacks):
+                centre = COLUMN_X[index % 4], 171 + 70 * (index // 4)
+                cv2.circle(panel, centre, 29, ring, -1)
+                cv2.ellipse(panel, centre, (20, 9), 30, 0, 360, icon, -1)
+            if thumb:
+                panel[thumb[0]:thumb[1] + 1, 383:388] = THUMB_COLOR
+            frame = np.zeros((720, 1280, 3), np.uint8)
+            size = round(700 * scales[0]), round(720 * scales[1])
+            top = round(360 - 360 * scales[1])
+            frame[top:top + size[1], :size[0]] = cv2.resize(panel, size, interpolation=cv2.INTER_AREA)
+            return Observation(frame, scales=scales)
+
+        for scales in ((1.0, 1.0), (0.9, 0.9)):
+            with self.subTest(scales=scales):
+                self.assertTrue(picker.only_greyed(page([greyed] * 28, scales)))
+                self.assertTrue(picker.only_greyed(page([greyed], scales)))
+                self.assertFalse(picker.only_greyed(page([vivid] + [greyed] * 27, scales)))
+                self.assertFalse(picker.only_greyed(page([greyed] * 27 + [vivid], scales)))
+                self.assertFalse(picker.only_greyed(page([], scales)))  # not drawn yet
+                self.assertFalse(picker.only_greyed(page([greyed] * 28, scales, thumb=None)))
 
     def test_the_slot_list_is_known_by_either_title(self):
         observation = Observation(np.zeros((720, 1280, 3), np.uint8))

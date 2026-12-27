@@ -326,13 +326,14 @@ class SlotMacros:
         if self._stove.stopped:
             raise TaskStopped(STOPPED)
 
-    def _walk_picker(self, visit: Callable[[Observation], bool], start: int | None = None, *, before: int = 0,
+    def _walk_picker(self, visit: Callable[[Observation], bool], tab: int, start: int | None = None, *, before: int = 0,
                      first: Callable[[Observation], bool] | None = None,
                      restart: Callable[[], None] | None = None, current_first: bool = False,
                      complete: Callable[[], bool] | None = None) -> bool:
         """From the top of the picker list, page down and call ``visit`` on each page until it
-        returns True (True) or the list ends (False). The first page turn waits for the list to
-        hold still (it slides in, and redraws after a tab change).
+        returns True (True) or the list ends (False; where, depends on the ``tab``: ``_page_down``).
+        The first page turn waits for the list to hold still (it slides in, and redraws after a tab
+        change).
 
         With ``start`` (a page's thumb top, seen before) the walk begins there instead, ``before``
         pages higher (``IngredientPicker.seek``). The list may have changed since: when its first
@@ -354,7 +355,7 @@ class SlotMacros:
                         return True
                     if turn == HINT_PAGES:
                         break
-                    following = self._page_down()
+                    following = self._page_down(tab)
                     if following is None:
                         if complete is not None and complete():
                             return True
@@ -372,19 +373,25 @@ class SlotMacros:
             self._check_stop()
             if visit(observation):
                 return True
-            following = self._page_down()
+            following = self._page_down(tab)
             if following is None:
                 return False
             observation = following
         return False
 
-    def _page_down(self) -> Observation | None:
+    def _page_down(self, tab: int) -> Observation | None:
         """The next page of the picker list, or None at its end. A picture without the scroll thumb
-        does not show where the list is: it is the end only when a second one has none either."""
+        does not show where the list is: it is the end only when a second one has none either.
+
+        A category's tab lists the stacks the slot takes first and the others, greyed out, after them
+        (realtest 2026-12-28): a page of greyed ones alone, on two pictures, ends it. How 全部 (0)
+        sorts them is not known."""
         picker = self._picker
         observation = self._stove.observe()
         if picker.thumb(observation) is None:
             observation = self._stove.observe()
+        if tab and picker.only_greyed(observation) and picker.only_greyed(self._stove.observe()):
+            return None
         return picker.scroll(observation)
 
     def _top(self, observation: Observation) -> int | None:
@@ -447,7 +454,8 @@ class SlotMacros:
         screen back to it. Returns (units in the slot, None) or (0, why not, user-facing).
 
         When the slot already shows the ingredient and the one stack it was filled from still
-        holds a round, the game refills from that stack: nothing to do. Otherwise, as players do
+        holds a round, the game refills from that stack: nothing to do. With more units in the slot
+        than that stack has left, the game topped it up with another ingredient. Then, as players do
         it, in the slot's list: read every stack of the ingredient with its count, take as usable
         the stacks within ``max_rank`` and the star range (the choice's reserve may have its own,
         else ``max_stars``) less what the reserve leaves of each star level (``cooking_budget``),
@@ -490,7 +498,7 @@ class SlotMacros:
             placed = self._units(seen, center)
         if placed is None:
             return 0, f"读不到第 {choice.index + 1} 个槽位的数量"
-        if (plan.stack is not None and plan.left >= want and placed >= want
+        if (plan.stack is not None and want <= placed <= plan.left
                 and held.sure and held.name == choice.name):
             return want, None
         if placed > 0 and (not held.sure or held.name is None):
@@ -747,11 +755,20 @@ class SlotMacros:
         shown: list[int | None] = [None]
 
         def clear_slot(held: str) -> str | None:
-            if not show(choice.tab(held)):
-                return "食材列表没能切换分类"
-            problem = self._take_out(center, others, held, choice.candidates, shown[0] or 0, plan.pending)
-            if problem is not None and shown[0] != 0 and show(0):
-                problem = self._take_out(center, others, held, choice.candidates, 0, plan.pending)
+            """Empty the slot, which shows ``held``. The game tops a short pick up with another
+            ingredient: once ``held`` is out the slot shows that one, and it goes the same way."""
+            problem: str | None = None
+            for _ in range(MAX_BATCH):
+                if not show(choice.tab(held)):
+                    return "食材列表没能切换分类"
+                report(f"正在取出第 {choice.index + 1} 格的「{held}」",
+                       t("正在取出第 {slot} 格的「{name}」", slot=choice.index + 1, name=t(held)))
+                problem, following = self._take_out(center, others, held, choice.candidates, shown[0] or 0, plan.pending)
+                if problem is not None and following is None and shown[0] != 0 and show(0):
+                    problem, following = self._take_out(center, others, held, choice.candidates, 0, plan.pending)
+                if following is None:
+                    break
+                held = following
             if problem is None and held == choice.name and choice.require_stars:
                 picker.uncover_badge(self._stove.observe())
             return problem
@@ -990,7 +1007,7 @@ class SlotMacros:
                         _merge_page(rings, seen, self._picker.thumb(seen), cells)
                         return False  # stacks of one ingredient can be several pages apart
 
-                    self._walk_picker(visit)
+                    self._walk_picker(visit, tab)
                 except DetectionFailed as error:
                     raise MacroFailed(str(error)) from error
                 finally:
@@ -1154,7 +1171,7 @@ class SlotMacros:
             known.clear()
             rings.clear()
 
-        self._walk_picker(visit, self._first_pages.get((choice.name, tab)), before=2, first=clear,
+        self._walk_picker(visit, tab, self._first_pages.get((choice.name, tab)), before=2, first=clear,
                           restart=restart, complete=complete)
         pages: dict[tuple[int, int], int] = {}
         for ring in rings:
@@ -1167,13 +1184,32 @@ class SlotMacros:
             self._first_pages[(choice.name, tab)] = min(pages.values())
         return [(ring.cell.stars, ring.cell.rank, ring.cell.count) for ring in rings]
 
+    def _instead(self, center: tuple[int, int], held: str, accepts: Sequence[str]) -> str | None:
+        """The ingredient the slot surely shows in place of ``held``, on two pictures; else None."""
+        names = set()
+        for _ in range(2):
+            icon = self._picker.slot_icon(self._stove.observe(), center, accepts)
+            names.add(icon.name if icon.sure else None)
+        name = names.pop()
+        return None if names or name == held else name
+
     def _take_out(self, center: tuple[int, int], others: Sequence[tuple[int, int]], held: str,
-                  accepts: Sequence[str], tab: int, pending: Sequence[int]) -> str | None:
-        """Take every unit out of the active slot through the badges of ``held``'s stacks, from
-        the page the survey saw one on when it did."""
+                  accepts: Sequence[str], tab: int, pending: Sequence[int]) -> tuple[str | None, str | None]:
+        """Take every unit of ``held``, which the active slot shows, out of it through the badges of
+        its stacks, from the page the survey saw one on when it did. Returns why the slot is not empty
+        (None: it is), and the ingredient it shows now when that is another one: the units left are
+        that one's, and a badge of ``held`` still there counts those of another slot."""
         picker = self._picker
         protected = list(others)
         joint: list[tuple[int, int]] = []
+        start = self._stove.observe()
+        following: str | None = None
+
+        def changed(seen: Observation) -> bool:
+            nonlocal following
+            if not picker.same_icon(start, seen, center):
+                following = self._instead(center, held, accepts)
+            return following is not None
 
         def remaining(seen: Observation, placed: int | None) -> int:
             if placed is None:
@@ -1195,7 +1231,7 @@ class SlotMacros:
                     return True
                 done = take(observation, placed)
                 if done is not None:
-                    return done
+                    return done or changed(self._stove.observe())
             raise DetectionFailed("取出槽位里的食材时画面一再过期，没有按旧画面继续点。")
 
         def visible(seen: Observation, point: tuple[int, int]) -> bool:
@@ -1259,7 +1295,7 @@ class SlotMacros:
                     if any(old is not None and new is not None and new < old for old, new in
                            zip(others_before, (self._units(observation, other) for other in protected))):
                         raise DetectionFailed(f"「{held}」也放在别的槽位里，减少的是别的槽位")
-                    if placed == 0:
+                    if placed == 0 or (placed < before and changed(observation)):
                         return True
                     if placed < before:
                         continue
@@ -1267,9 +1303,9 @@ class SlotMacros:
             return False
 
         hint = self._badge_pages.get((held, tab), self._first_pages.get((held, tab)))
-        self._walk_picker(visit, hint, current_first=True)
+        self._walk_picker(visit, tab, hint, current_first=True)
         seen, placed = self._read_placed(center)
-        return None if remaining(seen, placed) == 0 else f"没能把「{held}」从槽位里拿出来"
+        return (None, None) if remaining(seen, placed) == 0 else (f"没能把「{held}」从槽位里拿出来", following)
 
     def _undo_unit(self, seen: Observation, center: tuple[int, int], point: tuple[int, int], before: int) -> None:
         """Remove just the unit placed in the active slot, never a neighbouring stack."""
@@ -1413,7 +1449,7 @@ class SlotMacros:
                 return False
 
             hint = self._stack_pages.get((choice.name, tab, stack[0], stack[1]))
-            if not self._walk_picker(visit, hint, current_first=True):
+            if not self._walk_picker(visit, tab, hint, current_first=True):
                 self._stove.log(f"选料时列表里没再找到盘点时看到的「{choice.name}」{stack[0]}★ 那一格"
                                 f"（{stack[2]} 个），换下一格。")
                 picker.diagnostic(f"指定食材：没再找到「{choice.name}」{stack[0]}★", self._stove.observe(),
