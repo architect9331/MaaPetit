@@ -82,7 +82,7 @@ class Pantry:
 
     def __init__(self, recipes: Recipes, prices: Mapping[str, Sequence[int]], dish: str, *,
                  keep: int, max_rank: int, max_stars: int):
-        self._keep, self._max_rank, self._max_stars = keep, max_rank, max_stars
+        self._keep, self._max_rank, self._max_stars, self._quality = keep, max_rank, max_stars, recipes.quality
         self.names = [tuple(dict.fromkeys(names)) for names in recipes.slots.get(dish, ())]
         self.twice = only_choice(self.names)
         self.slots = tuple(tuple(
@@ -109,15 +109,26 @@ class Pantry:
 
     def read(self, stove: StoveMacros, account: Account) -> None:
         """Read the tabs of the slot list that hold the ingredients, once each. A stack whose count
-        does not read is left out."""
+        does not read is left out, and so is one in another colour than the ingredient's quality: it
+        holds something else, which the slot may not even take."""
         if stove.slots is None:
             raise MacroFailed("缺少食材图标，无法指定食材")
         stove.log("检查所用食材的库存。")
         units = {unit for units in self.slots for unit in units}
         readings = stove.slots.survey_selected(self._lists, {unit.name for unit in units},
                                                {unit.name for unit in units if not unit.stars})
+        quality, unread = self._quality, 0
+        for name, reading in readings.items():
+            for _, rank, count in reading.stacks:
+                if rank != quality[name]:
+                    stove.log(f"有一格认成了「{name}」，底色却是{QUALITY_NAMES[rank]}，和它的品质（{QUALITY_NAMES[quality[name]]}）"
+                              "对不上，不用这一格。")
+                elif count is None:
+                    unread += 1
+        readings = {name: replace(reading, stacks=tuple(
+            (stars, rank, count if rank == quality[name] else None) for stars, rank, count in reading.stacks))
+            for name, reading in readings.items()}
         account.update_stock(readings, stove.log)
-        unread = sum(count is None for reading in readings.values() for _, _, count in reading.stacks)
         if unread:
             stove.log(f"有 {unread} 格食材的数量没读出来，先不用它们。")
         self.readings.clear()

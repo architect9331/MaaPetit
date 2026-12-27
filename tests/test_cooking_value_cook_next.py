@@ -188,17 +188,21 @@ FISH = [(68 * column, 196) for column in range(3, 10)]
 
 
 class Kitchen(FakeKitchen):
-    """``FakeKitchen`` whose pictures keep what the slots showed when they were taken (what a round
-    used is read off the picture before it), and whose detail card is that of the stack clicked."""
+    """``FakeKitchen`` whose slots are read off the picture given (what a round used is read off
+    the one before it), and whose detail card is that of the stack clicked. As
+    the game does, it tops a slot whose fish runs out up with others (``takes``: what the slots take)."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.pictures = {}
+        self.takes = {}
 
-    def observe(self):
-        seen = super().observe()
-        self.pictures[seen.seq] = {self.SLOT: self.slot[:1], self.OTHER: self.other[:1]}
-        return seen
+    def cook(self, batch):
+        for units in (self.slot, self.other):
+            units.reverse()  # which of a mixed slot go first is not known: here those it does not show
+        super().cook(batch)
+        for units, names in ((self.slot, self.takes.get(self.SLOT, ())), (self.other, self.takes.get(self.OTHER, ()))):
+            for center, (name, *_) in self.stacks.items():
+                units += [center] * min(self.most() - len(units), self.free(center) if name in names else 0)
 
     def slot_icon(self, observation, center, candidates):
         if center in self.stacks:
@@ -227,6 +231,7 @@ class ValueCookTaskTest(unittest.TestCase):
 
     def run_task(self, screen, dish="时鱼汤", tier=4, **params):
         self.stove = KitchenMacros(screen)
+        screen.takes = dict(zip((screen.SLOT, screen.OTHER), Recipes.load().slots.get(dish, ())))
         self.shown = []
         self.metrics = {}
         kitchen = SimpleNamespace(stove=self.stove, free=None, catalog=SimpleNamespace(
@@ -263,6 +268,28 @@ class ValueCookTaskTest(unittest.TestCase):
                 screen = self.kitchen(("草鱼", 1, 0, 7), ("罗非鱼", 1, 0, 7), ("青鱼", 1, 0, 9), slot=slot, other=other)
                 self.assertTrue(self.run_task(screen), screen.logs)
                 self.assertEqual(self.left(screen), {("草鱼", 1): 0, ("罗非鱼", 1): 0, ("青鱼", 1): 9})
+
+    def test_a_slot_topped_up_with_other_fish_is_emptied_first(self):
+        """Realtest 2026-12-28: the game's own pick was four of one fish and one of another. The next
+        combination has the same to clear away whenever a fish ran out (``Kitchen.cook``)."""
+        screen = self.kitchen(("草鱼", 1, 0, 7), ("罗非鱼", 1, 0, 7), ("青鱼", 1, 0, 9), ("鲫鱼", 1, 0, 9),
+                              slot=[FISH[2]] * 4 + [FISH[1]], other=[FISH[3]] * 2 + [FISH[2]] * 3)
+        self.assertTrue(self.run_task(screen), screen.logs)
+        self.assertEqual(set(self.left(screen).values()), {0}, screen.logs)
+        self.assertEqual(self.metrics["portions"], 7 + 9)
+
+    def test_a_stack_in_another_colour_than_the_fish_has_is_not_used(self):
+        """The fish of 果酥烤鱼 is purple: on a white ground the picture was taken for the wrong one."""
+        fruit, fish = "芒果", "彩石鳑鲏"
+        for rank, made in ((0, 0), (2, 10)):
+            with self.subTest(rank=rank):
+                screen = self.kitchen((fruit, 0, 0, 30), (fish, 1, rank, 10), other=[FISH[1]] * 5)
+                self.assertTrue(self.run_task(screen, dish="果酥烤鱼", max_quality="purple"), screen.logs)
+                self.assertEqual((self.metrics["portions"], self.left(screen)[fish, 1]), (made, 10 - made))
+                self.assertEqual(sum("底色却是白色，和它的品质（紫色）对不上" in line for line in screen.logs), int(not made))
+        from maapetit.agent.cuisine_record import read_record
+        items = read_record("default", root=self.root)["inventory"]["items"]
+        self.assertEqual([sum(count or 0 for count in counts) for counts in items.values()], [20, 0])
 
     def test_only_the_best_rounding_when_asked_for(self):
         stacks = ("青鱼", 1, 0, 20), ("鲫鱼", 1, 0, 6), ("水虎鱼", 2, 0, 6)
