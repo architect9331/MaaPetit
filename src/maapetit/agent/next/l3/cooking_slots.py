@@ -544,7 +544,9 @@ class SlotMacros:
         return found
 
     def _slot_centers(self, observation: Observation) -> list[tuple[int, int]]:
-        return sorted((slot.center for slot in self._stove.slots(observation, "gold").slots), key=lambda c: c[1])
+        """The dish's slots from the top, the empty ones among them: an index counts them all."""
+        found = [slot.center for slot in self._stove.slots(observation, "gold").slots]
+        return sorted([*found, *self._picker.empty_slots(observation, found)], key=lambda c: c[1])
 
     def _check_badge(self, choice: SlotChoice, tab: int) -> _Badge | None:
         """Check only the current/recent page of a full slot, without walking the list."""
@@ -1200,15 +1202,20 @@ class SlotMacros:
             return any(abs(x - point[0]) <= 3 and abs(y - point[1]) <= 3
                        for (x, y), _ in picker.badges(seen))
 
-        def take(observation: Observation, placed: int) -> bool | None:
-            """Click the badges of ``held``'s stacks on ``observation``. True: done,
-            False: the page holds no more of the slot's units, None: a click went stale."""
-            # The badge covers a corner of its stack's icon: name such a stack by a whole-icon match.
+        def badges(observation: Observation) -> list[tuple[int, int]]:
+            """The minus signs of ``held``'s stacks. A badge covers a corner of its stack's icon: such a
+            stack is named by a whole-icon match."""
             mine = []
             for minus, stack in picker.badges(observation):
                 guess = picker.slot_icon(observation, stack, accepts)
                 if guess.name == held and guess.sure:
                     mine.append(minus)
+            return mine
+
+        def take(observation: Observation, placed: int) -> bool | None:
+            """Click the badges of ``held``'s stacks on ``observation``. True: done, False: the page holds
+            no more of the slot's units, None: a click went stale, or the list moved under it."""
+            mine = badges(observation)
             if pending and len(mine) > 1 and not joint:
                 # A stack's minus can affect either slot. Only return them together
                 # when both are about to be filled, never a kept or unmanaged slot.
@@ -1239,6 +1246,9 @@ class SlotMacros:
                         if remaining(observation, active) != placed:
                             return None  # re-evaluate a delayed change on the new frame
                         if not visible(observation, minus):
+                            if any(not any(abs(x - a) <= 3 and abs(y - b) <= 3 for a, b in mine)
+                                   for x, y in badges(observation)):
+                                return None  # it is still there, a little further on: the list was gliding
                             break
                     before = placed
                     others_before = [self._units(observation, other) for other in protected]

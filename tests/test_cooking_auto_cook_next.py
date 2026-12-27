@@ -1116,8 +1116,10 @@ class FakeKitchen:
         return Observation(np.zeros((720, 1280, 3), np.uint8))
 
     def slots(self, observation, tier):
-        return SimpleNamespace(slots=[SimpleNamespace(center=self.SLOT, rarity="normal"),
-                                      SimpleNamespace(center=self.OTHER, rarity="normal")],
+        """The slots with the cream edge: an empty one has it only while its list is open."""
+        return SimpleNamespace(slots=[SimpleNamespace(center=center, rarity="normal")
+                                      for center, units in ((self.SLOT, self.slot), (self.OTHER, self.other))
+                                      if units or (self.open and units is self.active)],
                                allowed=True, blocked_reason="")
 
     def button(self, observation):
@@ -1181,6 +1183,10 @@ class FakeKitchen:
 
     def slot_empty(self, observation, center):
         return not (self.slot if center == self.SLOT else self.other)
+
+    def empty_slots(self, observation, found=()):
+        return [center for center in (self.SLOT, self.OTHER)
+                if center not in found and self.slot_empty(observation, center)]
 
     def is_open(self, observation):
         return self.open
@@ -1661,6 +1667,37 @@ class ChooseIngredientTest(unittest.TestCase):
         kitchen = self.kitchen(slot=[])
         self.assertEqual(self.prepare(kitchen, 2), (2, None))
         self.assertEqual(kitchen.slot, [self.SALMON1] * 2)
+
+    def test_an_empty_slot_above_another_one_keeps_its_place(self):
+        """The stove does not see an empty slot whose list is closed: a slot below it was taken for it
+        (realtest 2026-12-28: 「没有找到第 2 个食材槽」 after a fill that failed)."""
+        salmon, perch = self.CHOICE, SlotChoice(1, "黄脚立", ("黄脚立",), (("黄脚立", 3),))
+        for slot, other in (([], [self.PERCH] * 5), ([self.SALMON1] * 5, []), ([], [])):
+            with self.subTest(slot=slot, other=other):
+                kitchen = self.kitchen(slot=slot, other=other)
+                macros = SlotMacros(kitchen, kitchen)
+                for choice in (salmon, perch):
+                    self.assertEqual(macros.prepare(SlotPlan(choice), 5, 1), (5, None))
+                self.assertEqual((kitchen.slot, kitchen.other), ([self.SALMON1] * 5, [self.PERCH] * 5))
+
+    def test_a_list_that_moves_under_the_first_click_is_looked_at_again(self):
+        """The list still glides a few pixels after the click on a badge (realtest 2026-12-28): the rest
+        comes out on the same page, without a walk from the top."""
+        kitchen = self.kitchen()
+        kitchen.page_of = {self.PERCH: 1}  # a list with a second page
+        click, moved = kitchen.click, (self.BLUE[0], self.BLUE[1] - 11)
+
+        def gliding(observation, point, *, delay=0.18):
+            sent = click(observation, point, delay=delay)
+            if len(kitchen.slot) == 4 and self.BLUE in kitchen.stacks:
+                kitchen.stacks[moved] = kitchen.stacks.pop(self.BLUE)
+                kitchen.slot[:] = [moved] * 4
+            return sent
+
+        kitchen.click = gliding
+        self.assertEqual(self.prepare(kitchen, 3), (3, None))
+        self.assertEqual(kitchen.clicks.count((moved[0] + 13, moved[1] - 24)), 4)
+        self.assertEqual((kitchen.slot, kitchen.turns.count("down")), ([self.SALMON1] * 3, 1))  # the survey's
 
     def test_the_slot_is_emptied_even_though_an_empty_slot_shows_no_count(self):
         kitchen = self.kitchen(slot=[self.BLUE] * 2)
@@ -2780,6 +2817,41 @@ class PickerDetectorsTest(unittest.TestCase):
                 for index, (x, y) in enumerate(((418, 122), (426, 113), (438, 108)), 1):
                     frame[y-3:y+3, x-3:x+3] = star
                     self.assertEqual(picker.detail_stars(view, "草鱼", ("草鱼",)), index)
+
+    def test_the_card_is_the_one_looked_for_however_unsure_its_name_reads(self):
+        """鲑鱼 reads right on the card and never above 0.77 (realtest 2026-12-28), so with it in both
+        slots the second one was never filled."""
+        from maapetit.agent.next.l2 import DetectionFailed
+        picker = self.picker()
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        frame[109:116, 412:419] = 255  # one star
+        view = Observation(frame)
+        fish = ("鲑鱼", "草鱼", "鸟喙鱼")
+        for text, score, name, stars in (("鲑鱼", 0.76, "鲑鱼", 1), ("乌喙鱼", 0.6, "鸟喙鱼", 1), ("鲑鱼", 0.2, "鲑鱼", None),
+                                         ("草鱼", 0.7, "鲑鱼", None), ("说明", 0.99, "鲑鱼", None)):
+            with self.subTest(text=text, score=score, name=name):
+                picker._ops.read = lambda image, roi, *, min_score=0.5, **kwargs: (
+                    [TextHit(text, score)] if score >= min_score else [])
+                self.assertEqual(picker.detail_stars(view, name, fish), stars)
+        picker._ops.read = lambda image, roi, **kwargs: [TextHit("草鱼", 0.95)]
+        with self.assertRaisesRegex(DetectionFailed, "详情显示「草鱼」，与所选「鲑鱼」不符"):
+            picker.detail_stars(view, "鲑鱼", fish)
+
+    def test_an_empty_slot_is_known_by_its_dark_disc(self):
+        for sx, sy in ((1.0, 1.0), (0.75, 1.0), (1.0, 0.9)):
+            with self.subTest(sx=sx, sy=sy):
+                frame = np.full((720, 1280, 3), (96, 150, 176), np.uint8)
+                x, half = round(1280 - 75 * sx), (round(32 * sx), round(32 * sy))
+                cv2.ellipse(frame, (x, 322), half, 0, 0, 360, (190, 190, 190), -1)  # holds something
+                cv2.rectangle(frame, (x - half[0], 500), (x + half[0], 519), (53, 65, 77), -1)  # dark, no disc
+                view = Observation(frame, scales=(sx, sy))
+                self.assertEqual(self.picker().empty_slots(view), [])
+                cv2.ellipse(frame, (x, 415), half, 0, 0, 360, (53, 65, 77), -1)
+                cv2.ellipse(frame, (x, 415), (round(18 * sx), round(10 * sy)), 0, 0, 360, (120, 140, 150), 3)
+                cv2.circle(frame, (x + round(24 * sx), 415 - round(24 * sy)), round(11 * sx), (214, 236, 240), -1)
+                (found_x, found_y), = self.picker().empty_slots(view)
+                self.assertLess(abs(found_x - x) + abs(found_y - 415), 4)
+                self.assertEqual(self.picker().empty_slots(view, [(x + 2, 412)]), [])  # its list is open
 
     def test_the_slot_list_is_known_by_either_title(self):
         observation = Observation(np.zeros((720, 1280, 3), np.uint8))

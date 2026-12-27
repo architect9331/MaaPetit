@@ -25,6 +25,7 @@ import unicodedata
 import cv2
 import numpy as np
 
+from maapetit.agent.cooking_vision import SLOT_CENTER_X_CANDIDATES, SLOT_SCAN_Y_MAX, SLOT_SCAN_Y_MIN
 from maapetit.agent.game_view import hud_x
 from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import NOT_SENT, REPEAT_INTERVAL, STALE, BasicOps, Command, Observation
@@ -35,6 +36,7 @@ from .cooking_inventory import (
     DETAIL_NAME_AREA,
     FREE_LIST,
     MIN_THUMB_DRAG,
+    MISREAD,
     RING_RADIUS,
     TRACK_X,
     CookingInventoryVision,
@@ -71,7 +73,17 @@ TWIN_COLOUR_GAP = 12.0
 SLOT_COUNT_BOX = (-8, 14, 52, 22)  # "placed/portions" under a slot icon, from its centre
 EMPTY_SLOT_RADIUS = 25  # an empty slot is a dark disc with the category's outline and no count
 EMPTY_SLOT_DARK = 0.5
+# That disc on pictures of 2026-12-28: 64 px across, (53, 65, 77), its thin edge grey. The outline and the
+# swap mark over its upper right leave two thirds of its box in that colour.
+EMPTY_SLOT_SIZE = 64
+EMPTY_SLOT_COLOUR = (53, 65, 77)
+EMPTY_SLOT_COLOUR_RANGE = 20
+EMPTY_SLOT_FILL = 0.55
 DETAIL_STARS_AREA = (403, 91, 466, 139)  # stars at the top left of the card
+# The name on the card counts when it reads as the one looked for, however unsure: 鲑鱼 never scores above
+# 0.77 there (realtest 2026-12-28). Another ingredient's name has to be a clear reading.
+CARD_NAME_MIN = 0.3
+CARD_OTHER_MIN = 0.9
 POPUP_AREA = (520, 90, 760, 700)  # where the "− n +" bar opens, right of the list
 POPUP_SPAN = 221  # from its "−" to its "+"
 STEP_DELAY = 0.18
@@ -371,6 +383,23 @@ class IngredientPicker:
         value = cv2.cvtColor(disc, cv2.COLOR_BGR2HSV)[..., 2]
         return float((value < 80).mean()) >= EMPTY_SLOT_DARK
 
+    def empty_slots(self, observation: Observation, found: Collection[tuple[int, int]] = ()) -> list[tuple[int, int]]:
+        """Centres of the slots that hold nothing, besides those ``found``. The stove looks for slots by
+        the cream edge a filled one has, and so has an empty one only while its list is open."""
+        sx, sy = observation.scales
+        width, height = round(EMPTY_SLOT_SIZE * sx), round(EMPTY_SLOT_SIZE * sy)
+        left, top = hud_x(SLOT_CENTER_X_CANDIDATES[0], sx) - width, SLOT_SCAN_Y_MIN - height
+        column = observation.frame[top:SLOT_SCAN_Y_MAX + height, left:left + 2 * width]
+        if column.size == 0:
+            return []
+        colour = np.array(EMPTY_SLOT_COLOUR)
+        dark = cv2.inRange(column, colour - EMPTY_SLOT_COLOUR_RANGE, colour + EMPTY_SLOT_COLOUR_RANGE)
+        centres = [(left + x + w // 2, top + y + h // 2)
+                   for x, y, w, h, area in cv2.connectedComponentsWithStats(dark)[2][1:].tolist()
+                   if abs(w - width) <= 6 and abs(h - height) <= 6 and abs(x + w // 2 - width) <= 6
+                   and area >= EMPTY_SLOT_FILL * w * h]
+        return [(x, y) for x, y in centres if all(abs(y - other) > height // 2 for _, other in found)]
+
     def cells(self, observation: Observation, names: Collection[str],
               candidates: Collection[str] = (), *, counts: bool = False) -> list[ListCell]:
         """Stacks in view, named only when they are one of ``names`` (cheaper than a full read).
@@ -435,17 +464,19 @@ class IngredientPicker:
             self._ops.move(*observation.panel_point(*TITLE_ROI[:2]), basis=observation)
 
     def detail_stars(self, observation: Observation, name: str, candidates: Sequence[str]) -> int | None:
-        """Read the star marks beside the ingredient picture, only on the named detail card."""
+        """Read the star marks beside the ingredient picture, only on the named detail card. None when
+        the card or its stars cannot be told; raises when it surely is another candidate's."""
         x, y = observation.panel_point(*DETAIL_NAME_AREA[:2])
         right, bottom = observation.panel_point(*DETAIL_NAME_AREA[2:])
         sx, sy = observation.scales
         hits = self._ops.read(observation.frame, (x, y, right - x, bottom - y), zoom=2.0,
-                              width_scale=sy / sx, min_score=0.90)
-        labels = {text_key(hit.text) for hit in hits}
-        actual = next((candidate for candidate in candidates if text_key(candidate) in labels), None)
-        if actual is None:
-            return None
-        if actual != name:
+                              width_scale=sy / sx, min_score=CARD_NAME_MIN)
+        labels = {text_key(hit.text).translate(MISREAD): hit.score for hit in hits}
+        if text_key(name).translate(MISREAD) not in labels:
+            actual = next((candidate for candidate in candidates
+                           if labels.get(text_key(candidate).translate(MISREAD), 0.0) >= CARD_OTHER_MIN), None)
+            if actual is None:
+                return None
             raise DetectionFailed(f"详情显示「{actual}」，与所选「{name}」不符")
         x, y = observation.panel_point(*DETAIL_STARS_AREA[:2])
         right, bottom = observation.panel_point(*DETAIL_STARS_AREA[2:])
