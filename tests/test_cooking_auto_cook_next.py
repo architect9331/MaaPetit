@@ -3129,6 +3129,18 @@ class PickerDetectorsTest(unittest.TestCase):
         self.assertIsNotNone(guess.colour_gap)  # the shapes tied, so colour had to decide
         self.assertFalse(guess.sure, guess)
 
+    def test_a_slot_count_that_reads_in_part_is_read_once_more_larger(self):
+        """5/5 beside 阴影钝鲈 read as 5 on every picture, so the next combination was given up (realtest
+        2026-12-28)."""
+        frame = Observation(np.zeros((720, 1280, 3), np.uint8))
+        for texts, counts, reads in ((("5/5", "4/4"), (5, 5), 1), (("5", "5/5"), (5, 5), 2), (("", ""), None, 2)):
+            with self.subTest(texts=texts):
+                picker = self.picker()
+                picker._ops.read = Mock(side_effect=[[TextHit(text, 0.9)] if text else [] for text in texts])
+                self.assertEqual(picker.slot_counts(frame, (1204, 414)), counts)
+                zooms = [call.kwargs["zoom"] for call in picker._ops.read.call_args_list]
+                self.assertEqual((len(zooms), zooms), (reads, sorted(set(zooms))))
+
     def test_slot_counts_and_popup_bar(self):
         self.assertEqual(self.picker("5／3").slot_counts(Observation(np.zeros((720, 1280, 3), np.uint8)), (1204, 322)), (5, 3))
         frame = np.full((720, 1280, 3), (120, 150, 170), np.uint8)

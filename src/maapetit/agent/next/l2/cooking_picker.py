@@ -79,6 +79,9 @@ BADGED_ICON_COVERS = ((-24, -30, 28, -11), (8, 9, 28, 23))
 TWIN_COLOUR_MAX = 16.0
 TWIN_COLOUR_GAP = 12.0
 SLOT_COUNT_BOX = (-8, 14, 52, 22)  # "placed/portions" under a slot icon, from its centre
+# Enlarged this much, the second when the first does not read whole: 5/5 beside 阴影钝鲈 read as 5 at 2 every
+# time and right at 3 (realtest 2026-12-28).
+SLOT_COUNT_ZOOMS = (2.0, 3.0)
 # What shows of the icon above that text (left, top, right, bottom from the centre). The mean change there
 # between two pictures: 0.9 at most with the same ingredient in the slot (4 once; pictures of 2026-12-28),
 # 4.5 and up between any two one slot can take (computed from their pictures).
@@ -421,11 +424,12 @@ class IngredientPicker:
         """``placed/portions`` under a slot's icon."""
         dx, dy, w, h = SLOT_COUNT_BOX
         roi = (center[0] + dx, center[1] + dy, w, h)
-        for hit in self._ops.read(observation.frame, roi, zoom=2.0, min_score=0.3):
-            text = unicodedata.normalize("NFKC", hit.text).replace(" ", "")
-            parts = text.split("/")
-            if len(parts) == 2 and all(part.isdecimal() for part in parts):
-                return int(parts[0]), int(parts[1])
+        for zoom in SLOT_COUNT_ZOOMS:
+            for hit in self._ops.read(observation.frame, roi, zoom=zoom, min_score=0.3):
+                text = unicodedata.normalize("NFKC", hit.text).replace(" ", "")
+                parts = text.split("/")
+                if len(parts) == 2 and all(part.isdecimal() for part in parts):
+                    return int(parts[0]), int(parts[1])
         return None
 
     def slot_empty(self, observation: Observation, center: tuple[int, int]) -> bool:
