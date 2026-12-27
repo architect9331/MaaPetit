@@ -321,6 +321,8 @@ export default {
     "plannerTargetFilterTitle": "依出沒條件篩選目標（地區 / 季節 / 時段 / 天氣，同時鎖定下方方案）",
     "plannerNoTargets": "先搜尋並選擇 1 個或多個目標生物，即可自動推導可行的刷取情境與同池順帶清單；也可以從「生物圖鑑」把任意情境加入對比。",
     "plannerNoFilteredTargets": "目前篩選條件下沒有已選目標（另有 {{count}} 個目標被篩選隱藏），試試放寬條件。",
+    "plannerExpandTargets": "展開其餘 {{count}} 個目標",
+    "plannerCollapseTargets": "收起目標清單",
     "plannerFilteredOutTargets": "另有 {{count}} 個已選目標不符合目前篩選，已暫時隱藏。",
     "plannerTargetFilterSummary": "目前篩選命中目標 {{visible}}/{{total}} · 其中未收集 {{missing}}",
     "plannerOptionsTitle": "規劃偏好與條件鎖定",

@@ -52,6 +52,7 @@ const WEATHER_OPTIONS = ['any', 'clear', 'rain', 'snow'] as const;
 const SCOPE_OPTIONS: readonly CompanionScope[] = ['same-habitat', 'all-kinds'];
 const PLAN_SORT_OPTIONS: readonly PlanSortMode[] = ['coverage', 'missing', 'focused', 'rare'];
 const DEFAULT_COMPANION_PREVIEW = 10;
+const DEFAULT_TARGET_PREVIEW_PER_REGION = 4;
 const TARGET_REGION_ORDER = ['hexia', 'tafa', 'home', 'starsea'] as const;
 type TargetRegion = (typeof TARGET_REGION_ORDER)[number];
 
@@ -127,6 +128,7 @@ export function CreaturePlannerPanel({
   const label = (value: string) => t(`handbook.labels.${value}`, { defaultValue: value });
 
   const [targetQuery, setTargetQuery] = useState('');
+  const [targetsExpanded, setTargetsExpanded] = useState(false);
   const [season, setSeason] = useState('any');
   const [time, setTime] = useState('any');
   const [weather, setWeather] = useState('any');
@@ -164,6 +166,10 @@ export function CreaturePlannerPanel({
       .map((region) => ({ region, items: grouped.get(region) ?? [] }))
       .filter((group) => group.items.length > 0);
   }, [selectedTargets]);
+  const overflowTargetCount = targetGroups.reduce(
+    (count, group) => count + Math.max(0, group.items.length - DEFAULT_TARGET_PREVIEW_PER_REGION),
+    0,
+  );
 
   const unownedIds = useMemo(() => collectUnownedCreatureIds(owned), [owned]);
   const filteredUnownedIds = useMemo(
@@ -332,13 +338,25 @@ export function CreaturePlannerPanel({
 
         {selectedTargets.length > 0 ? (
           <div className="space-y-2.5">
+            {overflowTargetCount > 0 && (
+              <button
+                type="button"
+                aria-expanded={targetsExpanded}
+                onClick={() => setTargetsExpanded((expanded) => !expanded)}
+                className="text-xs font-medium text-accent hover:underline"
+              >
+                {targetsExpanded
+                  ? t('handbook.plannerCollapseTargets')
+                  : t('handbook.plannerExpandTargets', { count: overflowTargetCount })}
+              </button>
+            )}
             {targetGroups.map((group) => (
               <div key={group.region} className="space-y-1.5">
                 <p className="text-xs font-semibold text-text-secondary">
                   {label(group.region)} · {group.items.length}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {group.items.map((item) => (
+                  {(targetsExpanded ? group.items : group.items.slice(0, DEFAULT_TARGET_PREVIEW_PER_REGION)).map((item) => (
                     <span
                       key={item.id}
                       className="inline-flex items-center gap-1.5 rounded-md border border-accent/45 bg-[var(--mp-selected-bg)] px-2.5 py-1 text-xs text-text-primary"

@@ -321,6 +321,8 @@ export default {
     "plannerTargetFilterTitle": "出現条件で目標を絞り込み（地域 / 季節 / 時間帯 / 天気、下のプラン条件にも適用）",
     "plannerNoTargets": "1種以上の目標生物を検索して選ぶと、周回シナリオと同プールで同時に狙える生物を自動算出します。「条件検索」から任意の条件を比較に追加することもできます。",
     "plannerNoFilteredTargets": "現在の条件に一致する選択済み目標がありません（他に {{count}} 件が絞り込みで非表示）。条件を緩めてください。",
+    "plannerExpandTargets": "残り {{count}} 件の目標を表示",
+    "plannerCollapseTargets": "目標一覧を折りたたむ",
     "plannerFilteredOutTargets": "他に {{count}} 件の選択済み目標が条件に一致せず非表示になっています。",
     "plannerTargetFilterSummary": "絞り込み結果 {{visible}}/{{total}} · 未入手 {{missing}}",
     "plannerOptionsTitle": "プラン設定と条件固定",

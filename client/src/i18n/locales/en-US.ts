@@ -321,6 +321,8 @@ export default {
     "plannerTargetFilterTitle": "Filter targets by spawn conditions (area / season / time / weather; also locks plans below)",
     "plannerNoTargets": "Search and pick one or more target creatures to derive feasible farming scenarios and co-occurring bycatch, or pin any scenario from Condition Search to compare.",
     "plannerNoFilteredTargets": "No selected targets match the current filters ({{count}} more hidden by filters). Try loosening the conditions.",
+    "plannerExpandTargets": "Show {{count}} more targets",
+    "plannerCollapseTargets": "Collapse target list",
     "plannerFilteredOutTargets": "{{count}} selected targets do not match the current filters and are hidden.",
     "plannerTargetFilterSummary": "Filtered targets {{visible}}/{{total}} · unowned {{missing}}",
     "plannerOptionsTitle": "Planning preferences & locks",

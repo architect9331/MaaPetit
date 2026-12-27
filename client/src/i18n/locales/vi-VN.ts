@@ -324,6 +324,8 @@ export default {
     "plannerTargetFilterTitle": "Lọc mục tiêu theo điều kiện xuất hiện (vùng / mùa / thời gian / thời tiết, đồng thời khóa kế hoạch bên dưới)",
     "plannerNoTargets": "Tìm và chọn một hoặc nhiều sinh vật mục tiêu để suy ra các bối cảnh săn khả thi và sinh vật thu kèm cùng xuất hiện, hoặc ghim bất kỳ bối cảnh nào từ Tìm theo điều kiện để so sánh.",
     "plannerNoFilteredTargets": "Không có mục tiêu đã chọn nào khớp bộ lọc hiện tại ({{count}} mục tiêu khác bị ẩn). Hãy thử nới điều kiện.",
+    "plannerExpandTargets": "Hiện thêm {{count}} mục tiêu",
+    "plannerCollapseTargets": "Thu gọn danh sách mục tiêu",
     "plannerFilteredOutTargets": "{{count}} mục tiêu đã chọn không khớp bộ lọc hiện tại và đang bị ẩn.",
     "plannerTargetFilterSummary": "Bộ lọc khớp {{visible}}/{{total}} · chưa sở hữu {{missing}}",
     "plannerOptionsTitle": "Tùy chọn & khóa kế hoạch",

@@ -321,6 +321,8 @@ export default {
     "plannerTargetFilterTitle": "출현 조건으로 목표 필터링 (지역 / 계절 / 시간대 / 날씨, 아래 계획 조건에도 적용)",
     "plannerNoTargets": "하나 이상의 목표 생물을 검색해 선택하면 가능한 파밍 시나리오와 같은 풀의 동반 생물을 자동 계산합니다. 조건 검색에서 원하는 시나리오를 바로 비교에 추가할 수도 있습니다.",
     "plannerNoFilteredTargets": "현재 필터와 일치하는 선택 목표가 없습니다(필터로 {{count}}개 숨김). 조건을 완화해 보세요.",
+    "plannerExpandTargets": "나머지 목표 {{count}}개 펼치기",
+    "plannerCollapseTargets": "목표 목록 접기",
     "plannerFilteredOutTargets": "필터와 일치하지 않는 선택 목표 {{count}}개가 숨겨져 있습니다.",
     "plannerTargetFilterSummary": "필터 일치 {{visible}}/{{total}} · 미보유 {{missing}}",
     "plannerOptionsTitle": "계획 옵션 및 조건 고정",
