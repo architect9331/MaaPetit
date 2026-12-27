@@ -71,7 +71,7 @@ Ingredients are sorted into steps by how hard they are to come by, the hardest a
 | 1 | Plum, Mango | Bamboo Shoot | Common lake and sea fish: all that can be caught on the home planets, seasonal ones included | Those the shop sells seeds for, such as Lily, Mooncycle Rose and Sunflower |
 | 2 | Apple, Avocado, Cactus Fruit | Common crops, grain included: 10 kinds such as Tomato, Potato and Wheat, stunted and normal | Seafood from beachcombing on the home planets | Those of the permanent islets, such as Bellflower and Canna |
 | 3 | Strawberry, Pineapple, Melon, stunted and normal | Mushrooms | Fish and seafood of the permanent islets | Bred blue, purple and gold flowers |
-| 4 | Dragon Fruit, Passion Fruit, and Strange, Plump and Dreamcrown fruit | Garlic, and Strange, Plump and Dreamcrown vegetables | Fish and seafood of the Season of Snowfall | Winter Adonis (Season of Snowfall) |
+| 4 | Bred kinds: Dragon Fruit, Passion Fruit, and Strange, Plump and Dreamcrown fruit | Bred kinds: Garlic, and Strange, Plump and Dreamcrown vegetables | Fish and seafood of the Season of Snowfall | Winter Adonis (Season of Snowfall) |
 | 5 | Blueberry (Season of Snowfall) | | | |
 
 - When combinations gain the same, the upper steps are used first, and within a step the ingredient you have the most of.
