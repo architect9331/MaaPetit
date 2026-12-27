@@ -1176,6 +1176,40 @@ class AiLineDetectorOptionTests(unittest.TestCase):
         # After reset, classic CV cache still returns 0.
         self.assertEqual(observe_line_route(frame).line_px, 0)
 
+    def test_snow_between_the_road_and_something_in_its_color_is_not_the_line(self) -> None:
+        # Live 12-27 11:17: a chop tile in the shade passed for the soil on the snow's far side.
+        from types import SimpleNamespace
+
+        from maapetit.agent.tree_chopping.line import segment_line_route, set_line_segmenter
+
+        soil_color = tuple(int(c) for c in cv2.cvtColor(np.uint8([[[14, 170, 110]]]), cv2.COLOR_HSV2BGR)[0, 0])
+        frame = np.full((720, 1280, 3), 240, dtype=np.uint8)  # Snow all over...
+        frame[:, 600:680] = soil_color
+        frame[:, 632:648] = 240  # ...the road with its line...
+        frame[300:420, 704:790] = soil_color  # ...and the tile, 24 px beside the road.
+        ai_line, road = np.zeros((2, 720, 1280), dtype=np.uint8)
+        ai_line[:, 632:648] = 255
+        ai_line[330:470] = 0  # The AI misses a stretch of the line, but not the road there.
+        road[:, 600:680] = 255
+
+        def line_with(ai_line_mask: np.ndarray) -> np.ndarray:
+            result = SimpleNamespace(
+                white_line_mask=ai_line_mask, white_line_px=int(np.count_nonzero(ai_line_mask)), soil_mask=road
+            )
+            set_line_segmenter(SimpleNamespace(segment=lambda _bgr: result))
+            return segment_line_route(frame)[0]
+
+        snow, missed = (slice(310, 410), slice(684, 700)), (slice(335, 465), slice(634, 646))
+        self.assertTrue(segment_line_route(frame)[0][snow].all())  # By color alone it is one.
+        try:
+            line = line_with(ai_line)
+            self.assertFalse(line[snow].any())
+            self.assertTrue(line[missed].all())
+            # An AI that sees no line at all has no say: color alone, as without it.
+            self.assertTrue(line_with(np.zeros_like(ai_line))[snow].all())
+        finally:
+            set_line_segmenter(None)
+
     def test_run_line_route_ai_mode_records_telemetry_and_fallback(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import patch

@@ -512,11 +512,15 @@ def _segment_line_route_with_ai(
     The AI line alone misses what the classic reading holds (case library: short stretches between crowns and
     beside the feet, so a road going on read as its end), while it keeps lines the classic colour windows lose
     to the light. Together the route sees both; soil stays the classic mask the chop-tile rules were measured on.
+
+    Once the AI sees the line, the classic one only counts between soil the AI takes for road as well. A chop tile
+    in the shade and a tree trunk have the soil's color, so the snow between one of them and the road passed for the
+    line: the leg was read leaning over to it (6-10 deg with the camera straight) or ~50 px aside (live 12-27 11:17).
     """
-    cv_line, soil, hsv = _segment_line_route_uncached(frame, light)
     seg_res = segmenter.segment(frame)
     if seg_res is None:
-        return (cv_line, soil, hsv), None
+        return _segment_line_route_uncached(frame, light), None
+    cv_line, soil, hsv = _segment_line_route_uncached(frame, light, seg_res.soil_mask if seg_res.white_line_px else None)
     line = _filter_line_components(cv2.bitwise_or(cv_line, seg_res.white_line_mask))
     return (line, soil, hsv), cv_line
 
@@ -608,7 +612,10 @@ def _line_beside_soil(hsv: Frame, soil: Frame, light: LineLight) -> Frame:
     return out
 
 
-def _segment_line_route_uncached(frame: Frame, light: LineLight) -> tuple[Frame, Frame, Frame]:
+def _segment_line_route_uncached(
+    frame: Frame, light: LineLight, road: Frame | None = None
+) -> tuple[Frame, Frame, Frame]:
+    """`(line, soil, hsv)` by color; with `road` given, the line only counts between soil that lies on it."""
     h, w = frame.shape[:2]
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
@@ -632,11 +639,12 @@ def _segment_line_route_uncached(frame: Frame, light: LineLight) -> tuple[Frame,
             & (hue <= SOIL_SUNLIT_H[1])
         )
     soil = (dark_soil | brown_soil).astype(np.uint8)
+    beside = soil if road is None else cv2.bitwise_and(soil, (road > 0).astype(np.uint8))
     k = LINE_FLANK_PX
-    left = cv2.dilate(soil, np.ones((1, k), np.uint8), anchor=(k - 1, 0))
-    right = cv2.dilate(soil, np.ones((1, k), np.uint8), anchor=(0, 0))
-    up = cv2.dilate(soil, np.ones((k, 1), np.uint8), anchor=(0, k - 1))
-    down = cv2.dilate(soil, np.ones((k, 1), np.uint8), anchor=(0, 0))
+    left = cv2.dilate(beside, np.ones((1, k), np.uint8), anchor=(k - 1, 0))
+    right = cv2.dilate(beside, np.ones((1, k), np.uint8), anchor=(0, 0))
+    up = cv2.dilate(beside, np.ones((k, 1), np.uint8), anchor=(0, k - 1))
+    down = cv2.dilate(beside, np.ones((k, 1), np.uint8), anchor=(0, 0))
     flanked = cv2.bitwise_or(cv2.bitwise_and(left, right), cv2.bitwise_and(up, down)) > 0
 
     cand_u8 = cand.astype(np.uint8)
