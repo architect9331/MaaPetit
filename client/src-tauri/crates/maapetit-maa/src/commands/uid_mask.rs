@@ -758,6 +758,11 @@ mod tests {
                 None,
             )?;
             let _ = ShowWindow(game, SW_SHOWNOACTIVATE);
+            if !IsWindowVisible(game).as_bool() {
+                eprintln!("skip UID cover window test: no desktop that shows windows (ssh)");
+                DestroyWindow(game)?;
+                return Ok(());
+            }
             let now = Instant::now();
             let mut mask = Mask::default();
             let target = Target::Game(game.0 as u64);

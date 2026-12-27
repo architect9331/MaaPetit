@@ -212,6 +212,8 @@ def test_the_window_picture_leaves_out_the_window_on_top():
         for style in (0x6, 0x4):  # SS_WHITERECT below, SS_BLACKRECT on top.
             windows.append(create(quiet, "STATIC", "", 0x80000000 | style, 0, 0, 64, 40, None, None, None, None))
             show_window(windows[-1], 4)
+        if not uid_cover._user32().IsWindowVisible(windows[0]):
+            pytest.skip("needs a desktop that shows windows, which a session over ssh does not have")
         for _ in range(3):  # Let both paint themselves and reach the desktop.
             service_messages()
             windll.dwmapi.DwmFlush()
