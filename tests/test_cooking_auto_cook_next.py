@@ -5,7 +5,7 @@ import dataclasses
 import json
 import re
 import unittest
-from itertools import groupby
+from itertools import groupby, product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -1176,6 +1176,9 @@ class FakeKitchen:
         units = self.slot if center == self.SLOT else self.other
         return SlotIcon(self.stacks[units[0]][0] if units else None, 0.9 if units else 0.2, 0.3)
 
+    def badged_icon(self, observation, center, candidates):
+        return self.slot_icon(observation, center, candidates)
+
     def same_icon(self, before, after, center):
         was, now = (self.pictures.get(seen.seq, {}).get(center) for seen in (before, after))
         return was == now
@@ -1731,6 +1734,17 @@ class ChooseIngredientTest(unittest.TestCase):
                         self.assertNotIn("食材列表在记下的位置附近没找到，从顶上重新找。", kitchen.logs)
                         said = [line for line in kitchen.logs if line.startswith("正在取出第 1 格的")]
                         self.assertEqual(said, [f"正在取出第 1 格的「{kitchen.stacks[center][0]}」。" for center, _ in groupby(slot)])
+
+    def test_a_badge_that_cannot_be_read_surely_is_taken_for_the_likeliest(self):
+        """银鱼 and a few others hardly differ from their twins in what the badge leaves of them."""
+        for sure in (False, True):
+            with self.subTest(sure=sure):
+                kitchen = self.kitchen(slot=[self.BLUE] * 5, other=[self.PERCH] * 5)
+                read = kitchen.slot_icon
+                kitchen.badged_icon = lambda observation, center, candidates: dataclasses.replace(
+                    read(observation, center, candidates), margin=0.3 if sure else 0.01)
+                self.assertEqual(self.prepare(kitchen, 3), (3, None), kitchen.logs)
+                self.assertEqual((kitchen.slot, kitchen.other), ([self.SALMON1] * 3, [self.PERCH] * 5))
 
     def test_a_slot_with_more_in_it_than_its_stack_has_left_is_filled_anew(self):
         """The round left two of the seven, and the game topped the slot up. It still shows the 鲑鱼."""
@@ -2900,18 +2914,30 @@ class PickerDetectorsTest(unittest.TestCase):
         with self.assertRaisesRegex(DetectionFailed, "详情显示「草鱼」，与所选「鲑鱼」不符"):
             picker.detail_stars(view, "鲑鱼", fish)
 
-    def test_an_empty_slot_is_known_by_its_dark_disc(self):
-        for sx, sy in ((1.0, 1.0), (0.75, 1.0), (1.0, 0.9)):
-            with self.subTest(sx=sx, sy=sy):
+    def test_an_empty_slot_is_known_by_its_plain_disc(self):
+        """Dark, or in the quality's colour when it takes one only (purple: realtest 2026-12-28)."""
+        from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
+        icons = self.picker()._icons
+        # Ingredients that cover little of their ground, one of each quality.
+        slots = [((53, 65, 77), "竹蛏", 0), *zip(SWATCHES, ("银鱼", "奶桃美人蕉", "云纹蛇鳝", "银龙鱼"), range(4))]
+        for (ground, held, rank), (sx, sy) in product(slots, ((1.0, 1.0), (0.75, 1.0), (1.0, 0.9))):
+            with self.subTest(ground=ground, sx=sx, sy=sy):
                 frame = np.full((720, 1280, 3), (96, 150, 176), np.uint8)
                 x, half = round(1280 - 75 * sx), (round(32 * sx), round(32 * sy))
-                cv2.ellipse(frame, (x, 322), half, 0, 0, 360, (190, 190, 190), -1)  # holds something
-                cv2.rectangle(frame, (x - half[0], 500), (x + half[0], 519), (53, 65, 77), -1)  # dark, no disc
+                colour = tuple(int(value) for value in ground)
+                cv2.ellipse(frame, (x, 322), half, 0, 0, 360, tuple(int(value) for value in SWATCHES[rank]), -1)
+                icon = cv2.resize(icons[held], (round(58 * sx), round(58 * sy)), interpolation=cv2.INTER_AREA).astype(np.float32)
+                top, left = 322 - icon.shape[0] // 2, x - icon.shape[1] // 2
+                area = frame[top:top + icon.shape[0], left:left + icon.shape[1]]
+                area[:] = area + (icon[..., :3] - area) * (icon[..., 3:] / 255)
+                cv2.rectangle(frame, (x - half[0], 500), (x + half[0], 519), colour, -1)  # no disc
                 view = Observation(frame, scales=(sx, sy))
                 self.assertEqual(self.picker().empty_slots(view), [])
-                cv2.ellipse(frame, (x, 415), half, 0, 0, 360, (53, 65, 77), -1)
-                cv2.ellipse(frame, (x, 415), (round(18 * sx), round(10 * sy)), 0, 0, 360, (120, 140, 150), 3)
+                self.assertFalse(self.picker().slot_empty(view, (x, 322)))
+                cv2.ellipse(frame, (x, 415), half, 0, 0, 360, colour, -1)
+                cv2.ellipse(frame, (x, 415), (round(18 * sx), round(10 * sy)), 0, 0, 360, (214, 236, 240), 3)
                 cv2.circle(frame, (x + round(24 * sx), 415 - round(24 * sy)), round(11 * sx), (214, 236, 240), -1)
+                self.assertTrue(self.picker().slot_empty(view, (x, 415)))
                 (found_x, found_y), = self.picker().empty_slots(view)
                 self.assertLess(abs(found_x - x) + abs(found_y - 415), 4)
                 self.assertEqual(self.picker().empty_slots(view, [(x + 2, 412)]), [])  # its list is open
@@ -3073,6 +3099,27 @@ class PickerDetectorsTest(unittest.TestCase):
         seen = SlotMacros(kitchen, picker).seen(plan, Observation(self.slot(picker._icons["青鱼"], 57)))  # type: ignore[arg-type]
         self.assertIs(seen.verdict, True)
         self.assertEqual(seen.record()["seen"], "青鱼")
+
+    def test_a_stack_in_use_is_named_by_what_its_badge_leaves_of_the_icon(self):
+        """蓝莓 under its badge read as 丰硕蓝莓, so the game's own pick was never taken out of the slot
+        (realtest 2026-12-28)."""
+        picker = self.picker()
+        fruit = Recipes.load().slots["果酥烤鱼"][0]
+        for name, scales in product(("蓝莓", "丰硕蓝莓", "甜瓜", "李子"), ((1.0, 1.0), (0.75, 0.9))):
+            with self.subTest(name=name, scales=scales):
+                sx, sy = scales
+                frame = np.full((720, 1280, 3), (212, 234, 236), np.uint8)
+                at = lambda dx, dy: (204 + round(dx * sx), 311 + round(dy * sy))  # noqa: E731
+                cv2.ellipse(frame, (204, 311), (round(29 * sx), round(29 * sy)), 0, 0, 360, (187, 181, 132), -1)
+                icon = cv2.resize(picker._icons[name], (round(52 * sx), round(52 * sy)), interpolation=cv2.INTER_AREA).astype(np.float32)
+                left, top = 204 - icon.shape[1] // 2, 311 - icon.shape[0] // 2
+                area = frame[top:top + icon.shape[0], left:left + icon.shape[1]]
+                area[:] = area + (icon[..., :3] - area) * (icon[..., 3:] / 255)
+                cv2.rectangle(frame, at(-20, -33), at(2, -14), (40, 40, 50), -1)
+                cv2.rectangle(frame, at(2, -33), at(24, -14), (74, 126, 250), -1)
+                cv2.rectangle(frame, at(10, 12), at(26, 21), (60, 80, 95), -1)  # its number
+                guess = picker.badged_icon(Observation(frame, scales=scales), (204, 311), fruit)
+                self.assertEqual((guess.name, guess.sure), (name, True), guess)
 
     def test_a_picture_far_from_every_twin_is_not_named_surely(self):
         picker = self.picker()

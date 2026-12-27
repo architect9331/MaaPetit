@@ -1074,7 +1074,7 @@ class SlotMacros:
         top = self._top(observation)
         if top is not None:
             for _, stack in self._picker.badges(observation):
-                icon = self._picker.slot_icon(observation, stack, choice.candidates)
+                icon = self._picker.badged_icon(observation, stack, choice.candidates)
                 if icon.sure and icon.name:
                     self._badge_pages[(icon.name, tab)] = top
 
@@ -1239,14 +1239,11 @@ class SlotMacros:
                        for (x, y), _ in picker.badges(seen))
 
         def badges(observation: Observation) -> list[tuple[int, int]]:
-            """The minus signs of ``held``'s stacks. A badge covers a corner of its stack's icon: such a
-            stack is named by a whole-icon match."""
-            mine = []
-            for minus, stack in picker.badges(observation):
-                guess = picker.slot_icon(observation, stack, accepts)
-                if guess.name == held and guess.sure:
-                    mine.append(minus)
-            return mine
+            """The minus signs of ``held``'s stacks; when none is surely one, those most like it. What a
+            click takes out is checked on the slots."""
+            found = [(minus, picker.badged_icon(observation, stack, accepts)) for minus, stack in picker.badges(observation)]
+            like = [(minus, guess) for minus, guess in found if guess.name == held]
+            return [minus for minus, guess in like if guess.sure] or [minus for minus, _ in like]
 
         def take(observation: Observation, placed: int) -> bool | None:
             """Click the badges of ``held``'s stacks on ``observation``. True: done, False: the page holds
