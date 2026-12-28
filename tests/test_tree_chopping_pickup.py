@@ -217,6 +217,21 @@ class _GameDropWorld(_DropWorld):
             super()._move(dxs, dys)
 
 
+def _line(*corners: Cell) -> dict[Cell, str]:
+    return {
+        (x, y): "path"
+        for (ax, ay), (bx, by) in zip(corners, corners[1:])
+        for x in range(min(ax, bx), max(ax, bx) + 1)
+        for y in range(min(ay, by), max(ay, by) + 1)
+    }
+
+
+def _cells_count(n: float):
+    """Every cell walked counts as `n`: a long route without walking all of it."""
+    pick = DropPickup.pick
+    return patch.object(DropPickup, "pick", lambda drops, frame, gone: pick(drops, frame, n * gone))
+
+
 def _forward(world: _DropWorld, *, alone: bool = False, **chop) -> PickupResult:
     """Chop along the line, then the pickup. `alone`: only that, from where the character stands."""
     hour = 23.0 if world.lighting == "night" else 12.0
@@ -329,6 +344,12 @@ class _RouteTests(unittest.TestCase):
         self.assertLessEqual(nearest, 0.75, f"got no closer than {nearest:.2f}, stopped at {at}")
         self.assertLessEqual(math.dist(at, end), 0.75 + world.REACH)
 
+    def _assert_over_after_two_laps(self, res: PickupResult, world: _DropWorld, lap: int, drops: int = 0) -> None:
+        self.assertEqual((res.succeeded, res.stop_reason, world.drops), (True, "no_more_drops", []), world.logs[-6:])
+        self.assertEqual(len(world.picked), drops)
+        laps = sum(math.dist(a, b) for a, b in zip(world.looks, world.looks[1:])) / lap
+        self.assertTrue(1.8 < laps < 3.0, laps)  # Those two begin at the first corner after the last drop.
+
     def _assert_looked_everywhere(self, world: _DropWorld, step_cells: float) -> None:
         """No stretch longer than one step went by without a look for the prompt."""
         gaps = [math.dist(a, b) for a, b in zip(world.looks, world.looks[1:])]
@@ -410,9 +431,19 @@ class ForwardTests(_RouteTests):
 
     def test_a_long_way_without_drops_and_it_never_eats(self) -> None:
         world = _DropWorld({(0, y): "path" for y in range(0, -26, -1)}, {}, [(1, -1)], start_xy=(0.0, -25.0), camera_yaw_deg=180.0)
-        with patch.object(tc, "_ensure_stamina", side_effect=AssertionError("checked the stamina")):
-            self._assert_picked_up(_forward(world, alone=True), world, [(1, -1)], (0, 0))
+        with _cells_count(40), patch.object(tc, "_ensure_stamina", side_effect=AssertionError("checked the stamina")):
+            res = _forward(world, alone=True)
+        self._assert_picked_up(res, world, [(1, -1)], (0, 0))
         self.assertGreater(len(world.looks), 40)
+        self.assertGreater(res.cells, 900)
+
+    def test_started_again_it_first_walks_along_what_is_picked_up_already(self) -> None:
+        drops = [(9, -4), (7, -8)]  # In the last of three rows.
+        world = _DropWorld(_line((0, 0), (0, -10), (4, -10), (4, 0), (8, 0), (8, -10)), {}, drops)
+        with _cells_count(25):
+            res = _forward(world, alone=True)
+        self._assert_picked_up(res, world, drops, (8, -10))
+        self.assertGreater(res.cells, 900)
 
     def test_started_alone_it_goes_on_from_where_the_character_stands(self) -> None:
         # The walk before strayed off about here. Which way is left to do, the camera says.
@@ -459,11 +490,8 @@ class ForwardTests(_RouteTests):
         self.assertEqual(sorted(world.drops), [(-1.0, -7.0), (0.2, -5.6), (1.0, -9.0)])
 
     def test_a_line_that_closes_on_itself_ends_once_nothing_is_left(self) -> None:
-        ring = {(x, y): "path" for x in range(8) for y in range(-7, 1) if x in (0, 7) or y in (0, -7)}
-        world = _DropWorld(ring, {}, [(1, -4), (6, -3)])
-        with patch.object(pickup, "NO_DROP_CELLS", 34.0):
-            res = _forward(world, alone=True)
-        self.assertEqual((res.succeeded, res.stop_reason, world.drops), (True, "no_more_drops", []), world.logs[-6:])
+        world = _DropWorld(_line((0, 0), (0, -5), (5, -5), (5, 0), (0, 0)), {}, [(1, -3), (4, -2)], start_xy=(0.0, -2.0))
+        self._assert_over_after_two_laps(_forward(world, alone=True), world, 20, drops=2)
 
     def test_picks_up_a_whole_pile_before_it_walks_on(self) -> None:
         pile = [(0.9, -4.6), (0.7, -5.4), (1.1, -5.0), (-0.8, -5.2), (-0.6, -4.8)]
@@ -586,9 +614,15 @@ class SidewaysTests(_RouteTests):
 
     def test_a_long_way_without_drops_and_it_never_eats(self) -> None:
         world = _DropWorld({(0, y): "path" for y in range(0, -26, -1)}, {}, [(1, -1)], start_xy=(0.0, -25.0), camera_yaw_deg=-90.0)
-        with patch.object(tc, "_ensure_stamina", side_effect=AssertionError("checked the stamina")):
-            self._assert_picked_up(_sideways(world, alone=True), world, [(1, -1)], (0, 0))
+        with _cells_count(40), patch.object(tc, "_ensure_stamina", side_effect=AssertionError("checked the stamina")):
+            res = _sideways(world, alone=True)
+        self._assert_picked_up(res, world, [(1, -1)], (0, 0))
         self.assertGreater(len(world.looks), 20)
+        self.assertGreater(res.cells, 900)
+
+    def test_a_line_that_closes_on_itself_ends_once_nothing_is_left(self) -> None:
+        world = _DropWorld(_line((0, 0), (0, -4), (4, -4), (4, 0), (0, 0)), {}, [], start_xy=(0.0, -2.0), camera_yaw_deg=-90.0)
+        self._assert_over_after_two_laps(_sideways(world, alone=True), world, 16)
 
     def test_started_alone_it_goes_on_from_where_the_character_stands(self) -> None:
         # Against the way the chopping goes, whichever way that is.
@@ -704,9 +738,16 @@ class LowAngleTests(_RouteTests):
 
     def test_a_long_way_without_drops_and_it_never_eats(self) -> None:
         world = self._world({(0, y): "path" for y in range(0, 31)}, {}, [(0.7, 1)], start_xy=(0.0, 30.0), camera_yaw_deg=180.0)
-        with patch.object(tc, "_ensure_stamina", side_effect=AssertionError("checked the stamina")):
-            self._assert_picked_up(_backwards(world, alone=True), world, [(0.7, 1)], (0, 0))
+        with _cells_count(40), patch.object(tc, "_ensure_stamina", side_effect=AssertionError("checked the stamina")):
+            res = _backwards(world, alone=True)
+        self._assert_picked_up(res, world, [(0.7, 1)], (0, 0))
         self.assertGreater(len(world.looks), 24)
+        self.assertGreater(res.cells, 900)
+
+    def test_a_line_that_closes_on_itself_ends_once_nothing_is_left(self) -> None:
+        line, drops = _line((0, 0), (0, -5), (7, -5), (7, 0), (0, 0)), [(0.7, -3), (6.4, -2)]
+        world = self._world(line, {}, drops, start_xy=(0.0, -2.0))
+        self._assert_over_after_two_laps(_backwards(world, alone=True), world, 24, drops=2)
 
     def test_started_alone_it_goes_on_from_where_the_character_stands(self) -> None:
         for yaw, end in ((180.0, 0), (0.0, 10)):
@@ -931,6 +972,72 @@ class BlockedTests(unittest.TestCase):
                             break
                     self.assertEqual(held, cells is drop)
                 self.assertEqual(stopped, (False, "blocked") if blocked else None)
+
+
+class LapTests(unittest.TestCase):
+    """A line that closes on itself has no end: over after two laps without a drop. Any other is walked to its end."""
+
+    def _walk(self, legs: list[tuple[float, int]], drops: tuple[float, ...] = ()) -> tuple[str | None, float]:
+        """`legs`: how many cells, and which way the line turns after them. `drops`: that many cells from the start.
+        Returns why the walk ended before the last leg did, if so, and how far it went."""
+        way, left = 0.0, sorted(drops)
+
+        def _pickup(*_args, **_kwargs) -> bool:
+            here = bool(left) and left[0] <= way
+            if here:
+                left.pop(0)
+            return here
+
+        runtime = SimpleNamespace(sleep=lambda s: None)
+        walk = DropPickup(runtime, None, SimpleNamespace(ready=True), trees_both_sides=False)
+        with (
+            patch.object(tc, "_frame_ground_mad", return_value=99.0),
+            patch.object(tc, "pickup_on_walk_frame", side_effect=_pickup),
+            patch.object(walk, "_drop_stays", return_value=False),
+        ):
+            try:
+                for cells, turn in legs:
+                    looks = math.ceil(cells / 5.0)
+                    for _ in range(looks):
+                        way += cells / looks
+                        walk.pick(None, cells / looks)
+                    if turn:
+                        walk.turned(turn)
+            except side._Stop as stop:
+                self.assertEqual(stop.ok, stop.reason == "no_more_drops")
+                return stop.reason, way
+        return None, way
+
+    def test_only_a_line_that_closes_on_itself_is_over_before_its_end(self) -> None:
+        rows = [leg for i in range(8) for leg in ((110, (-1) ** i), (6, (-1) ** i))]
+        inward = [(110 - 5 * max(0, (i - 1) // 2), 1) for i in range(40)]
+        notched = [(60, 1), (30, 1), (30, -1), (30, 1), (30, 1), (60, 1)]
+        field = [(116, 1), (6, 1), (110, -1), (6, -1), (110, 1), (6, 1), (116, 1), (18, 1)]
+        for name, line, closed in (
+            ("1000 cells straight on", [(1000, 0)], False),
+            ("row by row", rows, False),
+            ("winds inward", inward, False),
+            ("there and back", [(110, 1), (6, 1)] * 2, True),
+            ("a notch", notched, True),
+            ("around a field", field, True),
+        ):
+            lap = sum(cells for cells, _ in line)
+            for seed, mirror in product(range(10), (1, -1)):
+                # The same row does not come out as the same length every time.
+                noise = np.random.default_rng(seed).normal(1.0, 0.03, 12 * len(line))
+                legs = [(cells * k, mirror * turn) for (cells, turn), k in zip(line * (12 if closed else 1), noise)]
+                with self.subTest(name, seed=seed, mirror=mirror):
+                    ended, way = self._walk(legs)
+                    if not closed:
+                        self.assertIsNone(ended)
+                        continue
+                    self.assertEqual(ended, "no_more_drops")
+                    self.assertTrue(1.8 * lap < way < 3.8 * lap, way / lap)
+                    ended, further = self._walk(legs, drops=(0.3 * lap, 1.3 * lap))
+                    self.assertEqual(ended, "no_more_drops")
+                    self.assertGreater(further, 3.1 * lap)
+        # A drop that cannot be picked up is there again on every lap.
+        self.assertEqual(self._walk([(110, 1), (6, 1)] * 100, drops=tuple(range(50, 9999, 232)))[0], "too_long")
 
 
 class SpotTests(unittest.TestCase):

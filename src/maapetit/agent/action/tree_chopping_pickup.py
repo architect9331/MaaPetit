@@ -44,6 +44,7 @@ from maapetit.agent.tree_chopping.low_angle import (
     LOWANGLE_FEET_Y,
     BranchSide,
     LowAngleRouteView,
+    backward_camera_turn_sign,
     observe_low_angle_route,
 )
 from maapetit.agent.tree_chopping.viewgen_ai import get_chop_viewgen_segmenter
@@ -75,10 +76,12 @@ DROP_NAME_TIP_PX: int = 18  # The tip is this far left of where the name ends, h
 BLOCKED_LOOKS: int = 30
 BLOCKED_CELLS: float = 2.0
 JUST_STARTED_CELLS: float = 3.0  # A chopping run stops up to 2.5 cells before the line's end.
-# A line that closes on itself has no end. A route for over 400 trees is about 1000 cells long, with 120 cells without a
-# tree at one end; started again, the task may first walk along what is picked up already.
-NO_DROP_CELLS: float = 500.0  # Once round, nothing is left.
-LONGEST_CELLS: float = 3000.0  # Unless the bag is full.
+# A line that closes on itself has no end. Nothing on the screen tells, but every lap goes round the same corners and is as
+# long as the one before. (Where a line winds inward each lap is shorter, by 8 times the space between two windings, and
+# trees stand there.) How long no drop has come says nothing: a route for over 400 trees is about 1000 cells long, with 120
+# cells without a tree at one end, and started again the task may first walk along what is picked up already.
+SAME_LAP_CELLS: float = 10.0  # So far apart equal laps can come out: live, lanes of 110 cells were reckoned as 109 to 119.
+LONGEST_CELLS: float = 3000.0  # With a full bag it would go round forever.
 # Holding `F` can walk the character over to the drop. One that cannot be picked up (a full bag, something in the way) would
 # draw it back from every step on, forever. The third of the last holds to end at one spot raises the suspicion; it is
 # sure when more holds right there change nothing either. Then walk on for a few looks without `F`, twice as many every
@@ -98,8 +101,8 @@ LOW_AT_END_CELLS: float = 0.3  # Low camera: closer to the line's end than this 
 OTHER_WAY = "这一头就是白线尽头，掉头往另一头捡。"
 ENDS: dict[str, str] = {
     "route_end": "已走到白线尽头",
-    "no_more_drops": f"连着走了 {NO_DROP_CELLS:.0f} 格都没有掉落物",
-    "too_long": f"走了 {LONGEST_CELLS:.0f} 格还没走完（路线首尾相连，而且一直有捡不起来的掉落物，背包可能满了）",
+    "no_more_drops": "路首尾相连，连着绕了两圈都没有掉落物",
+    "too_long": f"走了 {LONGEST_CELLS:.0f} 格还没走完（多半是路首尾相连，又一直有捡不起来的掉落物，背包可能满了）",
     "blocked": f"连着 {BLOCKED_LOOKS} 步几乎没往前走（多半被挡住了，或认不准白线往哪走）",
     "line_lost": "看不到脚下的白线了",
     "no_start_line": "脚下没认出白线",
@@ -220,7 +223,7 @@ class DropPickup:
         self.detector = detector
         self.holds = 0
         self.walked = 0.0  # Cells along the line.
-        self._since_drop = 0.0  # Those since the last drop.
+        self._corners: list[tuple[int, float]] = []  # Since the last drop: which way the line turned, `walked` there.
         self._looks = 0
         self._last_look: Frame | None = None
         self._held = False  # The last look held `F`.
@@ -248,7 +251,6 @@ class DropPickup:
         gone = gone if tc._frame_ground_mad(self._last_look, frame) >= tc.STALL_MOTION_MAD_MIN else 0.0
         self._last_look = frame
         self.walked += gone
-        self._since_drop += gone
         from_drop = self._held
         self._held = self._looks > self._pass_until and self._hold(frame)
         if not self._held:
@@ -267,17 +269,26 @@ class DropPickup:
     def _check_progress(self) -> None:
         if len(self._gone) == BLOCKED_LOOKS and sum(self._gone) < BLOCKED_CELLS:
             raise side._Stop(False, "blocked")
-        if self._since_drop >= NO_DROP_CELLS:
-            raise side._Stop(True, "no_more_drops")
         if self.walked >= LONGEST_CELLS:
             raise side._Stop(False, "too_long")
+
+    def turned(self, quarter: int) -> None:
+        """The walk followed the line round a corner: a quarter turn to the right (1) or to the left (-1). Ends the walk
+        when the last two laps are the same and brought no drop: the line closes on itself, and nothing is left there."""
+        self._corners.append((quarter, self.walked))
+        turns, at = zip(*self._corners, strict=True)
+        for n in range(4, (len(at) + 1) // 2):  # Corners in a lap.
+            if abs(sum(turns[-n:])) == 4 and turns[-n:] == turns[-2 * n : -n]:
+                lap, before = at[-1] - at[-1 - n], at[-1 - n] - at[-1 - 2 * n]
+                if abs(lap - before) <= SAME_LAP_CELLS:
+                    raise side._Stop(True, "no_more_drops")
 
     def _hold(self, frame: Frame) -> bool:
         if not tc.pickup_on_walk_frame(self.runtime, self.adapter, self.detector, frame, log_tag="沿线"):
             return False
         self._held_at = time.monotonic()
         self.holds += 1
-        self._since_drop = 0.0
+        self._corners.clear()
         x = _offered_drop_x(self.runtime, frame) if self._trees_both_sides else None
         dx = 0.0 if x is None else x - PLAYER_TILE_CENTER_XY[0]
         self._sides |= {-1, 1} if abs(dx) < 0.5 * GRID_STEP_X else {-1 if dx < 0 else 1}
@@ -379,6 +390,8 @@ def _walk_forward(
                 runtime.log(OTHER_WAY)
             elif step.kind == "route_end":
                 raise side._Stop(True, "route_end")
+            elif step.quarter_turns:
+                drops.turned(step.quarter_turns)
     finally:
         set_line_segmenter(None)
         nav.close()
@@ -465,6 +478,11 @@ class SidePickup(side._SideRoute):
         done = super().turn(corner)
         self.came_round = corner.kind  # Up the screen or down: seen from the new leg it is the same.
         return done
+
+    def _verify_turn(self, ok: bool) -> str:
+        if ok and self.pending_turn is not None:
+            self.drops.turned(self.pending_turn[2])
+        return super()._verify_turn(ok)
 
     def decide(self) -> str:
         return self._pick() or super().decide()
@@ -667,6 +685,7 @@ def _walk_low_angle(
                 continue
             if view.branch_side is not None and view.at_corner:
                 low._turn_at_corner(runtime, adapter, seg, view, view.branch_side)
+                drops.turned(backward_camera_turn_sign(view.branch_side))
                 corner, end_looks = None, 0
                 rail.stepped()
                 continue

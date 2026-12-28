@@ -217,7 +217,7 @@ It has no options: it walks the way you chose under **Route Layout** and **Walki
 
 - After every step the task checks for the plain `[F] Pick Up` prompt. When it shows, the task holds `F`, returns to the line and walks on.
 - Holding `F` picks up everything in the 3×3 tiles around the drop. When walking forward or backward along a straight stretch, if that drop lay to one side of the path, the task taps the direction key for the other side to turn the character, picks up what is there, then walks on.
-- A road that forms a closed loop has no end: the task finishes after 500 tiles in a row without a drop.
+- A long stretch without drops does not end the task: it walks on to the end of the line. A road that forms a closed loop has no end, so there the task finishes after two laps in a row without a drop. In any case it stops after 3,000 tiles.
 - A drop that cannot be picked up, for example because the bag is full, is skipped after a few tries.
 - The task does not work with the blind route or map selection, as neither follows a white line.
 
