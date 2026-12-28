@@ -129,7 +129,6 @@ async fn run_reply_worker(
     target: Target,
     mut token: std::sync::Arc<str>,
 ) {
-    let mut seq = 0u64;
     while let Some(job) = rx.recv().await {
         let QqReplyJob {
             msg_id,
@@ -142,7 +141,6 @@ async fn run_reply_worker(
             token: &mut token,
             target: &target,
             msg_id: &msg_id,
-            seq: &mut seq,
             text: &text,
             markdown_override: None,
             keyboard,
@@ -237,6 +235,22 @@ pub async fn run(
     }
 }
 
+fn build_gateway_request(
+    gateway: &str,
+    token: &str,
+) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, String> {
+    let validated = qq_command_api::validate_qq_gateway_url(gateway)?;
+    let mut request = validated
+        .as_str()
+        .into_client_request()
+        .map_err(|_| "无效的 QQ 网关地址".to_string())?;
+    let mut header = HeaderValue::from_str(&format!("QQBot {token}"))
+        .map_err(|_| "无效的 QQ Authorization 头".to_string())?;
+    header.set_sensitive(true);
+    request.headers_mut().insert("Authorization", header);
+    Ok(request)
+}
+
 async fn run_gateway(
     config: &Arc<AppConfigState>,
     maa_state: &Arc<MaaState>,
@@ -250,16 +264,7 @@ async fn run_gateway(
         .ok_or("QQ 网关正在配对，稍后重试")?;
     let token = channel::token_for(target).await?;
     let gateway = qq_command_api::qq_gateway_url(&token).await?;
-
-    let mut request = gateway
-        .as_str()
-        .into_client_request()
-        .map_err(|_| "无效的 QQ 网关地址".to_string())?;
-    request.headers_mut().insert(
-        "Authorization",
-        HeaderValue::from_str(&format!("QQBot {token}"))
-            .map_err(|_| "无效的 QQ Authorization 头".to_string())?,
-    );
+    let request = build_gateway_request(&gateway, &token)?;
     let mut config_tick = tokio::time::interval(CONFIG_CHECK_INTERVAL);
     config_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let connect = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(request));
@@ -317,6 +322,7 @@ where
     tokio::pin!(heartbeat);
     let mut awaiting_ack = false;
     let mut missed_acks: u8 = 0;
+    let mut pending_resume = None;
     let mut last_seq: Option<i64> = resume_state.as_ref().map(|s| s.last_seq);
     let (reply_tx, reply_rx) = mpsc::channel(QQ_REPLY_QUEUE_CAPACITY);
     let _worker = ReplyWorkerGuard(tokio::spawn(run_reply_worker(
@@ -346,7 +352,9 @@ where
                                 if channel::current_qq(config, target)?.is_none() {
                                     return Ok(());
                                 }
-                                let handshake = handshake_payload(&token, resume_state.as_ref());
+                                // Consume the ticket until RESUMED confirms it. Any other exit forces Identify.
+                                pending_resume = resume_state.take();
+                                let handshake = handshake_payload(&token, pending_resume.as_ref());
                                 write.send(Message::Text(handshake.to_string())).await
                                     .map_err(|_| "QQ 网关握手失败".to_string())?;
                             }
@@ -376,6 +384,10 @@ where
                                         continue;
                                     }
                                     Some("RESUMED") => {
+                                        if let Some(mut ticket) = pending_resume.take() {
+                                            ticket.last_seq = last_seq.unwrap_or(ticket.last_seq);
+                                            *resume_state = Some(ticket);
+                                        }
                                         *session_established = true;
                                         continue;
                                     }
@@ -629,6 +641,11 @@ mod tests {
 
     #[tokio::test]
     async fn mock_gateway_resumes_with_op6_and_falls_back_to_identify_on_op9() {
+        check_rejected_resume(true).await;
+        check_rejected_resume(false).await;
+    }
+
+    async fn check_rejected_resume(explicit: bool) {
         use tokio::net::TcpListener;
         use tokio_tungstenite::accept_async;
 
@@ -679,7 +696,7 @@ mod tests {
                 assert_eq!(v["op"], 6);
                 assert_eq!(v["d"]["session_id"], "sess-1");
                 assert_eq!(v["d"]["seq"], 7);
-                ws.send(Message::Text(json!({"op": 9, "d": false}).to_string()))
+                ws.send(if explicit { Message::Text(json!({"op": 9, "d": false}).to_string()) } else { Message::Close(None) })
                     .await
                     .unwrap();
             }
@@ -733,5 +750,28 @@ mod tests {
             })
         );
         server.await.unwrap();
+    }
+
+    #[test]
+    fn gateway_request_rejects_untrusted_urls_before_attaching_token() {
+        let ok = build_gateway_request("wss://api.sgroup.qq.com/websocket", "secret-token")
+            .expect("official gateway should pass");
+        let auth = ok.headers().get("Authorization").unwrap();
+        assert!(auth.is_sensitive());
+        assert_eq!(auth.to_str().unwrap(), "QQBot secret-token");
+
+        for rejected in [
+            "ws://127.0.0.1:8080/ws",
+            "wss://127.0.0.1/ws",
+            "wss://evil.example/ws",
+            "wss://api.sgroup.qq.com@evil.example/ws",
+            "wss://api.sgroup.qq.com.evil.example/ws",
+            "wss://api.sgroup.qq.com:8443/websocket",
+        ] {
+            assert!(
+                build_gateway_request(rejected, "secret-token").is_err(),
+                "{rejected}"
+            );
+        }
     }
 }
