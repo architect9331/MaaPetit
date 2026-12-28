@@ -1349,27 +1349,27 @@ class FakeKitchen:
 
 
 class RefillingKitchen(FakeKitchen):
-    """``FakeKitchen`` whose slots are filled again as a recording of 61 rounds shows it (2026-12-28):
-    from the fullest stack of the star level the slot held, from the next ones when that is short,
-    then from the ingredient's other levels, then from anything else the slot takes (``takes``)."""
+    """``FakeKitchen`` whose slots are filled again as recordings of 80 rounds show it (2026-12-28):
+    with the same ingredient, from its lowest star level whatever the slot held, the fullest stack
+    first, then from anything else the slot takes (``takes``)."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.takes = {}
 
     def cook(self, batch):
-        shown = [(units, center, self.stacks[units[0]][:2] if units else None)
+        shown = [(units, center, self.stacks[units[0]][0] if units else None)
                  for units, center in ((self.slot, self.SLOT), (self.other, self.OTHER))]
         for units, _, _ in shown:
             for center in units[::-1][:batch]:  # which of a mixed slot go first is not known: here those it does not show
                 self.stacks[center][3] -= 1
             units.clear()
-        for units, center, kind in shown:
-            if kind is None:
+        for units, center, name in shown:
+            if name is None:
                 continue
-            for stack in sorted(self.stacks, key=lambda at: (self.stacks[at][0] != kind[0], self.stacks[at][1] != kind[1],
+            for stack in sorted(self.stacks, key=lambda at: (self.stacks[at][0] != name, self.stacks[at][1],
                                                              -self.stacks[at][3])):
-                if self.stacks[stack][0] in (kind[0], *self.takes.get(center, ())):
+                if self.stacks[stack][0] in (name, *self.takes.get(center, ())):
                     units += [stack] * min(self.most() - len(units), self.free(stack))
 
 
@@ -2286,19 +2286,23 @@ class RefilledByTheGameTest(unittest.TestCase):
         reading = Survey(3, ((1, 2, 4), (1, 2, 4), (1, 2, 4), (2, 2, 41))).after(1, 2, 5)
         self.assertCountEqual(reading.stacks, [(1, 2, 3), (1, 2, 4), (2, 2, 41)])
 
-    def cook(self, *salmon, other="黄脚立", portions=38, names=None):
+    def cook(self, *salmon, other="黄脚立", portions=38, names=None, reserve=Reserve()):
         """鲑鱼 in the first slot, from ``salmon`` stacks (stars, owned)."""
         fish = {(68 * column, 196): ("鲑鱼", stars, 0, owned) for column, (stars, owned) in enumerate(salmon, 3)}
         perch = (204, 265)
         kitchen = RefillingKitchen({**fish, perch: ("黄脚立", 1, 0, 99)}, [next(iter(fish))] * 5, [perch] * 5)
-        choice = ChooseIngredientTest.CHOICE
+        choice = dataclasses.replace(ChooseIngredientTest.CHOICE, reserve=reserve)
         names = names or [choice.candidates] * 2
         kitchen.takes = dict(zip((kitchen.SLOT, kitchen.OTHER), names))
-        choices = [choice] + ([dataclasses.replace(choice, index=1, name=other)] if other else [])
+        choices = [choice]
+        if other:
+            choices.append(dataclasses.replace(choice, index=1, name=other,
+                                               reserve=reserve if other == choice.name else Reserve()))
         run = KitchenMacros(kitchen).cook(max_portions=portions, wait_for_menu=False, choices=choices, slot_names=names)
         self.assertEqual((run.stop_reason, run.portions), ("portions_reached", portions), kitchen.logs)
+        self.logs = kitchen.logs
         self.fills = [sum(line == f"正在为第 {slot} 格选择「{name}」。" for line in kitchen.logs)
-                      for slot, name in ((1, "鲑鱼"), (2, "黄脚立"))]
+                      for slot, name in ((1, "鲑鱼"), (2, other))]
         return [owned for name, stars, _, owned in kitchen.stacks.values() if name == "鲑鱼"]
 
     def test_the_slot_is_let_be_from_stack_to_stack(self):
@@ -2310,6 +2314,22 @@ class RefilledByTheGameTest(unittest.TestCase):
         """38 of 38: the last round needs 3, and the game has put 2★ ones on top of them."""
         self.assertEqual(self.cook((1, 13), (1, 6), (1, 19), (2, 30)), [0, 0, 0, 30])
         self.assertEqual(self.fills, [2, 1])
+
+    def test_a_higher_level_is_filled_by_hand_every_round_while_there_is_a_lower_one(self):
+        """花鳅 on the recording: 25 2★ ones were to be used, and 20 1★ ones went instead."""
+        for reserve in (Reserve(stars=(2,)), Reserve(keep=(0, -1, 0, 0)), Reserve(keep=(0, 186, 0, 0))):
+            with self.subTest(reserve=reserve):
+                self.assertEqual(self.cook((3, 9), (2, 25), (1, 87), (1, 99), portions=25, reserve=reserve), [9, 0, 87, 99])
+                self.assertEqual(self.fills, [5, 1])
+                self.assertEqual(sum("游戏续料会先拿它们，所以每轮都要重新放一次 2★ 的" in line for line in self.logs), 1)
+        self.assertEqual(self.cook((3, 9), (2, 25), portions=25, reserve=Reserve(stars=(2,))), [9, 0])
+        self.assertEqual(self.fills, [1, 1])  # none lower: let be
+
+    def test_a_reserve_of_the_lowest_level_is_not_touched_once_it_is_down_to_it(self):
+        self.assertEqual(self.cook((1, 10), (2, 25), portions=20, reserve=Reserve(keep=(0, 4, 0, 0))), [4, 11])
+
+    def test_two_slots_of_a_higher_level_leave_the_lower_one(self):
+        self.assertEqual(self.cook((1, 40), (2, 26), other="鲑鱼", portions=13, reserve=Reserve(stars=(2,))), [40, 0])
 
     def test_a_slot_that_may_draw_on_it_too_keeps_to_one_stack(self):
         """The game may put 鲑鱼 into the second slot as well: then the count of the level says nothing."""

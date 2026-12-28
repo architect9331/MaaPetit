@@ -349,6 +349,15 @@ class ValueCookTaskTest(unittest.TestCase):
         self.assertEqual(fills, ["正在为第 1 格选择「芒果」。", *["正在为第 2 格选择「彩石鳑鲏」。"] * 2,
                                  "正在为第 2 格选择「太阳鱼」。"])
 
+    def test_a_2_star_fish_is_not_made_up_for_by_its_1_star_ones(self):
+        """Realtest 2026-12-28: of 25 portions with 花鳅 2★ the game made 20 from 1★ ones, which sell for
+        3 less and do not round up."""
+        screen = self.kitchen(("芒果", 0, 0, 90), ("花鳅", 1, 2, 87), ("花鳅", 1, 2, 99), ("花鳅", 2, 2, 25),
+                              other=[FISH[1]] * 5)
+        self.assertTrue(self.run_task(screen, dish="果酥烤鱼", max_quality="purple", max_stars=2, least="best"), screen.logs)
+        self.assertEqual([owned for *_, owned in screen.stacks.values()], [65, 87, 99, 0])
+        self.assertEqual(self.metrics["portions"], 25)
+
     def test_only_the_best_rounding_when_asked_for(self):
         stacks = ("青鱼", 1, 0, 20), ("鲫鱼", 1, 0, 6), ("水虎鱼", 2, 0, 6)
         for least, portions_ in (("best", 6), ("good", 12), ("even", 12)):

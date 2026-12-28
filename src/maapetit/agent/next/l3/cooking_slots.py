@@ -171,6 +171,11 @@ class Survey:
                     units -= taken
         return replace(self, stacks=tuple(stack for stack in left if stack[2] != 0), badge=None)
 
+    @property
+    def lowest(self) -> int | None:
+        """The lowest star level there is, which the game takes first."""
+        return min((stars for stars, _, count in self.stacks if count != 0), default=None)
+
     def available(self, reserve: Reserve, max_rank: int, max_stars: int) -> dict[int, int]:
         stock = read_stock(self.stacks, max_rank=max_rank, max_stars=max_stars, reserve=reserve)
         if stock.problem:
@@ -196,10 +201,11 @@ class _Refill:
 class SlotPlan:
     """A chosen slot during one ``cook``: what the list showed and what fed it last.
 
-    After each round the game fills the slot again by itself. It does not stay with one stack: it
-    takes the fullest one of the same star level, several when that holds less than a round, and
-    something else only once the level is used up (seen on a recording of 61 rounds, 2026-12-28).
-    So a slot that is ``alone`` needs no filling while its level lasts."""
+    After each round the game fills the slot again by itself, with the same ingredient but not from
+    the same stack: from the lowest star level there is, whichever was chosen, and there from the
+    fullest stack, going on to the next when it holds less than a round (seen on recordings of 80
+    rounds, 2026-12-28: 5 of 25 2★ 花鳅 were used, then 20 1★ ones). So a slot that is ``alone``
+    needs no filling while the lowest level lasts, and one with a higher level needs it every round."""
 
     choice: SlotChoice
     stock: int | None = None  # units it may use: within the quality and star range, less the reserve
@@ -207,7 +213,8 @@ class SlotPlan:
     first: int = 0  # units it might use when the cook began (``StoveMacros.cook`` with ``rotate``)
     apart: tuple[int, ...] = ()  # other slots that hold the ingredient to other star levels
     # Units it may still take after the rounds cooked from it (less where a reserve holds back): what its
-    # level holds when it is ``alone``, else what the stack that filled it holds.
+    # level holds when it is ``alone``, else what the stack that filled it holds; 0 when the game's own
+    # refill would not be the same.
     left: int = 0
     shared: bool = False  # the ingredient is chosen for another slot too
     alone: bool = False  # no other slot of the dish can draw on the ingredient
@@ -217,6 +224,7 @@ class SlotPlan:
     source: _Refill | None = None
     drawn_from: int | None = None
     pending: tuple[int, ...] = ()  # other slots still to be filled on a change of ingredients
+    told: bool = False  # the log says already why it is filled every round
 
     def consume(self, units: int) -> None:
         """Charge this slot and its physical stack only after a completed round."""
@@ -594,6 +602,9 @@ class SlotMacros:
         choice = first.choice
         if stock.badge is None and first.stack is None:
             return set()
+        read = read_stock(stock.stacks, max_rank=max_rank, max_stars=max_stars, reserve=choice.reserve)
+        if read.problem or all(stars != stock.lowest for stars, _, _ in read.allowed):
+            return set()  # the game fills the slots with the lowest level, and that is not to be used
         seen = self._stove.observe()
         slots = sorted(self._stove.slots(seen, "gold").slots, key=lambda slot: slot.center[1])
         if len(slots) != len(plans) or any(p.choice.index >= len(slots) for p in plans):
@@ -617,10 +628,9 @@ class SlotMacros:
         stars, rank, placed = badge.stars, badge.rank, badge.placed
         if any(RARITY_RANK.get(slots[p.choice.index].rarity) != rank for p in full):
             return set()
-        read = read_stock(stock.stacks, max_rank=max_rank, max_stars=max_stars, reserve=choice.reserve)
         counts = [n or 0 for s, r, n in read.allowed if (s, r) == (stars, rank)]
-        if read.problem or not counts:
-            return set()
+        if stars != stock.lowest or not counts:
+            return set()  # a higher level would be right for this round only
         pool = choice.reserve.pool(stars)
         room = read.room()
         # Identical star and quality levels can span several stacks. Only reuse a known source.
@@ -891,25 +901,25 @@ class SlotMacros:
             # try another choice without writing an inferred zero to inventory.
             plan.stock, plan.out = 0, True
             return f"没能把「{choice.name}」放进槽位", 0
-        source = None
         levels = {(stack[0], stack[1]) for stack, _, _ in used}
-        if plan.alone and len(levels) == 1:
-            plan.stack = level = levels.pop()
-            plan.left = min(sum(count or 0 for *of, count in stacks if tuple(of) == level),
-                            stock.room().get(reserve.pool(level[0]), 0))
-        elif len(used) == 1:
-            stack, _, could = used[0]
-            plan.stack = (stack[0], stack[1])
-            if separate is not None:
-                source = _Refill(separate)
-                plan.left = min(separate, stock.room().get(reserve.pool(stack[0]), 0))
-            else:
-                plan.left = min(could, stack[2] or 0)
-        else:
-            # Multiple piles can still identify one level for deduction. They
-            # cannot certify that the game will refill from a particular pile.
-            plan.stack = levels.pop() if len(levels) == 1 else None
-            plan.left = 0
+        plan.stack = level = levels.pop() if len(levels) == 1 else None
+        source, plan.left = None, 0
+        if level is not None and (lowest := plan.survey.lowest) is not None and lowest < level[0]:
+            if not plan.told:
+                plan.told = True
+                self._stove.log(f"背包里还有{f' {lowest}★ 的' if lowest else '没看清星级的'}「{choice.name}」，游戏续料会先拿它们，"
+                                f"所以每轮都要重新放一次 {level[0]}★ 的。")
+        elif level is not None:
+            most = stock.room().get(reserve.pool(level[0]), 0)
+            if plan.alone:
+                plan.left = min(sum(count or 0 for *of, count in stacks if tuple(of) == level), most)
+            elif len(used) == 1:  # several piles do not tell which of them it will be
+                stack, _, could = used[0]
+                if separate is not None:
+                    source = _Refill(separate)
+                    plan.left = min(separate, most)
+                else:
+                    plan.left = min(could, stack[2] or 0)
         if budget is not None:
             self._record(plan, used, source)
         return None, units
