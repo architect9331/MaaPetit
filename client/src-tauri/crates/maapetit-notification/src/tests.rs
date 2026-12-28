@@ -230,8 +230,10 @@ fn qq_token_send_and_portal_reject_oversized_chunked_responses() {
             let _ = stream.read(&mut buf);
             let _ = stream.write_all(&response);
         });
+        let client = build_http_client(NotificationOperation::QqBindStart, CHANNEL_TIMEOUT_SECS, false).unwrap();
         let err = run_async(qq_portal_request_to(
             &base,
+            client,
             NotificationOperation::QqBindStart,
             "/lite/create_bind_task",
             serde_json::json!({}),

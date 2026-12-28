@@ -4,7 +4,7 @@
 //! Retry and fallback decisions belong to the inbound command gateway.
 
 use super::qq_protocol::{messages_url, MessageResponse, ReceiptDecision, API_BASE};
-use super::submission::{read_bounded, BoundedReadError};
+use super::submission::{read_bounded_optional, BoundedReadError};
 use super::QQ_USER_AGENT;
 use std::time::Duration;
 
@@ -152,12 +152,12 @@ async fn qq_gateway_url_from(base: &str, token: &std::sync::Arc<str>) -> Result<
     if !status.is_success() {
         return Err(format!("获取 QQ 网关地址失败（HTTP {}）", status.as_u16()));
     }
-    let body = read_bounded(response, QQ_GATEWAY_MAX_BYTES, None)
+    let body = read_bounded_optional(response, QQ_GATEWAY_MAX_BYTES, None)
         .await
         .map_err(|error| match error {
-            BoundedReadError::TooLarge => "获取 QQ 网关地址失败：响应体过大".to_string(),
-            BoundedReadError::Timeout => "获取 QQ 网关地址失败：读取超时".to_string(),
-            BoundedReadError::Transport(_) => "读取 QQ 网关响应失败".to_string(),
+            BoundedReadError::Oversized => "获取 QQ 网关地址失败：响应体过大".to_string(),
+            BoundedReadError::Timeout(_) => "获取 QQ 网关地址失败：读取超时".to_string(),
+            BoundedReadError::Read(_) => "读取 QQ 网关响应失败".to_string(),
         })?;
     let value: serde_json::Value =
         serde_json::from_slice(&body).map_err(|_| "解析 QQ 网关响应失败".to_string())?;
@@ -240,14 +240,14 @@ pub(super) async fn send_reply_to(
     })?;
     let status = response.status();
     let http = status.as_u16();
-    let body = read_bounded(response, QQ_REPLY_MAX_BYTES, None)
+    let body = read_bounded_optional(response, QQ_REPLY_MAX_BYTES, None)
         .await
         .map_err(|error| QqSendFailure::Unknown {
             http: Some(http),
             reason: match error {
-                BoundedReadError::TooLarge => "响应体过大",
-                BoundedReadError::Timeout => "读取响应超时",
-                BoundedReadError::Transport(_) => "读取响应失败",
+                BoundedReadError::Oversized => "响应体过大",
+                BoundedReadError::Timeout(_) => "读取响应超时",
+                BoundedReadError::Read(_) => "读取响应失败",
             },
         })?;
     match MessageResponse::parse(status, &body).decision {
