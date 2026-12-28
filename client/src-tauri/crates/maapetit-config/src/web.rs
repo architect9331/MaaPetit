@@ -222,7 +222,7 @@ fn notification_inputs<'a>(
     let mut slots = HashSet::new();
     let mut inputs = Vec::new();
     let items = incoming.as_array().ok_or(Invalid("缺少列表"))?;
-    if items.len() > crate::MAX_NOTIFICATION_CHANNELS {
+    if items.len() > crate::MAX_NOTIFICATION_CHANNELS.max(saved.as_array().map_or(0, Vec::len)) {
         return Err(Invalid("通知渠道数量超过上限（最多 64 个）"));
     }
     for (index, item) in items.iter().enumerate() {

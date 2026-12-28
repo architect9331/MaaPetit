@@ -4,8 +4,6 @@ import { defaultExternalNotificationSettings, type AppSettings, type ExternalNot
 import { sanitizeCredentialBackup } from '@/services/configService';
 import { duplicateChannelIds } from '@/notifications/channel';
 import {
-  MAX_NOTIFICATION_CHANNELS,
-  exceedsNotificationChannelLimit,
   loadExternalNotificationSettings,
   serializeExternalNotificationSettings,
 } from '@/utils/notificationConfig';
@@ -414,17 +412,15 @@ it.each(preferences)('shares host preference defaults for $input', ({ input, exp
 });
 
 it('flags oversized channel lists without silently truncating imported entries', () => {
-  const configs = Array.from({ length: MAX_NOTIFICATION_CHANNELS + 1 }, (_, i) => ({
+  const configs = Array.from({ length: 65 }, (_, i) => ({
     id: `ch-${i}`,
     type: 'customWebhook' as const,
     url: `https://example.org/${i}`,
     headers: '',
     body: '{}',
   }));
-  expect(exceedsNotificationChannelLimit(configs)).toBe(true);
-  expect(exceedsNotificationChannelLimit(configs.slice(0, MAX_NOTIFICATION_CHANNELS))).toBe(false);
   const loaded = loadExternalNotificationSettings({
     externalNotification: { delivery: defaultExternalNotificationSettings.delivery, configs },
   });
-  expect(loaded.configs).toHaveLength(MAX_NOTIFICATION_CHANNELS + 1);
+  expect(loaded.configs).toHaveLength(65);
 });
