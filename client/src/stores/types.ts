@@ -615,7 +615,7 @@ export interface AppState {
   // 外部通知（多渠道 + 投递条件）
   externalNotification: ExternalNotificationSettings;
   setExternalNotificationDelivery: (patch: Partial<ExternalNotificationDeliverySettings>) => void;
-  addExternalNotificationConfig: (config: ExternalNotificationConfig) => void;
+  addExternalNotificationConfig: (config: ExternalNotificationConfig) => boolean;
   updateExternalNotificationConfig: (id: string, config: ExternalNotificationConfig) => void;
   removeExternalNotificationConfig: (id: string, index?: number) => void;
   /** 最近一次发送结果（内存态，不落盘） */

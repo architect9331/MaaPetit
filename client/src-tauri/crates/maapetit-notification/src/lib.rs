@@ -27,6 +27,7 @@ pub use qq::{
     next_qq_msg_seq, qq_bot_access_token, qq_bot_invalidate_token, qq_bot_markdown_chunks,
     qq_bot_text_chunks,
 };
+pub use webhook::{send_queue_webhook_get, QueueWebhookError};
 use executor::deliver_batch;
 use submission::{Deadline, DeliveryProgress};
 
@@ -44,6 +45,14 @@ const CHANNEL_TIMEOUT_SECS: u64 = 15;
 const TOTAL_TIMEOUT_SECS: u64 = 60;
 /// QQ 分段发送的渠道内部截止（秒）：须小于批量总超时，超限的分段直接放弃
 const QQ_SEND_DEADLINE_SECS: u64 = 45;
+/// 单次批量投递的渠道上限（与 64 个持久化渠道 + 系统通知 + 微信运行时渠道对齐）
+pub const MAX_BATCH_CHANNELS: usize = 66;
+/// 单次通知标题字节上限（4 KiB）
+pub const MAX_TITLE_BYTES: usize = 4 * 1024;
+/// 单次通知正文字节上限（512 KiB，对应 16 段 × 32 KiB）
+pub const MAX_CONTENT_BYTES: usize = 512 * 1024;
+/// 单条消息在单一渠道内允许的最大分段发送次数
+pub const MAX_SEGMENTS_PER_MESSAGE: usize = 16;
 /// 绑定轮询失败日志的最小间隔（秒）：轮询每 2.5 秒一次，持续失败时只保留首条与
 /// 周期性摘要，避免刷屏；恢复或重新发起绑定会重置，保证后续失败仍可诊断。
 const QQ_BIND_POLL_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(30);
@@ -58,6 +67,7 @@ enum NotificationOperation {
     QqToken,
     QqSend,
     CustomWebhook,
+    QueueWebhook,
     ServerChanMax,
     Telegram,
     Bark,
@@ -71,6 +81,7 @@ impl NotificationOperation {
             Self::QqToken => "qq_token",
             Self::QqSend => "qq_send",
             Self::CustomWebhook => "custom_webhook",
+            Self::QueueWebhook => "queue_webhook",
             Self::Telegram => "telegram",
             Self::Bark => "bark",
             Self::ServerChanMax => "serverchan_max",
@@ -1012,14 +1023,16 @@ fn test_message(
             "### 🎣 {}\n\n{sample}\n\n{sign_off}",
             markdown_escape(&title)
         ));
+    } else {
+        config.qq_markdown = None;
     }
     (title, format!("{content}\n\n{sign_off}"))
 }
-pub async fn test_external_notification(
-    config: NotificationConfig,
-    title: String,
-    content: String,
-) -> Result<(), String> {
+
+fn prepare_legacy_test(
+    mut config: NotificationConfig,
+    date: chrono::NaiveDate,
+) -> Result<(NotificationConfig, String, String), String> {
     // Only V2 generates the fixed sample for these channels.
     if config.kind == "telegram" {
         return Err("请使用 Telegram 渠道的发送测试按钮。".into());
@@ -1030,6 +1043,21 @@ pub async fn test_external_notification(
     if config.kind == "clawbotLive" {
         return Err("请使用微信渠道的发送测试按钮。".into());
     }
+    if config.kind == "systemNotification" {
+        return Err("Desktop command required".into());
+    }
+    // Legacy test entry also uses the host-generated fixed sample and never grants private access.
+    let (title, content) = test_message(&mut config, None, date);
+    Ok((config, title, content))
+}
+
+pub async fn test_external_notification(
+    config: NotificationConfig,
+    _title: String,
+    _content: String,
+) -> Result<(), String> {
+    let (config, title, content) =
+        prepare_legacy_test(config, chrono::Local::now().date_naive())?;
     deliver_test(config, title, content, None)
         .await
         .legacy
