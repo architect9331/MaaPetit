@@ -36,7 +36,7 @@ pub(super) fn strip_credential_fields(value: &mut Value) -> usize {
     remove_legacy_webhooks(value) + scrub_fields(value, "", false)
 }
 
-// Keep authenticated envelopes for local rollback. Legacy XOR, plaintext secrets,
+// Keep envelope candidates with the version prefix for local rollback. Legacy XOR, plaintext secrets,
 // channel identifiers and unknown/future channel fields never go into backups.
 fn scrub_fields(value: &mut Value, parent: &str, notification_field: bool) -> usize {
     match value {
@@ -80,7 +80,7 @@ fn scrub_fields(value: &mut Value, parent: &str, notification_field: bool) -> us
 }
 
 /// Positive whitelist projection for notification channels in backups:
-/// - Known channels keep only whitelisted non-sensitive metadata and authenticated `enc:v2:`
+/// - Known channels keep only whitelisted non-sensitive metadata and version-prefixed `enc:v2:`
 ///   envelopes for their own secret fields.
 /// - Identifiers (`appId`, `userOpenid`, `group`, `name`) and unknown/future channel fields
 ///   are always removed.
@@ -92,8 +92,6 @@ fn scrub_notification_channel(map: &mut serde_json::Map<String, Value>) -> usize
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let had_enabled = map.contains_key("enabled");
-    let was_enabled = map.get("enabled").and_then(Value::as_bool) == Some(true);
     let mut removed = 0usize;
     let mut stripped_sensitive = false;
 
@@ -113,7 +111,7 @@ fn scrub_notification_channel(map: &mut serde_json::Map<String, Value>) -> usize
         false
     });
 
-    if stripped_sensitive && (was_enabled || had_enabled || crate::channel_fields::stored_kind(&kind).is_none()) {
+    if stripped_sensitive {
         map.insert("enabled".into(), Value::Bool(false));
     }
     removed
@@ -170,6 +168,18 @@ fn is_credential_key(key: &str) -> bool {
 mod tests {
     use super::strip_credential_fields;
     use serde_json::json;
+
+    #[test]
+    fn legacy_webhook_without_enabled_is_disabled_when_redaction_strips_fields() {
+        let mut config = json!({"settings":{"externalNotification":{"configs":[{
+            "type":"customWebhook", "url":"enc:v2:opaque", "headers":"private"
+        }]}}});
+        strip_credential_fields(&mut config);
+        let channel = &config["settings"]["externalNotification"]["configs"][0];
+        assert_eq!(channel["enabled"], false);
+        assert_eq!(channel["url"], "enc:v2:opaque");
+        assert!(channel.get("headers").is_none());
+    }
 
     #[test]
     fn backup_redaction_projects_unknown_and_known_channels_by_whitelist() {
