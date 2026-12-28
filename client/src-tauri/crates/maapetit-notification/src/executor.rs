@@ -261,42 +261,6 @@ mod tests {
     use super::*;
     use crate::{submission::submit, DeliveryPhase, DeliveryStatus};
 
-    #[tokio::test(start_paused = true)]
-    async fn new_transport_can_stall_without_erasing_another_receipt() {
-        let deadline = Deadline::now() + Duration::from_secs(60);
-        let jobs = ["stalled", "accepted"].map(|id| Job {
-            id: id.into(),
-            kind: "fixture".into(),
-            guard: None,
-            send: move |progress: Progress| async move {
-                progress
-                    .lock()
-                    .unwrap()
-                    .prepare(1, 1, DeliveryPhase::Connect);
-                submit(
-                    &progress,
-                    deadline,
-                    || true,
-                    || async {
-                        if id == "stalled" {
-                            std::future::pending::<()>().await;
-                        }
-                    },
-                )
-                .await?;
-                progress.lock().unwrap().accept();
-                Ok(())
-            },
-        });
-        let results = execute(jobs, deadline).await;
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0].legacy.id, "stalled");
-        assert_eq!(results[0].status, DeliveryStatus::Unknown);
-        assert_eq!(results[1].legacy.id, "accepted");
-        assert_eq!(results[1].status, DeliveryStatus::Accepted);
-        assert_eq!(results[1].accepted_segments, 1);
-    }
-
     #[tokio::test]
     async fn deliver_batch_rejects_oversized_channel_count_and_payload_before_sending() {
         let deadline = Deadline::now() + Duration::from_secs(10);
@@ -378,5 +342,41 @@ mod tests {
             assert_eq!(result.safe_error_code, Some(DeliveryCode::InvalidConfig));
             assert_eq!(result.accepted_segments, 0);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn new_transport_can_stall_without_erasing_another_receipt() {
+        let deadline = Deadline::now() + Duration::from_secs(60);
+        let jobs = ["stalled", "accepted"].map(|id| Job {
+            id: id.into(),
+            kind: "fixture".into(),
+            guard: None,
+            send: move |progress: Progress| async move {
+                progress
+                    .lock()
+                    .unwrap()
+                    .prepare(1, 1, DeliveryPhase::Connect);
+                submit(
+                    &progress,
+                    deadline,
+                    || true,
+                    || async {
+                        if id == "stalled" {
+                            std::future::pending::<()>().await;
+                        }
+                    },
+                )
+                .await?;
+                progress.lock().unwrap().accept();
+                Ok(())
+            },
+        });
+        let results = execute(jobs, deadline).await;
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].legacy.id, "stalled");
+        assert_eq!(results[0].status, DeliveryStatus::Unknown);
+        assert_eq!(results[1].legacy.id, "accepted");
+        assert_eq!(results[1].status, DeliveryStatus::Accepted);
+        assert_eq!(results[1].accepted_segments, 1);
     }
 }
