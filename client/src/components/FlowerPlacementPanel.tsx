@@ -1,3 +1,4 @@
+import { GameLanguageNotice } from '@/components/ui/GameLanguageNotice';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
@@ -12,6 +13,7 @@ import { mergeFlowerScan, type FlowerInventory } from '@/utils/flowerBoard';
 import { exceedsPlacementLimit, MAX_PLACEMENT_SIDE, placementCells } from '@/utils/flowerPlan';
 import type { FlowerPlantCell } from '@/utils/flowerHybrid';
 import { DialogFrame } from './ui/DialogFrame';
+import { SelectDropdown } from './ui/SelectDropdown';
 import { Tooltip } from './ui/Tooltip';
 
 interface Layout {
@@ -159,10 +161,12 @@ function PlacementHelp({ instructions }: { instructions: string }) {
 }
 
 export function FlowerPlacementPanel({ rows, cols, cells, obstacles, computing, reserve, disabled = false }: Layout) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { active, message } = usePlacement();
   const available = isTauri() && isWindowsOS();
   const label = t('flowerWorkbench.placement.title');
+  const gameLanguageId = useId();
+  const languageDescription = i18n.language === 'zh-CN' ? undefined : gameLanguageId;
   const warningId = useId();
   const oversized = exceedsPlacementLimit(rows, cols);
   const instructions = oversized
@@ -182,22 +186,32 @@ export function FlowerPlacementPanel({ rows, cols, cells, obstacles, computing, 
   return (
     <div className="space-y-2 border-t border-border pt-2.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 font-semibold text-text-primary">
+        <div className="flex flex-wrap items-center gap-1 font-semibold text-text-primary">
           <Crosshair className="mr-0.5 size-4 text-accent" />
           {label}
           <PlacementHelp instructions={instructions} />
+          <GameLanguageNotice evidence="required" id={gameLanguageId} />
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <FlowerScanButton />
-          {available && !active && <select className="rounded-lg bg-bg-primary p-2" aria-label={label}
-            value={mode} onChange={e => setMode(e.target.value)}>
-            <option value="normal">{label}</option>
-            <option value="resume">{t('flowerWorkbench.resumeLayout')}</option>
-            <option value="restart">{t('flowerWorkbench.restartLayout')}</option>
-          </select>}
+          {available && !active && (
+            <SelectDropdown
+              ariaLabel={label}
+              value={mode}
+              onChange={setMode}
+              align="end"
+              minMenuWidth={160}
+              triggerClassName="mp-control-sm"
+              options={[
+                { value: 'normal', label },
+                { value: 'resume', label: t('flowerWorkbench.resumeLayout') },
+                { value: 'restart', label: t('flowerWorkbench.restartLayout') },
+              ]}
+            />
+          )}
           {!active && (
             <button type="button" disabled={disabled || !available || computing || oversized || !cells.some((c, i) => c && !obstacles[i])}
-              aria-describedby={oversized ? warningId : undefined}
+              aria-describedby={[languageDescription, oversized ? warningId : undefined].filter(Boolean).join(' ') || undefined}
               onClick={place} className="mp-btn mp-btn-primary mp-btn-sm">
               <Play className="size-3.5" />{t('flowerWorkbench.placement.start')}
             </button>
