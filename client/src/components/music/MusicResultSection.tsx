@@ -36,6 +36,17 @@ import {
   type MidiImportInfo,
 } from './musicWorkbenchTypes';
 
+const TILE_TONE_ACCENTS: readonly string[] = [
+  '#38bdf8', // Do
+  '#818cf8', // Re
+  '#a78bfa', // Mi
+  '#fb7185', // Fa
+  '#fbbf24', // Sol
+  '#34d399', // La
+  '#2dd4bf', // Ti
+  '#0ea5e9', // Do↑
+];
+
 interface MusicResultSectionProps {
   open: boolean;
   clip: Clip | null;
@@ -305,24 +316,40 @@ export function MusicResultSection({
               </span>
             </div>
             <div className="mt-2 grid grid-cols-4 gap-2 sm:grid-cols-8" data-testid="music-counts">
-              {MUSIC_TILES.map((tile) => {
-                const count = plan.counts[tile.id];
-                return (
-                  <div
-                    key={tile.id}
-                    className={clsx(
-                      'flex flex-col items-center justify-center rounded-xl border px-1.5 py-2.5',
-                      count > 0 ? 'border-accent/35 bg-accent/[0.08]' : 'border-border bg-bg-primary/40 opacity-55',
-                    )}
-                  >
-                    <span className="text-caption font-semibold leading-none text-text-primary">
-                      {tile.label}
-                      {tile.high && <span className="ml-0.5 align-super text-micro text-accent">↑</span>}
-                    </span>
-                    <span className="mt-1.5 text-heading font-bold leading-none tabular-nums text-text-primary">×{count}</span>
-                  </div>
-                );
-              })}
+              {(() => {
+                const maxCount = Math.max(1, ...MUSIC_TILES.map((item) => plan.counts[item.id]));
+                return MUSIC_TILES.map((tile, idx) => {
+                  const count = plan.counts[tile.id];
+                  const tone = TILE_TONE_ACCENTS[idx % TILE_TONE_ACCENTS.length];
+                  const ratio = count > 0 ? Math.max(14, Math.round((count / maxCount) * 100)) : 0;
+                  return (
+                    <div
+                      key={tile.id}
+                      className={clsx(
+                        'relative flex flex-col items-center justify-center overflow-hidden rounded-xl border px-1.5 py-2.5',
+                        count > 0 ? 'border-accent/35 bg-accent/[0.08]' : 'border-border bg-bg-primary/40 opacity-55',
+                      )}
+                    >
+                      <span
+                        className="absolute inset-x-0 top-0 h-[3px]"
+                        style={{ backgroundColor: tone, opacity: count > 0 ? 0.9 : 0.25 }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-caption font-semibold leading-none text-text-primary">
+                        {tile.label}
+                        {tile.high && <span className="ml-0.5 align-super text-micro text-accent">↑</span>}
+                      </span>
+                      <span className="mt-1.5 text-heading font-bold leading-none tabular-nums text-text-primary">×{count}</span>
+                      <span className="mt-2 h-1 w-full overflow-hidden rounded-full bg-bg-primary/70" aria-hidden="true">
+                        <span
+                          className="block h-full rounded-full transition-[width] duration-200"
+                          style={{ width: `${ratio}%`, backgroundColor: tone }}
+                        />
+                      </span>
+                    </div>
+                  );
+                });
+              })()}
             </div>
           </div>
 

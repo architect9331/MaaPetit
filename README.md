@@ -44,6 +44,8 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 >
 > 上述“不读内存、不改文件”的技术边界**不构成**游戏运营方对使用本工具的许可。游戏运营方仍可能依据其用户协议与反外挂规则，对使用第三方自动化工具的账号采取限制功能、扣除收益或封禁等措施；同时，自动操作亦存在因画面变化或配置不当导致误耗物品等不可逆风险。
 >
+> 游戏官方条款参考：国服 [《用户协议》](https://planet.mihoyo.com/terms/user) / [《隐私政策》](https://planet.mihoyo.com/terms/privacy) ｜ 国际服 [《用户协议》](https://planet.hoyoverse.com/en-us/terms/user) / [《隐私政策》](https://planet.hoyoverse.com/en-us/terms/privacy)
+>
 > 请在使用前充分了解并自愿承担可能带来的所有风险，详细条款请参阅 [MaaPetit 风险声明与免责协议](docs/zh-cn/manual/risk-disclaimer.md) 及 [MaaPetit 用户协议](docs/zh-cn/manual/user-agreement.md)。
 
 ## 下载与安装

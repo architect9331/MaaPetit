@@ -251,6 +251,12 @@ impl ServerChanMaxDelivery<'_> {
             title = title.trim_start();
         }
         let total = parts.len();
+        if total > super::MAX_SEGMENTS_PER_MESSAGE {
+            return Err((
+                DeliveryCode::InvalidConfig,
+                "通知内容过长，分段数超过上限".to_string(),
+            ));
+        }
         let operation = NotificationOperation::ServerChanMax;
         let client = shared_fixed_client(operation)?;
         for (offset, part) in parts.into_iter().enumerate() {
