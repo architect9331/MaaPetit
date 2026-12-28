@@ -256,6 +256,8 @@ class ValueCookTaskTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch("maapetit.agent.cuisine_record._root", return_value=self.root))
+        # The overlay is read below: in Chinese, whatever the machine is set to.
+        self.enterContext(patch("maapetit.agent.cooking_text.mxu_config", return_value={"settings": {"language": "zh-CN"}}))
 
     def kitchen(self, *stacks, slot=None, other=None):
         """``stacks``: (name, stars, rank, owned) from the left; the game put the first in both slots."""
