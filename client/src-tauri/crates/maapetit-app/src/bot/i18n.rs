@@ -247,11 +247,11 @@ impl Lang {
 
     pub fn status_today_fishing_multiple(self) -> &'static str {
         self.pick(
-            "今日钓鱼：存在多个账号，请在统计页确认当前账号",
-            "今日釣魚：存在多個帳號，請在統計頁確認目前帳號",
-            "Today's fishing: multiple accounts found; check the active account in Stats",
-            "本日の釣果：複数アカウントがあります。統計ページで対象アカウントを確認してください",
-            "오늘의 낚시: 계정이 여러 개입니다. 통계 페이지에서 현재 계정을 확인하세요",
+            "今日钓鱼：存在多个账号，无法确定当前游戏账号",
+            "今日釣魚：存在多個帳號，無法確定目前遊戲帳號",
+            "Today's fishing: multiple accounts found; active game account unknown",
+            "本日の釣果：複数アカウントがあります。現在のゲームアカウントを特定できません",
+            "오늘의 낚시: 계정이 여러 개입니다. 현재 게임 계정을 확인할 수 없습니다",
             "Câu cá hôm nay: có nhiều tài khoản, hãy kiểm tra tài khoản hiện tại trong Thống kê",
         )
     }
@@ -683,15 +683,15 @@ impl Lang {
         }
     }
 
-    pub fn button_stop(self) -> &'static str {
-        self.pick(
-            "■ 停止当前",
-            "■ 停止目前",
-            "■ Stop current",
-            "■ 現在の停止",
-            "■ 현재 중지",
-            "■ Dừng hiện tại",
-        )
+    pub fn button_stop_index(self, index: usize) -> String {
+        match self {
+            Self::ZhCn => format!("停止 {index}"),
+            Self::ZhTw => format!("停止 {index}"),
+            Self::En => format!("Stop {index}"),
+            Self::Ja => format!("停止 {index}"),
+            Self::Ko => format!("중지 {index}"),
+            Self::Vi => format!("Dừng {index}"),
+        }
     }
 
     pub fn button_status(self) -> &'static str {
