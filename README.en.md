@@ -44,7 +44,7 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 >
 > Technical boundaries such as "no memory reading and no file modification" do **not** constitute permission from the game operator to use this tool. The game operator may still impose feature restrictions, reward clawbacks, or account bans under its Terms of Service and anti-cheat rules, and automated input carries irreversible risks such as unintended item consumption when UI layouts or settings change.
 >
-> - Official game policies: CN Server [Terms of Service](https://planet.mihoyo.com/terms/user) / [Privacy Policy](https://planet.mihoyo.com/terms/privacy) | Global Server [Terms of Service](https://planet.hoyoverse.com/zh-cn/terms/user) / [Privacy Policy](https://planet.hoyoverse.com/zh-cn/terms/privacy)
+> - Official game policies: CN Server [Terms of Service](https://planet.mihoyo.com/terms/user) / [Privacy Policy](https://planet.mihoyo.com/terms/privacy) | Global Server [Terms of Service](https://planet.hoyoverse.com/en-us/terms/user) / [Privacy Policy](https://planet.hoyoverse.com/en-us/terms/privacy)
 > - Project terms: [MaaPetit Risk Disclaimer](docs/en-us/manual/risk-disclaimer.md) | [MaaPetit User Agreement](docs/en-us/manual/user-agreement.md)
 >
 > Please understand and voluntarily accept all potential risks before use.
