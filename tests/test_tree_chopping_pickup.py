@@ -489,6 +489,12 @@ class ForwardTests(_RouteTests):
         self._assert_reached(world)
         self.assertEqual(sorted(world.drops), [(-1.0, -7.0), (0.2, -5.6), (1.0, -9.0)])
 
+    def test_chopping_failed_at_the_start_of_the_route_the_pickup_walks_the_rest_of_it(self) -> None:
+        for start in (0.0, -2.5):  # Nothing of the line lies behind, or hardly any.
+            with self.subTest(start=start):
+                world = _DropWorld(self.ROAD, self.SPURS, self.DROPS).chopped_up_to(0, start, 0.0)
+                self._assert_picked_up(_forward(world), world, self.DROPS, (0, -9))
+
     def test_a_line_that_closes_on_itself_ends_once_nothing_is_left(self) -> None:
         world = _DropWorld(_line((0, 0), (0, -5), (5, -5), (5, 0), (0, 0)), {}, [(1, -3), (4, -2)], start_xy=(0.0, -2.0))
         self._assert_over_after_two_laps(_forward(world, alone=True), world, 20, drops=2)
@@ -743,6 +749,12 @@ class LowAngleTests(_RouteTests):
         self._assert_picked_up(res, world, [(0.7, 1)], (0, 0))
         self.assertGreater(len(world.looks), 24)
         self.assertGreater(res.cells, 900)
+
+    def test_chopping_failed_at_the_start_of_the_route_the_pickup_walks_the_rest_of_it(self) -> None:
+        for start in (0.0, 2.5):
+            with self.subTest(start=start):
+                world = self._world(self.ROAD, self.SPURS, self.DROPS).chopped_up_to(0, start, 0.0)
+                self._assert_picked_up(_backwards(world), world, self.DROPS, (0, 10))
 
     def test_a_line_that_closes_on_itself_ends_once_nothing_is_left(self) -> None:
         line, drops = _line((0, 0), (0, -5), (7, -5), (7, 0), (0, 0)), [(0.7, -3), (6.4, -2)]
