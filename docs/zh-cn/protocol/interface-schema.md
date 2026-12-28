@@ -240,7 +240,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AutoCook_MaxStars` | 默认可用星级 | `select` | `"3"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars`，只限制清单里指定的食材；`AutoCook_Reserve` 里设了 `stars` 的食材按它自己的 |
 | `AutoCook_Reserve` | 单独保留 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`），保存为 JSON 对象文本。以食材 ID 或 `all_fish` 为键，`keep` 按星级指定保留数量，单种食材可另设 `stars`。 |
 | `AutoCook_StopWhenFull` | 今日熟练度已满时停止 | `switch` | `"No"` | `Yes`, `No` |
-| `ValueCook_Least` | 凑整要求 | `select` | `"good"` | `best`（只做 +0.4）、`good`（+0.2 及以上）、`even`（0 及以上），写入 `least` |
+| `ValueCook_Least` | 凑整要求 | `select` | `"best"` | `best`（只做 +0.4）、`good`（+0.2 及以上）、`even`（0 及以上），写入 `least` |
 | `ValueCook_Portions` | 最多做几份 | `input` | `"0"` | 字段 `portions`（`pipeline_type: "int"`，0–999），写入 `max_portions`，0 表示不限 |
 | `ValueCook_Fruit` | 水果放开到 | `select` | `"tree"` | `tree`（李子、芒果）、`islet_tree`（苹果、牛油果、仙人掌果）、`crop`（草莓、菠萝、甜瓜）、`bred`（火龙果、百香果，以及奇异、丰硕、果王）、`limited`（蓝莓），写入 `fruit`。四个「放开到」的可选值就是 `resource/data/ingredient_tiers.json` 里各类的分档，每档包含它前面的 |
 | `ValueCook_Vegetable` | 蔬菜放开到 | `select` | `"crop"` | `bamboo`（竹笋）、`crop`（普通作物）、`mushroom`（蘑菇）、`bred`（大蒜，以及奇异、丰硕、果王），写入 `vegetable` |

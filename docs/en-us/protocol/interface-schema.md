@@ -274,7 +274,7 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `AutoCook_MaxStars` | `auto_cook` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars`; limits only the ingredients chosen in the plan, and an ingredient with a star range of its own in `AutoCook_Reserve` follows its own | `"3"` |
 | `AutoCook_Reserve` | `auto_cook` | `input` | `reserve` (`input_type: "cooking_reserve"`) stores a JSON object as text, keyed by material ID or `all_fish`. Each entry sets `keep` by star level. An individual ingredient can also set `stars`. | `"{}"` |
 | `AutoCook_StopWhenFull` | `auto_cook` | `switch` | `Yes`, `No` | `"No"` |
-| `ValueCook_Least` | `value_cook` | `select` | `best` (+0.4 only), `good` (+0.2 and up), `even` (0 and up), sent as `least` | `"good"` |
+| `ValueCook_Least` | `value_cook` | `select` | `best` (+0.4 only), `good` (+0.2 and up), `even` (0 and up), sent as `least` | `"best"` |
 | `ValueCook_Portions` | `value_cook` | `input` | `portions` (`pipeline_type: "int"`, 0–999), sent as `max_portions`; 0 means no limit | `"0"` |
 | `ValueCook_Fruit` | `value_cook` | `select` | `tree` (Plum, Mango), `islet_tree` (Apple, Avocado, Cactus Fruit), `crop` (Strawberry, Pineapple, Melon), `bred` (Dragon Fruit, Passion Fruit, and Strange, Plump and Dreamcrown fruit), `limited` (Blueberry), sent as `fruit`. The values of these four options are the tiers in `resource/data/ingredient_tiers.json`; each includes those before it | `"tree"` |
 | `ValueCook_Vegetable` | `value_cook` | `select` | `bamboo` (Bamboo Shoot), `crop` (common crops), `mushroom` (mushrooms), `bred` (Garlic, and Strange, Plump and Dreamcrown vegetables), sent as `vegetable` | `"crop"` |

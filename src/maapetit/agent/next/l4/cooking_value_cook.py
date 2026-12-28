@@ -326,7 +326,7 @@ def value_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
     settings = settings_from(params, errors)
     catalog = load_catalog()
     recipes = Recipes.load(catalog)
-    wish = params.get("least", "good")
+    wish = params.get("least", "best")
     if wish not in LEAST:
         errors.append(f"凑整要求「{wish}」认不出")
     keep = _count(params.get("keep", 0))

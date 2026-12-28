@@ -275,7 +275,7 @@ class ValueCookTaskTest(unittest.TestCase):
         with patch.object(self.stove, "overlay", return_value=contextlib.nullcontext(self.shown.append)), \
                 patch.object(self.stove, "account_key", return_value=None), \
                 patch("maapetit.agent.telemetry.record_task_metrics", side_effect=lambda **kw: self.metrics.update(kw)):
-            return value_cook_task(kitchen, {"max_quality": "white", **params})
+            return value_cook_task(kitchen, {"max_quality": "white", "least": "good", **params})
 
     def left(self, screen):
         return {(name, stars): owned for name, stars, _, owned in screen.stacks.values()}
@@ -595,7 +595,7 @@ class ValueCookWiringTest(unittest.TestCase):
                 if option["type"] == "select":
                     marked = [case["name"] for case in option["cases"] if mark in text[case["label"][1:]].lower()]
                     self.assertEqual(marked, [option["default_case"]], (locale, name))
-        self.assertEqual(options["ValueCook_MaxStars"]["default_case"], "2")
+        self.assertEqual([options[f"ValueCook_{name}"]["default_case"] for name in ("Least", "MaxStars")], ["best", "2"])
 
     def test_the_overlay_has_its_words_in_every_language(self):
         source = (ROOT / "src/maapetit/agent/next/l4/cooking_value_cook.py").read_text(encoding="utf-8")

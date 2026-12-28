@@ -638,7 +638,7 @@
       "type": "select",
       "label": "$option.ValueCook_Least.label",
       "description": "$option.ValueCook_Least.description",
-      "default_case": "good",
+      "default_case": "best",
       "cases": [
         {
           "name": "best",

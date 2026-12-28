@@ -403,7 +403,7 @@
     "action": "Custom",
     "custom_action": "maapetit.next.value_cook",
     "custom_action_param": {
-      "least": "good",
+      "least": "best",
       "max_portions": 0,
       "fruit": "tree",
       "vegetable": "crop",
