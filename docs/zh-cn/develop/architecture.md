@@ -14,7 +14,7 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
 +-------------------------------------------------------------------------+
 |                 Tauri 2 Rust 宿主 mxu (client/src-tauri/)               |
 |  +---------------------------+  +------------------+  +---------------+ |
-|  | maapetit-app / maa       |  | hdr/ (7 个模块)  |  | maapetit-web  | |
+|  | maapetit-app / maa       |  | hdr/              |  | maapetit-web  | |
 |  | 实例生命周期 / 在线增量更新|  | WGC FP16 + D3D11 |  | Axum :12701   | |
 |  | Sentry 匿名遥测 / 统计读写 |  | CustomController |  | events.rs     | |
 |  +-------------+-------------+  +--------+---------+  +---------------+ |
@@ -35,7 +35,7 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
 |                Python 3.12.10 Agent (maapetit.agent)                    |
 |  registration.py -> task_control.py (前后台协同) + mouse_guard.py       |
 |  action/* (自定义动作   ) | recognition/ui_template.py                  |
-|  navigation/* (6 模块)    | ort_ctypes.py -> maafw/onnxruntime_maa.dll  |
+|  navigation/* (寻路定位)  | ort_ctypes.py -> maafw/onnxruntime_maa.dll  |
 +-------------------------------------------------------------------------+
 ```
 
@@ -172,7 +172,7 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 ### 5. 3D 寻路与海岸巡逻伺服（`navigation/`）
 
-`navigation/` 目录固定由 6 个模块构成：
+`navigation/` 目录收纳 3D 寻路、地图定位与相机伺服组件，常用核心模块包括：
 
 - `models.py`：定义导航目标、姿态结果及 `NavigationError`、`GameWindowClosed` 等结构化异常。
 - `controller.py`：封装角色前后左右移动、疾跑与相机水平/俯仰视角控制原语。
@@ -191,9 +191,9 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 - `navigation/orchard_view.py` 在 1280×720 归一化截图上用 `GameViewport` 区分边缘控件和居中的地图。名牌靠近边缘、过短或过长时，复用 `navigation/map_player_locator.py` 确认同一名牌的橙色箭头。离屏白箭头只提示拖图方向。开关地图、找回视野等需要输入的操作由任务层协调现有 `navigation/map_return.py`。
 - `orchard/map.py` 的 `Atlas` 在拼接前遮挡 UID 和名牌。配准也避开固定界面和遮罩边界。首帧定位失败时只用边缘选点缩小搜索范围，各视野必须给出一致的实测位置。选树码包含两张参考图的摘要、树冠点与禁行点，摘要只检查版本。未扫描区域、水面和禁行区不可通行。
-- 手动选树和禁行标注面向同层、不规则林区。规则树阵沿用已有盲砍和白线方案。离线页只展示地图、选点与调用方提供的图例，任务入口和回执含义留给调用方。地图可能漏显植物，候选数不能衡量全林覆盖率。
+- 手动选树和禁行标注面向同层、不规则林区，共享实现收纳在 `orchard/` 子包。规则树阵沿用已有盲砍和白线方案，对应的视觉识别与路线辅助模块收纳在 `tree_chopping/` 子包。离线页只展示地图、选点与调用方提供的图例，任务入口和回执含义留给调用方。地图可能漏显植物，候选数不能衡量全林覆盖率。
 - `orchard/navigation.py` 的 `Route.approach` 按实际落点分段规划。目标子集只决定去哪里，完整树位与原始树距始终参与避障和站位选择。折返不生成朝向动作，也不消耗待砍队列。规划器不读取窗口、不发送输入，无法从平面图确认高度或树龄。
-- 实景定位由 `navigation/orchard_view.py` 的 `OrchardLocator.position` 完成。它持有底图、拼图和边缘提示，离线的 `Selection` 只管理选树码和地图数据。`orchard/__init__.py` 负责参考坐标、配准和位移估计。
+- 实景定位由 `navigation/orchard_view.py` 的 `OrchardLocator.position` 完成。它持有底图、拼图和边缘提示，离线的 `orchard/map.py` `Selection` 只管理选树码和地图数据。`orchard/__init__.py` 负责参考坐标、配准和位移估计。
 - `action/tree_chopping_controls.py` 统一处理按键释放、步行与补给。选树任务在 `continuous_foreground()` 作用域内执行，底层输入失焦即停止。账本由任务传入已核实的账号和游戏日时钟，预留、木材凭证和补捡状态分别核对。
 
 ### DirectML 与拟人鼠标
@@ -201,10 +201,11 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 - **DirectML**：视觉推理默认使用 CPU，启动环境变量 `MAAPETIT_ORT_DML` 优先于开关。Windows 下开启后，可在「游戏画面与引擎」选择推理设备，下次启动任务生效。自动选择优先尝试 `MAAPETIT_DML_DEVICE`，再按 DXGI 顺序探测，最后尝试 Windows 确认为无独立渲染能力的间接显示设备。列表会标注这类设备，并在可用时显示驱动名称。手动选择按设备标识重新匹配，不使用环境变量中的编号；设备无法唯一匹配或初始化失败时直接回退 CPU，不尝试其他 GPU。设备更换或标识变化后请刷新并重新选择。推理日志按模型记录实际后端、显卡编号、名称和回退原因。此设置不改变游戏、界面或 HDR 采集使用的显卡。
 - **拟人鼠标**：`options/Runtime.json` 的 `MouseMotionSpeed` 通过 `MaaPetit_MouseMotion` 控制 `navigation/controller.py` 的分步移动。默认 `instant` 不拆分位移；`brisk`、`natural`、`relaxed` 调整步数和间隔。逐帧纠偏的闭环可调用 `relative_camera(..., humanize=False)`，避免叠加延迟。
 
-### 类型化状态机、网络恢复与配额
+### 类型化状态机、网络恢复与持久化
 
 - `stamina/engine.py` 的 `_SafeEatSession` 封装单次安全进食的状态。处理网络中断时，按 `network_recovery.py` 的返回类型区分正常、已恢复、停止、交还控制和失败，不能只判断真假。重连受次数和等待时间限制，遇到登录或验证码时不能继续自动重试。
-- `daily_quota.py` 的 `DailyQuotaStore` 按日期和应用版本维护 `QuotaState`。原子写入避免 JSON 残缺，但锁只在进程内有效。
+- `file_io.py` 统一提供原子 JSON 读写（`read_json` / `write_json`，临时文件 `fsync` 后原子替换）与跨进程排他文件锁 `process_file_lock`（Windows 用 `msvcrt.locking`，POSIX 用 `fcntl.flock`），供 `account_state.py`、`cuisine_record.py`、`stats_ledger.py` 等共享状态文件复用。
+- `daily_quota.py` 的 `DailyQuotaStore` 按日期和应用版本维护 `QuotaState`。它通过 `file_io.write_json` 避免 JSON 残缺，但并发锁仅在进程内有效。
 
 ### 兑换码
 

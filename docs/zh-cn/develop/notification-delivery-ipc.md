@@ -61,6 +61,8 @@
 | `clawbotLive` | 自动投递使用宿主捕获的绑定与授权代次，测试使用当前绑定 ID。令牌保存在本机凭据库 | 候选成功仍需用户确认。超时、响应中断或无法解析时保留未知状态 |
 | `systemNotification` | 宿主生成的桌面许可，标识为 `desktop`，无法通过 JSON 构造 | 由 Windows 接受显示请求后记录受理。无法确认时保留未知，横幅可见性另验 |
 
+Bark 的 `level` 省略、为空字符串或为 `active` 时使用同一默认级别。局域网配置保存允许这三种形式互换。其他级别的变更须通过宿主管理入口。配置权限校验见 `client/src-tauri/crates/maapetit-config/src/web/access.rs`。
+
 QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空字符串，`timestamp` 必须是非空字符串或有符号 64 位整数。`code`、`retcode`、`errcode`、`errno` 可省略，存在时必须是整数 `0` 或字符串 `"0"`。回执关键字段重复会导致结果无法确认。
 
 没有有效消息 ID 且错误码明确、一致并属于实现识别的拒收码时，QQ 才能判为明确拒收。失效令牌从缓存移除，下次发送重新获取。微信的候选响应、授权撤销和绑定变更分别处理，失效回执只能暂停与该请求匹配的绑定。
@@ -109,10 +111,12 @@ HTTP 400、401、403 表示明确拒绝。429 按 `Retry-After` 整数秒提示�
 | 网络与生命周期 | `deadline`、`request_failed`、`response_read_failed`、`interrupted` |
 | Webhook 和 QQ | `webhook_http_error`、`qq_rejected`、`qq_response_unconfirmed` |
 | Telegram | `telegram_rejected` 表示明确拒绝或未跟随的跳转，`telegram_rate_limited` 表示限流，`telegram_unconfirmed` 表示无法确认受理 |
-| Bark | `bark_rejected` 表示明确拒绝或未跟随的跳转，`bark_rate_limited` 表示 HTTP 429 限流，`bark_unavailable` 表示 HTTP 5xx 不可用（不重试，保留未知状态），`bark_unconfirmed` 表示响应缺少有效受理凭据 |
+| Bark | `bark_rejected` 表示明确拒绝或未跟随的跳转，以及 HTTP 200 JSON 回执中除 `429` 以外的 `4xx` 业务码；`bark_rate_limited` 表示 HTTP 429 或 HTTP 200 回执中的业务码 `429`，`bark_unavailable` 表示 HTTP 5xx 不可用（不重试，保留未知状态），`bark_unconfirmed` 表示响应缺少有效受理凭据 |
 | ServerChan Max | `server_chan_max_rejected` 表示明确拒绝，`server_chan_max_rate_limited` 表示 HTTP 429 限流，`server_chan_max_unavailable` 表示 HTTP 5xx 不可用（不重试，保留未知状态），`server_chan_max_unconfirmed` 表示响应缺少可用受理凭据 |
 | 微信待核对 | `weixin_candidate` 表示候选成功，`weixin_unconfirmed` 表示无法确认响应，两者均为 `unknown` |
 | 微信授权或拒收 | `weixin_changed` 表示绑定或授权变化，`weixin_revoked` 表示授权失效，`weixin_rejected` 表示明确拒收 |
+
+Bark 限流会把当前段记为 `rejected`。已有受理段时渠道状态为 `partial`，否则为 `failed`。错误提示区分 HTTP 状态码与业务码，并在 `Retry-After` 为正整数秒时提示等待时长。Bark 回执校验见 `client/src-tauri/crates/maapetit-notification/src/bark.rs`，渠道结果汇总见 `client/src-tauri/crates/maapetit-notification/src/submission.rs`。
 
 ### 截止时间
 
