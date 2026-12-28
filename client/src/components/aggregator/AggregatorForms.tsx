@@ -19,6 +19,8 @@ import { getAggregatorErrorKey } from './aggregatorUtils';
 import { appendShopItemName, checkShopItemNames, formatShortcutFromKeyEvent, getShopOcrErrorKey, replaceShopItemName, type CatalogItemCheckResult } from './shopCatalogValidation';
 import { MarketBridgeImport } from './MarketBridgeImport';
 import { mergeShopNames, type MarketBridgeIdentity } from '@/services/marketBridge';
+import { marketSource } from '@/types/config';
+import { useAppStore } from '@/stores/appStore';
 import { isTauri } from '@/utils/paths';
 
 const MAX_SAVED_IDENTITIES = 20;
@@ -465,6 +467,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const changeVegetable = (rowId: string, patch: Partial<VegetableRowInput>) => setVegetables(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeFlower = (rowId: string, patch: Partial<{ flower: string; starCode: string }>) => setFlowers(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeConsignment = (rowId: string, patch: Partial<{ itemName: string; itemCount: string }>) => setConsignments(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
+  const marketBridgeEnabled = useAppStore((state) => marketSource(state.gameServer)) === 'cn';
   const fillIdentityIfEmpty = (id: MarketBridgeIdentity) => {
     setIdentity(prev => ({
       starCode: prev.starCode || normalizeStarCode(id.starCode),
@@ -616,7 +619,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
               </button>
             </div>
           </div>}
-          <MarketBridgeImport
+          {marketBridgeEnabled && <MarketBridgeImport
             mode="shop"
             disabled={busy}
             onNames={(names, identity) => {
@@ -627,7 +630,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
               toast.success(t('aggregator.marketBridge.copiedShop', { count: res.added }));
               if (res.duplicates) toast.info(t('aggregator.marketBridge.duplicates', { count: res.duplicates }));
             }}
-          />
+          />}
           {ocrHotkeyError && <p role="alert" className="text-caption text-error">{ocrHotkeyError}</p>}
           {catalogChecking && (
             <p role="status" className="text-xs text-text-muted">{t('aggregator.catalog.checking')}</p>
@@ -671,7 +674,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
           )}
         </div>}
         {channel === 'vegetable_price' && <div className="space-y-3">
-          <MarketBridgeImport
+          {marketBridgeEnabled && <MarketBridgeImport
             mode="vegetable_price"
             disabled={busy}
             onRows={(rows, identity) => {
@@ -692,7 +695,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
               });
               toast.success(t('aggregator.marketBridge.copiedVegetable', { count: rows.length }));
             }}
-          />
+          />}
           {vegetables.map((row, i) => {
             const range = getCropPriceRange(row.cropName);
             const owner = { starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid };

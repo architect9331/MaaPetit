@@ -2,6 +2,7 @@ import { CROP_PRICE_RANGES, isValidCropPrice } from '@/market/listingRules';
 
 export const MARKET_BRIDGE_SOURCE = 'hyg_wet_market';
 export const MARKET_BRIDGE_VERSION = 1;
+export const MARKET_BRIDGE_CN_REGION = 'prod_gf_cn';
 const MAX_RAW_LENGTH = 200_000;
 const MAX_ITEMS = 50;
 const MAX_NAME_LENGTH = 15;
@@ -21,7 +22,7 @@ export interface MarketBridgePayload {
   vegetables: MarketBridgeSection<MarketBridgeVegItem>;
 }
 export type MarketBridgeIssueCode =
-  | 'invalid_json' | 'too_large' | 'unsupported_source' | 'unsupported_version' | 'empty_data' | 'truncated';
+  | 'invalid_json' | 'too_large' | 'unsupported_source' | 'unsupported_version' | 'unsupported_region' | 'empty_data' | 'truncated';
 export interface MarketBridgeIssue { code: MarketBridgeIssueCode; detail?: string }
 export interface MarketBridgeParseResult { payload: MarketBridgePayload | null; issues: MarketBridgeIssue[] }
 export interface MarketBridgeVegRow { cropName: string; price: string; pct?: number }
@@ -39,6 +40,7 @@ export function parseMarketBridgePayload(raw: string): MarketBridgeParseResult {
   if (!r) return { payload: null, issues: [{ code: 'invalid_json' }] };
   if (r.source !== MARKET_BRIDGE_SOURCE) return { payload: null, issues: [{ code: 'unsupported_source' }] };
   if (r.version !== MARKET_BRIDGE_VERSION) return { payload: null, issues: [{ code: 'unsupported_version' }] };
+  if (r.region !== MARKET_BRIDGE_CN_REGION) return { payload: null, issues: [{ code: 'unsupported_region' }] };
   const issues: MarketBridgeIssue[] = [];
   const readSection = <T>(key: string, mapItem: (o: Record<string, unknown>) => T | null): MarketBridgeSection<T> => {
     const sec = asRecord(r[key]);

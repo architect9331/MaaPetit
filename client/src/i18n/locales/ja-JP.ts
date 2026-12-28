@@ -763,6 +763,7 @@ export default {
         "too_large": "データが大きすぎるため拒否されました",
         "unsupported_source": "サポートされていないデータソースです",
         "unsupported_version": "サポートされていないデータバージョンです。ブリッジスクリプトを更新してください",
+        "unsupported_region": "中国サーバーのマーケットデータのみ対応しています",
         "empty_data": "インポートできるデータがありません",
         "truncated": "50件の上限を超えたため切り捨てられました"
       }

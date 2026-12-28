@@ -28,7 +28,7 @@ The script only activates on the Star Friends Market event page at `act.mihoyo.c
 
 ## Limitations
 
-- Only CN-server market data is supported; crop prices are validated against the 17 crops in the official price range table, and seeds or unknown crops are skipped.
+- This feature is available on the CN server only (aggregator source: Starlight Station). International servers use gameta.gg with a different data source and are out of scope. Crop prices are validated against the 17 crops in the official price range table, and seeds or unknown crops are skipped.
 - At most 50 entries per category are imported; anything beyond is truncated with a notice. Shop item names longer than 15 characters are rejected and skipped.
 - Out-of-range prices and duplicate items are skipped without affecting the remaining entries.
 - If the data is past the market refresh time (shop refreshes daily at 06:00; crop prices refresh in 04:00 / 12:00 / 20:00 windows) you get a stale-data warning, but the import still proceeds — verify it yourself.

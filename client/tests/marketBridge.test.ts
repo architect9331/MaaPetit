@@ -32,6 +32,10 @@ describe('parseMarketBridgePayload', () => {
     expect(parseMarketBridgePayload(raw(makePayload({ source: 'other' as never }))).issues[0].code).toBe('unsupported_source');
     expect(parseMarketBridgePayload(raw(makePayload({ version: 99 as never }))).issues[0].code).toBe('unsupported_version');
   });
+  it('拒绝非国服 region', () => {
+    expect(parseMarketBridgePayload(raw(makePayload({ region: 'prod_gf_global' }))).issues[0].code).toBe('unsupported_region');
+    expect(parseMarketBridgePayload(raw(makePayload({ region: '' }))).issues[0].code).toBe('unsupported_region');
+  });
   it('拒绝超大输入', () => {
     expect(parseMarketBridgePayload('x'.repeat(200001)).issues[0].code).toBe('too_large');
   });

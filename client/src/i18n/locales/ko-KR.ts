@@ -763,6 +763,7 @@ export default {
         "too_large": "데이터가 너무 커서 거부되었습니다",
         "unsupported_source": "지원하지 않는 데이터 출처입니다",
         "unsupported_version": "지원하지 않는 데이터 버전입니다. 브리지 스크립트를 업데이트하세요",
+        "unsupported_region": "중국 서버 마켓 데이터만 지원됩니다",
         "empty_data": "가져올 데이터가 없습니다",
         "truncated": "50개 한도를 초과하여 잘랐습니다"
       }

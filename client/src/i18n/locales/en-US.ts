@@ -763,6 +763,7 @@ export default {
         "too_large": "Data too large; rejected",
         "unsupported_source": "Unsupported data source",
         "unsupported_version": "Unsupported data version; update the bridge script",
+        "unsupported_region": "Only CN server market data is supported",
         "empty_data": "Nothing to import",
         "truncated": "Exceeded the 50-item limit; truncated"
       }

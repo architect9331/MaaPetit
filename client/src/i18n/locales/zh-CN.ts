@@ -763,6 +763,7 @@ export default {
         "too_large": "数据过大，已拒绝",
         "unsupported_source": "数据来源不受支持",
         "unsupported_version": "数据版本不受支持，请更新桥接脚本",
+        "unsupported_region": "仅支持国服好星友市集数据",
         "empty_data": "没有可导入的数据",
         "truncated": "超出 50 件上限，已截断"
       }

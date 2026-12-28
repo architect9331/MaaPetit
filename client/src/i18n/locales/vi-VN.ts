@@ -639,6 +639,7 @@ export default {
         "too_large": "Dữ liệu quá lớn; đã từ chối",
         "unsupported_source": "Nguồn dữ liệu không được hỗ trợ",
         "unsupported_version": "Phiên bản dữ liệu không được hỗ trợ; hãy cập nhật script cầu nối",
+        "unsupported_region": "Chỉ hỗ trợ dữ liệu chợ máy chủ Trung Quốc",
         "empty_data": "Không có dữ liệu để nhập",
         "truncated": "Vượt quá giới hạn 50 mục; đã cắt bớt"
       }

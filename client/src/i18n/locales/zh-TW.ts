@@ -763,6 +763,7 @@ export default {
         "too_large": "資料過大，已拒絕",
         "unsupported_source": "資料來源不受支援",
         "unsupported_version": "資料版本不受支援，請更新橋接腳本",
+        "unsupported_region": "僅支援國服好星友市集資料",
         "empty_data": "沒有可匯入的資料",
         "truncated": "超過 50 件上限，已截斷"
       }
