@@ -60,6 +60,7 @@ struct PersistedEntry {
 
 #[derive(Default)]
 struct SeenTable {
+    in_flight: std::collections::HashSet<String>,
     entries: HashMap<String, u64>,
     order: VecDeque<String>,
     path: Option<PathBuf>,
@@ -69,6 +70,7 @@ struct SeenTable {
 impl SeenTable {
     fn for_data_dir(data_dir: &Path) -> Self {
         Self {
+            in_flight: Default::default(),
             entries: HashMap::new(),
             order: VecDeque::new(),
             path: Some(data_dir.join("config").join(SEEN_FILENAME)),
@@ -132,19 +134,21 @@ impl SeenTable {
     fn claim_at(&mut self, key: &str, now_secs: u64) -> bool {
         self.ensure_loaded(now_secs);
         self.prune(now_secs);
-        if self.entries.contains_key(key) {
-            return false;
+        !self.entries.contains_key(key) && self.in_flight.insert(key.to_owned())
+    }
+
+    fn commit_at(&mut self, key: &str, now_secs: u64) {
+        if !self.in_flight.remove(key) {
+            return;
         }
-        self.entries
-            .insert(key.to_string(), now_secs.saturating_add(TTL_SECS));
-        self.order.push_back(key.to_string());
+        self.entries.insert(key.to_owned(), now_secs.saturating_add(TTL_SECS));
+        self.order.push_back(key.to_owned());
         self.enforce_limit();
-        true
+        self.persist(now_secs);
     }
 
     fn release(&mut self, key: &str) {
-        self.entries.remove(key);
-        self.order.retain(|queued| queued != key);
+        self.in_flight.remove(key);
     }
 
     fn persist(&mut self, now_secs: u64) {
@@ -200,7 +204,7 @@ impl InboundClaim {
         let now = now_unix_secs();
         if let Ok(mut map) = SEEN_STORES.lock() {
             if let Some(table) = map.get_mut(&self.data_dir) {
-                table.persist(now);
+                table.commit_at(&self.key, now);
             }
         }
     }
@@ -265,6 +269,7 @@ mod tests {
         let mut table = SeenTable::default();
         let t0 = 1_700_000_000;
         assert!(table.claim_at("k1", t0));
+        table.commit_at("k1", t0);
         assert!(!table.claim_at("k1", t0 + TTL_SECS - 1));
         assert!(table.claim_at("k2", t0 + TTL_SECS - 1));
         assert!(table.claim_at("k1", t0 + TTL_SECS));
@@ -277,9 +282,11 @@ mod tests {
         let t0 = 1_700_000_000;
         for index in 0..LIMIT {
             assert!(table.claim_at(&format!("qq:{index}"), t0));
+            table.commit_at(&format!("qq:{index}"), t0);
         }
         assert!(!table.claim_at("qq:0", t0));
         assert!(table.claim_at(&format!("qq:{LIMIT}"), t0));
+        table.commit_at(&format!("qq:{LIMIT}"), t0);
         assert!(!table.claim_at("qq:1", t0));
         assert!(table.claim_at("qq:0", t0));
     }
@@ -298,6 +305,24 @@ mod tests {
     }
 
     #[test]
+    fn only_committed_claims_survive_interleaved_release_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut table = SeenTable::for_data_dir(dir.path());
+        assert!(table.claim_at("a", 10));
+        assert!(table.claim_at("b", 11));
+        table.commit_at("b", 12);
+        assert!(!table.claim_at("a", 13));
+        for released in [false, true] {
+            if released {
+                table.release("a");
+            }
+            let mut restored = SeenTable::for_data_dir(dir.path());
+            assert!(restored.claim_at("a", 14));
+            assert!(!restored.claim_at("b", 14));
+        }
+    }
+
+    #[test]
     fn persisted_seen_table_survives_restart_and_recovers_from_corruption() {
         let dir = tempfile::tempdir().unwrap();
         let t0 = 1_700_000_000;
@@ -305,7 +330,7 @@ mod tests {
 
         let mut writer = SeenTable::for_data_dir(dir.path());
         assert!(writer.claim_at(&key, t0));
-        writer.persist(t0);
+        writer.commit_at(&key, t0);
 
         // Persisted file must not store raw message IDs or command text.
         let path = dir.path().join("config").join(SEEN_FILENAME);

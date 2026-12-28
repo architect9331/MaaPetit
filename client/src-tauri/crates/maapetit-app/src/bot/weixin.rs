@@ -233,7 +233,7 @@ pub async fn run(
                         config.data(),
                         "weixin",
                         &message.id,
-                        &update.binding_id,
+                        &owner,
                         text,
                     ) else {
                         log::debug!("weixin command gateway: duplicate message ignored");

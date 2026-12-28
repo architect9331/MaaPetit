@@ -19,7 +19,7 @@
 
 ### QQ BotKey 配对
 
-下表的 Web 入口均为已授权的 POST 请求，路径前缀为 `/api/notifications/qq/botkey/`。桌面命令和 Web 请求使用相同的 JSON 参数。
+下表的 Web 入口均为已授权的本机回环管理 POST 请求（非回环或带转发头的请求返回 HTTP 403），路径前缀为 `/api/notifications/qq/botkey/`。桌面命令和 Web 请求使用相同的 JSON 参数。通过 Web 开启 `botCommands` 或 `botControl` 同样要求本机回环管理权限，非回环已配对会话仅可保持原状或关闭。
 
 | 桌面命令 | Web 后缀 | 参数和响应 |
 | --- | --- | --- |
@@ -62,6 +62,8 @@
 | `serverChanMax` | `sendKey`，大小写敏感，格式为 `scx-<1 至 20 位数字 uid>-<24 位字母数字>` | 使用 Bearer 认证向 `https://<uid>.max.ft07.com/v1/send` 逐段 POST。仅在 HTTP 200 的 JSON 对象中收到相同的非空十进制字符串 `pushid` 和 `message_id`，且无重复回执字段或矛盾的错误信息时，确认当前段受理 |
 | `clawbotLive` | 自动投递使用宿主捕获的绑定与授权代次，测试使用当前绑定 ID。令牌保存在本机凭据库 | 候选成功仍需用户确认。超时、响应中断或无法解析时保留未知状态 |
 | `systemNotification` | 宿主生成的桌面许可，标识为 `desktop`，无法通过 JSON 构造 | 由 Windows 接受显示请求后记录受理。无法确认时保留未知，横幅可见性另验 |
+
+Bark 的 `level` 省略、为空字符串或为 `active` 时使用同一默认级别。局域网配置保存允许这三种形式互换。其他级别的变更须通过宿主管理入口。配置权限校验见 `client/src-tauri/crates/maapetit-config/src/web/access.rs`。
 
 QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空字符串，`timestamp` 必须是非空字符串或有符号 64 位整数。`code`、`retcode`、`errcode`、`errno` 可省略，存在时必须是整数 `0` 或字符串 `"0"`。回执关键字段重复会导致结果无法确认。QQ 令牌与网关响应读取上限为 16 KiB，消息回执与扫码绑定响应读取上限为 64 KiB；超限的消息回执保留未知状态而不重试。QQ WebSocket 网关地址仅允许 `wss://` 协议、443 端口且主机属于 `sgroup.qq.com` 或 `bots.qq.com` 官方域名后缀（拒绝 IP 字面量与用户信息段）。
 
@@ -111,10 +113,12 @@ HTTP 400、401、403 表示明确拒绝。429 按 `Retry-After` 整数秒提示�
 | 网络与生命周期 | `deadline`、`request_failed`、`response_read_failed`、`interrupted` |
 | Webhook 和 QQ | `webhook_http_error`、`qq_rejected`、`qq_response_unconfirmed` |
 | Telegram | `telegram_rejected` 表示明确拒绝或未跟随的跳转，`telegram_rate_limited` 表示限流，`telegram_unconfirmed` 表示无法确认受理 |
-| Bark | `bark_rejected` 表示明确拒绝或未跟随的跳转，`bark_rate_limited` 表示 HTTP 429 限流，`bark_unavailable` 表示 HTTP 5xx 不可用（不重试，保留未知状态），`bark_unconfirmed` 表示响应缺少有效受理凭据 |
+| Bark | `bark_rejected` 表示明确拒绝或未跟随的跳转，以及 HTTP 200 JSON 回执中除 `429` 以外的 `4xx` 业务码；`bark_rate_limited` 表示 HTTP 429 或 HTTP 200 回执中的业务码 `429`，`bark_unavailable` 表示 HTTP 5xx 不可用（不重试，保留未知状态），`bark_unconfirmed` 表示响应缺少有效受理凭据 |
 | ServerChan Max | `server_chan_max_rejected` 表示明确拒绝，`server_chan_max_rate_limited` 表示 HTTP 429 限流，`server_chan_max_unavailable` 表示 HTTP 5xx 不可用（不重试，保留未知状态），`server_chan_max_unconfirmed` 表示响应缺少可用受理凭据 |
 | 微信待核对 | `weixin_candidate` 表示候选成功，`weixin_unconfirmed` 表示无法确认响应，两者均为 `unknown` |
 | 微信授权或拒收 | `weixin_changed` 表示绑定或授权变化，`weixin_revoked` 表示授权失效，`weixin_rejected` 表示明确拒收 |
+
+Bark 限流会把当前段记为 `rejected`。已有受理段时渠道状态为 `partial`，否则为 `failed`。错误提示区分 HTTP 状态码与业务码，并在 `Retry-After` 为正整数秒时提示等待时长。Bark 回执校验见 `client/src-tauri/crates/maapetit-notification/src/bark.rs`，渠道结果汇总见 `client/src-tauri/crates/maapetit-notification/src/submission.rs`。
 
 ### 截止时间
 

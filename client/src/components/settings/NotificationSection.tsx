@@ -233,7 +233,7 @@ export function NotificationSection() {
   const receivers = delivery.enable && weixin.automatic ? ['ClawBot', ...targets] : targets;
 
   return (
-    <section id="section-notification" className="space-y-3">
+    <section id="section-notification" className="mp-set-section-compact space-y-3">
       {show() && !desktop && <p className="text-xs text-text-secondary">{t('notification.hiddenFields')}</p>}
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.notification')}</h2>
       <div hidden={!show('notification.enable')} className="mp-card">
