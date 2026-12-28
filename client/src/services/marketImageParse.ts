@@ -10,7 +10,6 @@ import {
   MARKET_IMPORT_CN_REGION,
   MARKET_IMPORT_SOURCE,
   MARKET_IMPORT_VERSION,
-  MARKET_IMPORT_MAX_ITEMS,
   parseMarketImportPayload,
   type MarketImportPayload,
 } from './marketImport';
@@ -26,7 +25,7 @@ export interface OcrBoxDto {
 }
 export type MarketImageChannel = 'shop' | 'vegetable_price';
 export type MarketImageIssueCode =
-  | 'not_market_image' | 'type_mismatch' | 'no_data' | 'too_many' | 'expired_hint'
+  | 'not_market_image' | 'type_mismatch' | 'no_data' | 'expired_hint'
   | 'invalid_json' | 'too_large' | 'unsupported_source' | 'unsupported_version'
   | 'unsupported_region' | 'empty_data' | 'truncated';
 export interface MarketImageIssue { code: MarketImageIssueCode; detail?: string }
@@ -231,7 +230,6 @@ export function parseMarketImage(
   let rows: { crop: string; price: number }[] = [];
   if (channel === 'shop') {
     names = groupShopSlots(body, width).map(s => s.name).filter(Boolean);
-    if (names.length > MARKET_IMPORT_MAX_ITEMS) return { payload: null, issues: [{ code: 'too_many' }] };
   } else {
     rows = parseVegRows(body)
       .filter(r => r.price !== null && r.price > 0)

@@ -86,14 +86,15 @@ describe('parseMarketImage: 异常输入', () => {
     expect(r.payload).toBeNull();
     expect(r.issues.map(i => i.code)).toContain('no_data');
   });
-  it('超过 50 件报 too_many（致命）', () => {
+  it('超过 50 件走内核截断并提示（非致命，与菜价通道一致）', () => {
     const boxes: OcrBoxDto[] = [{ text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.999 }];
     for (let i = 0; i < 60; i++) {
       boxes.push({ text: `商品${i}号名称`, x: 375 + (i % 2) * 600, y: 800 + i * 220, w: 281, h: 55, score: 0.99 });
     }
     const r = parseMarketImage(boxes, [], 'shop', 1500);
-    expect(r.payload).toBeNull();
-    expect(r.issues.map(i => i.code)).toContain('too_many');
+    expect(r.payload?.shop.items).toHaveLength(50);
+    expect(r.issues.map(i => i.code)).toContain('truncated');
+    expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
   });
   it('过期图仅提示不拦截', () => {
     const now = Date.parse('2026-12-28T21:00:00+08:00');
