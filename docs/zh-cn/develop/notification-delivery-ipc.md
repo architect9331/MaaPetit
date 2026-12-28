@@ -49,6 +49,8 @@
 
 `NotificationConfig` 使用字符串 `id` 和 `type` 标识目标，其余字段按类型读取。包含尚未解密的密文字段时，投递层会在发送前拒绝请求。
 
+所有网络渠道均禁止 HTTP 重定向与自动重试（包括 QQ 扫码绑定请求，且强制 HTTPS）。Custom Webhook 固定解析后的地址直连、不使用系统代理；其余固定官方端点渠道（QQ 机器人、QQ 扫码绑定、Telegram、Bark、Server酱 Max、微信 ClawBot）遵循系统与环境变量代理设置，以保持受限网络环境（如本机代理访问 Telegram）的连通性。
+
 桌面能力状态为 `unsupported`、`unregistered`、`pending`、`denied`、`unavailable` 或 `ready`。申请开启时，系统可能返回 `[false, "denied", null]`，未执行写入。客户端应显示权限提示。关闭时先撤销进程内许可，再保存偏好，保存失败要保留重试入口。
 
 | `type` | 输入 | 判定 |
@@ -131,7 +133,7 @@ HTTP 400、401、403 表示明确拒绝。429 按 `Retry-After` 整数秒提示�
 
 ## 投递历史与故障定位
 
-`NotificationHistorySnapshot` 包含 `automatic` 和 `tests` 两个列表。每个列表在宿主进程中最多保留 100 个请求，查询时按数据目录过滤。每个请求最多记录 64 个渠道，超出的数量写入 `omittedChannels`，不限制实际发送数量。宿主重启后历史清空。
+`NotificationHistorySnapshot` 包含 `automatic` 和 `tests` 两个列表。每个数据目录在宿主进程中各自保留最多 100 个自动投递和 100 个测试请求，互不挤占。每个请求最多记录 64 个渠道，超出的数量写入 `omittedChannels`，不限制实际发送数量。宿主重启后历史清空。
 
 - 通过 `requestId` 关联开始和结束。`runId` 可以为 `null`。`source` 的取值见[通知系统架构](notification-architecture.md)。`startedAt` 和 `finishedAt` 使用 Unix 毫秒时间戳，进行中的 `finishedAt` 为 `null`。
 - `channels` 的每一项包含进程内散列的 `id`、`type` 及已有的投递证据。未知类型归为 `other`。历史不保存标题、正文、原始响应、`success` 或 `error`。尚未收到证据时可以没有 `status`。
