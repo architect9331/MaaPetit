@@ -1662,6 +1662,16 @@ html.dark .mp-conn-pill-connecting {
   height: 2rem;
 }
 
+/* 音乐入口的名称较长，展开时留两行高度；收起后仍与普通入口一样占 32px 方格。 */
+.mp-nav-row-music {
+  height: 2.75rem;
+  padding-block: 5px;
+}
+.mp-nav-shell[data-nav-collapsed='true'] .mp-nav-row-music {
+  height: 2rem;
+  padding-block: 0;
+}
+
 /* 展开态可见的内容（入口名称、分组标题、运行徽标、连接信息）：收起时先快速隐形，
    导轨继续滑到 56px；展开时等导轨拉开后再淡入。 */
 .mp-nav-fade {

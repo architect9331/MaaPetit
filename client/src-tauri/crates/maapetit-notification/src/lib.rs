@@ -24,7 +24,8 @@ mod submission;
 mod telegram;
 mod webhook;
 pub use qq::{
-    qq_bot_access_token, qq_bot_invalidate_token, qq_bot_markdown_chunks, qq_bot_text_chunks,
+    next_qq_msg_seq, qq_bot_access_token, qq_bot_invalidate_token, qq_bot_markdown_chunks,
+    qq_bot_text_chunks,
 };
 use executor::deliver_batch;
 use submission::{Deadline, DeliveryProgress};
@@ -314,14 +315,30 @@ pub struct NotificationChannelResult {
     pub error: Option<String>,
 }
 
+const QQ_PORTAL_MAX_BYTES: usize = 64 * 1024;
+
+fn build_http_client(
+    operation: NotificationOperation,
+    timeout_secs: u64,
+    https_only: bool,
+) -> Result<reqwest::Client, String> {
+    let builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .https_only(https_only)
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none());
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    builder
+        .build()
+        .map_err(|error| report_reqwest_error(operation, RequestStage::ClientBuild, &error, None))
+}
+
 fn http_client(
     operation: NotificationOperation,
     timeout_secs: u64,
 ) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
-        .map_err(|error| report_reqwest_error(operation, RequestStage::ClientBuild, &error, None))
+    build_http_client(operation, timeout_secs, true)
 }
 
 /// Escape report text so QQ Markdown shows it literally.
@@ -434,8 +451,27 @@ async fn qq_portal_request(
     body: serde_json::Value,
     poll_log_throttle: Option<Arc<Mutex<PollErrorLogThrottle>>>,
 ) -> Result<serde_json::Value, String> {
-    let response = http_client(operation, CHANNEL_TIMEOUT_SECS)?
-        .post(format!("{QQ_PORTAL_BASE_URL}{path}"))
+    qq_portal_request_to(
+        QQ_PORTAL_BASE_URL,
+        http_client(operation, CHANNEL_TIMEOUT_SECS)?,
+        operation,
+        path,
+        body,
+        poll_log_throttle,
+    )
+    .await
+}
+
+async fn qq_portal_request_to(
+    base_url: &str,
+    client: reqwest::Client,
+    operation: NotificationOperation,
+    path: &str,
+    body: serde_json::Value,
+    poll_log_throttle: Option<Arc<Mutex<PollErrorLogThrottle>>>,
+) -> Result<serde_json::Value, String> {
+    let response = client
+        .post(format!("{base_url}{path}"))
         .header("User-Agent", QQ_USER_AGENT)
         .json(&body)
         .send()
@@ -451,25 +487,47 @@ async fn qq_portal_request(
             None => report_reqwest_error(operation, RequestStage::RequestSend, &error, None),
         })?;
     let status = response.status();
+    if status.is_redirection() {
+        return Err(status_error(status));
+    }
     if operation == NotificationOperation::QqBindPoll && matches!(status.as_u16(), 401 | 403) {
         return Ok(serde_json::json!({ "code": status.as_u16() }));
     }
-    let text = response.text().await.map_err(|error| {
-        let http_status = Some(status.as_u16());
-        match poll_log_throttle.as_deref() {
-            Some(throttle) => report_reqwest_error_throttled(
-                operation,
-                RequestStage::ResponseRead,
-                &error,
-                http_status,
-                throttle,
-            ),
-            None => {
-                report_reqwest_error(operation, RequestStage::ResponseRead, &error, http_status)
+    let bytes = submission::read_bounded_optional(response, QQ_PORTAL_MAX_BYTES, None)
+        .await
+        .map_err(|error| {
+            let http_status = Some(status.as_u16());
+            match error {
+                submission::BoundedReadError::Oversized => {
+                    log::warn!(
+                        "notification_response_too_large operation={} http_status={}",
+                        operation.as_str(),
+                        status.as_u16()
+                    );
+                    "QQ 服务响应过大，请稍后重试".to_string()
+                }
+                submission::BoundedReadError::Timeout(_) => "请求超时，请检查网络后重试。".to_string(),
+                submission::BoundedReadError::Read(error) => {
+                    match poll_log_throttle.as_deref() {
+                        Some(throttle) => report_reqwest_error_throttled(
+                            operation,
+                            RequestStage::ResponseRead,
+                            &error,
+                            http_status,
+                            throttle,
+                        ),
+                        None => report_reqwest_error(
+                            operation,
+                            RequestStage::ResponseRead,
+                            &error,
+                            http_status,
+                        ),
+                    }
+                }
             }
-        }
-    })?;
-    let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| status_error(status))?;
+        })?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| status_error(status))?;
     if !status.is_success() {
         return Err(match qq_business_code(&value) {
             Some(code) => qq_binding_error("QQ 服务请求", code),
@@ -981,3 +1039,68 @@ pub async fn test_external_notification(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod qq_portal_redirect_tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn qq_portal_client_forbids_redirects_and_rejects_plain_http_in_production() {
+        // Production http_client enforces https_only(true).
+        let prod = http_client(NotificationOperation::QqBindStart, 5).unwrap();
+        let err = qq_portal_request_to(
+            "http://127.0.0.1:9",
+            prod,
+            NotificationOperation::QqBindStart,
+            "/lite/create_bind_task",
+            serde_json::json!({}),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(!err.is_empty());
+
+        // Even over loopback HTTP test client, 302 redirects must never be followed.
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin_addr = origin.local_addr().unwrap();
+        let sink = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let sink_addr = sink.local_addr().unwrap();
+
+        let reply = async {
+            let (mut socket, _) = origin.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                if line == "\r\n" || line == "\n" {
+                    break;
+                }
+                line.clear();
+            }
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{sink_addr}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            let _ = socket.shutdown().await;
+        };
+
+        let client = build_http_client(NotificationOperation::QqBindStart, 5, false).unwrap();
+        let base = format!("http://{origin_addr}");
+        let req = qq_portal_request_to(
+            &base,
+            client,
+            NotificationOperation::QqBindStart,
+            "/lite/create_bind_task",
+            serde_json::json!({}),
+            None,
+        );
+
+        tokio::select! {
+            _ = sink.accept() => panic!("QQ binding request followed HTTP redirect to sink"),
+            (result, ()) = async { tokio::join!(req, reply) } => {
+                assert_eq!(result.unwrap_err(), "服务返回 302");
+            }
+        }
+    }
+}
