@@ -48,9 +48,15 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/architect9331/MaaPetit/releases) 下载 **Windows x64 运行包**（`MaaPetit-v*-win-x86_64.zip`），完整解压到普通目录后启动 `MaaPetit.exe`。
+前往 [GitHub Releases](https://github.com/architect9331/MaaPetit/releases) 选择对应系统的安装包或便携包：
 
-Apple Silicon Mac 可使用 **macOS 14+ 运行包**（`MaaPetit-v*-macos-aarch64.dmg`），将应用拖入应用程序目录后按 [macOS 配置与构建说明](docs/zh-cn/manual/macos.md) 授权并配置游戏托管方案（默认 MacGacha）。
+| 系统 | 下载 | 说明 |
+| --- | --- | --- |
+| Windows | [![Setup x64](https://img.shields.io/badge/Setup-x64-1f6feb)](https://github.com/architect9331/MaaPetit/releases)<br>[![Portable x64](https://img.shields.io/badge/Portable-x64-56b4d3)](https://github.com/architect9331/MaaPetit/releases) | 推荐安装包（支持后台静默更新）；便携包完整解压到普通目录后运行 `MaaPetit.exe` |
+| macOS | [![Apple Silicon DMG](https://img.shields.io/badge/Apple_Silicon-DMG-555555?logo=apple&logoColor=white)](https://github.com/architect9331/MaaPetit/releases) | 仅 Apple Silicon（macOS 14+），DMG 拖入应用程序目录（[macOS 指南](docs/zh-cn/manual/macos.md)） |
+| Linux | [![Tar.gz x64](https://img.shields.io/badge/Tar.gz-x64-e95420?logo=linux&logoColor=white)](https://github.com/architect9331/MaaPetit/releases) | 便携包，解压后运行 `./MaaPetit.sh` |
+
+> Releases 附件中 `*.patch.zip`、`*-update.json` 仅供软件内自动更新使用，请勿手动下载。
 
 只需浏览器控制时，可在解压目录运行 `maapetitd.exe`。首次连接、局域网证书与定时任务见[无头服务](docs/zh-cn/manual/settings.md#无头服务)。
 

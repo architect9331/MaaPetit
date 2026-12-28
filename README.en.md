@@ -48,13 +48,17 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 
 ## Download & Installation
 
-Go to [Releases](https://github.com/architect9331/MaaPetit/releases) and download the **Windows x64 full package** (`MaaPetit-v*-win-x86_64.zip`). Extract the entire archive into a dedicated folder with normal user permissions, then run `MaaPetit.exe`.
+Go to [GitHub Releases](https://github.com/architect9331/MaaPetit/releases) and choose the package for your platform:
 
-Apple Silicon Macs can use the **macOS 14+ package** (`MaaPetit-v*-macos-aarch64.dmg`). Drag the app into Applications, grant permissions and configure the game host (MacGacha by default) as described in the [macOS guide](docs/en-us/manual/macos.md).
+| Platform | Download | Notes |
+| --- | --- | --- |
+| Windows | [![Setup x64](https://img.shields.io/badge/Setup-x64-1f6feb)](https://github.com/architect9331/MaaPetit/releases)<br>[![Portable x64](https://img.shields.io/badge/Portable-x64-56b4d3)](https://github.com/architect9331/MaaPetit/releases) | Installer recommended (supports silent background updates); portable `.zip` runs `MaaPetit.exe` after full extraction into a normal folder |
+| macOS | [![Apple Silicon DMG](https://img.shields.io/badge/Apple_Silicon-DMG-555555?logo=apple&logoColor=white)](https://github.com/architect9331/MaaPetit/releases) | Apple Silicon only (macOS 14+), drag the DMG app into Applications ([macOS Guide](docs/en-us/manual/macos.md)) |
+| Linux | [![Tar.gz x64](https://img.shields.io/badge/Tar.gz-x64-e95420?logo=linux&logoColor=white)](https://github.com/architect9331/MaaPetit/releases) | Portable archive; extract and run `./MaaPetit.sh` |
 
-For browser-only control, run `maapetitd.exe` in the extracted folder. See [Headless service](docs/en-us/manual/settings.md#headless-service) for pairing, TLS and schedules.
+> `*.patch.zip` and `*-update.json` files in Release assets are strictly for in-app auto-updates—do **not** download or extract them manually.
 
-> **Note:** Do **not** extract an incremental `.patch.zip` archive as a fresh install; always download `MaaPetit-v*-win-x86_64.zip` for first-time setup. MaaPetit is 100% free and open-source (`AGPL-3.0-only`) and is never sold via marketplaces or paid activation keys. To switch the desktop UI to English, open **Settings (top-right gear icon) -> Appearance -> Language -> English** (recognition templates currently target the Simplified Chinese in-game UI).
+For browser-only control, run `maapetitd.exe` in the extracted folder. See [Headless service](docs/en-us/manual/settings.md#headless-service) for pairing, TLS and schedules. To switch the desktop UI to English, open **Settings (top-right gear icon) -> Appearance -> Language -> English** (recognition templates currently target the Simplified Chinese in-game UI).
 
 [Already have a MirrorChyan CDK? Fast download via MirrorChyan ->](https://mirrorchyan.com/zh/projects?rid=MaaPetit&source=maapetit_readme)
 
