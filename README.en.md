@@ -44,6 +44,8 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 >
 > Technical boundaries such as "no memory reading and no file modification" do **not** constitute permission from the game operator to use this tool. The game operator may still impose feature restrictions, reward clawbacks, or account bans under its Terms of Service and anti-cheat rules, and automated input carries irreversible risks such as unintended item consumption when UI layouts or settings change.
 >
+> Official game policies: CN Server [Terms of Service](https://planet.mihoyo.com/terms/user) / [Privacy Policy](https://planet.mihoyo.com/terms/privacy) | Global Server [Terms of Service](https://planet.hoyoverse.com/en-us/terms/user) / [Privacy Policy](https://planet.hoyoverse.com/en-us/terms/privacy)
+>
 > Please understand and voluntarily accept all potential risks before use. For full terms, see the [MaaPetit Risk Disclaimer](docs/en-us/manual/risk-disclaimer.md) and [MaaPetit User Agreement](docs/en-us/manual/user-agreement.md).
 
 ## Download & Installation
@@ -145,6 +147,8 @@ You can also open a [GitHub Issue](https://github.com/architect9331/MaaPetit/iss
 If MaaPetit saves you time, please consider giving it a [⭐ Star](https://github.com/architect9331/MaaPetit)!
 
 ## Acknowledgements
+
+**Special thanks to [Bugu Tunes / Tingpu (xingbugudi-music-tool)](https://github.com/Yun-19999/xingbugudi-music-tool).** The Auto Music (tiles/instruments) workbench draws on the lead-melody tracking, key inference, and rhythm transcription ideas in Tingpu v2.1.0, and integrates the [Bugu Tunes public song catalog](https://bugu-tunes.yixiaojiu.top/): players can search public scores in-app by title, instrument, and difficulty and import them with one click. Thank you to the Bugu Tunes and Tingpu authors, and to every community member who has contributed a score!
 
 - [MaaFramework](https://github.com/MaaXYZ/MaaFramework): Automation framework.
 - [MXU](https://github.com/MistEO/MXU): Desktop client foundation.

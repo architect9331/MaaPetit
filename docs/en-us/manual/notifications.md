@@ -26,7 +26,7 @@ A Custom Webhook template must be valid JSON. Only literal `{title}`, `{content}
 
 ### Local and LAN Webhooks
 
-Public destinations work by default. Use the final URL for every Custom Webhook. The client connects directly without redirects or system proxies. Omit the client-managed `Host`, `Content-Length` and `Transfer-Encoding` headers.
+Public destinations work by default. Use the final URL for every Custom Webhook. The client connects directly without redirects or system proxies. Omit the client-managed `Host`, `Content-Length` and `Transfer-Encoding` headers. Other fixed official-endpoint channels (QQ Bot, Telegram, Bark, ServerChan Max and WeChat ClawBot) also forbid redirects, while following OS and environment proxy settings.
 
 For a local or LAN receiver, expand the channel on the desktop, review its URL, headers and body template, then select **Allow local network access** and confirm. Existing local channels also need approval once after upgrading. This covers both tests and automatic delivery. Paired Web clients can test the exact same configuration. Select **Revoke local access** to stop future local requests. Saving changes to these fields, changing the channel ID or deleting the channel invalidates approval.
 
@@ -36,7 +36,7 @@ For a headless host, stop any host using the same data directory. Run `maapetitd
 
 The web client sends the AppSecret to the host. Use a trusted network or pair directly on the desktop when using a public network.
 
-1. On desktop or in an authorized web session, expand **QQ Bot** and choose **Bind with BotKey**. Enter the AppID and AppSecret from the QQ bot console separately, or paste `AppID:AppSecret` into either field.
+1. On desktop or in a local loopback web session, expand **QQ Bot** and choose **Bind with BotKey**. Enter the AppID and AppSecret from the QQ bot console separately, or paste `AppID:AppSecret` into either field.
 2. Select **Start pairing**. When connected, use the receiving QQ account to send the bot a direct message containing only the eight digits shown, including any leading zeros, within five minutes. Keep the card open until the recipient appears.
 3. Select **Send test**. Pairing verifies incoming direct messages. Proactive notifications also require QQ to allow the bot to initiate direct messages. If delivery fails, check delivery history and the bot’s permissions.
 
