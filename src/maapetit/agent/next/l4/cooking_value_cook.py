@@ -46,7 +46,7 @@ from .cooking_unlock import LISTED, QUALITY_RANK
 from .cooking_value_plan import Combo, Unit, best, only_choice, schedule, signed
 
 TASK = "性价比做饭"
-PERFECT = 4  # proficiency 完美: only then a dish sells for more than its ingredients
+PERFECT = 4  # proficiency 完美: × 1.2. The levels below it sell for × 1, × 1.1 and × 1.15
 LEAST = {"best": 4, "good": 2, "even": 0}  # 凑整要求: the least the rounding is to add, in tenths
 # What each kind of ingredient is open to when the task does not say (a tier of ``load_tiers``).
 OPEN_TO = {"fruit": "tree", "vegetable": "crop", "fish": "home", "flower": "shop"}
@@ -373,7 +373,7 @@ def value_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
         if tier is None:
             tier = account.proficiency(dish)
         if tier != PERFECT:
-            return end(f"「{dish}」" + ("的熟练度没读出来" if tier is None else "还没到「完美」，售价就是食材回收价，怎么搭配都一样"),
+            return end(f"「{dish}」" + ("的熟练度没读出来" if tier is None else "无法获取最佳收益，请先将熟练度提升至完美"),
                        done=False)
         materials = {material.name: material for material in catalog.materials.values() if material.sell_prices}
         pantry = Pantry(recipes, materials, dish, keep=keep, max_rank=max_rank, max_stars=settings.max_stars,

@@ -494,7 +494,7 @@ class ValueCookTaskTest(unittest.TestCase):
         screen = self.kitchen(("草鱼", 1, 0, 30))
         for tier in (3, 1, PENDING):
             self.assertFalse(self.run_task(screen, tier=tier))
-            self.assertIn("还没到「完美」", screen.logs[-1])
+            self.assertEqual(screen.logs[-1], "性价比做饭未完成：「时鱼汤」无法获取最佳收益，请先将熟练度提升至完美。")
         # Not read off the screen: the record says, and without one nothing is cooked.
         self.assertFalse(self.run_task(screen, tier=None))
         self.assertIn("熟练度没读出来", screen.logs[-1])

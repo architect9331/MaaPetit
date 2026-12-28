@@ -50,7 +50,7 @@ A dish at Perfect sells for the total resale value of its ingredients plus 20%, 
 | 1, 6 | loses 0.2 Dough | 14 + 17 = 31, plus 20% is 37.2, sells for 37 |
 | 2, 7 | loses 0.4 Dough | 16 + 16 = 32, plus 20% is 38.4, sells for 38 |
 
-1. In the game, open the recipe list at a stove and **select a dish at Perfect proficiency**, such as Catch of the Day Soup. A dish below Perfect sells for exactly what its ingredients are worth, so no combination is better than another and the task ends at once.
+1. In the game, open the recipe list at a stove and **select a dish at Perfect proficiency**, such as Catch of the Day Soup. From the lowest of the four proficiency levels to the highest, a dish sells for 1, 1.1, 1.15 and 1.2 times the total resale value of its ingredients. Below Perfect you do not get the best return, so the task asks you to raise the proficiency first and cooks nothing.
 2. Add **Best-Value Cooking** to your current tab, change the options if you like, and click **Start Tasks**.
 3. The task opens the ingredient lists of the slots on the right, reads how many of each usable ingredient you have, and writes its plan to the log. It then starts with the combination that gains the most. When one combination is done it moves on to the next, until no worthwhile combination is left, the portions are made, or the backpack is full.
 
