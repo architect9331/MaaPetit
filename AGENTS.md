@@ -24,6 +24,8 @@ uv run --no-project python scripts/release.py check
 # Python 改动（src/、scripts/、tasks/、options/、resource/、tests/）
 uv sync --frozen
 uv run --frozen ty check
+# 非阻塞条件警告：redundant-condition-strict、truthiness-test-of-none-union
+uv run --frozen ty check --warn redundant-condition-strict --warn truthiness-test-of-none-union --exit-zero-on-warning --output-format concise
 uv run --frozen pytest -v
 
 # 文档 / MCP 改动（docs/、README*、ai/、src/maapetit/mcp/）
@@ -35,8 +37,9 @@ pnpm --dir client run build
 pnpm --dir client test
 
 # Rust 改动（client/src-tauri/）
-cargo check --manifest-path client/src-tauri/Cargo.toml --locked
-cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked
+cargo check --manifest-path client/src-tauri/Cargo.toml --workspace --all-targets --locked
+cargo clippy --manifest-path client/src-tauri/Cargo.toml --workspace --all-targets --locked -- -D warnings
+cargo test --manifest-path client/src-tauri/Cargo.toml --workspace --locked
 ```
 
 ## 项目硬约束
