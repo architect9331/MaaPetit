@@ -39,6 +39,9 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const lockRef = useRef(false);
+  // Desktop only: the LAN web client has no route for this import, and native
+  // drop events require the Tauri webview.
+  const desktop = isTauri();
 
   const handleFile = useCallback(async (file: File) => {
     if (lockRef.current) return;
@@ -85,54 +88,37 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
   }, [channel, t, onNames, onRows]);
 
   useEffect(() => {
+    if (!desktop) return;
     let disposed = false;
     let unlistenDragDrop: (() => void) | undefined;
-    let removeDomHandlers: (() => void) | undefined;
-    const onDropFile = (file: File | null | undefined) => { if (file) void handleFile(file); };
     const paste = (e: ClipboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (disposed || e.defaultPrevented || disabled) return;
       const file = Array.from(e.clipboardData?.files ?? []).find(f => /image\/(png|jpeg)/.test(f.type));
       if (file) { e.preventDefault(); void handleFile(file); }
     };
     document.addEventListener('paste', paste);
-    if (isTauri()) {
-      // Native drops report physical pixels; never accept paths from the DOM (mirrors useDesignFiles).
-      void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
-        getCurrentWebview().onDragDropEvent(({ payload }) => {
-          if (disposed || payload.type !== 'drop' || !payload.paths[0]) return;
-          const el = document.elementFromPoint(payload.position.x / window.devicePixelRatio, payload.position.y / window.devicePixelRatio);
-          if (!isMarketDropTarget(el, channel)) return;
-          const path = payload.paths[0];
-          void import('@/utils/tileArtDesktop').then(({ readDrop }) => readDrop(path, 'image'))
-            .then(file => void handleFile(file))
-            .catch(err => toast.error(t(err instanceof Error && err.message === 'size'
-              ? 'aggregator.marketImage.tooLarge'
-              : 'aggregator.marketImage.unsupportedType')));
-        })
-      ).then(stop => { if (disposed) stop(); else unlistenDragDrop = stop; }).catch(() => {});
-    } else {
-      const dragover = (e: DragEvent) => {
-        if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files') || !isMarketDropTarget(e.target as Element | null, channel)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'copy';
-      };
-      const drop = (e: DragEvent) => {
-        if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files') || !isMarketDropTarget(e.target as Element | null, channel)) return;
-        e.preventDefault();
-        onDropFile(e.dataTransfer.files[0]);
-      };
-      document.addEventListener('dragover', dragover);
-      document.addEventListener('drop', drop);
-      removeDomHandlers = () => { document.removeEventListener('dragover', dragover); document.removeEventListener('drop', drop); };
-    }
+    // Native drops report physical pixels; never accept paths from the DOM (mirrors useDesignFiles).
+    void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
+      getCurrentWebview().onDragDropEvent(({ payload }) => {
+        if (disposed || payload.type !== 'drop' || !payload.paths[0]) return;
+        const el = document.elementFromPoint(payload.position.x / window.devicePixelRatio, payload.position.y / window.devicePixelRatio);
+        if (!isMarketDropTarget(el, channel)) return;
+        const path = payload.paths[0];
+        void import('@/utils/tileArtDesktop').then(({ readDrop }) => readDrop(path, 'image'))
+          .then(file => void handleFile(file))
+          .catch(err => toast.error(t(err instanceof Error && err.message === 'size'
+            ? 'aggregator.marketImage.tooLarge'
+            : 'aggregator.marketImage.unsupportedType')));
+      })
+    ).then(stop => { if (disposed) stop(); else unlistenDragDrop = stop; }).catch(() => {});
     return () => {
       disposed = true;
       document.removeEventListener('paste', paste);
-      removeDomHandlers?.();
       unlistenDragDrop?.();
     };
-  }, [channel, handleFile, t]);
+  }, [desktop, disabled, channel, handleFile, t]);
 
+  if (!desktop) return null;
   return (
     <div className="space-y-1">
       <button type="button" disabled={disabled || busy} className={`${buttonClass} mp-btn-sm`} onClick={() => void openExternalUrl(MARKET_CN_URL)}>
