@@ -585,9 +585,17 @@ class ValueCookWiringTest(unittest.TestCase):
             for value, fits in (("0", True), ("999", True), ("", False), ("1000", False), ("-1", False), ("01", False)):
                 self.assertEqual(bool(re.fullmatch(field["verify"], value)), fits, value)
         keys = set(re.findall(r'"\$([^"]+)"', json.dumps([task, options], ensure_ascii=False)))
-        for locale in ("zh_cn", "zh_tw", "en_us", "ja_jp", "ko_kr", "vi_vn"):
+        marks = {"zh_cn": "（默认）", "zh_tw": "（預設）", "en_us": "(default)", "ja_jp": "（標準）", "ko_kr": "(기본값)",
+                 "vi_vn": "(mặc định)"}
+        for locale, mark in marks.items():
             text = json.loads((ROOT / "resource" / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
             self.assertEqual(sorted(key for key in keys if not text.get(key)), [], locale)
+            # The choice whose label says it is the default is the default.
+            for name, option in options.items():
+                if option["type"] == "select":
+                    marked = [case["name"] for case in option["cases"] if mark in text[case["label"][1:]].lower()]
+                    self.assertEqual(marked, [option["default_case"]], (locale, name))
+        self.assertEqual(options["ValueCook_MaxStars"]["default_case"], "2")
 
     def test_the_overlay_has_its_words_in_every_language(self):
         source = (ROOT / "src/maapetit/agent/next/l4/cooking_value_cook.py").read_text(encoding="utf-8")

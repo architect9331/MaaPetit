@@ -247,7 +247,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `ValueCook_Fish` | 鱼和海鲜放开到 | `select` | `"home"` | `home`（普通湖海鱼）、`beach`（赶海的海鲜）、`islet`（常驻星屿的）、`limited`（沐雪季的），写入 `fish` |
 | `ValueCook_Flower` | 花放开到 | `select` | `"shop"` | `shop`（商店有种子的）、`islet`（常驻星屿的）、`bred`（培育出来的）、`limited`（冰凌花），写入 `flower` |
 | `ValueCook_MaxQuality` | 食材品质范围 | `select` | `"white"` | `white`, `blue`, `purple`, `gold`，写入 `max_quality` |
-| `ValueCook_MaxStars` | 可用星级 | `select` | `"3"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars` |
+| `ValueCook_MaxStars` | 可用星级 | `select` | `"2"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars` |
 | `ValueCook_Keep` | 每种食材保留几个 | `input` | `"0"` | 字段 `keep`（`pipeline_type: "int"`，0–999）：每种食材的每个星级各留几个 |
 | `ValueCook_Preview` | 只看方案，不做菜 | `switch` | `"No"` | `Yes`, `No` |
 | `ShopBuy_Items` | 购买食材种类 | `checkbox` | `["meat", "egg", "milk"]` | `meat`（肉）、`egg`（蛋）、`milk`（奶） |

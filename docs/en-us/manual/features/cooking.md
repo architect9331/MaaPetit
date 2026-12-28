@@ -60,7 +60,7 @@ A dish at Perfect sells for the total resale value of its ingredients plus 20%, 
 | **Maximum portions** | 0–999, 0 by default | Stops after this many; 0 means no limit. Each round makes up to 5 |
 | **Fruit Up To**, **Vegetables Up To**, **Fish & Seafood Up To**, **Flowers Up To** | See the steps below | How far down the steps each kind of ingredient may be used. The defaults are steps 1, 2, 1 and 1 |
 | **Ingredient Quality Range** | `White Only (Default)`, `Blue & Below`, `Purple & Below`, `Gold & Below` | Uses only ingredients of this quality and below. A dish with a slot that takes only purple ingredients, such as Fruit-Infused Fish Stew, needs Purple & Below |
-| **Star levels** | `1★ only`, `2★ & below`, `Any stars (default)` | Uses only ingredients up to this star level. Each level has its own resale value, so allowing more levels gives more combinations |
+| **Star levels** | `1★ only`, `2★ & below (default)`, `Any stars` | Uses only ingredients up to this star level. Each level has its own resale value, so allowing more levels gives more combinations |
 | **Keep of each ingredient** | 0–999, 0 by default | Leaves at least this many of every ingredient at each star level |
 | **Plan only** | Off (default), On | Only reads your stock and writes the plan to the log; cooks nothing and uses no ingredients |
 

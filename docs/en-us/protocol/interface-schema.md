@@ -281,7 +281,7 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `ValueCook_Fish` | `value_cook` | `select` | `home` (common lake and sea fish), `beach` (beachcombing seafood), `islet` (from the permanent islets), `limited` (from the Season of Snowfall), sent as `fish` | `"home"` |
 | `ValueCook_Flower` | `value_cook` | `select` | `shop` (with seeds in the shop), `islet` (from the permanent islets), `bred` (bred colors), `limited` (Winter Adonis), sent as `flower` | `"shop"` |
 | `ValueCook_MaxQuality` | `value_cook` | `select` | `white`, `blue`, `purple`, `gold`, sent as `max_quality` | `"white"` |
-| `ValueCook_MaxStars` | `value_cook` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars` | `"3"` |
+| `ValueCook_MaxStars` | `value_cook` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars` | `"2"` |
 | `ValueCook_Keep` | `value_cook` | `input` | `keep` (`pipeline_type: "int"`, 0–999): how many of each ingredient to keep at each star level | `"0"` |
 | `ValueCook_Preview` | `value_cook` | `switch` | `Yes`, `No` | `"No"` |
 | `ShopBuy_Items` | `shop_bulk_buy` | `checkbox` | `meat`, `egg`, `milk` | All 3 checked |

@@ -974,7 +974,7 @@
       "type": "select",
       "label": "$option.ValueCook_MaxStars.label",
       "description": "$option.ValueCook_MaxStars.description",
-      "default_case": "3",
+      "default_case": "2",
       "cases": [
         {
           "name": "1",
