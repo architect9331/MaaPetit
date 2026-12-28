@@ -15,6 +15,12 @@ import { marketItemName } from '../aggregator/aggregatorLocale';
 import { ModalPortal, useModalFocusTrap } from '../ui/Modal';
 import { HandbookItemIcon } from './HandbookItemIcon';
 
+const SOURCE_NOTES = {
+  local: 'handbook.giftTagLocal',
+  wiki: 'handbook.giftTagWiki',
+  recipe: 'handbook.giftTagRecipe',
+} as const;
+
 interface Props {
   /** 要展开的标签；传 null 表示不显示 */
   tag: { name: string; itemCount?: number } | null;
@@ -30,7 +36,7 @@ export function GiftTagPeek({ tag, label, onClose, living, onOpenLiving }: Props
   const { t, i18n } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   // 没有清单的标签不弹浮层，焦点也不该被困住
-  const list = tag ? giftTagItems(tag.name) : null;
+  const list = tag ? giftTagItems(tag.name, living) : null;
   useModalFocusTrap({ active: Boolean(list), containerRef: dialog, onEscape: onClose });
   if (!tag || !list) return null;
   // 友邻资料的译名只覆盖一部分物品；没有的用聚合站的物品译名
@@ -45,7 +51,8 @@ export function GiftTagPeek({ tag, label, onClose, living, onOpenLiving }: Props
     <ModalPortal>
       {/* z-[160]：与 RecipePeekCard 一样压在 HandbookModal(130) 与 DialogFrame(150) 之上。 */}
       <div
-        className="fixed inset-0 z-[160] grid place-items-center bg-black/50 p-4"
+        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[160] grid place-items-center p-4"
+        style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onClose();
         }}
@@ -57,13 +64,13 @@ export function GiftTagPeek({ tag, label, onClose, living, onOpenLiving }: Props
           aria-label={title}
           tabIndex={-1}
           data-gift-tag-peek={tag.name}
-          className="flex max-h-[80vh] w-full max-w-xl flex-col gap-3 rounded-2xl border border-border bg-bg-secondary p-4 text-text-primary shadow-2xl"
+          className="mxu-overlay-surface flex max-h-[80vh] w-full max-w-xl flex-col gap-3 rounded-xl border border-border bg-bg-elevated p-4 text-text-primary shadow-[var(--mp-shadow-dialog)] outline-none"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="truncate font-bold">{title}</p>
               <p className="text-xs text-text-secondary" data-gift-tag-source={list.source}>
-                {t(list.source === 'wiki' ? 'handbook.giftTagWiki' : 'handbook.giftTagLocal', {
+                {t(SOURCE_NOTES[list.source], {
                   count: list.items.length,
                   total,
                 })}

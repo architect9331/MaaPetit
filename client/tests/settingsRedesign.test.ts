@@ -61,7 +61,7 @@ vi.mock('@/stores/appStore', () => ({
     setAllHelpImprove: () => {},
   }),
 }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en-US' } }) }));
 
 it.each([
   ['general', 'startup'],
@@ -99,6 +99,7 @@ it('keeps the grouped desktop and web navigation in display order', () => {
     'backup',
     'network',
     'update',
+    'benchmark',
     'debug',
     'feedback',
     'about',
@@ -113,6 +114,7 @@ it('keeps the grouped desktop and web navigation in display order', () => {
     'connect',
     'connect',
     'connect',
+    'system',
     'system',
     'system',
     'system',
@@ -154,6 +156,31 @@ it.each([false, true])(
   },
 );
 
+it('locks enabling bot switches on non-loopback LAN web sessions while allowing turn-off', () => {
+  vi.stubGlobal('window', { location: { hostname: '192.168.1.20' } });
+  try {
+    delivery.botCommands = false;
+    delivery.botControl = false;
+    const offHtml = renderToStaticMarkup(createElement(BotControlCard));
+    expect(offHtml).toContain('notification.botRemoteLocalOnlyHint');
+    expect(offHtml.match(/<button[^>]*aria-label="notification\.botCommands"[^>]*>/)?.[0]).toContain('disabled=""');
+    expect(offHtml.match(/<button[^>]*aria-label="notification\.botControl"[^>]*>/)?.[0]).toContain('disabled=""');
+
+    delivery.botCommands = true;
+    delivery.botControl = false;
+    const cmdOnlyHtml = renderToStaticMarkup(createElement(BotControlCard));
+    expect(cmdOnlyHtml.match(/<button[^>]*aria-label="notification\.botCommands"[^>]*>/)?.[0]).not.toContain('disabled=""');
+    expect(cmdOnlyHtml.match(/<button[^>]*aria-label="notification\.botControl"[^>]*>/)?.[0]).toContain('disabled=""');
+
+    delivery.botCommands = true;
+    delivery.botControl = true;
+    const bothOnHtml = renderToStaticMarkup(createElement(BotControlCard));
+    expect(bothOnHtml.match(/<button[^>]*aria-label="notification\.botControl"[^>]*>/)?.[0]).not.toContain('disabled=""');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([
   ['windows', 'petit_windows', true, false],
   ['linux', 'petit_linux_portal', false, false],
@@ -180,6 +207,8 @@ vi.mock('@/components/settings/game/HotkeySection', () => ({ HotkeySection: () =
 it('splits game keys into Hotkeys and dialogue/pickup options into Task Runtime', () => {
   const runtimeHtml = renderToStaticMarkup(createElement(TaskRuntimeSection));
   const hotkeysHtml = renderToStaticMarkup(createElement(HotkeysPageSection));
+  expect(runtimeHtml.match(/data-game-language="required"/g)).toHaveLength(1);
+  expect(runtimeHtml.match(/data-game-language="chinese-text"/g)).toHaveLength(4);
   for (const key of dialogue.global_option) {
     if (key.startsWith('GameKey_')) {
       expect(hotkeysHtml).toContain(key);
