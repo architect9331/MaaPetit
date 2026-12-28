@@ -18,7 +18,7 @@ import { buildPublishDraftIfDirty, clearPublishDraft, hasUnsavedPublishDraft, lo
 import { getAggregatorErrorKey } from './aggregatorUtils';
 import { appendShopItemName, checkShopItemNames, formatShortcutFromKeyEvent, getShopOcrErrorKey, replaceShopItemName, type CatalogItemCheckResult } from './shopCatalogValidation';
 import { MarketImageImport } from './MarketImageImport';
-import { mergeShopNames, type MarketImportIdentity } from '@/services/marketImport';
+import { useMarketImportFill, withRowId, nextRowId, type KeyedVegetableRow } from './useMarketImportFill';
 import { marketSource } from '@/types/config';
 import { useAppStore } from '@/stores/appStore';
 import { isTauri } from '@/utils/paths';
@@ -29,14 +29,8 @@ const MAX_SHOP_CATALOG_CHECK_ITEMS = 50;
 // Serialize native global-shortcut register/unregister across hotkey switches & StrictMode remounts.
 let shopOcrHotkeyPending: Promise<void> = Promise.resolve();
 
-let nextFormRowSeq = 0;
-const nextRowId = () => `row-${++nextFormRowSeq}`;
-
-type KeyedVegetableRow = VegetableRowInput & { rowId: string };
 type KeyedFlowerRow = { flower: string; starCode: string; rowId: string };
 type KeyedConsignmentRow = { itemName: string; itemCount: string; rowId: string };
-
-const withRowId = <T extends object>(row: T): T & { rowId: string } => ({ ...row, rowId: nextRowId() });
 
 const sameIdentity = (a: AggregatorIdentity, b: AggregatorIdentity) =>
   normalizeStarCode(a.starCode) === normalizeStarCode(b.starCode) &&
@@ -468,13 +462,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const changeFlower = (rowId: string, patch: Partial<{ flower: string; starCode: string }>) => setFlowers(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeConsignment = (rowId: string, patch: Partial<{ itemName: string; itemCount: string }>) => setConsignments(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const marketImportEnabled = useAppStore((state) => marketSource(state.gameServer)) === 'cn';
-  const fillIdentityIfEmpty = (id: MarketImportIdentity) => {
-    setIdentity(prev => ({
-      starCode: prev.starCode || normalizeStarCode(id.starCode),
-      authorName: prev.authorName || Array.from(id.nickname.trim()).slice(0, 15).join(''),
-      authorUid: prev.authorUid || id.uid.trim(),
-    }));
-  };
+  const marketFill = useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables });
   const publish = async () => {
     if (lock.current) return; setError('');
     const issue = channel === 'shop' ? validateShopPublishInput({ ...identity, rawItemNames: names }).error
@@ -599,18 +587,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
           </div>
           <textarea id={id + '-names'} data-market-drop="shop" className={`${inputClass} block min-h-32 resize-y`}
             value={names} onChange={e => { setError(''); setNames(e.target.value); }} placeholder={t('aggregator.batchHint')} />
-          {marketImportEnabled && <MarketImageImport
-            channel="shop"
-            disabled={busy}
-            onNames={(names, identity) => {
-              const res = mergeShopNames(namesRef.current, names);
-              namesRef.current = res.next;
-              setNames(res.next);
-              fillIdentityIfEmpty(identity);
-              toast.success(t('aggregator.marketImage.copiedShop', { count: res.added }));
-              if (res.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: res.duplicates }));
-            }}
-          />}
+          {marketImportEnabled && <MarketImageImport channel="shop" disabled={busy} onNames={marketFill.onNames} />}
           {isTauri() && <div className="flex flex-wrap items-center gap-2">
             <button type="button" disabled={busy || ocrBusy} className="mp-btn mp-btn-sm" onClick={() => void triggerShopOcrCapture()}>
               <Camera size={15} />{t(ocrBusy ? 'aggregator.ocr.capturing' : 'aggregator.ocr.captureNow')}
@@ -674,28 +651,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
           )}
         </div>}
         {channel === 'vegetable_price' && <div className="space-y-3" data-market-drop="vegetable_price">
-          {marketImportEnabled && <MarketImageImport
-            channel="vegetable_price"
-            disabled={busy}
-            onRows={(rows, identity) => {
-              const starCode = normalizeStarCode(identity.starCode);
-              const authorName = Array.from(identity.nickname.trim()).slice(0, 15).join('');
-              const gameUid = identity.uid.trim();
-              setVegetables(prev => {
-                const base = prev.length === 1 && prev[0].price === '' ? [] : prev;
-                const filled = rows.map(r => withRowId({
-                  starCode: starCode || prev[0]?.starCode || '',
-                  authorName: authorName || prev[0]?.authorName || '',
-                  gameUid: gameUid || prev[0]?.gameUid || '',
-                  cropName: r.cropName,
-                  price: r.price,
-                  note: '',
-                }));
-                return [...base, ...filled].slice(0, 50);
-              });
-              toast.success(t('aggregator.marketImage.copiedVegetable', { count: rows.length }));
-            }}
-          />}
+          {marketImportEnabled && <MarketImageImport channel="vegetable_price" disabled={busy} onRows={marketFill.onRows} />}
           {vegetables.map((row, i) => {
             const range = getCropPriceRange(row.cropName);
             const owner = { starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid };
