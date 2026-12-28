@@ -885,6 +885,21 @@ export default {
     "sync": {
         "stale_fallback": "降级缓存"
     },
+    "marketImage": {
+      "read": "从好星友市集读取",
+      "dropHint": "拖拽 / Ctrl+V 粘贴 / 点击选择市集分享图（仅本机识别）",
+      "unsupportedType": "仅支持 PNG/JPEG 图片",
+      "tooLarge": "图片超过 16MiB 上限",
+      "ocrFailed": "识别失败，请重试或换清晰分享图",
+      "not_market_image": "非好星友市集分享图",
+      "type_mismatch": "图片类型与当前对话框不符（{{expected}}）",
+      "no_data": "图中未识别到可导入数据",
+      "expired": "分享图已过截止时刻，请核对后再发布",
+      "truncated": "超出 50 件上限，已截断",
+      "copiedShop": "已导入 {{count}} 件商品",
+      "copiedVegetable": "已导入 {{count}} 条菜价",
+      "duplicates": "{{count}} 件重复已跳过",
+    },
     "validation": {
         "invalid_star_code": "星空码需8位大写字母数字，且至少含1个字母。",
         "invalid_uid": "UID须为9位数字，或留空。",

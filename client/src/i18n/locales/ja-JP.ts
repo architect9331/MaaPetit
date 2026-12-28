@@ -885,6 +885,21 @@ export default {
     "sync": {
         "stale_fallback": "キャッシュで代替"
     },
+    "marketImage": {
+      "read": "スターフレンドマーケットから読み取り",
+      "dropHint": "マーケットの共有画像をドラッグ / Ctrl+V で貼り付け / 選択（認識はローカルのみ）",
+      "unsupportedType": "PNG/JPEG 画像のみ対応",
+      "tooLarge": "画像が 16MiB の上限を超えています",
+      "ocrFailed": "認識に失敗しました。より鮮明な共有画像で再試行してください",
+      "not_market_image": "スターフレンドマーケットの共有画像ではありません",
+      "type_mismatch": "画像の種類がこのダイアログと一致しません（{{expected}}）",
+      "no_data": "画像からインポート可能なデータを読み取れませんでした",
+      "expired": "共有画像の締切を過ぎています。確認してから公開してください",
+      "truncated": "50 件の上限を超えたため切り捨てました",
+      "copiedShop": "{{count}} 件の商品をインポートしました",
+      "copiedVegetable": "{{count}} 件の野菜価格をインポートしました",
+      "duplicates": "重複 {{count}} 件をスキップしました",
+    },
     "validation": {
         "invalid_star_code": "星空コードは英大文字・数字8文字で、英字を1文字以上含めてください。",
         "invalid_uid": "UIDは数字9桁、または空欄にしてください。",

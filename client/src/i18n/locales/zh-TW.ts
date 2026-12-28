@@ -885,6 +885,21 @@ export default {
     "sync": {
         "stale_fallback": "降級快取"
     },
+    "marketImage": {
+      "read": "從好星友市集讀取",
+      "dropHint": "拖曳 / Ctrl+V 貼上 / 點擊選擇市集分享圖（僅本機辨識）",
+      "unsupportedType": "僅支援 PNG/JPEG 圖片",
+      "tooLarge": "圖片超過 16MiB 上限",
+      "ocrFailed": "辨識失敗，請重試或改用清晰分享圖",
+      "not_market_image": "非好星友市集分享圖",
+      "type_mismatch": "圖片類型與目前對話框不符（{{expected}}）",
+      "no_data": "圖中未辨識到可匯入資料",
+      "expired": "分享圖已過截止時刻，請核對後再發布",
+      "truncated": "超過 50 件上限，已截斷",
+      "copiedShop": "已匯入 {{count}} 件商品",
+      "copiedVegetable": "已匯入 {{count}} 條菜價",
+      "duplicates": "{{count}} 件重複已略過",
+    },
     "validation": {
         "invalid_star_code": "星空碼須為8位大寫英數字，且至少含1個字母。",
         "invalid_uid": "UID須為9位數字，或留空。",

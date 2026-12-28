@@ -885,6 +885,21 @@ export default {
     "sync": {
         "stale_fallback": "캐시로 대체"
     },
+    "marketImage": {
+      "read": "스타 프렌즈 마켓에서 읽기",
+      "dropHint": "마켓 공유 이미지를 드래그 / Ctrl+V 붙여넣기 / 선택 (인식은 로컬에서만 수행)",
+      "unsupportedType": "PNG/JPEG 이미지만 지원",
+      "tooLarge": "이미지가 16MiB 제한을 초과했습니다",
+      "ocrFailed": "인식 실패. 선명한 공유 이미지로 다시 시도하세요",
+      "not_market_image": "스타 프렌즈 마켓 공유 이미지가 아닙니다",
+      "type_mismatch": "이미지 유형이 현재 대화상자와 일치하지 않습니다 ({{expected}})",
+      "no_data": "이미지에서 가져올 데이터를 인식하지 못했습니다",
+      "expired": "공유 이미지의 마감 시각이 지났습니다. 확인 후 게시하세요",
+      "truncated": "50개 제한을 초과하여 잘랐습니다",
+      "copiedShop": "상점 상품 {{count}}개 가져옴",
+      "copiedVegetable": "채소 가격 {{count}}건 가져옴",
+      "duplicates": "중복 {{count}}건 건너뜀",
+    },
     "validation": {
         "invalid_star_code": "코드는 영문 대문자와 숫자 8자리이며 영문자가 1자 이상 필요합니다.",
         "invalid_uid": "UID는 숫자 9자리 또는 빈칸이어야 합니다.",

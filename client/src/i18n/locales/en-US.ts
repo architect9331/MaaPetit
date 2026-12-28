@@ -885,6 +885,21 @@ export default {
     "sync": {
         "stale_fallback": "Cached fallback"
     },
+    "marketImage": {
+      "read": "Read from Star Friends Market",
+      "dropHint": "Drag / Ctrl+V paste / pick a market share picture (recognized locally only)",
+      "unsupportedType": "Only PNG/JPEG images are supported",
+      "tooLarge": "Image exceeds the 16 MiB limit",
+      "ocrFailed": "Recognition failed; retry with a sharper share picture",
+      "not_market_image": "Not a Star Friends Market share picture",
+      "type_mismatch": "Picture type does not match this dialog ({{expected}})",
+      "no_data": "No importable data recognized in the picture",
+      "expired": "This share picture is past its deadline; verify before publishing",
+      "truncated": "Over the 50-item limit; truncated",
+      "copiedShop": "Imported {{count}} shop items",
+      "copiedVegetable": "Imported {{count}} vegetable prices",
+      "duplicates": "{{count}} duplicates skipped",
+    },
     "validation": {
         "invalid_star_code": "Use 8 uppercase letters/digits with at least one letter.",
         "invalid_uid": "UID must be 9 digits or left empty.",

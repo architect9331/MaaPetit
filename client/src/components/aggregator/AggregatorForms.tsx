@@ -17,6 +17,10 @@ import { marketItemName } from './aggregatorLocale';
 import { buildPublishDraftIfDirty, clearPublishDraft, hasUnsavedPublishDraft, loadPublishDraft, resolvePublishDraftIdentity, retainUnsentVegetableRows, savePublishDraft, type PublishDraft } from './aggregatorDraft';
 import { getAggregatorErrorKey } from './aggregatorUtils';
 import { appendShopItemName, checkShopItemNames, formatShortcutFromKeyEvent, getShopOcrErrorKey, replaceShopItemName, type CatalogItemCheckResult } from './shopCatalogValidation';
+import { MarketImageImport } from './MarketImageImport';
+import { mergeShopNames, type MarketImportIdentity } from '@/services/marketImport';
+import { marketSource } from '@/types/config';
+import { useAppStore } from '@/stores/appStore';
 import { isTauri } from '@/utils/paths';
 
 const MAX_SAVED_IDENTITIES = 20;
@@ -463,6 +467,14 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const changeVegetable = (rowId: string, patch: Partial<VegetableRowInput>) => setVegetables(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeFlower = (rowId: string, patch: Partial<{ flower: string; starCode: string }>) => setFlowers(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeConsignment = (rowId: string, patch: Partial<{ itemName: string; itemCount: string }>) => setConsignments(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
+  const marketImportEnabled = useAppStore((state) => marketSource(state.gameServer)) === 'cn';
+  const fillIdentityIfEmpty = (id: MarketImportIdentity) => {
+    setIdentity(prev => ({
+      starCode: prev.starCode || normalizeStarCode(id.starCode),
+      authorName: prev.authorName || Array.from(id.nickname.trim()).slice(0, 15).join(''),
+      authorUid: prev.authorUid || id.uid.trim(),
+    }));
+  };
   const publish = async () => {
     if (lock.current) return; setError('');
     const issue = channel === 'shop' ? validateShopPublishInput({ ...identity, rawItemNames: names }).error
@@ -607,6 +619,18 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
               </button>
             </div>
           </div>}
+          {marketImportEnabled && <MarketImageImport
+            channel="shop"
+            disabled={busy}
+            onNames={(names, identity) => {
+              const res = mergeShopNames(namesRef.current, names);
+              namesRef.current = res.next;
+              setNames(res.next);
+              fillIdentityIfEmpty(identity);
+              toast.success(t('aggregator.marketImage.copiedShop', { count: res.added }));
+              if (res.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: res.duplicates }));
+            }}
+          />}
           {ocrHotkeyError && <p role="alert" className="text-caption text-error">{ocrHotkeyError}</p>}
           {catalogChecking && (
             <p role="status" className="text-xs text-text-muted">{t('aggregator.catalog.checking')}</p>
@@ -650,6 +674,28 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
           )}
         </div>}
         {channel === 'vegetable_price' && <div className="space-y-3">
+          {marketImportEnabled && <MarketImageImport
+            channel="vegetable_price"
+            disabled={busy}
+            onRows={(rows, identity) => {
+              const starCode = normalizeStarCode(identity.starCode);
+              const authorName = Array.from(identity.nickname.trim()).slice(0, 15).join('');
+              const gameUid = identity.uid.trim();
+              setVegetables(prev => {
+                const base = prev.length === 1 && prev[0].price === '' ? [] : prev;
+                const filled = rows.map(r => withRowId({
+                  starCode: starCode || prev[0]?.starCode || '',
+                  authorName: authorName || prev[0]?.authorName || '',
+                  gameUid: gameUid || prev[0]?.gameUid || '',
+                  cropName: r.cropName,
+                  price: r.price,
+                  note: '',
+                }));
+                return [...base, ...filled].slice(0, 50);
+              });
+              toast.success(t('aggregator.marketImage.copiedVegetable', { count: rows.length }));
+            }}
+          />}
           {vegetables.map((row, i) => {
             const range = getCropPriceRange(row.cropName);
             const owner = { starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid };
