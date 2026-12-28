@@ -44,6 +44,8 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 >
 > Technical boundaries such as "no memory reading and no file modification" do **not** constitute permission from the game operator to use this tool. The game operator may still impose feature restrictions, reward clawbacks, or account bans under its Terms of Service and anti-cheat rules, and automated input carries irreversible risks such as unintended item consumption when UI layouts or settings change.
 >
+> Official game policies: CN Server [Terms of Service](https://planet.mihoyo.com/terms/user) / [Privacy Policy](https://planet.mihoyo.com/terms/privacy) | Global Server [Terms of Service](https://planet.hoyoverse.com/en-us/terms/user) / [Privacy Policy](https://planet.hoyoverse.com/en-us/terms/privacy)
+>
 > Please understand and voluntarily accept all potential risks before use. For full terms, see the [MaaPetit Risk Disclaimer](docs/en-us/manual/risk-disclaimer.md) and [MaaPetit User Agreement](docs/en-us/manual/user-agreement.md).
 
 ## Download & Installation
@@ -78,7 +80,7 @@ See [Quick Start & Install](docs/en-us/manual/quick-start.md) and [Connection, D
 - 🌸 **Flower Hybrid Workbench**: Covers all 14 flower families (93 colors) with multi-generation breeding trees, a dual-constraint layout solver (`4` to `300` plants, paintable terrain obstacles, strict anti-cross-contamination, and next-day bud distribution estimates), and local collection tracking.
 - 🍳 **Cooking Recipe Workbench**: Indexes all 165 dishes (44 Simple, 43 Signature, 32 Banquet, 9 Free Cook, 25 Secret, 8 Miracle Feast, and 4 Mystery) with buff trigger rates, base Dough prices, a wide two-column Pantry Matcher with automatic parent-category inference, and local collection tracking.
 - 📚 **Neighbors, Creatures & Starsea Handbooks**: Browse 10 neighbors, 317 creatures, and 45 Starsea islands offline with an interactive star map, cross-handbook links, and local collection progress tracking.
-- 🖥️ **HDR Capture, Themes & Local MCP**: Windows WGC FP16 + GPU tone-mapped HDR compatibility (`50%` to `150%` live brightness compensation), Light/Dark themes with 8 built-in accent presets, server-timezone `06:00` reset and market timers, local Web UI (`12701`), scheduled runs, [WeChat, QQ Bot and Webhook notifications](docs/en-us/manual/notifications.md), and a zero-cloud local stdio MCP server (`ai/mcp_server.py`) for Claude Code and Codex.
+- 🖥️ **HDR Capture, Themes & Local MCP**: Windows WGC FP16 + GPU tone-mapped HDR compatibility (`50%` to `150%` live brightness compensation), Light/Dark themes with 8 built-in accent presets, server-timezone `06:00` reset and market timers, local Web UI (`12701`), scheduled runs, [WeChat, QQ Bot and Webhook notifications](docs/en-us/manual/notifications.md), and a zero-cloud local stdio MCP server (`python -m maapetit.mcp`) for Claude Code and Codex.
 
 ![MaaPetit main interface: daily tasks, quick workbenches, resident assist, and live logs](docs/images/overview-light-en.png)
 

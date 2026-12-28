@@ -1,5 +1,5 @@
 //! IPC checks window access, rate and UTF-8 bytes (1 KiB title, 64 KiB body).
-//! The executor independently bounds concurrent deliveries across all callers.
+//! The executor independently bounds concurrent deliveries within each batch.
 use maapetit_notification::{weixin, NotificationConfig};
 use std::{
     collections::VecDeque,
@@ -115,6 +115,14 @@ fn validate_direct_notification_batch(
     }
     if title.len() > MAX_DIRECT_NOTIFICATION_TITLE_BYTES
         || content.len() > MAX_DIRECT_NOTIFICATION_CONTENT_BYTES
+        || configs.iter().any(|config| {
+            config.kind == "qqBot"
+                && config.format.as_deref() == Some("markdown")
+                && config
+                    .qq_markdown
+                    .as_ref()
+                    .is_some_and(|text| text.len() > MAX_DIRECT_NOTIFICATION_CONTENT_BYTES)
+        })
     {
         return Err("Notification content too large");
     }
@@ -151,6 +159,21 @@ mod notification_ipc_tests {
             "type": kind,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn qq_markdown_is_limited_by_encoded_bytes() {
+        let mut config = sample_config("qqBot");
+        config.format = Some("markdown".into());
+        let mut body = "鱼".repeat(MAX_DIRECT_NOTIFICATION_CONTENT_BYTES / 3);
+        body.push('a');
+        config.qq_markdown = Some(body);
+        assert!(validate_direct_notification_batch(std::slice::from_ref(&config), "", "").is_ok());
+        config.qq_markdown.as_mut().unwrap().push('b');
+        assert_eq!(
+            validate_direct_notification_batch(&[config], "", ""),
+            Err("Notification content too large")
+        );
     }
 
     #[test]
