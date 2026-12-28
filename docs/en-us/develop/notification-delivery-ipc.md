@@ -49,6 +49,8 @@ Automatic plans hold a host-only reference to the current grant. Disabling deliv
 
 `NotificationConfig` identifies the target with string fields `id` and `type`. The remaining fields depend on the type. The transport rejects requests that still contain sealed credentials before sending.
 
+All network transports forbid HTTP redirects and automatic retries, including the QQ scan-to-bind portal (which also enforces HTTPS). Custom Webhook pins resolved addresses and connects directly without system proxies. Other fixed official endpoints (QQ Bot, QQ scan-to-bind, Telegram, Bark, ServerChan Max and WeChat ClawBot) follow OS and environment proxy settings so environments that reach services such as Telegram through a local proxy keep working.
+
 Desktop capability is `unsupported`, `unregistered`, `pending`, `denied`, `unavailable` or `ready`. An enable request can return `[false, "denied", null]` without a preference write. Show the permission notice in this case. Disabling revokes the in-process grant before persistence. Keep a retry action if saving fails.
 
 | `type` | Input | Acceptance rule |
@@ -61,7 +63,7 @@ Desktop capability is `unsupported`, `unregistered`, `pending`, `denied`, `unava
 | `clawbotLive` | Automatic delivery uses the binding and consent generation captured by the host. Tests use the current binding ID. Tokens remain in the local credential store | A candidate response still requires user confirmation. Timeouts, interrupted responses and parsing errors leave the result unknown |
 | `systemNotification` | A host-issued desktop permit with ID `desktop`. JSON input cannot grant this permit | Acceptance means Windows accepted the display request. Keep an unconfirmed outcome unknown and check banner visibility separately |
 
-QQ requires HTTP 2xx and a valid UTF-8 JSON object. `id` must be a nonempty string. `timestamp` must be a nonempty string or a signed 64-bit integer. `code`, `retcode`, `errcode` and `errno` are optional. Each supplied code must be the integer `0` or the string `"0"`. Duplicate receipt fields prevent confirmation.
+QQ requires HTTP 2xx and a valid UTF-8 JSON object. `id` must be a nonempty string. `timestamp` must be a nonempty string or a signed 64-bit integer. `code`, `retcode`, `errcode` and `errno` are optional. Each supplied code must be the integer `0` or the string `"0"`. Duplicate receipt fields prevent confirmation. QQ token and gateway responses are capped at 16 KiB, and message receipts and QR binding portal responses are capped at 64 KiB; oversized message receipts stay unknown without retrying. QQ WebSocket gateway URLs must use `wss://` on port 443 with an official `sgroup.qq.com` or `bots.qq.com` host suffix (rejecting IP literals and userinfo).
 
 An explicit QQ rejection requires no valid message ID and consistent error codes that identify a recognized rejection. Invalidated tokens are removed from the cache for the next send. WeChat distinguishes candidate responses, revocation and binding changes. A revocation can suspend only a binding that matches the request.
 
@@ -131,7 +133,7 @@ The main window calls `subscription_notification_available` to check for eligibl
 
 ## Delivery history and diagnostics
 
-`NotificationHistorySnapshot` contains `automatic` and `tests`. Each list holds up to 100 requests in the host process. Queries filter by data directory. History stores up to 64 channels per request and puts the remaining count in `omittedChannels`. This limit only affects history. Restarting the host clears it.
+`NotificationHistorySnapshot` contains `automatic` and `tests`. Each data directory retains up to 100 automatic and 100 test requests independently in the host process. History stores up to 64 channels per request and puts the remaining count in `omittedChannels`. This limit only affects history. Restarting the host clears it.
 
 - `requestId` links the start and completion of the request. `runId` can be `null`. See [Notification Architecture](notification-architecture.md) for `source` values. `startedAt` and `finishedAt` use Unix milliseconds. While a request is pending, `finishedAt` is `null`.
 - Each entry in `channels` includes a process-local hash as `id`, a `type` and any available delivery evidence. Unrecognized types become `other`. History excludes titles, bodies, raw responses, `success` and `error`. Pending entries can omit `status`.

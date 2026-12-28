@@ -52,7 +52,8 @@ where
     F: FnOnce() -> Fut + Send + 'static,
     Fut: Future<Output = std::io::Result<Vec<SocketAddr>>> + Send + 'static,
 {
-    let permit = tokio::time::timeout(timeout, Arc::clone(semaphore).acquire_owned())
+    let deadline = tokio::time::Instant::now() + timeout;
+    let permit = tokio::time::timeout_at(deadline, Arc::clone(semaphore).acquire_owned())
         .await
         .map_err(|_| invalid_destination())?
         .map_err(|_| invalid_destination())?;
@@ -60,7 +61,7 @@ where
         let _permit = permit;
         lookup().await
     });
-    tokio::time::timeout(timeout, handle)
+    tokio::time::timeout_at(deadline, handle)
         .await
         .map_err(|_| invalid_destination())?
         .map_err(|_| invalid_destination())?
@@ -89,7 +90,7 @@ fn check_addresses(addresses: &[SocketAddr], private_access: bool) -> Result<(),
                 v4.is_loopback()
                     || v4.is_private()
                     // RFC 6598 CGNAT / Tailscale overlay space requires explicit local approval.
-                    || matches!(v4.octets(), [100, 64..=127, ..])
+                    || matches!(v4.octets(), [100, 64..=99 | 101..=127, ..])
             }
             // The EC2 metadata endpoint is itself a ULA.
             IpAddr::V6(v6) => {
@@ -222,6 +223,8 @@ mod tests {
             );
         }
         for host in [
+            "100.100.100.200",
+            "[::ffff:100.100.100.200]",
             "169.254.169.254",
             "168.63.129.16",
             "[fd00:ec2::254]",
