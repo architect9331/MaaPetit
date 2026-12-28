@@ -58,6 +58,18 @@ describe('parseMarketImage: 格连商店', () => {
     expect(r.payload?.identity.uid).toBe('100000001');
     expect(r.payload?.shop.refresh_end_at).toBe(Date.parse('2026-12-29T06:00:00+08:00'));
   });
+  it('杂散单字噪声槽被过滤：不产生错位与多出商品', () => {
+    // 指挥会话 debug2 根因：末列带间距>120 的杂散「一」独立成槽 → 全图 27 槽 vs 槽位 26 → refine 错位双拼
+    const withStray: OcrBoxDto[] = [...shopBoxes, { text: '一', x: 1182, y: 3900, w: 40, h: 50, score: 0.9 }];
+    const rr = parseMarketImage(withStray, slotDtos(shopSlots), 'shop', shop.shape[1]);
+    const ns = rr.payload?.shop.items.map(i => i.name) ?? [];
+    expect(ns).toHaveLength(26);
+    expect(ns).not.toContain('一');
+    console.log('NS', JSON.stringify(ns.slice(-3)));
+    expect(ns).toContain('缤纷气球组2号');
+    expect(ns.filter(n => n.startsWith('缤纷气球组2号')).length).toBe(1);
+    expect(computeSlotRois(withStray, 'shop', shop.shape[1])).toHaveLength(26);
+  });
 });
 
 describe('parseMarketImage: 异常输入', () => {

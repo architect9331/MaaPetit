@@ -55,8 +55,12 @@ const norm = (raw: string): string =>
 const isFiniteBox = (b: OcrBoxDto): boolean =>
   [b.x, b.y, b.w, b.h].every(Number.isFinite);
 
-/** Normalize + drop low-confidence / malformed boxes; keep the footer anchor visible. */
-function prepareBoxes(full: OcrBoxDto[]): { boxes: OcrBoxDto[]; footerTop: number } {
+/**
+ * Normalize once: drop low-confidence / malformed / noise boxes, and cut everything
+ * from the share-footer block ("扫码访问…", its wrapped continuation lines included)
+ * off the result so re-running this over its own output stays idempotent.
+ */
+function prepareBoxes(full: OcrBoxDto[]): OcrBoxDto[] {
   let footerTop = Infinity;
   const boxes: OcrBoxDto[] = [];
   for (const b of full) {
@@ -64,12 +68,12 @@ function prepareBoxes(full: OcrBoxDto[]): { boxes: OcrBoxDto[]; footerTop: numbe
     const text = norm(b.text);
     if (!text) continue;
     // The footer line "扫码访问好星友市集…" itself matches noise words, so the
-    // anchor must be read before those boxes are dropped.
+    // cut-off must be read before those boxes are dropped.
     if (text.includes('扫码')) footerTop = Math.min(footerTop, b.y);
     if (NOISE_WORDS.some(w => text.includes(w))) continue;
     boxes.push({ ...b, text });
   }
-  return { boxes, footerTop: footerTop - 20 };
+  return boxes.filter(b => b.y < footerTop - 20);
 }
 
 export interface MarketImageHeader {
@@ -107,9 +111,9 @@ export function parseMarketHeader(boxes: OcrBoxDto[]): MarketImageHeader {
   };
 }
 
-/** Body region: below the deadline line, above the share-footer block. */
-function bodyBoxes(boxes: OcrBoxDto[], header: MarketImageHeader, footerTop: number): OcrBoxDto[] {
-  return boxes.filter(b => b.y >= header.deadlineBoxBottom && b.y < footerTop);
+/** Body region: below the deadline line (footer already cut in prepareBoxes). */
+function bodyBoxes(boxes: OcrBoxDto[], header: MarketImageHeader): OcrBoxDto[] {
+  return boxes.filter(b => b.y >= header.deadlineBoxBottom);
 }
 
 export interface GridSlot { boxes: OcrBoxDto[]; name: string }
@@ -138,7 +142,9 @@ export function groupShopSlots(body: OcrBoxDto[], width: number): GridSlot[] {
     }
     if (cur.length) slots.push({ boxes: cur, name: cur.map(x => x.text).join('') });
   }
-  return slots;
+  // Single-glyph slots are OCR strays (e.g. a dash under the last card): keeping them
+  // would shift slot/ROI alignment and duplicate the neighboring item.
+  return slots.filter(s => Array.from(s.name).length >= 2);
 }
 
 export interface VegRow { crop: string; price: number | null; box: OcrBoxDto }
@@ -172,9 +178,9 @@ export function computeSlotRois(
   channel: MarketImageChannel,
   width: number,
 ): [number, number, number, number][] {
-  const { boxes, footerTop } = prepareBoxes(full);
+  const boxes = prepareBoxes(full);
   const header = parseMarketHeader(boxes);
-  const body = bodyBoxes(boxes, header, footerTop);
+  const body = bodyBoxes(boxes, header);
   if (channel === 'vegetable_price') {
     return parseVegRows(body).map(r => [
       Math.round(width * 0.787),
@@ -216,15 +222,15 @@ export function parseMarketImage(
   width: number,
   now = Date.now(),
 ): MarketImageParseResult {
-  let { boxes, footerTop } = prepareBoxes(full);
+  let boxes = prepareBoxes(full);
   if (slots.length) {
-    ({ boxes, footerTop } = prepareBoxes(refineWithSlots(boxes, slots, computeSlotRois(boxes, channel, width))));
+    boxes = prepareBoxes(refineWithSlots(boxes, slots, computeSlotRois(boxes, channel, width)));
   }
   const header = parseMarketHeader(boxes);
   const issues: MarketImageIssue[] = [];
   if (!header.title) return { payload: null, issues: [{ code: 'not_market_image' }] };
   if (header.title !== TITLES[channel]) return { payload: null, issues: [{ code: 'type_mismatch' }] };
-  const body = bodyBoxes(boxes, header, footerTop);
+  const body = bodyBoxes(boxes, header);
 
   let names: string[] = [];
   let rows: { crop: string; price: number }[] = [];
