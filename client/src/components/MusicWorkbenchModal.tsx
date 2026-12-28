@@ -5,6 +5,7 @@ import { HandbookModal } from '@/components/handbook/HandbookUI';
 import { MusicBuguLibraryModal } from '@/components/MusicBuguLibraryModal';
 import { MusicSourcePicker } from '@/components/MusicSourcePicker';
 import { MusicTemplatesPanel } from '@/components/MusicTemplatesPanel';
+import { MusicStaffMotif } from '@/components/starlightBazaar/BazaarMotifs';
 import { isTauri } from '@/utils/paths';
 import { NativeFileTooLargeError, pickNativeFiles } from '@/utils/nativeFilePicker';
 import { MidiImportError, parseMidiFile } from '@/utils/music/midiImport';
@@ -28,6 +29,8 @@ import {
 export interface MusicWorkbenchModalProps {
   open: boolean;
   variant?: 'modal' | 'page';
+  /** When true, renders the workbench body directly inside a host page tab without an outer HandbookModal shell. */
+  embedded?: boolean;
   backBanner?: ReactNode;
   onClose: () => void;
 }
@@ -35,6 +38,7 @@ export interface MusicWorkbenchModalProps {
 export function MusicWorkbenchModal({
   open,
   variant = 'modal',
+  embedded = false,
   backBanner,
   onClose,
 }: MusicWorkbenchModalProps) {
@@ -193,11 +197,11 @@ export function MusicWorkbenchModal({
       })
     : '';
 
-  return (
-    <HandbookModal open={open} onClose={onClose} title={t('music.title')} variant={variant} backBanner={backBanner}>
+  const workbenchBody = (
       <div className="mx-auto w-full max-w-5xl space-y-4 pb-6" data-testid="music-workbench">
-        <section className="rounded-xl border border-border bg-bg-elevated p-4 shadow-[var(--mp-card-shadow)] md:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className="relative overflow-hidden rounded-xl border border-border bg-bg-elevated p-4 shadow-[var(--mp-card-shadow)] md:p-5">
+          <MusicStaffMotif className="opacity-[0.09] dark:opacity-[0.14]" />
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-reading font-semibold text-text-primary">
               <AudioLines className="h-4 w-4 text-accent" aria-hidden="true" />
               {t('music.inputTitle')}
@@ -372,6 +376,15 @@ export function MusicWorkbenchModal({
           onSelect={handleBuguSelect}
         />
       </div>
+  );
+
+  if (embedded) {
+    return workbenchBody;
+  }
+
+  return (
+    <HandbookModal open={open} onClose={onClose} title={t('music.title')} variant={variant} backBanner={backBanner}>
+      {workbenchBody}
     </HandbookModal>
   );
 }

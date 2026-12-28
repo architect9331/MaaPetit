@@ -1,8 +1,7 @@
 //! All Webhooks use the checked addresses, including locally approved ones.
 use super::{DeliveryCode, Failure};
 use std::{
-    future::Future,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, SocketAddr, ToSocketAddrs},
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -28,11 +27,7 @@ pub(super) async fn connection(
         resolve_bounded(
             &DNS_LOOKUP_SEMAPHORE,
             DNS_LOOKUP_TIMEOUT,
-            move || async move {
-                tokio::net::lookup_host((owned, 0))
-                    .await
-                    .map(|iter| iter.collect::<Vec<_>>())
-            },
+            move || (owned, 0).to_socket_addrs().map(Iterator::collect),
         )
         .await?
     };
@@ -43,23 +38,22 @@ pub(super) async fn connection(
 /// Bound concurrent blocking DNS lookups process-wide. The permit stays held
 /// inside the spawned task until the OS lookup returns, so timed-out queries
 /// cannot accumulate unbounded blocking threads.
-async fn resolve_bounded<F, Fut>(
+async fn resolve_bounded<F>(
     semaphore: &Arc<Semaphore>,
     timeout: Duration,
     lookup: F,
 ) -> Result<Vec<SocketAddr>, Failure>
 where
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = std::io::Result<Vec<SocketAddr>>> + Send + 'static,
+    F: FnOnce() -> std::io::Result<Vec<SocketAddr>> + Send + 'static,
 {
     let deadline = tokio::time::Instant::now() + timeout;
     let permit = tokio::time::timeout_at(deadline, Arc::clone(semaphore).acquire_owned())
         .await
         .map_err(|_| invalid_destination())?
         .map_err(|_| invalid_destination())?;
-    let handle = tokio::spawn(async move {
+    let handle = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        lookup().await
+        lookup()
     });
     tokio::time::timeout_at(deadline, handle)
         .await
@@ -245,57 +239,32 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn resolve_bounded_caps_in_flight_lookups_and_retains_permits_on_timeout() {
-        let semaphore = Arc::new(Semaphore::new(2));
-        let (tx1, rx1) = tokio::sync::oneshot::channel::<()>();
-        let (tx2, rx2) = tokio::sync::oneshot::channel::<()>();
-
-        let s1 = Arc::clone(&semaphore);
-        let s2 = Arc::clone(&semaphore);
-        let first = tokio::spawn(async move {
-            resolve_bounded(&s1, Duration::from_millis(20), move || async move {
-                let _ = rx1.await;
-                Ok(vec!["1.1.1.1:0".parse().unwrap()])
-            })
-            .await
+    #[test]
+    fn blocking_lookup_retains_permit_after_runtime_shutdown() {
+        let permits = Arc::new(Semaphore::new(1));
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            let lookup = resolve_bounded(&permits, DNS_LOOKUP_TIMEOUT, move || {
+                started.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(Vec::new())
+            });
+            tokio::select! {
+                _ = lookup => panic!("blocked lookup returned early"),
+                result = ready => result.unwrap(),
+            }
         });
-        let second = tokio::spawn(async move {
-            resolve_bounded(&s2, Duration::from_millis(20), move || async move {
-                let _ = rx2.await;
-                Ok(vec!["1.1.1.1:0".parse().unwrap()])
-            })
-            .await
-        });
-
-        assert!(matches!(
-            first.await.unwrap(),
-            Err((DeliveryCode::InvalidUrl, _))
-        ));
-        assert!(matches!(
-            second.await.unwrap(),
-            Err((DeliveryCode::InvalidUrl, _))
-        ));
-        // Both stalled background lookups still hold their permits until completed.
-        assert_eq!(semaphore.available_permits(), 0);
-        assert!(matches!(
-            resolve_bounded(&semaphore, Duration::from_millis(15), || async {
-                Ok(vec!["1.1.1.1:0".parse().unwrap()])
-            })
-            .await,
-            Err((DeliveryCode::InvalidUrl, _))
-        ));
-
-        let _ = tx1.send(());
-        let _ = tx2.send(());
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        assert_eq!(semaphore.available_permits(), 2);
-        let ok = resolve_bounded(&semaphore, Duration::from_secs(1), || async {
+        runtime.shutdown_background();
+        assert_eq!(permits.available_permits(), 0);
+        release.send(()).unwrap();
+        let next = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let addresses = next.block_on(resolve_bounded(&permits, DNS_LOOKUP_TIMEOUT, || {
             Ok(vec!["1.1.1.1:0".parse().unwrap()])
-        })
-        .await
-        .unwrap();
-        assert_eq!(ok, vec!["1.1.1.1:0".parse().unwrap()]);
+        })).unwrap();
+        assert_eq!(addresses.len(), 1);
+        assert_eq!(permits.available_permits(), 1);
     }
 
     #[tokio::test]

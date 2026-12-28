@@ -3107,6 +3107,7 @@ dependencies = [
  "maapetit-account",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-game-time",
  "maapetit-maa",
  "maapetit-notification",
  "maapetit-platform",
