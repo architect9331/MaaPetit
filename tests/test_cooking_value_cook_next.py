@@ -240,6 +240,12 @@ class Kitchen(RefillingKitchen):
     """``RefillingKitchen`` whose slots are read off the picture given (what a round used is read off
     the one before it), and whose detail card is that of the stack clicked."""
 
+    def slots(self, observation, tier):
+        listed = (self.SLOT if self.active is self.slot else self.OTHER) if self.open else None
+        return SimpleNamespace(slots=[SimpleNamespace(center=center, rarity="normal")
+                                      for center, units in self.pictures[observation.seq].items()
+                                      if units or center == listed], allowed=True, blocked_reason="")
+
     def slot_icon(self, observation, center, candidates):
         if center in self.stacks:
             return super().slot_icon(observation, center, candidates)
@@ -281,6 +287,15 @@ class ValueCookTaskTest(unittest.TestCase):
 
     def left(self, screen):
         return {(name, stars): owned for name, stars, _, owned in screen.stacks.values()}
+
+    def misread(self, screen, stacks, **change):
+        """The list reads the ``stacks`` it names with ``change``. ``stacks``: their places, or what gives them
+        at the time."""
+        cells = screen.cells
+        screen.cells = lambda *args, **kwargs: [
+            dataclasses.replace(cell, **change)
+            if cell.name and cell.center in (stacks() if callable(stacks) else stacks) else cell
+            for cell in cells(*args, **kwargs)]
 
     def test_the_pairs_that_round_up_are_cooked_and_the_rest_is_kept(self):
         # 14 + 14 = 28 (+0.4), 16 + 17 = 33 (+0.4), 16 + 18 = 34 (+0.2). 16 + 16 rounds down and is left.
@@ -359,6 +374,57 @@ class ValueCookTaskTest(unittest.TestCase):
         self.assertTrue(self.run_task(screen, dish="果酥烤鱼", max_quality="purple", max_stars=2, least="best"), screen.logs)
         self.assertEqual([owned for *_, owned in screen.stacks.values()], [65, 87, 99, 0])
         self.assertEqual(self.metrics["portions"], 25)
+
+    def grilled(self, screen, **params):
+        """果酥烤鱼 with fish up to 2★. Returns what each stack has left and how often each slot was filled."""
+        params = {"max_quality": "purple", "max_stars": 2, "least": "best", **params}
+        self.assertTrue(self.run_task(screen, dish="果酥烤鱼", **params), screen.logs)
+        fills = [sum(line.startswith(f"正在为第 {slot} 格选择") for line in screen.logs) for slot in (1, 2)]
+        return [owned for *_, owned in screen.stacks.values()], fills
+
+    def test_a_lower_star_stack_that_does_not_count_is_there_all_the_same(self):
+        """Review of #1753: with the number of the 1★ 花鳅 unread the 2★ ones passed for the lowest level, the
+        slot was left to the game, and of 75 portions 50 were made from 1★ ones."""
+        mango, low, high = stacks = ("芒果", 0, 0, 90), ("花鳅", 1, 2, 87), ("花鳅", 2, 2, 25)
+        for keep, left, rounds in ((0, [65, 87, 0], 5), (5, [70, 87, 5], 4)):
+            with self.subTest(keep=keep):
+                screen = self.kitchen(*stacks, other=[FISH[2]] * 5)
+                self.misread(screen, [FISH[1]], count=None)
+                self.assertEqual(self.grilled(screen, keep=keep), (left, [1, rounds]))
+        with self.subTest("the number goes unread in the second reading"):
+            screen = self.kitchen(mango, low, ("花鳅", 2, 2, 10), high, other=[FISH[2]] * 5)
+            self.misread(screen, lambda: [FISH[1 if screen.starts else 3]], count=None)
+            self.assertEqual(self.grilled(screen), ([55, 87, 0, 0], [2, 7]))
+        with self.subTest("the ring is misread, so it may be another fish or not"):
+            screen = self.kitchen(*stacks, other=[FISH[2]] * 5)
+            self.misread(screen, [FISH[1]], rank=0)
+            self.assertEqual(self.grilled(screen), ([65, 87, 0], [1, 5]))
+        # The badge of a stack in a slot covers its stars. A slot that is not full does not tell them either.
+        for more in ((), (("花鳅", 2, 2, 10),)):  # with a number of the level to be used unread as well
+            with self.subTest("the stars are under a badge", more=more):
+                screen = self.kitchen(*stacks, *more, other=[FISH[1]] * 3)
+                self.misread(screen, lambda: screen.slot + screen.other, stars=0)
+                self.misread(screen, [FISH[3]], count=None)
+                self.assertEqual(self.grilled(screen), ([65, 87, 0, *(owned for *_, owned in more)], [1, 5]))
+        with self.subTest("the list leaves out what the slots hold, all of the lower ones"):
+            screen = self.kitchen(mango, ("花鳅", 1, 2, 5), high, other=[FISH[1]] * 5)
+            screen.remaining = True
+            self.misread(screen, lambda: screen.slot + screen.other, stars=0)
+            self.assertEqual(self.grilled(screen), ([65, 5, 0], [1, 5]))
+
+    def test_a_stack_that_does_not_count_costs_no_filling_when_the_game_takes_none_lower(self):
+        """Nothing below the 2★ 花鳅: the slot is filled once and let be."""
+        mango, known = ("芒果", 0, 0, 90), ("花鳅", 2, 2, 25)
+        for stars in (2, 3):
+            with self.subTest(stars=stars):
+                screen = self.kitchen(mango, known, ("花鳅", stars, 2, 30), other=[FISH[1]] * 5)
+                self.misread(screen, [FISH[2]], count=None)
+                stacks, fills = self.grilled(screen, max_portions=25)
+                self.assertEqual((stacks[0], sum(stacks[1:]), fills), (65, 30, [1, 1]))
+        with self.subTest("a badge covers its stars"):  # 25 are planned with, the 30 when the list is read again
+            screen = self.kitchen(mango, known, ("花鳅", 2, 2, 30), other=[FISH[2]] * 3)
+            self.misread(screen, lambda: screen.slot + screen.other, stars=0)
+            self.assertEqual(self.grilled(screen), ([35, 0, 0], [2, 2]))
 
     def test_only_the_best_rounding_when_asked_for(self):
         stacks = ("青鱼", 1, 0, 20), ("鲫鱼", 1, 0, 6), ("水虎鱼", 2, 0, 6)

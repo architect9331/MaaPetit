@@ -1357,6 +1357,10 @@ class RefillingKitchen(FakeKitchen):
         super().__init__(*args, **kwargs)
         self.takes = {}
 
+    def cells(self, *args, **kwargs):
+        """A stack that is used up is no longer on the list."""
+        return [cell for cell in super().cells(*args, **kwargs) if self.stacks[cell.center][3] != 0]
+
     def cook(self, batch):
         shown = [(units, center, self.stacks[units[0]][0] if units else None)
                  for units, center in ((self.slot, self.SLOT), (self.other, self.OTHER))]
@@ -2286,8 +2290,9 @@ class RefilledByTheGameTest(unittest.TestCase):
         reading = Survey(3, ((1, 2, 4), (1, 2, 4), (1, 2, 4), (2, 2, 41))).after(1, 2, 5)
         self.assertCountEqual(reading.stacks, [(1, 2, 3), (1, 2, 4), (2, 2, 41)])
 
-    def cook(self, *salmon, other="黄脚立", portions=38, names=None, reserve=Reserve()):
-        """鲑鱼 in the first slot, from ``salmon`` stacks (stars, owned)."""
+    def cook(self, *salmon, other="黄脚立", portions=38, names=None, reserve=Reserve(), unread=None, read=False):
+        """鲑鱼 in the first slot, from ``salmon`` stacks (stars, owned). The number of the 1★ ones does not
+        read from round ``unread`` on. ``read``: the list is read before the cook, as for a plan."""
         fish = {(68 * column, 196): ("鲑鱼", stars, 0, owned) for column, (stars, owned) in enumerate(salmon, 3)}
         perch = (204, 265)
         kitchen = RefillingKitchen({**fish, perch: ("黄脚立", 1, 0, 99)}, [next(iter(fish))] * 5, [perch] * 5)
@@ -2298,7 +2303,14 @@ class RefilledByTheGameTest(unittest.TestCase):
         if other:
             choices.append(dataclasses.replace(choice, index=1, name=other,
                                                reserve=reserve if other == choice.name else Reserve()))
-        run = KitchenMacros(kitchen).cook(max_portions=portions, wait_for_menu=False, choices=choices, slot_names=names)
+        if unread is not None:
+            cells = kitchen.cells
+            kitchen.cells = lambda *args, **kwargs: [
+                dataclasses.replace(cell, count=None) if cell.name == "鲑鱼" and cell.stars == 1 and kitchen.starts >= unread
+                else cell for cell in cells(*args, **kwargs)]
+        selected = SlotMacros(kitchen, kitchen).survey_selected(choices, {"鲑鱼"}) if read else None
+        run = KitchenMacros(kitchen).cook(max_portions=portions, wait_for_menu=False, choices=choices, slot_names=names,
+                                          selected=selected)
         self.assertEqual((run.stop_reason, run.portions), ("portions_reached", portions), kitchen.logs)
         self.logs = kitchen.logs
         self.fills = [sum(line == f"正在为第 {slot} 格选择「{name}」。" for line in kitchen.logs)
@@ -2328,6 +2340,35 @@ class RefilledByTheGameTest(unittest.TestCase):
             with self.subTest(lower=lower):
                 self.assertEqual(self.cook((3, 14), lower, portions=14, reserve=Reserve(stars=(3,))), [0, lower[1]])
                 self.assertEqual(self.fills, [3, 1])
+
+    def test_a_lower_level_is_there_whether_its_number_reads_or_not(self):
+        for unread, read in ((0, False), (0, True), (2, False)):  # from the start, or in a later round only
+            with self.subTest(unread=unread, read=read):
+                self.assertEqual(self.cook((3, 9), (2, 25), (1, 87), (1, 99), portions=25, reserve=Reserve(stars=(2,)),
+                                           unread=unread, read=read), [9, 0, 87, 99])
+                self.assertEqual(self.fills, [5, 1])
+
+    def test_a_level_that_runs_out_on_the_books_is_looked_for_again(self):
+        """Nobody sees which units go from a slot that holds two star levels, so both are charged with them. With
+        that the last 1★ one was off the reading made for the plan while it was still there: the 2★ ones passed
+        for the lowest level, the slot was left to the game, and the one that was to be left went first."""
+        for salmon, keep, left in ((((2, 60), (1, 3)), (0, 1, 0, 0), [32, 1]),
+                                   (((3, 60), (1, 4), (2, 4)), (0, 1, 1, 0), [36, 1, 1])):
+            with self.subTest(salmon=salmon):
+                self.assertEqual(self.cook(*salmon, portions=30, reserve=Reserve(keep=keep), read=True), left)
+                self.assertEqual(self.fills, [6, 1])
+
+    def test_a_reading_says_how_much_there_is_at_least(self):
+        from maapetit.agent.next.l3.cooking_slots import Survey, take_off
+
+        for count in (None, 0):  # it did not read, or the list leaves out what a slot holds
+            reading = Survey(3, ((1, 2, count), (2, 2, 25))).after(2, 2, 5)
+            self.assertEqual((reading.stacks, reading.lowest, reading.complete), (((1, 2, count), (2, 2, 20)), 1, True))
+        readings = {"花鳅": Survey(3, ((1, 2, 5), (1, 2, 5), (2, 2, 25)))}
+        take_off(readings, "花鳅", 1, 2, 5)
+        self.assertEqual(readings["花鳅"].stacks, ((1, 2, 5), (2, 2, 25)))
+        take_off(readings, "花鳅", 1, 2, 5)  # the last 1★ ones as far as the books go: the list is read again
+        self.assertEqual(readings, {})
 
     def test_a_reserve_of_the_lowest_level_is_not_touched_once_it_is_down_to_it(self):
         self.assertEqual(self.cook((1, 10), (2, 25), portions=20, reserve=Reserve(keep=(0, 4, 0, 0))), [4, 11])
@@ -3696,6 +3737,15 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(self.stock(max_rank=3).usable, 22)
         self.assertEqual(self.stock(((0, 3, 10),)).problem, "out_of_range")
         self.assertEqual(self.stock(((1, 0, None), (3, 0, 4))).problem, "unreadable")
+
+    def test_a_stack_whose_count_does_not_read_is_left_as_well_when_the_reserve_says_so(self):
+        stacks = ((1, 0, 40), (2, 0, None), (2, 0, 25), (2, 3, None))
+        for keep, usable in ((0, 25), (5, 20)):
+            reserve = Reserve((0, 0, keep, 0), (2,))
+            self.assertEqual(self.stock(stacks, reserve=reserve).problem, "unreadable")
+            stock = self.stock(stacks, reserve=reserve.with_minimum(Reserve(unread=True)))
+            self.assertEqual((stock.allowed, stock.usable, stock.problem), (((2, 0, 25),), usable, None))
+        self.assertEqual(self.stock(stacks[:2], reserve=Reserve(stars=(2,), unread=True)).problem, "unreadable")  # no other
 
     def test_all_fish_merges_per_level_without_overriding_individual_star_limits(self):
         recipes = Recipes({}, materials={"10": "草鱼", "11": "鲑鱼", "12": "虾"},

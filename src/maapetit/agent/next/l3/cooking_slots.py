@@ -152,29 +152,32 @@ class Survey:
     complete: bool = True  # do not overwrite a level with a partial sum
 
     def after(self, stars: int | None, rank: int | None, units: int, stack_size: int | None = None) -> Survey:
-        """Keep the amounts still known after cooking. Never spend an uncertain level twice."""
-        # Use the observed stack before falling back to the pool. Equal counts are interchangeable.
-        if stars is not None and rank is not None and stack_size is not None and stack_size >= units:
-            stack = (stars, rank, stack_size)
-            if stack in self.stacks:
-                i = self.stacks.index(stack)
-                rest = ((stars, rank, stack_size - units),) if stack_size > units else ()
-                return replace(self, stacks=self.stacks[:i] + rest + self.stacks[i + 1:], badge=None)
+        """Keep the amounts still known after cooking. Never spend an uncertain level twice. The counts say
+        how much there is at least (one may leave out what the slots held): a level that runs out may be
+        there still, and the reading is no longer ``complete``."""
         left = list(self.stacks)
-        for i in sorted(range(len(left)), key=lambda i: -(left[i][2] or 0)):  # as the game does: the fullest first
-            level, quality, count = left[i]
-            if (stars is None or stars == level) and (rank is None or rank == quality):
-                taken = min(units, count or 0)
-                if count is not None:
-                    left[i] = level, quality, count - taken
-                if stars is not None and rank is not None:
-                    units -= taken
-        return replace(self, stacks=tuple(stack for stack in left if stack[2] != 0), badge=None)
+        # Use the observed stack before falling back to the pool. Equal counts are interchangeable.
+        if (stars is not None and rank is not None and stack_size is not None and stack_size >= units
+                and (stars, rank, stack_size) in left):
+            left[left.index((stars, rank, stack_size))] = stars, rank, stack_size - units
+        else:
+            for i in sorted(range(len(left)), key=lambda i: -(left[i][2] or 0)):  # as the game does: the fullest first
+                level, quality, count = left[i]
+                if (stars is None or stars == level) and (rank is None or rank == quality):
+                    taken = min(units, count or 0)
+                    if count is not None:
+                        left[i] = level, quality, count - taken
+                    if stars is not None and rank is not None:
+                        units -= taken
+        stacks = tuple(stack for stack, was in zip(left, self.stacks) if stack == was or stack[2] != 0)
+        ran_out = {stack[0] for stack in left} - {stack[0] for stack in stacks}
+        return replace(self, stacks=stacks, badge=None, complete=self.complete and not ran_out)
 
     @property
     def lowest(self) -> int | None:
-        """The lowest star level there is, which the game takes first."""
-        return min((stars for stars, _, count in self.stacks if count != 0), default=None)
+        """The lowest star level there is, which the game takes first. A stack whose count did not read is
+        there like any other, and so is one that shows 0: a slot holds all of it."""
+        return min((stars for stars, _, _ in self.stacks), default=None)
 
     def available(self, reserve: Reserve, max_rank: int, max_stars: int) -> dict[int, int]:
         stock = read_stock(self.stacks, max_rank=max_rank, max_stars=max_stars, reserve=reserve)
@@ -188,6 +191,16 @@ class Survey:
         for stars, _, count in stock.allowed:
             levels[stars] = levels.get(stars, 0) + (count or 0)
         return levels
+
+
+def take_off(readings: dict[str, Survey], name: str, stars: int | None, rank: int | None, units: int,
+             stack_size: int | None = None) -> None:
+    """Take what was cooked off the reading of ``name`` (``Survey.after``). One that no longer says which
+    levels there are goes: the list is read again when the ingredient is needed."""
+    if name in readings:
+        readings[name] = readings[name].after(stars, rank, units, stack_size)
+        if not readings[name].complete:
+            del readings[name]
 
 
 @dataclass(eq=False)

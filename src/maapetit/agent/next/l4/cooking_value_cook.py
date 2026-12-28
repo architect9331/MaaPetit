@@ -16,7 +16,8 @@ range or a batch that does not read.
 
 The stock is one reading, less what the rounds since used. It can only be short of what is there
 (a stack in a slot can hide its stars, a count may not read), so the lists are read once more
-before the task says that nothing is left.
+before the task says that nothing is left. A stack that is not counted is not forgotten: the game may
+refill a slot from it (``Pantry.read``).
 """
 
 from __future__ import annotations
@@ -145,14 +146,19 @@ class Pantry:
         self.stock: dict[Unit, int] = {}
 
     def _held(self, unit: Unit) -> Reserve:
-        """Holds a slot to ``unit``: its star level alone, less what is to be left of it."""
+        """Holds a slot to ``unit``: its star level alone, less what is to be left of it and the stacks
+        whose count does not read."""
         none, one, two, three = (self._keep if stars == unit.stars else 0 for stars in (0, *STAR_LEVELS))
-        return Reserve((none, one, two, three), (unit.stars,) if unit.stars else None)
+        return Reserve((none, one, two, three), (unit.stars,) if unit.stars else None, unread=True)
 
     def read(self, stove: StoveMacros, account: Account) -> None:
         """Read the tabs of the slot list that hold the ingredients, once each. A stack whose count
-        does not read is left out, and so is one in another colour than the ingredient's quality: it
-        holds something else, which the slot may not even take."""
+        does not read is not used, and one in another colour than the ingredient's quality counts as
+        such: it should hold something else, which the slot may not even take. Both stay in the
+        readings, for either may be the lowest star level, which the game refills a slot from
+        (``Survey.lowest``). When a badge covers the stars of a stack and they could not be told, the
+        ingredient gets no reading: what is seen of it is planned with, and its slot reads the list
+        itself, once the badge is gone."""
         if stove.slots is None:
             raise MacroFailed("缺少食材图标，无法指定食材")
         stove.log("检查所用食材的库存。")
@@ -173,11 +179,10 @@ class Pantry:
         account.update_stock(readings, stove.log)
         if unread:
             stove.log(f"有 {unread} 格食材的数量没读出来，先不用它们。")
+        self.stock = {unit: sum(readings[unit.name].available(
+            self._held(unit), self._max_rank, self._max_stars).values()) for unit in units if unit.name in readings}
         self.readings.clear()
-        self.readings.update((name, replace(reading, stacks=tuple(
-            stack for stack in reading.stacks if stack[2] is not None))) for name, reading in readings.items())
-        self.stock = {unit: sum(self.readings[unit.name].available(
-            self._held(unit), self._max_rank, self._max_stars).values()) for unit in units if unit.name in self.readings}
+        self.readings.update((name, reading) for name, reading in readings.items() if reading.complete)
 
     def choices(self, combo: Combo) -> list[SlotChoice]:
         """``combo`` as the ingredients chosen for the slots."""

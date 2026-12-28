@@ -49,7 +49,7 @@ from maapetit.agent.task_control import TaskStopped
 from .cooking import MacroFailed
 from .checkpoint import Requirement, Verdict, checkpoint
 from .cooking_budget import portions_from_stock, portions_left, round_cap, slots_out
-from .cooking_slots import BudgetKey, Part, SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown, Survey
+from .cooking_slots import BudgetKey, Part, SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown, Survey, take_off
 
 SLOT_MAX_RETRIES = 2
 SLOT_ROW_TOLERANCE = 12  # adjacent ingredient rows are ~93 px apart at 720p
@@ -935,7 +935,7 @@ class StoveMacros:
             return run
         tier = normalize_cook_max_quality(max_quality)
         selected = selected if selected is not None else {}
-        plans = [SlotPlan(choice, counted=choice.name in selected) for choice in choices]
+        plans = [SlotPlan(choice) for choice in choices]
         chosen = {choice.index: (choice.name,) for choice in choices}
         for plan in plans:
             same = [other for other in plans if other is not plan and other.choice.name == plan.choice.name]
@@ -1062,9 +1062,8 @@ class StoveMacros:
             stack = plan.stack if plan is not None and plan.choice.name == name else None
             stars, rank = stack if stack is not None else (None, seen.rank)
             run.used.append(Used(name, rank, stars, dishes))
-            if name in selected:
-                count = plan.drawn_from if plan is not None and stack is not None else None
-                selected[name] = selected[name].after(stars, rank, dishes, count)
+            take_off(selected, name, stars, rank, dishes,
+                     plan.drawn_from if plan is not None and stack is not None else None)
         return [seen.name for seen in shown]
 
     def _prepare_choices(self, run: CookRun, plans: Sequence[SlotPlan], tier: str, max_portions: int, cooked: int,
@@ -1079,6 +1078,8 @@ class StoveMacros:
         stove = self._stove
         max_rank = QUALITY_RANK[tier]
         surveys = dict(selected or {})
+        for plan in plans:  # in every round: a reading may be gone since the last one (``take_off``)
+            plan.counted = plan.choice.name in surveys
         left = portions_left(target=max_portions, done=run.portions, stock_limit=stock_limit, cooked=cooked)
         if rotate and left is not None and stock_limit is not None:
             left = min(left, stock_limit - cooked)

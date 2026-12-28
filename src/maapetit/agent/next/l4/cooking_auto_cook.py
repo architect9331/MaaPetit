@@ -74,7 +74,7 @@ from maapetit.agent.cooking_text import CookingText
 from maapetit.agent.cuisine_catalog import CuisineCatalog, load_catalog
 from maapetit.agent.ingredient_groups import IngredientGroup, IngredientGroupError
 from maapetit.agent.next.l3.cooking_budget import KEEP_ALL, higher_keep
-from maapetit.agent.next.l3.cooking_slots import Survey
+from maapetit.agent.next.l3.cooking_slots import Survey, take_off
 from maapetit.agent.next.l3 import (
     INVENTORY_TABS,
     NO_RESERVE,
@@ -854,8 +854,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
             unlocked_now = unlocked.status == "unlocked"
             result.unlocked += unlocked_now
             for unit in unlocked.used:
-                if unit.name in selected:
-                    selected[unit.name] = selected[unit.name].after(unit.stars, unit.rank, 1)
+                take_off(selected, unit.name, unit.stars, unit.rank, 1)
             if unlocked.used and account is not None:
                 used = [Used(unit.name, unit.rank, unit.stars, 1) for unit in unlocked.used]
                 taken = set(account.consume(used, stove.log))
