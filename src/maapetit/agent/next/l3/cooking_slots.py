@@ -216,8 +216,7 @@ class SlotPlan:
 
     After each round the game fills the slot again by itself, with the same ingredient but not from
     the same stack: from the lowest star level there is, whichever was chosen, and there from the
-    fullest stack, going on to the next when it holds less than a round (seen on recordings of 80
-    rounds, 2026-12-28: 5 of 25 2★ 花鳅 were used, then 20 1★ ones). So a slot that is ``alone``
+    fullest stack, going on to the next when it holds less than a round. So a slot that is ``alone``
     needs no filling while the lowest level lasts, and one with a higher level needs it every round."""
 
     choice: SlotChoice
@@ -411,9 +410,9 @@ class SlotMacros:
         """The next page of the picker list, or None at its end. A picture without the scroll thumb
         does not show where the list is: it is the end only when a second one has none either.
 
-        A category's tab lists the stacks the slot takes first and the others, greyed out, after them
-        (realtest 2026-12-28): a page of greyed ones alone, on two pictures, ends it. How 全部 (0)
-        sorts them is not known."""
+        A category's tab lists the stacks the slot takes first and the others, greyed out, after
+        them: a page of greyed ones alone, on two pictures, ends it. How 全部 (0) sorts them is not
+        known."""
         picker = self._picker
         observation = self._stove.observe()
         if picker.thumb(observation) is None:

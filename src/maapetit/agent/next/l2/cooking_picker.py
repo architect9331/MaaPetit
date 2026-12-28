@@ -66,7 +66,7 @@ SLOT_ICON_CROP = 36  # half the square around a slot's centre that holds its ico
 SLOT_ICON_MIN = 0.55  # least shape score of a sure name
 SLOT_ICON_MARGIN = 0.08  # its lead in shape over every other candidate
 # A list stack in use: its badge hides the upper part of the icon, its number a corner (left, top, right,
-# bottom from the centre, with 2 px around). Matched whole, 蓝莓 read as 丰硕蓝莓 (realtest 2026-12-28).
+# bottom from the centre, with 2 px around). Matched whole it reads as another ingredient of that shape.
 BADGED_ICON_SIZES = (50, 54)
 BADGED_ICON_CROP = 30
 BADGED_ICON_COVERS = ((-24, -30, 28, -11), (8, 9, 28, 23))
@@ -79,17 +79,16 @@ BADGED_ICON_COVERS = ((-24, -30, 28, -11), (8, 9, 28, 23))
 TWIN_COLOUR_MAX = 16.0
 TWIN_COLOUR_GAP = 12.0
 SLOT_COUNT_BOX = (-8, 14, 52, 22)  # "placed/portions" under a slot icon, from its centre
-# Enlarged this much, the second when the first does not read whole: 5/5 beside 阴影钝鲈 read as 5 at 2 every
-# time and right at 3 (realtest 2026-12-28).
+# Enlarged this much, the second when the first does not read whole: beside some icons 5/5 reads as 5.
 SLOT_COUNT_ZOOMS = (2.0, 3.0)
-# What shows of the icon above that text (left, top, right, bottom from the centre). The mean change there
-# between two pictures: 0.9 at most with the same ingredient in the slot (4 once; pictures of 2026-12-28),
-# 4.5 and up between any two one slot can take (computed from their pictures).
+# What shows of the icon above that text (left, top, right, bottom from the centre), and the mean change
+# there between two pictures up to which the slot still shows the same ingredient: more than a picture's own
+# noise, less than between any two that one slot can take.
 SLOT_ICON_BOX = (-24, -26, 24, 12)
 SAME_ICON = 3.0
 # An empty slot is a plain disc with the category's outline and no count: dark, or in the quality's colour
-# when the slot takes one quality only (seen in purple). On pictures of 2026-12-28 it is 64 px across. The
-# outline and the swap mark over its upper right leave two thirds of its box in that colour.
+# when the slot takes one quality only. The outline and the swap mark over its upper right take a share of
+# its box (``EMPTY_SLOT_FILL``: what is left in that colour).
 EMPTY_SLOT_RADIUS = 25
 EMPTY_SLOT_DARK = 0.5
 EMPTY_SLOT_SIZE = 64
@@ -97,12 +96,12 @@ EMPTY_SLOT_COLOURS = ((53, 65, 77), *SWATCHES)
 EMPTY_SLOT_COLOUR_RANGE = 20
 EMPTY_SLOT_FILL = 0.55
 # Shares of the disc: at least this much in the colour, at most this much neither that nor the pale outline.
-# An empty one has 0.83 and 0.03; every ingredient drawn on its own colour leaves 0.11 and more.
+# An ingredient drawn on its own colour leaves more than that.
 EMPTY_SLOT_PLAIN = 0.7
 EMPTY_SLOT_REST = 0.08
 DETAIL_STARS_AREA = (403, 91, 466, 139)  # stars at the top left of the card
-# The name on the card counts when it reads as the one looked for, however unsure: 鲑鱼 never scores above
-# 0.77 there (realtest 2026-12-28). Another ingredient's name has to be a clear reading.
+# The name on the card counts when it reads as the one looked for, however unsure: some, such as 鲑鱼, never
+# score high there. Another ingredient's name has to be a clear reading.
 CARD_NAME_MIN = 0.3
 CARD_OTHER_MIN = 0.9
 POPUP_AREA = (520, 90, 760, 700)  # where the "− n +" bar opens, right of the list
@@ -264,9 +263,7 @@ def _greyed(panel: Frame, center: tuple[int, int]) -> bool:
     return float(cv2.cvtColor(area, cv2.COLOR_BGR2HSV)[..., 2].std()) < GREYED_STD
 
 
-# The largest such spread anywhere in the list's four columns, on pictures of 2026-12-28: 12 and 15 on the
-# pages with greyed stacks only, 41 and up on those with three stacks or more the slot takes. A list that
-# has not drawn its stacks yet shows next to none.
+# A list that has not drawn its stacks yet shows less spread than this anywhere, one of greyed stacks more.
 BLANK_STD = 6.0
 SPREAD_WINDOW = (44, 40)  # the part of a stack's icon ``_greyed`` looks at
 

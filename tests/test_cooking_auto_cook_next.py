@@ -3054,7 +3054,9 @@ class PickerDetectorsTest(unittest.TestCase):
             picker.detail_stars(view, "鲑鱼", fish)
 
     def test_an_empty_slot_is_known_by_its_plain_disc(self):
-        """Dark, or in the quality's colour when it takes one only (purple: realtest 2026-12-28)."""
+        """Dark, or in the quality's colour when it takes one only (purple: realtest 2026-12-28). On those
+        pictures the disc is 64 px across, two thirds of its box in the colour. Of the disc itself 0.83 is, and
+        0.03 is neither that nor the pale outline; every ingredient drawn on its own colour leaves 0.11 and more."""
         from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
         icons = self.picker()._icons
         # Ingredients that cover little of their ground, one of each quality.
@@ -3082,6 +3084,8 @@ class PickerDetectorsTest(unittest.TestCase):
                 self.assertEqual(self.picker().empty_slots(view, [(x + 2, 412)]), [])  # its list is open
 
     def test_a_slot_that_shows_another_ingredient_is_seen_at_a_glance(self):
+        """On pictures of 2026-12-28 the icon changed by 0.9 at most while the slot kept its ingredient (by 4
+        once). Any two that one slot can take differ by 4.5 and up, computed from their pictures."""
         icons = self.picker()._icons
         noise = np.random.default_rng(3)
         for scales in ((1.0, 1.0), (0.75, 0.9)):
@@ -3103,6 +3107,8 @@ class PickerDetectorsTest(unittest.TestCase):
             self.assertFalse(picker.same_icon(slot("青鱼"), slot("草鱼"), (1204, 414)))  # one picture in two colours
 
     def test_a_page_of_greyed_stacks_only_is_known(self):
+        """The largest spread on pictures of 2026-12-28: 12 and 15 on the pages with greyed stacks only, 41 and
+        up on those with three stacks or more the slot takes, next to none before the stacks are drawn."""
         from maapetit.agent.next.l2 import CookingInventoryVision
         from maapetit.agent.next.l2.cooking_inventory import COLUMN_X, LIST_BACKGROUND, SLOT_LIST, THUMB_COLOR
         from maapetit.agent.next.l2.cooking_picker import IngredientPicker

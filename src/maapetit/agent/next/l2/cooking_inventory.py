@@ -158,9 +158,8 @@ class ListLayout:
 
 FREE_LIST = ListLayout()
 EXPLORE_LIST = ListLayout(70, 46, 39, 662, 40)
-# A slot's list begins where free cooking's does and ends where the 探索菜肴 page's does (pictures of
-# 2026-12-28, 12 pages of fish: at its end the thumb rests at 589 to 656). With free cooking's end the
-# walk took a thumb at 614 for the last page, or not, by a pixel, and never saw the last row.
+# A slot's list begins where free cooking's does and ends where the 探索菜肴 page's does. With free
+# cooking's end a walk may stop a page early, and it never sees the last row.
 SLOT_LIST = ListLayout(bottom=46, track_end=39, scan_bottom=662)
 # The most units one stack shows. The recorded lists have many stacks at 99 (several
 # ingredients) and none above; one unit shows no number at all, so a count drawn on a stack
