@@ -486,6 +486,8 @@ fn send_webhook_with_stop(param_str: &str, is_stopping: impl Fn() -> bool) -> bo
         }
     });
 
+    // Dropping the runtime would wait for uncancellable blocking DNS work.
+    runtime.shutdown_background();
     match outcome {
         Some(result) => handle_webhook_outcome(result),
         None => {

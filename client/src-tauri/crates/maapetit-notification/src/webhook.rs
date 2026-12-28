@@ -391,7 +391,7 @@ mod tests {
             "http://[fd00:ec2::254]/latest/meta-data/",
             "http://168.63.129.16/machine",
             "http://0.0.0.0/",
-            "http://100.64.0.1/",
+            "http://100.100.100.200/",
         ] {
             assert_eq!(
                 send_queue_webhook_get(url, timeout).await,
