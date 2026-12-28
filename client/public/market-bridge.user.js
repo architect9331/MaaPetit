@@ -40,8 +40,8 @@
         uid: String((st.user && st.user.uid) || ''),
         nickname: String((st.user && st.user.nickname) || ''),
       },
-      shop: { refresh_end_at: Number(st.goodsEndAt) || 0, items },
-      vegetables: { refresh_end_at: Number(st.cropEndAt) || 0, items: veg },
+      shop: { refresh_end_at: Number(st.goodsEndAt) || 0, next_refresh_at: Number(st.goodsEndAt) || 0, items },
+      vegetables: { refresh_end_at: Number(st.cropEndAt) || 0, next_refresh_at: Number(st.nextRefreshAt) || Number(st.cropEndAt) || 0, items: veg },
     };
   }
   GM_registerMenuCommand('复制市集数据到剪贴板（MaaPetit）', () => {

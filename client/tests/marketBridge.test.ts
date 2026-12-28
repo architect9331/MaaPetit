@@ -53,6 +53,15 @@ describe('parseMarketBridgePayload', () => {
     const p = makePayload({ shop: { refresh_end_at: 0, items: [{ id: '1', name: ' ok ' }, { id: '2', name: '' }, null as never] } });
     expect(parseMarketBridgePayload(raw(p)).payload?.shop.items.map(i => i.name)).toEqual(['ok']);
   });
+  it('提取 next_refresh_at，缺失时为 0', () => {
+    const p = makePayload({
+      shop: { refresh_end_at: 1, next_refresh_at: 1798495200000, items: [{ id: '1', name: '小麦' }] } as never,
+      vegetables: { refresh_end_at: 1, items: [{ id: '2', crop: '水稻', price: 14 }] } as never,
+    });
+    const r = parseMarketBridgePayload(raw(p));
+    expect(r.payload?.shop.next_refresh_at).toBe(1798495200000);
+    expect(r.payload?.vegetables.next_refresh_at).toBe(0);
+  });
 });
 
 describe('shopNamesFromPayload', () => {

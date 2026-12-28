@@ -10,7 +10,7 @@ const MAX_NAME_LENGTH = 15;
 export interface MarketBridgeIdentity { starCode: string; uid: string; nickname: string }
 export interface MarketBridgeShopItem { id: string; name: string; categoryL1?: number }
 export interface MarketBridgeVegItem { id: string; crop: string; price: number; pct?: number }
-export interface MarketBridgeSection<T> { refresh_end_at: number; items: T[] }
+export interface MarketBridgeSection<T> { refresh_end_at: number; next_refresh_at: number; items: T[] }
 export interface MarketBridgePayload {
   source: string;
   version: number;
@@ -51,7 +51,7 @@ export function parseMarketBridgePayload(raw: string): MarketBridgeParseResult {
       .filter((x): x is Record<string, unknown> => x !== null)
       .map(mapItem)
       .filter((x): x is T => x !== null);
-    return { refresh_end_at: sec ? asNumber(sec.refresh_end_at) : 0, items };
+    return { refresh_end_at: sec ? asNumber(sec.refresh_end_at) : 0, next_refresh_at: sec ? asNumber(sec.next_refresh_at) : 0, items };
   };
   const shop = readSection<MarketBridgeShopItem>('shop', o => {
     const name = asString(o.name).trim();
