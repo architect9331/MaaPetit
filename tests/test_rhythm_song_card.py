@@ -12,6 +12,7 @@ from maapetit.agent import rhythm_song_card as sc
 from maapetit.agent.game_audio import AudioBlock
 from maapetit.agent.rhythm_audio import DEFAULT_TEMPLATE_DIR
 from maapetit.agent.rhythm_charts import load_library
+from maapetit.agent.task_control import TaskStopped
 
 LIBRARY = load_library()
 HEADER = sc._load_template(sc.app_root() / "resource" / "image" / "rhythm" / "song_card_header.png")
@@ -201,6 +202,14 @@ class TestSongCardReader(unittest.TestCase):
         self.assertGreater(x, sc.TEXT_ROI[0])
         self.assertLess(x + w, sc.TEXT_ROI[0] + sc.TEXT_ROI[2])
         self.assertAlmostEqual(w, round(sc.TEXT_ROI[2] * viewport.horizontal_scale), delta=2)
+
+    def test_stop_from_scale_callback_propagates(self) -> None:
+        def stop() -> float:
+            raise TaskStopped("stopped")
+
+        reader = sc.SongCardReader(LIBRARY, horizontal_scale_fn=stop)
+        with self.assertRaises(TaskStopped):
+            reader.header_score(np.zeros((720, 1280, 3), dtype=np.uint8))
 
 
 # ------------------------------------------------------------------ the card's sound

@@ -190,6 +190,19 @@ class TestRhythmDisplayProfiles(unittest.TestCase):
                 self.assertEqual(observed, pose, (pose, dx, dy))
                 self.assertGreater(confidence, 0.90)
 
+    def test_scale_callback_stop_propagates(self) -> None:
+        def stop() -> float:
+            raise TaskStopped("stopped")
+
+        for kwargs in (
+            {"vertical_scale_fn": stop},
+            {"horizontal_scale_fn": stop},
+        ):
+            with self.subTest(kwargs=tuple(kwargs)):
+                vision = rv.RhythmVision(**kwargs)
+                with self.assertRaises(TaskStopped):
+                    vision.detect_banner_fast(np.zeros((720, 1280, 3), dtype=np.uint8))
+
     @staticmethod
     def _normalize_ultrawide(reference: np.ndarray) -> tuple[np.ndarray, float, float]:
         capture = cv2.warpAffine(

@@ -29,7 +29,7 @@ import cv2
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from maapetit.agent.game_view import ocr_roi, panel_roi, scale_vertical_roi
+from maapetit.agent.game_view import ocr_roi, panel_roi, resolve_display_scales, scale_vertical_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.rhythm_charts import ChartLibrary
 from maapetit.agent.zh_text import normalize_zh_ocr
@@ -260,17 +260,7 @@ class SongCardReader:
 
     def _scales(self) -> tuple[float, float]:
         """Current ``(vertical, horizontal)`` residual squeeze of the normalized frames."""
-        try:
-            vs = min(1.0, max(0.5, float(self._vertical_scale())))
-        except Exception:
-            vs = 1.0
-        if self._horizontal_scale_fn is None:
-            return vs, 1.0
-        try:
-            hs = min(1.0, max(0.4, float(self._horizontal_scale_fn())))
-        except Exception:
-            hs = 1.0
-        return vs, hs
+        return resolve_display_scales(self._vertical_scale, self._horizontal_scale_fn)
 
     def _header_template(self, scale: float, horizontal_scale: float = 1.0) -> Frame | None:
         tpl = self._header
