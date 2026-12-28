@@ -19,6 +19,15 @@ import { HelpTip } from '@/components/ui/HelpTip';
 /** Sentinel option value for the "add accent" row in the accent dropdown. */
 const ADD_ACCENT_VALUE = '__add-accent__';
 
+/**
+ * The default 180px menu is too narrow for a selected custom accent: the selected
+ * check, edit and delete controls all share the row with a hex-code name such as
+ * `#5D4E6D`, which then wraps onto a second line. Give the accent list enough
+ * width to keep the name on one line while still leaving long custom names room
+ * to wrap gracefully.
+ */
+const ACCENT_MENU_MIN_WIDTH = 210;
+
 interface AppearanceSectionProps {
   onOpenCreateAccentModal: () => void;
   onOpenEditAccentModal: (accent: CustomAccent) => void;
@@ -242,6 +251,7 @@ export function AppearanceSection({
               value={accentColor}
               options={accentOptions}
               onChange={chooseAccent}
+              minMenuWidth={ACCENT_MENU_MIN_WIDTH}
             />
           </div>
         </div>
