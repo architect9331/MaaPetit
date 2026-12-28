@@ -1,0 +1,265 @@
+/**
+ * Turn raw OCR boxes from an uploaded market share picture into a validated
+ * schema-v1 import payload. Pure functions only (unit-testable); the Rust side
+ * stays rule-free and the React side stays parse-free.
+ *
+ * Strategy (prototype-validated): full-image OCR locates the slots, then
+ * per-slot ROIs refine small glyphs missed at full scale.
+ */
+import {
+  MARKET_IMPORT_CN_REGION,
+  MARKET_IMPORT_SOURCE,
+  MARKET_IMPORT_VERSION,
+  MARKET_IMPORT_MAX_ITEMS,
+  parseMarketImportPayload,
+  type MarketImportPayload,
+} from './marketImport';
+import { CROP_PRICE_RANGES, isValidStarCode, normalizeStarCode } from '@/market/listingRules';
+
+export interface OcrBoxDto {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  score: number;
+}
+export type MarketImageChannel = 'shop' | 'vegetable_price';
+export type MarketImageIssueCode =
+  | 'not_market_image' | 'type_mismatch' | 'no_data' | 'too_many' | 'expired_hint'
+  | 'invalid_json' | 'too_large' | 'unsupported_source' | 'unsupported_version'
+  | 'unsupported_region' | 'empty_data' | 'truncated';
+export interface MarketImageIssue { code: MarketImageIssueCode; detail?: string }
+export interface MarketImageParseResult { payload: MarketImportPayload | null; issues: MarketImageIssue[] }
+
+const MIN_SCORE = 0.6;
+const SLOT_GAP = 120;
+const LEFT_BAND = 0.47;
+const RIGHT_BAND = 0.60;
+const TITLES: Record<MarketImageChannel, string> = {
+  vegetable_price: '今日菜市',
+  shop: '格连商店',
+};
+// '空码' is intentionally absent: it would also match the 星空码 label box.
+const NOISE_WORDS = ['二维码', '扫码', '前往游戏', '拜访我家', '好星友市集', '布谷地'];
+const DEADLINE_RE = /(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})前/;
+const UID_RE = /^uid:\s*(\d{6,12})$/;
+const STAR_RE = /^星空码:\s*([A-Z0-9]{8})$/;
+
+// Anything below this severity set still yields a payload.
+const HINT_CODES: ReadonlySet<MarketImageIssueCode> = new Set(['expired_hint', 'truncated']);
+export const isFatalMarketImageIssue = (code: MarketImageIssueCode): boolean => !HINT_CODES.has(code);
+
+const norm = (raw: string): string =>
+  raw.replace(/：/g, ':').replace(/•/g, '·').trim();
+
+const isFiniteBox = (b: OcrBoxDto): boolean =>
+  [b.x, b.y, b.w, b.h].every(Number.isFinite);
+
+/** Normalize + drop low-confidence / malformed boxes; keep the footer anchor visible. */
+function prepareBoxes(full: OcrBoxDto[]): { boxes: OcrBoxDto[]; footerTop: number } {
+  let footerTop = Infinity;
+  const boxes: OcrBoxDto[] = [];
+  for (const b of full) {
+    if (typeof b.text !== 'string' || !(Number(b.score) >= MIN_SCORE) || !isFiniteBox(b)) continue;
+    const text = norm(b.text);
+    if (!text) continue;
+    // The footer line "扫码访问好星友市集…" itself matches noise words, so the
+    // anchor must be read before those boxes are dropped.
+    if (text.includes('扫码')) footerTop = Math.min(footerTop, b.y);
+    if (NOISE_WORDS.some(w => text.includes(w))) continue;
+    boxes.push({ ...b, text });
+  }
+  return { boxes, footerTop: footerTop - 20 };
+}
+
+export interface MarketImageHeader {
+  title: string | null;
+  nickname: string;
+  uid: string;
+  starCode: string;
+  deadlineMs: number;
+  deadlineBoxBottom: number;
+}
+
+/** One shared header parser for both picture kinds (identity / title / deadline). */
+export function parseMarketHeader(boxes: OcrBoxDto[]): MarketImageHeader {
+  const titleBox = boxes.find(b => b.text.includes(TITLES.shop) || b.text.includes(TITLES.vegetable_price));
+  const deadlineBox = boxes.find(b => DEADLINE_RE.test(b.text));
+  const header = boxes.filter(b => !deadlineBox || b.y <= deadlineBox.y + deadlineBox.h);
+  const uidBox = header.find(b => UID_RE.test(b.text));
+  const starBox = header.find(b => STAR_RE.test(b.text));
+  let nickname = '';
+  let bestH = 0;
+  for (const b of header) {
+    if (b === titleBox || b === uidBox || b === starBox || b === deadlineBox) continue;
+    if (!/\p{Script=Han}/u.test(b.text)) continue;
+    if (b.h > bestH) { bestH = b.h; nickname = b.text; }
+  }
+  const deadlineMatch = deadlineBox ? deadlineBox.text.match(DEADLINE_RE) : null;
+  const deadlineMs = deadlineMatch ? Date.parse(`${deadlineMatch[1].replace(' ', 'T')}+08:00`) : 0;
+  return {
+    title: titleBox ? (titleBox.text.includes(TITLES.shop) ? TITLES.shop : TITLES.vegetable_price) : null,
+    nickname,
+    uid: uidBox ? (uidBox.text.match(UID_RE)?.[1] ?? '') : '',
+    starCode: starBox ? normalizeStarCode(starBox.text.match(STAR_RE)?.[1] ?? '') : '',
+    deadlineMs: Number.isFinite(deadlineMs) ? deadlineMs : 0,
+    deadlineBoxBottom: deadlineBox ? deadlineBox.y + deadlineBox.h : 0,
+  };
+}
+
+/** Body region: below the deadline line, above the share-footer block. */
+function bodyBoxes(boxes: OcrBoxDto[], header: MarketImageHeader, footerTop: number): OcrBoxDto[] {
+  return boxes.filter(b => b.y >= header.deadlineBoxBottom && b.y < footerTop);
+}
+
+export interface GridSlot { boxes: OcrBoxDto[]; name: string }
+
+/** Two x-column bands + y-gap grouping; vertical fragments join into one name. */
+export function groupShopSlots(body: OcrBoxDto[], width: number): GridSlot[] {
+  const left: OcrBoxDto[] = [];
+  const right: OcrBoxDto[] = [];
+  for (const b of body) {
+    const cx = b.x + b.w / 2;
+    if (cx < width * LEFT_BAND) left.push(b);
+    else if (cx > width * RIGHT_BAND) right.push(b);
+  }
+  const slots: GridSlot[] = [];
+  for (const col of [left, right]) {
+    col.sort((a, b) => a.y - b.y);
+    let cur: OcrBoxDto[] = [];
+    let lastBottom: number | null = null;
+    for (const b of col) {
+      if (lastBottom !== null && b.y - lastBottom > SLOT_GAP && cur.length) {
+        slots.push({ boxes: cur, name: cur.map(x => x.text).join('') });
+        cur = [];
+      }
+      cur.push(b);
+      lastBottom = b.y + b.h;
+    }
+    if (cur.length) slots.push({ boxes: cur, name: cur.map(x => x.text).join('') });
+  }
+  return slots;
+}
+
+export interface VegRow { crop: string; price: number | null; box: OcrBoxDto }
+
+/** Crop names matched against CROP_PRICE_RANGES; price = nearest integer box right of the name on the same line. */
+export function parseVegRows(body: OcrBoxDto[]): VegRow[] {
+  const crops = body
+    .filter(b => Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, b.text))
+    .sort((a, b) => a.y - b.y);
+  const digits = body.filter(b => /^\d+$/.test(b.text));
+  return crops.map(c => {
+    const cy = c.y + c.h / 2;
+    const tol = Math.max(c.h / 2, 12);
+    let best: OcrBoxDto | null = null;
+    for (const d of digits) {
+      if (d.x + d.w / 2 <= c.x + c.w / 2) continue;
+      if (Math.abs(d.y + d.h / 2 - cy) > tol) continue;
+      if (!best || d.x < best.x) best = d;
+    }
+    return { crop: c.text, price: best ? Number(best.text) : null, box: c };
+  });
+}
+
+/**
+ * Refine ROIs, aligned with the slot order produced by the parsers:
+ * veg = tight price band per crop row (excludes the coin icon);
+ * shop = slot bounding box padded (top 25 / bottom 90 / sides 25, prototype-validated).
+ */
+export function computeSlotRois(
+  full: OcrBoxDto[],
+  channel: MarketImageChannel,
+  width: number,
+): [number, number, number, number][] {
+  const { boxes, footerTop } = prepareBoxes(full);
+  const header = parseMarketHeader(boxes);
+  const body = bodyBoxes(boxes, header, footerTop);
+  if (channel === 'vegetable_price') {
+    return parseVegRows(body).map(r => [
+      Math.round(width * 0.787),
+      Math.max(0, r.box.y - 15),
+      Math.round(width * 0.16),
+      r.box.h + 50,
+    ]);
+  }
+  return groupShopSlots(body, width).map(s => {
+    const x0 = Math.min(...s.boxes.map(b => b.x)) - 25;
+    const x1 = Math.max(...s.boxes.map(b => b.x + b.w)) + 25;
+    const y0 = Math.min(...s.boxes.map(b => b.y)) - 25;
+    const y1 = Math.max(...s.boxes.map(b => b.y + b.h)) + 90;
+    return [Math.max(0, x0), Math.max(0, y0), x1 - Math.max(0, x0), y1 - Math.max(0, y0)];
+  });
+}
+
+/** Slot ROI results replace full-image boxes falling inside the same ROI (center test). */
+export function refineWithSlots(
+  full: OcrBoxDto[],
+  slots: OcrBoxDto[][],
+  rois: [number, number, number, number][],
+): OcrBoxDto[] {
+  const active = slots.map((s, i) => ({ s, roi: rois[i] })).filter(x => x.s.length > 0 && x.roi);
+  if (!active.length) return full;
+  const inRoi = (b: OcrBoxDto, [rx, ry, rw, rh]: [number, number, number, number]) => {
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    return cx >= rx && cx <= rx + rw && cy >= ry && cy <= ry + rh;
+  };
+  const kept = full.filter(b => !active.some(a => inRoi(b, a.roi)));
+  return [...kept, ...active.flatMap(a => a.s)];
+}
+
+export function parseMarketImage(
+  full: OcrBoxDto[],
+  slots: OcrBoxDto[][],
+  channel: MarketImageChannel,
+  width: number,
+  now = Date.now(),
+): MarketImageParseResult {
+  let { boxes, footerTop } = prepareBoxes(full);
+  if (slots.length) {
+    ({ boxes, footerTop } = prepareBoxes(refineWithSlots(boxes, slots, computeSlotRois(boxes, channel, width))));
+  }
+  const header = parseMarketHeader(boxes);
+  const issues: MarketImageIssue[] = [];
+  if (!header.title) return { payload: null, issues: [{ code: 'not_market_image' }] };
+  if (header.title !== TITLES[channel]) return { payload: null, issues: [{ code: 'type_mismatch' }] };
+  const body = bodyBoxes(boxes, header, footerTop);
+
+  let names: string[] = [];
+  let rows: { crop: string; price: number }[] = [];
+  if (channel === 'shop') {
+    names = groupShopSlots(body, width).map(s => s.name).filter(Boolean);
+    if (names.length > MARKET_IMPORT_MAX_ITEMS) return { payload: null, issues: [{ code: 'too_many' }] };
+  } else {
+    rows = parseVegRows(body)
+      .filter(r => r.price !== null && r.price > 0)
+      .map(r => ({ crop: r.crop, price: r.price as number }));
+  }
+  if (!names.length && !rows.length) return { payload: null, issues: [{ code: 'no_data' }] };
+
+  const section = { refresh_end_at: header.deadlineMs, next_refresh_at: header.deadlineMs };
+  const empty = { refresh_end_at: 0, next_refresh_at: 0, items: [] };
+  const payload: MarketImportPayload = {
+    source: MARKET_IMPORT_SOURCE,
+    version: MARKET_IMPORT_VERSION,
+    captured_at: now,
+    region: MARKET_IMPORT_CN_REGION,
+    timezone: 8,
+    identity: {
+      starCode: header.starCode && isValidStarCode(header.starCode) ? header.starCode : '',
+      uid: header.uid,
+      nickname: header.nickname,
+    },
+    shop: channel === 'shop' ? { ...section, items: names.map(name => ({ id: '', name })) } : empty,
+    vegetables: channel === 'vegetable_price' ? { ...section, items: rows.map(r => ({ id: '', ...r })) } : empty,
+  };
+  // Single validation source: feed the constructed payload through the kernel.
+  const validated = parseMarketImportPayload(JSON.stringify(payload));
+  if (!validated.payload) {
+    return { payload: null, issues: [...issues, ...validated.issues] };
+  }
+  if (header.deadlineMs > 0 && header.deadlineMs < now) issues.push({ code: 'expired_hint' });
+  return { payload: validated.payload, issues: [...issues, ...validated.issues] };
+}

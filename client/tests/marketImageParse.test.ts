@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+import veg from './fixtures/market-image/veg.json';
+import shop from './fixtures/market-image/shop.json';
+import vegSlots from './fixtures/market-image/veg-slots.json';
+import shopSlots from './fixtures/market-image/shop-slots.json';
+import {
+  parseMarketImage, computeSlotRois, isFatalMarketImageIssue,
+  type OcrBoxDto,
+} from '@/services/marketImageParse';
+import { vegetableRowsFromPayload, shopNamesFromPayload } from '@/services/marketImport';
+
+type FixtureBox = { text: string; box: [number, number, number, number]; score: number };
+const toDto = (boxes: FixtureBox[]): OcrBoxDto[] =>
+  boxes.map(b => ({ text: b.text, x: b.box[0], y: b.box[1], w: b.box[2], h: b.box[3], score: b.score }));
+const slotDtos = (slots: { slots: FixtureBox[][] }): OcrBoxDto[][] => slots.slots.map(toDto);
+
+const vegBoxes = toDto(veg.boxes as FixtureBox[]);
+const shopBoxes = toDto(shop.boxes as FixtureBox[]);
+
+describe('parseMarketImage: 今日菜市', () => {
+  it('菜市图：标题/身份/截止/3 菜价（含 ROI 补检个位数 9）', () => {
+    const r = parseMarketImage(vegBoxes, slotDtos(vegSlots), 'vegetable_price', veg.shape[1]);
+    expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
+    expect(r.payload?.identity).toEqual({ starCode: 'AB12CD34', uid: '100000001', nickname: '示例昵称' });
+    expect(r.payload?.vegetables.items).toEqual([
+      { id: '', crop: '水稻', price: 9 }, { id: '', crop: '茄子', price: 38 }, { id: '', crop: '菠萝', price: 16 },
+    ]);
+    expect(r.payload?.vegetables.refresh_end_at).toBe(Date.parse('2026-12-28T20:00:00+08:00'));
+  });
+  it('无槽位补检时水稻价格缺失，仅两行', () => {
+    const r = parseMarketImage(vegBoxes, [], 'vegetable_price', veg.shape[1]);
+    expect(r.payload?.vegetables.items.map(i => i.crop)).toEqual(['茄子', '菠萝']);
+  });
+  it('类型门禁：菜市图传商店对话框报 type_mismatch', () => {
+    const r = parseMarketImage(vegBoxes, [], 'shop', veg.shape[1]);
+    expect(r.payload).toBeNull();
+    expect(r.issues.map(i => i.code)).toContain('type_mismatch');
+    expect(r.issues.some(i => i.code === 'type_mismatch' && isFatalMarketImageIssue(i.code))).toBe(true);
+  });
+});
+
+describe('parseMarketImage: 格连商店', () => {
+  const r = parseMarketImage(shopBoxes, slotDtos(shopSlots), 'shop', shop.shape[1]);
+  const names = r.payload?.shop.items.map(i => i.name) ?? [];
+  it('商店图：26 件含 3 处多行拼接与尾字补检', () => {
+    expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
+    expect(names).toHaveLength(26);
+    expect(names).toContain('灰色长款羽绒服');
+    expect(names).toContain('白色蝴蝶结发箍');
+    expect(names).toContain('红伞之森落地灯');
+    expect(names).toContain('塔法创想礼盒·二');
+    expect(names).toContain('蓝伶恐龙睡衣');
+  });
+  it('页脚/尾注噪声不进商品名', () => {
+    expect(names.some(n => n.includes('扫码') || n.includes('好星友市集') || n.includes('随心挑'))).toBe(false);
+  });
+  it('身份同样解析', () => {
+    expect(r.payload?.identity.uid).toBe('100000001');
+    expect(r.payload?.shop.refresh_end_at).toBe(Date.parse('2026-12-29T06:00:00+08:00'));
+  });
+});
+
+describe('parseMarketImage: 异常输入', () => {
+  it('非市集图报 not_market_image', () => {
+    const junk: OcrBoxDto[] = [
+      { text: '随便一段文字', x: 100, y: 100, w: 200, h: 40, score: 0.99 },
+    ];
+    const r = parseMarketImage(junk, [], 'vegetable_price', 1000);
+    expect(r.payload).toBeNull();
+    expect(r.issues.map(i => i.code)).toContain('not_market_image');
+  });
+  it('空输入报 not_market_image，不抛异常', () => {
+    expect(parseMarketImage([], [], 'shop', 1500).issues.map(i => i.code)).toContain('not_market_image');
+  });
+  it('缺 score 或畸形字段的框按无效丢弃（类型误传防御）', () => {
+    const broken = [
+      { text: '今日菜市', x: 350, y: 480, w: 271, h: 86, score: 0.9 },
+      { text: '2026-12-28 20:00:00前', x: 352, y: 581, w: 491, h: 50, score: 0.99 },
+      { text: '水稻', x: 389, y: 803, w: 146, h: 86, score: 0.999 },
+      { text: '12', x: NaN, y: 810, w: 50, h: 40, score: 0.99 },
+      { text: '茄子', x: 389, y: 1079, w: 148, h: 85 } as unknown as OcrBoxDto,
+    ];
+    const r = parseMarketImage(broken, [], 'vegetable_price', 1500);
+    expect(r.issues.map(i => i.code)).not.toContain('not_market_image');
+    // NaN 坐标与缺 score 的框被丢弃后没有任何作物-价格配对 → no_data 而非崩溃
+    expect(r.payload).toBeNull();
+    expect(r.issues.map(i => i.code)).toContain('no_data');
+  });
+  it('超过 50 件报 too_many（致命）', () => {
+    const boxes: OcrBoxDto[] = [{ text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.999 }];
+    for (let i = 0; i < 60; i++) {
+      boxes.push({ text: `商品${i}号名称`, x: 375 + (i % 2) * 600, y: 800 + i * 220, w: 281, h: 55, score: 0.99 });
+    }
+    const r = parseMarketImage(boxes, [], 'shop', 1500);
+    expect(r.payload).toBeNull();
+    expect(r.issues.map(i => i.code)).toContain('too_many');
+  });
+  it('过期图仅提示不拦截', () => {
+    const now = Date.parse('2026-12-28T21:00:00+08:00');
+    const r = parseMarketImage(vegBoxes, slotDtos(vegSlots), 'vegetable_price', veg.shape[1], now);
+    expect(r.payload).not.toBeNull();
+    expect(r.issues.map(i => i.code)).toContain('expired_hint');
+    expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
+  });
+});
+
+describe('computeSlotRois / refineWithSlots', () => {
+  it('菜价每行一个价格区 ROI，商店每槽位一个包围盒 ROI', () => {
+    expect(computeSlotRois(vegBoxes, 'vegetable_price', 1500)).toHaveLength(3);
+    expect(computeSlotRois(shopBoxes, 'shop', 1500)).toHaveLength(26);
+  });
+  it('越界价格与未知作物由内核拒收', () => {
+    const p = parseMarketImage(vegBoxes, slotDtos(vegSlots), 'vegetable_price', veg.shape[1]).payload;
+    expect(p).not.toBeNull();
+    if (!p) return;
+    const rows = vegetableRowsFromPayload({
+      ...p,
+      vegetables: {
+        ...p.vegetables,
+        items: [
+          ...p.vegetables.items,
+          { id: '', crop: '水稻', price: 999 },
+          { id: '', crop: '神秘瓜', price: 10 },
+        ],
+      },
+    });
+    expect(rows.rejected).toEqual([
+      { crop: '水稻', reason: 'price_out_of_range' },
+      { crop: '神秘瓜', reason: 'unknown_crop' },
+    ]);
+    expect(rows.rows.map(x => `${x.cropName}:${x.price}`)).toEqual(['水稻:9', '茄子:38', '菠萝:16']);
+  });
+  it('商店超 15 字名称由内核拒收', () => {
+    const p = parseMarketImage(shopBoxes, slotDtos(shopSlots), 'shop', shop.shape[1]).payload;
+    if (!p) throw new Error('payload missing');
+    const names = shopNamesFromPayload({
+      ...p,
+      shop: { ...p.shop, items: [...p.shop.items, { id: '', name: '一二三四五六七八九十一二三四五六' }] },
+    });
+    expect(names.rejected).toEqual(['一二三四五六七八九十一二三四五六']);
+  });
+});
