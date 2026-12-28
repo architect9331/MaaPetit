@@ -1348,6 +1348,31 @@ class FakeKitchen:
             units[:] = refill
 
 
+class RefillingKitchen(FakeKitchen):
+    """``FakeKitchen`` whose slots are filled again as a recording of 61 rounds shows it (2026-12-28):
+    from the fullest stack of the star level the slot held, from the next ones when that is short,
+    then from the ingredient's other levels, then from anything else the slot takes (``takes``)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.takes = {}
+
+    def cook(self, batch):
+        shown = [(units, center, self.stacks[units[0]][:2] if units else None)
+                 for units, center in ((self.slot, self.SLOT), (self.other, self.OTHER))]
+        for units, _, _ in shown:
+            for center in units[::-1][:batch]:  # which of a mixed slot go first is not known: here those it does not show
+                self.stacks[center][3] -= 1
+            units.clear()
+        for units, center, kind in shown:
+            if kind is None:
+                continue
+            for stack in sorted(self.stacks, key=lambda at: (self.stacks[at][0] != kind[0], self.stacks[at][1] != kind[1],
+                                                             -self.stacks[at][3])):
+                if self.stacks[stack][0] in (kind[0], *self.takes.get(center, ())):
+                    units += [stack] * min(self.most() - len(units), self.free(stack))
+
+
 class KitchenMacros(StoveMacros):
     """The cook loop over ``FakeKitchen``: the real checks before each click, and a round cooks
     what the batch bar showed on the last picture before it."""
@@ -2244,6 +2269,55 @@ class CookWithChoicesTest(unittest.TestCase):
         run = KitchenMacros(kitchen).cook(max_portions=4, wait_for_menu=False, choices=choices)
         self.assertEqual((run.stop_reason, run.rounds), ("ingredient_choice_failed", 0))
         self.assertIn("只有 7 个", run.notes[-1])
+
+
+class RefilledByTheGameTest(unittest.TestCase):
+    """What the game fills a slot with again after a round, and when its list has to be opened."""
+
+    def test_a_round_is_taken_off_the_fullest_stack_of_the_level(self):
+        from maapetit.agent.next.l3.cooking_slots import Survey
+
+        # 彩石鳑鲏 on the recording: 11:08:39 and, 6 rounds of the game's own refill later, 11:09:30.
+        reading = Survey(3, ((3, 2, 11), (2, 2, 41), (1, 2, 35), (1, 2, 84), (1, 2, 84), (1, 2, 79)))
+        for _ in range(6):
+            reading = reading.after(1, 2, 5)
+        self.assertCountEqual(reading.stacks, [(3, 2, 11), (2, 2, 41), (1, 2, 35), (1, 2, 74), (1, 2, 74), (1, 2, 69)])
+        # Less than a round in each: it goes on in the next.
+        reading = Survey(3, ((1, 2, 4), (1, 2, 4), (1, 2, 4), (2, 2, 41))).after(1, 2, 5)
+        self.assertCountEqual(reading.stacks, [(1, 2, 3), (1, 2, 4), (2, 2, 41)])
+
+    def cook(self, *salmon, other="黄脚立", portions=38, names=None):
+        """鲑鱼 in the first slot, from ``salmon`` stacks (stars, owned)."""
+        fish = {(68 * column, 196): ("鲑鱼", stars, 0, owned) for column, (stars, owned) in enumerate(salmon, 3)}
+        perch = (204, 265)
+        kitchen = RefillingKitchen({**fish, perch: ("黄脚立", 1, 0, 99)}, [next(iter(fish))] * 5, [perch] * 5)
+        choice = ChooseIngredientTest.CHOICE
+        names = names or [choice.candidates] * 2
+        kitchen.takes = dict(zip((kitchen.SLOT, kitchen.OTHER), names))
+        choices = [choice] + ([dataclasses.replace(choice, index=1, name=other)] if other else [])
+        run = KitchenMacros(kitchen).cook(max_portions=portions, wait_for_menu=False, choices=choices, slot_names=names)
+        self.assertEqual((run.stop_reason, run.portions), ("portions_reached", portions), kitchen.logs)
+        self.fills = [sum(line == f"正在为第 {slot} 格选择「{name}」。" for line in kitchen.logs)
+                      for slot, name in ((1, "鲑鱼"), (2, "黄脚立"))]
+        return [owned for name, stars, _, owned in kitchen.stacks.values() if name == "鲑鱼"]
+
+    def test_the_slot_is_let_be_from_stack_to_stack(self):
+        left = self.cook((1, 13), (1, 11), (1, 19), (2, 30))
+        self.assertEqual((sum(left[:3]), left[3]), (5, 30))
+        self.assertEqual(self.fills, [1, 1])
+
+    def test_the_level_running_out_is_filled_by_hand(self):
+        """38 of 38: the last round needs 3, and the game has put 2★ ones on top of them."""
+        self.assertEqual(self.cook((1, 13), (1, 6), (1, 19), (2, 30)), [0, 0, 0, 30])
+        self.assertEqual(self.fills, [2, 1])
+
+    def test_a_slot_that_may_draw_on_it_too_keeps_to_one_stack(self):
+        """The game may put 鲑鱼 into the second slot as well: then the count of the level says nothing."""
+        self.assertEqual(sum(self.cook((1, 13), (1, 11), (1, 19), other="")), 43 - 38)
+        self.assertGreater(self.fills[0], 1)
+        names = [ChooseIngredientTest.CHOICE.candidates, ("黄脚立",)]  # one that does not take it is no matter
+        self.assertEqual(sum(self.cook((1, 13), (1, 11), (1, 19), other="", names=names)), 43 - 38)
+        self.assertEqual(self.fills[0], 1)
 
 
 class LaterRoundsTest(unittest.TestCase):

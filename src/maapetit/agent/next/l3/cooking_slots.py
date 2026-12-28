@@ -160,17 +160,16 @@ class Survey:
                 i = self.stacks.index(stack)
                 rest = ((stars, rank, stack_size - units),) if stack_size > units else ()
                 return replace(self, stacks=self.stacks[:i] + rest + self.stacks[i + 1:], badge=None)
-        left: list[Stack] = []
-        for level, quality, count in self.stacks:
+        left = list(self.stacks)
+        for i in sorted(range(len(left)), key=lambda i: -(left[i][2] or 0)):  # as the game does: the fullest first
+            level, quality, count = left[i]
             if (stars is None or stars == level) and (rank is None or rank == quality):
                 taken = min(units, count or 0)
                 if count is not None:
-                    count -= taken
+                    left[i] = level, quality, count - taken
                 if stars is not None and rank is not None:
                     units -= taken
-            if count != 0:
-                left.append((level, quality, count))
-        return replace(self, stacks=tuple(left), badge=None)
+        return replace(self, stacks=tuple(stack for stack in left if stack[2] != 0), badge=None)
 
     def available(self, reserve: Reserve, max_rank: int, max_stars: int) -> dict[int, int]:
         stock = read_stock(self.stacks, max_rank=max_rank, max_stars=max_stars, reserve=reserve)
@@ -195,15 +194,23 @@ class _Refill:
 
 @dataclass
 class SlotPlan:
-    """A chosen slot during one ``cook``: what the list showed and which stack fed it last."""
+    """A chosen slot during one ``cook``: what the list showed and what fed it last.
+
+    After each round the game fills the slot again by itself. It does not stay with one stack: it
+    takes the fullest one of the same star level, several when that holds less than a round, and
+    something else only once the level is used up (seen on a recording of 61 rounds, 2026-12-28).
+    So a slot that is ``alone`` needs no filling while its level lasts."""
 
     choice: SlotChoice
     stock: int | None = None  # units it may use: within the quality and star range, less the reserve
-    stack: tuple[int, int] | None = None  # common (stars, rank) of the stacks that filled it last
+    stack: tuple[int, int] | None = None  # common (stars, rank) of the stacks that filled it last: its level
     first: int = 0  # units it might use when the cook began (``StoveMacros.cook`` with ``rotate``)
     apart: tuple[int, ...] = ()  # other slots that hold the ingredient to other star levels
-    left: int = 0  # units that stack may still give after the rounds cooked from it (less where a reserve holds back)
+    # Units it may still take after the rounds cooked from it (less where a reserve holds back): what its
+    # level holds when it is ``alone``, else what the stack that filled it holds.
+    left: int = 0
     shared: bool = False  # the ingredient is chosen for another slot too
+    alone: bool = False  # no other slot of the dish can draw on the ingredient
     survey: Survey | None = None
     counted: bool = False  # remaining quantities already include every completed round
     out: bool = False  # the list showed no unit of the ingredient this slot may use (another ingredient could)
@@ -453,9 +460,9 @@ class SlotMacros:
         """Make the slot of ``plan`` hold ``want`` units of its chosen ingredient, from the cooking
         screen back to it. Returns (units in the slot, None) or (0, why not, user-facing).
 
-        When the slot already shows the ingredient and the one stack it was filled from still
-        holds a round, the game refills from that stack: nothing to do. With more units in the slot
-        than that stack has left, the game topped it up with another ingredient. Then, as players do
+        When the slot already shows the ingredient and there is enough left of what it was filled
+        from (``SlotPlan.left``), the game's own refill is right: nothing to do. With more units in
+        the slot than that, the game topped it up with something else. Then, as players do
         it, in the slot's list: read every stack of the ingredient with its count, take as usable
         the stacks within ``max_rank`` and the star range (the choice's reserve may have its own,
         else ``max_stars``) less what the reserve leaves of each star level (``cooking_budget``),
@@ -504,6 +511,7 @@ class SlotMacros:
         if placed > 0 and (not held.sure or held.name is None):
             return 0, f"认不出第 {choice.index + 1} 个槽位里现在的食材"
         hold = self._holding(observation, centers, plan, uses)
+        plan.stack = None  # until it is filled again: a failure on the way leaves it unknown
         self._open_slot(observation, choice.index)
         started, pages = picker.now(), picker.pages
         try:
@@ -627,7 +635,9 @@ class SlotMacros:
         for plan in full:
             plan.stock, plan.survey = read.usable, stock
             plan.stack, plan.left = (stars, rank), available
-            self._record(plan, [((stars, rank, owned), want, available)], source)
+            if plan.alone:
+                plan.left = min(room.get(pool, 0), sum(counts))
+            self._record(plan, [((stars, rank, owned), want, available)], None if plan.alone else source)
         if len(full) < len(plans):
             ledger.reserve_slots(budget, choice.part, pool, available - want * len(full))
         self._stove.log(f"已确认「{choice.name}」{stars}★ 共 {placed} 个，沿用 {len(full)} 个槽位。")
@@ -869,7 +879,10 @@ class SlotMacros:
         back = holding if held == choice.name else 0
         report(f"正在为第 {choice.index + 1} 格选择「{choice.name}」",
                t("正在为第 {slot} 格{action}「{name}」", slot=choice.index + 1, action=t("选择"), name=t(choice.name)))
-        units, used, separate = self._fill(center, choice, min(want, share), stock.allowed, room, tab, back=back)
+        stacks = stock.allowed
+        if plan.alone:  # as the game does: one stack for the whole round where there is one
+            stacks = tuple(sorted(stacks, key=lambda stack: (stack[0], stack[1], -(stack[2] or 0))))
+        units, used, separate = self._fill(center, choice, min(want, share), stacks, room, tab, back=back)
         if budget is not None:
             for level, left in room.items():
                 budget[choice.part, level] = left
@@ -879,7 +892,12 @@ class SlotMacros:
             plan.stock, plan.out = 0, True
             return f"没能把「{choice.name}」放进槽位", 0
         source = None
-        if len(used) == 1:
+        levels = {(stack[0], stack[1]) for stack, _, _ in used}
+        if plan.alone and len(levels) == 1:
+            plan.stack = level = levels.pop()
+            plan.left = min(sum(count or 0 for *of, count in stacks if tuple(of) == level),
+                            stock.room().get(reserve.pool(level[0]), 0))
+        elif len(used) == 1:
             stack, _, could = used[0]
             plan.stack = (stack[0], stack[1])
             if separate is not None:
@@ -890,7 +908,6 @@ class SlotMacros:
         else:
             # Multiple piles can still identify one level for deduction. They
             # cannot certify that the game will refill from a particular pile.
-            levels = {(stack[0], stack[1]) for stack, _, _ in used}
             plan.stack = levels.pop() if len(levels) == 1 else None
             plan.left = 0
         if budget is not None:
@@ -1129,7 +1146,7 @@ class SlotMacros:
             placed[pool] = placed.get(pool, 0) + gave
         fills = [fill for fill in ledger.fills if fill[0] is not plan]
         plan.source = source
-        if len(used) == 1 and plan.stack is not None and source is None:
+        if len(used) == 1 and plan.stack is not None and source is None and not plan.alone:
             # No evidence of a separate stack: share the limit, or recheck if ambiguous.
             sources = {member.source for member, _, _ in fills
                        if member.stack == plan.stack and member.source is not None}
@@ -1372,7 +1389,7 @@ class SlotMacros:
                     return None
                 # Only a visible badge on a different ring proves an independent refill.
                 badged = self._badged(observation, cells) if len(cells) > 1 else []
-                target = min(same, key=lambda cell: (cell in badged, cell.count != stack[2]))
+                target = min(same, key=lambda cell: (cell in badged, cell.count != stack[2], -(cell.count or 0)))
                 if badged and target not in badged:
                     distinct_count = target.count
                 return target.center

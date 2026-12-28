@@ -90,6 +90,7 @@ from maapetit.agent.next.l3 import (
     RecipeCatalogMacros,
     Reserve,
     SlotChoice,
+    SlotPlan,
     Stack,
     StoveMacros,
     Used,
@@ -705,10 +706,10 @@ def cook_dish(stove: StoveMacros, settings: Settings, portions: int, progress: C
               stage: Callable[[str], None] | None = None,
               bar_expected: bool | None = None, account: Account | None = None,
               slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0,
-              selected: dict[str, Survey] | None = None) -> CookRun:
+              selected: dict[str, Survey] | None = None, held: Sequence[SlotPlan] = ()) -> CookRun:
     """One dish at the stove. With ``account`` what each round used is taken off its inventory
-    record as the round ends (``Account.consume``), and said once the dish is done. ``rotate``: see
-    ``StoveMacros.cook``."""
+    record as the round ends (``Account.consume``), and said once the dish is done. ``rotate`` and
+    ``held``: see ``StoveMacros.cook``."""
     # A plan's portion count is an upper bound. Apply the stove's per-stack limit
     # to a single choice too, even when there is no replacement to rotate to.
     rotate = rotate or bool(choices)
@@ -717,7 +718,7 @@ def cook_dish(stove: StoveMacros, settings: Settings, portions: int, progress: C
                    stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
                    mask_uid=settings.mask_uid, wait_for_menu=wait_for_menu, choices=choices,
                    bar_expected=bar_expected, rotate=rotate, stage=stage, text=settings.text,
-                   selected=selected, slot_names=slot_names)
+                   selected=selected, slot_names=slot_names, held=held)
     if account is None:
         return cook(progress=progress)
     noted = [0]

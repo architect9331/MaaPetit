@@ -27,7 +27,7 @@ from typing import Any
 
 from maapetit.agent.cooking_text import CookingText
 from maapetit.agent.cuisine_catalog import Material, Tier, load_catalog, load_tiers
-from maapetit.agent.next.l3 import STAR_LEVELS, CookRun, MacroFailed, Reserve, SlotChoice, StoveMacros
+from maapetit.agent.next.l3 import STAR_LEVELS, CookRun, MacroFailed, Reserve, SlotChoice, SlotPlan, StoveMacros
 from maapetit.agent.next.l3.cooking_slots import Survey
 from maapetit.agent.task_control import TaskStopped
 
@@ -227,6 +227,7 @@ def cook_combinations(stove: StoveMacros, pantry: Pantry, account: Account, sett
     ``MISSES`` in a row failed, the lists are read again and all may be tried once more, unless
     nothing was cooked since. Returns why it ended and, for some reasons, the detail."""
     current: tuple[Unit, ...] = ()
+    held: Sequence[SlotPlan] = ()  # the slots as the combination before left them
     skip: set[tuple[Unit, ...]] = set()
     misses, detail = 0, ""
     read_at = 0  # portions made when the lists were read last
@@ -247,6 +248,7 @@ def cook_combinations(stove: StoveMacros, pantry: Pantry, account: Account, sett
             board.update(takings, settings.text("检查所用食材的库存"))
             stove.log("读到的库存里没有能做的搭配了，再看一遍有没有漏掉的。")
             pantry.read(stove, account)
+            held = ()
             continue
         portions = min(combo.portions, left) if settings.max_portions else combo.portions
         if set(combo.units) != set(current):
@@ -262,7 +264,8 @@ def cook_combinations(stove: StoveMacros, pantry: Pantry, account: Account, sett
 
         run = cook_dish(stove, settings, portions, progress, wait_for_menu=False, choices=pantry.choices(combo),
                         stage=lambda step: board.update(takings, step), bar_expected=True, account=account,
-                        slot_names=pantry.names, selected=pantry.readings)
+                        slot_names=pantry.names, selected=pantry.readings, held=held)
+        held = run.plans
         pantry.used(combo, run.portions, run.spent)
         current = combo.units if run.portions else ()
         misses = 0 if run.portions else misses + 1

@@ -26,7 +26,7 @@ from maapetit.agent.next.l4.cooking_value_plan import (
     Combo, Unit, best, only_choice, portions, rounding, sale, schedule,
 )
 from maapetit.agent.task_control import TaskStopped
-from tests.test_cooking_auto_cook_next import FakeKitchen, KitchenMacros
+from tests.test_cooking_auto_cook_next import KitchenMacros, RefillingKitchen
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -236,22 +236,9 @@ class SelectedDishTest(unittest.TestCase):
 FISH = [(68 * column, 196) for column in range(3, 10)]
 
 
-class Kitchen(FakeKitchen):
-    """``FakeKitchen`` whose slots are read off the picture given (what a round used is read off
-    the one before it), and whose detail card is that of the stack clicked. As
-    the game does, it tops a slot whose fish runs out up with others (``takes``: what the slots take)."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.takes = {}
-
-    def cook(self, batch):
-        for units in (self.slot, self.other):
-            units.reverse()  # which of a mixed slot go first is not known: here those it does not show
-        super().cook(batch)
-        for units, names in ((self.slot, self.takes.get(self.SLOT, ())), (self.other, self.takes.get(self.OTHER, ()))):
-            for center, (name, *_) in self.stacks.items():
-                units += [center] * min(self.most() - len(units), self.free(center) if name in names else 0)
+class Kitchen(RefillingKitchen):
+    """``RefillingKitchen`` whose slots are read off the picture given (what a round used is read off
+    the one before it), and whose detail card is that of the stack clicked."""
 
     def slot_icon(self, observation, center, candidates):
         if center in self.stacks:
@@ -349,6 +336,18 @@ class ValueCookTaskTest(unittest.TestCase):
                               other=[FISH[2]] * 5)
         self.assertTrue(self.run_task(screen, dish="果酥烤鱼", max_quality="purple", least="best"), screen.logs)
         self.assertEqual(list(self.left(screen).values()), [0, 1, 0, 30], screen.logs)
+
+    def test_the_slots_are_filled_once_for_a_combination_and_kept_for_the_next(self):
+        """Realtest 2026-12-28: the 芒果 was taken out and put back every 19 rounds, twice in a row, and
+        again with every new fish."""
+        screen = self.kitchen(("芒果", 0, 0, 94), ("芒果", 0, 0, 99), ("彩石鳑鲏", 1, 2, 35), ("彩石鳑鲏", 1, 2, 84),
+                              ("彩石鳑鲏", 2, 2, 41), ("太阳鱼", 1, 2, 60), other=[FISH[2]] * 5)
+        self.assertTrue(self.run_task(screen, dish="果酥烤鱼", max_quality="purple", max_stars=1, least="best"), screen.logs)
+        self.assertEqual([owned for *_, owned in screen.stacks.values()], [5, 9, 0, 0, 41, 0])
+        fills = [line for line in screen.logs if line.startswith("正在为第")]
+        # The last 4 of 119 彩石鳑鲏: the game put a 2★ one on top.
+        self.assertEqual(fills, ["正在为第 1 格选择「芒果」。", *["正在为第 2 格选择「彩石鳑鲏」。"] * 2,
+                                 "正在为第 2 格选择「太阳鱼」。"])
 
     def test_only_the_best_rounding_when_asked_for(self):
         stacks = ("青鱼", 1, 0, 20), ("鲫鱼", 1, 0, 6), ("水虎鱼", 2, 0, 6)
