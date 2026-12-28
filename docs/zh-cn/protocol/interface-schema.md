@@ -294,12 +294,12 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 ## 补充任务与选项
 
-`Nav_Mode` 和 `NpcChat_Target` 仅在选择 `custom` 时分别显示 `Nav_CustomNpc` 和 `NpcChat_CustomName`。
+`Nav_Mode`、`NpcChat_Target` 和 `NpcChat_Rounds` 仅在选择 `custom` 时分别显示 `Nav_CustomNpc`、`NpcChat_CustomName` 和 `NpcChat_CustomRounds`。
 
 | 名称 | 标签 | 分片 | 类型 | 入口 | 选项 |
 | --- | --- | --- | --- | --- | --- |
 | `start_game_macos` | 启动游戏 | `tasks/StartGame.json` | pretask | `MaaPetit_StartGame` | `StartGameProgram`, `StartGameTimeout` |
-| `npc_chat` | 自动找友邻聊天 | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_NavMode` |
+| `npc_chat` | 自动找友邻聊天 | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_CustomRounds`, `NpcChat_NavMode` |
 | `star_visit` | 星空码拜访 | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | 鱼塘自动钓鱼 | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound`, `InlandLakeFishing_AutoAcceptVisit` |
 | `pier_bypass_test` | 木码头往返绕行测试（不钓鱼） | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
@@ -323,7 +323,8 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `StarVisit_Code` | 目标星空码 | input | — | `star_code` |
 | `NpcChat_Target` | 目标友邻 | select | yunguo | `yunguo`, `mianduoli`, `huanxue`, `yizuoqi`, `duojielang`, `manman`, `rebeier`, `heyu`, `safeili`, `hapeinuo`, `tika`, `naleina`, `bayan`, `aisashani`, `mobai`, `gelian`, `moersi`, `custom` |
 | `NpcChat_CustomName` | 自定义友邻名称 | input | — | `custom_name` |
-| `NpcChat_Rounds` | 聊天轮数 | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_0` |
+| `NpcChat_Rounds` | 聊天轮数 | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_150`, `rounds_250`, `custom`, `rounds_0` |
+| `NpcChat_CustomRounds` | 自定义聊天轮数 | input | — | `rounds` |
 | `NpcChat_NavMode` | 定位方式 | select | auto | `auto`, `nearby_only` |
 
 | 键 | 标签 | 类型 | 默认分支 | 分支或输入字段 |

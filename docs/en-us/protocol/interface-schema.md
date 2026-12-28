@@ -305,12 +305,12 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 
 ## Additional tasks and options
 
-`Nav_Mode` and `NpcChat_Target` reveal `Nav_CustomNpc` and `NpcChat_CustomName` respectively only for the `custom` case.
+`Nav_Mode`, `NpcChat_Target` and `NpcChat_Rounds` reveal `Nav_CustomNpc`, `NpcChat_CustomName` and `NpcChat_CustomRounds` respectively only for the `custom` case.
 
 | Name | Label | Fragment | Type | Entry | Options |
 | --- | --- | --- | --- | --- | --- |
 | `start_game_macos` | Launch Game | `tasks/StartGame.json` | pretask | `MaaPetit_StartGame` | `StartGameProgram`, `StartGameTimeout` |
-| `npc_chat` | Auto-Chat with Neighbor | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_NavMode` |
+| `npc_chat` | Auto-Chat with Neighbor | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_CustomRounds`, `NpcChat_NavMode` |
 | `star_visit` | Visit by Star Code | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | Pond Auto-Fishing | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound`, `InlandLakeFishing_AutoAcceptVisit` |
 | `pier_bypass_test` | Wooden Pier Round-Trip Test (No Fishing) | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
@@ -350,7 +350,8 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `StarVisit_Code` | Destination Star Code | input | — | `star_code` |
 | `NpcChat_Target` | Target Neighbor | select | yunguo | `yunguo`, `mianduoli`, `huanxue`, `yizuoqi`, `duojielang`, `manman`, `rebeier`, `heyu`, `safeili`, `hapeinuo`, `tika`, `naleina`, `bayan`, `aisashani`, `mobai`, `gelian`, `moersi`, `custom` |
 | `NpcChat_CustomName` | Custom Neighbor Name | input | — | `custom_name` |
-| `NpcChat_Rounds` | Chat Rounds | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_0` |
+| `NpcChat_Rounds` | Chat Rounds | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_150`, `rounds_250`, `custom`, `rounds_0` |
+| `NpcChat_CustomRounds` | Custom Chat Rounds | input | — | `rounds` |
 | `NpcChat_NavMode` | Locate Mode | select | auto | `auto`, `nearby_only` |
 
 | Key | Label | Type | Default case | Cases or inputs |

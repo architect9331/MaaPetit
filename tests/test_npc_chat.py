@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 import types
 import unittest
@@ -805,6 +806,82 @@ class TestNpcChatStateMachine(unittest.TestCase):
         self.assertEqual(rt.clicks, [chat_box, chat_box, exit_box])
 
 
+class TestNpcChatRoundChoices(unittest.TestCase):
+    """「聊天轮数」选多少就聊多少：选项 -> 覆盖参数 -> 解析 -> 实际聊天次数。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mcp = _load_mcp_server_module()
+        cls.options = cls.mcp.load_interface()["options"]
+        common = json.loads((ROOT / "resource/pipeline/common.json").read_text(encoding="utf-8"))
+        cls.defaults = common["MaaPetit_NpcChat"]["custom_action_param"]
+
+    def _typed(self, text: str) -> str:
+        """输入框里填的内容，经选项自身的格式检查。"""
+        key = "NpcChat_CustomRounds"
+        return self.mcp.checked_value(key, self.options[key], {"rounds": text})["values"]["rounds"]
+
+    def _params(self, choice: str, typed: str = "") -> dict:
+        """按客户端的规则合并参数：节点默认值 -> 所选分支 -> 分支带出的输入框（整串占位符换成整数）。"""
+        case = next(c for c in self.options["NpcChat_Rounds"]["cases"] if c["name"] == choice)
+        overrides = [case.get("pipeline_override")]
+        for key in case.get("option", []):
+            template = json.dumps(self.options[key]["pipeline_override"])
+            overrides.append(json.loads(template.replace('"{rounds}"', self._typed(typed))))
+        params = dict(self.defaults)
+        for override in filter(None, overrides):
+            params.update(override["MaaPetit_NpcChat"]["custom_action_param"])
+        return params
+
+    def _chats_held(self, params: dict) -> tuple[int, int]:
+        """菜单直连聊到任务自己结束，返回（点聊天入口的次数，任务计的轮数）。"""
+        chat_box, exit_box = (860, 260, 260, 44), (860, 320, 260, 44)
+        menu = _menu_frame("menu", [("找你聊天。", chat_box), ("现在没事了……", exit_box)])
+        bubble = FakeFrame("bubble", has_bubble=True, hit_kind="teardrop")
+        hud = FakeFrame("hud", main_hud=True)
+        after = {("click_box", chat_box): bubble, ("press_key", "skip"): menu, ("click_box", exit_box): hud}
+        stage = {"cur": menu}
+        clock = FakeClock()
+        rt = ScriptedRuntime(
+            lambda: stage["cur"], clock,
+            on_action=lambda kind, payload: stage.update(cur=after[kind, payload]),
+        )
+        res = run_npc_chat(
+            rt, parse_npc_chat_params(params), navigator=FakeNavigator(), detector=FakeDetector(),
+            tracker=lambda *a, **k: False, clock=clock,
+        )
+        self.assertTrue(res.succeeded, res.exit_reason)
+        return rt.clicks.count(chat_box), res.completed_rounds
+
+    def test_each_choice_holds_that_many_chats(self):
+        # 场景 12：固定轮数与自定义轮数都聊满所选的数（250 轮已超过单轮限时的两倍，限时须逐轮重新计）
+        for count in (1, 3, 5, 10, 20, 50, 150, 250):
+            with self.subTest(choice=f"rounds_{count}"):
+                self.assertEqual(self._chats_held(self._params(f"rounds_{count}")), (count, count))
+        for count in (1, 180, 999):
+            with self.subTest(custom=count):
+                self.assertEqual(self._chats_held(self._params("custom", str(count))), (count, count))
+        self.assertEqual(self._params("rounds_0")["max_rounds"], 0)
+
+    def test_custom_rounds_reject_anything_but_1_to_999(self):
+        # 场景 13：留空、0、超出 999 和非数字都拦下，不会当成默认轮数或「持续循环」
+        for text in ("1", " 37 ", "150", "250", "999"):
+            with self.subTest(text=text):
+                self.assertEqual(self._typed(text), text.strip())
+        for text in ("", "  ", "0", "007", "-1", "1.5", "1000", "abc"):
+            with self.subTest(text=text), self.assertRaisesRegex(self.mcp.ToolError, "1–999"):
+                self._typed(text)
+
+    def test_round_choices_are_translated_everywhere(self):
+        tasks = json.loads((ROOT / "tasks/Routine.json").read_text(encoding="utf-8"))["option"]
+        shown = json.dumps([tasks["NpcChat_Rounds"], tasks["NpcChat_CustomRounds"]])
+        keys = set(re.findall(r'"\$([^"]+)"', shown))
+        for path in sorted((ROOT / "resource/i18n").glob("*.json")):
+            with self.subTest(language=path.stem):
+                texts = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(sorted(key for key in keys if not texts.get(key)), [])
+
+
 class TestNpcChatConfigIntegration(unittest.TestCase):
     def test_json_utf8_no_bom_and_mcp_server_discovery(self):
         # 场景 11：Routine.json / common.json 合法 UTF-8 无 BOM + ai/mcp_server.py 正常识别
@@ -838,13 +915,18 @@ class TestNpcChatConfigIntegration(unittest.TestCase):
         )
 
         opts = {item["key"]: item for item in mcp.get_task_options({"task": "npc_chat"})["options"]}
-        self.assertEqual(len(opts), 4)
+        self.assertEqual(len(opts), 5)
         self.assertEqual(opts["NpcChat_Target"]["default"], "yunguo")
         self.assertEqual(len(opts["NpcChat_Target"]["cases"]), 18)
         self.assertEqual(opts["NpcChat_CustomName"]["type"], "input")
         self.assertEqual(opts["NpcChat_CustomName"]["fields"][0]["default"], "")
         self.assertEqual(opts["NpcChat_Rounds"]["default"], "rounds_5")
-        self.assertEqual(len(opts["NpcChat_Rounds"]["cases"]), 7)
+        self.assertEqual(
+            [c["name"] for c in opts["NpcChat_Rounds"]["cases"]],
+            ["rounds_1", "rounds_3", "rounds_5", "rounds_10", "rounds_20", "rounds_50",
+             "rounds_150", "rounds_250", "custom", "rounds_0"],
+        )
+        self.assertEqual(opts["NpcChat_CustomRounds"]["fields"][0]["default"], "1")
         self.assertEqual(opts["NpcChat_NavMode"]["default"], "auto")
         self.assertEqual([c["name"] for c in opts["NpcChat_NavMode"]["cases"]], ["auto", "nearby_only"])
 
