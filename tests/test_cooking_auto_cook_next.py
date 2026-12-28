@@ -2324,6 +2324,10 @@ class RefilledByTheGameTest(unittest.TestCase):
                 self.assertEqual(sum("游戏续料会先拿它们，所以每轮都要重新放一次 2★ 的" in line for line in self.logs), 1)
         self.assertEqual(self.cook((3, 9), (2, 25), portions=25, reserve=Reserve(stars=(2,))), [9, 0])
         self.assertEqual(self.fills, [1, 1])  # none lower: let be
+        for lower in ((1, 87), (2, 25)):  # 3★ just the same, over 1★ and over 2★ ones
+            with self.subTest(lower=lower):
+                self.assertEqual(self.cook((3, 14), lower, portions=14, reserve=Reserve(stars=(3,))), [0, lower[1]])
+                self.assertEqual(self.fills, [3, 1])
 
     def test_a_reserve_of_the_lowest_level_is_not_touched_once_it_is_down_to_it(self):
         self.assertEqual(self.cook((1, 10), (2, 25), portions=20, reserve=Reserve(keep=(0, 4, 0, 0))), [4, 11])
