@@ -47,7 +47,7 @@
     "性价比做饭": ["Nấu tối ưu giá bán", "Best-Value Cooking", "性價比做飯", "コスパ料理", "가성비 요리"],
     "正在看选中的菜": ["Đang xem món đang chọn", "Checking the selected dish", "正在看選取的菜", "選択中の料理を確認中", "선택한 요리 확인 중"],
     "能做 {n} 份": ["Nấu được {n} phần", "{n} portions possible", "能做 {n} 份", "{n} 食作れます", "{n}인분 가능"],
-    "多赚 {gain}，凑整 {extra}": ["lời {gain}, làm tròn {extra}", "profit {gain}, rounding {extra}", "多賺 {gain}，湊整 {extra}", "利益 {gain}、端数 {extra}", "이익 {gain}, 반올림 {extra}"],
+    "凑整多赚 {extra}": ["lời nhờ làm tròn {extra}", "rounding gain {extra}", "湊整多賺 {extra}", "端数の得 {extra}", "반올림 이득 {extra}"],
     "没有划算的搭配了": ["Không còn cách ghép có lợi", "No worthwhile combination left", "沒有划算的搭配了", "得な組み合わせはもうありません", "이득이 되는 조합 없음"],
     "只看方案，没有做菜": ["Chỉ xem kế hoạch, không nấu", "Plan only, nothing cooked", "只看方案，沒有做菜", "プランの確認のみ、料理はしていません", "계획만 확인, 요리하지 않음"],
     "没有读到选中的菜，请在灶台打开菜谱列表、选中一道「完美」的菜再运行": ["Không đọc được món đang chọn. Hãy mở danh sách công thức, chọn một món Hoàn hảo rồi chạy lại.", "Selected dish not read. Open the recipe list, select a Perfect dish and run again.", "沒有讀到選取的菜，請在灶台開啟食譜清單、選取一道「完美」的菜再執行", "料理を読み取れません。レシピ一覧で「完璧」の料理を選び、もう一度実行してください。", "선택한 요리를 읽지 못했습니다. 레시피 목록에서 '완벽' 요리를 선택하고 다시 실행하세요."],

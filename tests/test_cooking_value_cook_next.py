@@ -303,8 +303,10 @@ class ValueCookTaskTest(unittest.TestCase):
         self.assertEqual(self.metrics["portions"], 7 + 12 + 6)
         self.assertEqual(self.metrics["stop_reason"], "no_pair")
         worth, sold = 7 * 28 + 12 * 33 + 6 * 34, 7 * 34 + 12 * 40 + 6 * 41
-        self.assertIn(f"「时鱼汤」做了 25 份，食材回收价共 {worth} 碎钱，成品共卖 {sold} 碎钱，多赚 {sold - worth}，"
-                      "其中凑整 +8.8。", screen.logs)
+        self.assertIn(f"「时鱼汤」做了 25 份，食材回收价共 {worth} 碎钱，成品共卖 {sold} 碎钱，"
+                      "凑整多赚 8.8。", screen.logs)
+        # The overlay counts the rounding alone, not the 20% every combination brings.
+        self.assertTrue(any("已做 25 份 · 凑整多赚 8.8" in text for text in self.shown), self.shown)
         self.assertEqual(screen.logs[-1], "性价比做饭结束：没有划算的搭配了。")
         # The record follows: read off the list first, then less what the rounds used.
         from maapetit.agent.cuisine_record import read_record
@@ -456,7 +458,7 @@ class ValueCookTaskTest(unittest.TestCase):
         self.assertEqual(list(self.left(screen).values()), [9, 23, 0], screen.logs)
         self.assertIn("「奶」按买价 10 碎钱一个算成本，算下来不赚的搭配不做。", screen.logs)
         self.assertIn("「花果罐罐奶」做了 7 份，食材成本（肉、蛋、奶按买价，其余按回收价）共 406 碎钱，成品共卖 420 碎钱，"
-                      "多赚 14，其中凑整 0。", screen.logs)
+                      "凑整多赚 0。", screen.logs)
 
     def test_a_count_that_does_not_read_is_left_alone_until_it_does(self):
         screen = self.kitchen(("草鱼", 1, 0, 20), ("罗非鱼", 1, 0, 10), ("鲑鱼", 1, 0, 10))

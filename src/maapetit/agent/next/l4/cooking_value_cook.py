@@ -78,10 +78,16 @@ class Takings:
         self.extra += combo.rounding * portions
         self.bought = self.bought or any(unit.bought for unit in combo.units)
 
+    @property
+    def gained(self) -> str:
+        """What the rounding brought in. The 20% on top of the ingredients comes with 完美, whatever goes
+        in, so it is not counted as a gain."""
+        return signed(self.extra).removeprefix("+")
+
     def describe(self) -> str:
         value = "食材成本（肉、蛋、奶按买价，其余按回收价）" if self.bought else "食材回收价"
         return (f"{self.portions} 份，{value}共 {self.worth} 碎钱，成品共卖 {self.sale} 碎钱，"
-                f"多赚 {self.sale - self.worth}，其中凑整 {signed(self.extra)}")
+                f"凑整多赚 {self.gained}")
 
 
 def allowed(names: Sequence[str], tiers: Mapping[str, Tier], limits: Mapping[str, int]) -> tuple[list[str], bool]:
@@ -210,8 +216,7 @@ class Board:
         if takings.portions:
             made = t("能做 {n} 份" if self.preview else "已做 {n}/{target} 份" if self.target else "已做 {n} 份",
                      n=takings.portions, target=self.target)
-            lines.append(f"{made} · " + t("多赚 {gain}，凑整 {extra}", gain=takings.sale - takings.worth,
-                                          extra=signed(takings.extra)))
+            lines.append(f"{made} · " + t("凑整多赚 {extra}", extra=takings.gained))
         self.show("\n".join([*lines, step] if step else lines))
 
 
