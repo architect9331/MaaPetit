@@ -5,10 +5,7 @@ import {
   deliveryStatuses,
   segmentStates,
   type ChannelDeliveryResult,
-  type DeliveryErrorCode,
-  type DeliveryPhase,
   type DeliveryTarget,
-  type SegmentState,
 } from './delivery';
 
 export type ChannelReply = ChannelDeliveryResult
@@ -40,48 +37,44 @@ function fromEvidence(result: ChannelDeliveryResult): ChannelDeliveryResult {
   if (!deliveryStatuses.includes(result.status)) return unknownReceipt(result);
   const { id, type, status, phase, acceptedSegments, totalSegments, currentSegment, safeErrorCode } = result;
 
-  if (phase !== undefined && phase !== null && (typeof phase !== 'string' || !VALID_PHASES.has(phase))) {
+  if (phase !== null && (typeof phase !== 'string' || !VALID_PHASES.has(phase))) {
     return unknownReceipt(result);
   }
-  if (acceptedSegments !== undefined && !isNonNegativeInt(acceptedSegments)) {
+  if (!isNonNegativeInt(acceptedSegments)) {
     return unknownReceipt(result);
   }
-  if (totalSegments !== undefined && totalSegments !== null && !isNonNegativeInt(totalSegments)) {
+  if (totalSegments !== null && !isNonNegativeInt(totalSegments)) {
     return unknownReceipt(result);
   }
   if (typeof acceptedSegments === 'number' && typeof totalSegments === 'number' && acceptedSegments > totalSegments) {
     return unknownReceipt(result);
   }
-  if (safeErrorCode !== undefined && safeErrorCode !== null
+  if (safeErrorCode !== null
     && (typeof safeErrorCode !== 'string' || !VALID_ERROR_CODES.has(safeErrorCode))) {
     return unknownReceipt(result);
   }
 
-  let validatedSegment: { index: number | null; state: SegmentState } | undefined;
-  if (currentSegment !== undefined) {
-    if (!currentSegment || typeof currentSegment !== 'object' || Array.isArray(currentSegment)) {
-      return unknownReceipt(result);
-    }
-    const { index, state } = currentSegment;
-    if (index !== null && !isPositiveInt(index)) {
-      return unknownReceipt(result);
-    }
-    if (typeof index === 'number' && typeof totalSegments === 'number' && index > totalSegments) {
-      return unknownReceipt(result);
-    }
-    if (typeof state !== 'string' || !VALID_SEGMENT_STATES.has(state)) {
-      return unknownReceipt(result);
-    }
-    validatedSegment = { index, state: state as SegmentState };
+  if (!currentSegment || typeof currentSegment !== 'object' || Array.isArray(currentSegment)) {
+    return unknownReceipt(result);
+  }
+  const { index, state } = currentSegment;
+  if (index !== null && !isPositiveInt(index)) {
+    return unknownReceipt(result);
+  }
+  if (typeof index === 'number' && typeof totalSegments === 'number' && index > totalSegments) {
+    return unknownReceipt(result);
+  }
+  if (typeof state !== 'string' || !VALID_SEGMENT_STATES.has(state)) {
+    return unknownReceipt(result);
   }
 
   return {
     id, type, status, success: status === 'accepted', error: null,
-    phase: phase as DeliveryPhase | null,
+    phase,
     acceptedSegments,
     totalSegments,
-    safeErrorCode: safeErrorCode as DeliveryErrorCode | null,
-    currentSegment: validatedSegment as ChannelDeliveryResult['currentSegment'],
+    safeErrorCode,
+    currentSegment: { index, state },
   };
 }
 

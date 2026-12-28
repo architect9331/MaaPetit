@@ -83,6 +83,11 @@ it('does not keep arbitrary IPC fields in segment evidence', () => {
 });
 
 it.each([
+  { label: 'missing phase', patch: { phase: undefined } },
+  { label: 'missing acceptedSegments', patch: { acceptedSegments: undefined } },
+  { label: 'missing totalSegments', patch: { totalSegments: undefined } },
+  { label: 'missing safeErrorCode', patch: { safeErrorCode: undefined } },
+  { label: 'missing currentSegment', patch: { currentSegment: undefined } },
   { label: 'invalid phase', patch: { phase: 'bogus' } },
   { label: 'numeric phase', patch: { phase: 123 } },
   { label: 'negative acceptedSegments', patch: { acceptedSegments: -1 } },
