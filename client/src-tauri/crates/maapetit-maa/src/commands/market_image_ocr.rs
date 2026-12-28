@@ -53,6 +53,15 @@ pub fn check_encoded_size(len: usize) -> Result<(), String> {
     }
 }
 
+pub fn check_b64_size(len: usize) -> Result<(), String> {
+    // base64 inflates 4/3; +64 covers padding and line-break slack
+    if len > MAX_ENCODED / 3 * 4 + 64 {
+        Err("image too large".into())
+    } else {
+        Ok(())
+    }
+}
+
 pub fn decode_to_bgr(bytes: &[u8]) -> Result<(i32, i32, Vec<u8>), String> {
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
     let (w, h) = (img.width(), img.height());
@@ -93,6 +102,7 @@ pub async fn aggregator_market_image_ocr_impl(
             .library
             .ensure_loaded()
             .map_err(|_| ERR_MAA_UNAVAILABLE.to_string())?;
+        check_b64_size(image_b64.len())?;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(image_b64.as_bytes())
             .map_err(|_| "invalid base64".to_string())?;
@@ -150,6 +160,12 @@ mod tests {
         assert_eq!((w, h), (4, 3));
         assert_eq!(bgr.len(), 4 * 3 * 3);
         assert_eq!(&bgr[0..3], &[30, 20, 10]); // BGR order
+    }
+
+    #[test]
+    fn rejects_oversize_base64_before_decode() {
+        assert!(check_b64_size(MAX_ENCODED / 3 * 4 + 65).is_err());
+        assert!(check_b64_size(1024).is_ok());
     }
 
     #[test]
