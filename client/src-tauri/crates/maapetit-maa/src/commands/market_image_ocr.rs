@@ -60,7 +60,7 @@ pub fn decode_to_bgr(bytes: &[u8]) -> Result<(i32, i32, Vec<u8>), String> {
         return Err("image dimensions too large".into());
     }
     let mut rgb = img.to_rgb8().into_raw();
-    for px in rgb.chunks_exact_mut(3) {
+    for px in rgb.as_chunks_mut::<3>().0 {
         px.swap(0, 2);
     }
     Ok((w as i32, h as i32, rgb))
