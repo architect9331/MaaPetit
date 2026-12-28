@@ -33,7 +33,7 @@ impl FishingMetric {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub enum FishingStop {
     CatchLimit { count: std::num::NonZeroU64 },
     Manual,
@@ -42,7 +42,7 @@ pub enum FishingStop {
     FoodUnassigned,
     CoopEnergy,
     TimeLimit { minutes: std::num::NonZeroU64 },
-    NoCatchTimeout { minutes: std::num::NonZeroU64 },
+    NoCatch { minutes: std::num::NonZeroU64 },
 }
 
 #[derive(Debug)]
@@ -245,7 +245,7 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<FishingStop> {
     {
         let parameter = || std::num::NonZeroU64::new(stats.agreed("reason_value")?.as_u64()?);
         let code = stats.agreed("reason_code")?.as_str()?;
-        if !matches!(code, "catch_limit" | "time_limit" | "no_catch_timeout")
+        if !matches!(code, "catch_limit" | "time_limit" | "no_catch")
             && stats.copies.iter().any(|copy| copy.get("reason_value").is_some())
         {
             return None;
@@ -262,7 +262,7 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<FishingStop> {
             "time_limit" => FishingStop::TimeLimit {
                 minutes: parameter()?,
             },
-            "no_catch_timeout" => FishingStop::NoCatchTimeout {
+            "no_catch" => FishingStop::NoCatch {
                 minutes: parameter()?,
             },
             _ => return None,
@@ -276,7 +276,7 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<FishingStop> {
         "快捷栏未配置食物" => FishingStop::FoodUnassigned,
         "联机生机值已耗尽" => FishingStop::CoopEnergy,
         reason => {
-            // FishingStopController records these fixed labels with integer minutes.
+            // FishingStopController records these fixed labels with the policy's integer minutes.
             if let Some(minutes) = reason.strip_prefix("已达到 ").and_then(|s| s.strip_suffix(" 分钟")) {
                 if !minutes.bytes().all(|byte| byte.is_ascii_digit()) {
                     return None;
@@ -291,7 +291,7 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<FishingStop> {
                 if !minutes.bytes().all(|byte| byte.is_ascii_digit()) {
                     return None;
                 }
-                FishingStop::NoCatchTimeout {
+                FishingStop::NoCatch {
                     minutes: minutes.parse().ok()?,
                 }
             }
@@ -337,6 +337,7 @@ mod tests {
             for code in [
                 "catch_limit",
                 "time_limit",
+                "no_catch",
                 "manual",
                 "stamina",
                 "coop_energy",
@@ -405,33 +406,36 @@ mod tests {
     }
 
     #[test]
-    fn no_catch_timeout_stop_reason_supports_structured_and_legacy_labels() {
+    fn no_catch_stop_accepts_structured_code_and_exact_legacy_label() {
         let structured = json!({
             "status": "completed",
-            "ended_at": "2026-12-24T10:00:00Z",
-            "reason_code": "no_catch_timeout",
-            "reason_value": 5
+            "ended_at": "2026-12-16T10:21:56+08:00",
+            "reason_code": "no_catch",
+            "reason_value": 5,
+            "stop_reason": "连续 5 分钟未有鱼获"
         });
         assert!(matches!(
-            final_reason([&SessionStats::new(&structured)]),
-            Some(FishingStop::NoCatchTimeout { minutes }) if minutes.get() == 5
+            confirmed_stop(&SessionStats::new(&structured)),
+            Some(FishingStop::NoCatch { minutes }) if minutes.get() == 5
         ));
 
         let legacy = json!({
-            "status": "completed",
-            "ended_at": "2026-12-24T10:00:00Z",
+            "status": "stopped",
+            "ended_at": "2026-12-16T10:21:56+08:00",
             "stop_reason": "连续 10 分钟未有鱼获"
         });
         assert!(matches!(
-            final_reason([&SessionStats::new(&legacy)]),
-            Some(FishingStop::NoCatchTimeout { minutes }) if minutes.get() == 10
+            confirmed_stop(&SessionStats::new(&legacy)),
+            Some(FishingStop::NoCatch { minutes }) if minutes.get() == 10
         ));
 
-        let invalid = json!({
-            "status": "completed",
-            "ended_at": "2026-12-24T10:00:00Z",
-            "stop_reason": "连续 0 分钟未有鱼获"
-        });
-        assert!(final_reason([&SessionStats::new(&invalid)]).is_none());
+        for bad in [
+            "连续 0 分钟未有鱼获",
+            "连续 +5 分钟未有鱼获",
+            "连续 5 分钟未有鱼获 额外诊断",
+        ] {
+            let entry = json!({"stop_reason": bad});
+            assert!(confirmed_stop(&SessionStats::new(&entry)).is_none());
+        }
     }
 }

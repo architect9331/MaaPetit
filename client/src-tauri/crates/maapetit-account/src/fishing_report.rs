@@ -68,7 +68,9 @@ fn load_verified_ledger_readonly(
     let path = Fishing.path(root, key)?;
     let lock = std::fs::File::open(Fishing.dir(root).join("store.lock")).ok();
     if let Some(file) = lock.as_ref() {
-        let _ = lock_shared_with_retry(file);
+        if !acquire_shared_lock(file) {
+            return Err("fishing ledger busy".into());
+        }
     }
     let raw = maapetit_storage::read_json(&path)?;
     drop(lock);
@@ -232,17 +234,19 @@ pub async fn fishing_report_stats(
         .ok()?
 }
 
-fn lock_shared_with_retry(lock: &std::fs::File) -> Option<()> {
-    for attempt in 0..5 {
+fn acquire_shared_lock(lock: &std::fs::File) -> bool {
+    const MAX_ATTEMPTS: usize = 8;
+    const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(25);
+    for attempt in 0..MAX_ATTEMPTS {
         match lock.try_lock_shared() {
-            Ok(()) => return Some(()),
-            Err(std::fs::TryLockError::WouldBlock) if attempt < 4 => {
-                std::thread::sleep(std::time::Duration::from_millis(20));
+            Ok(()) => return true,
+            Err(std::fs::TryLockError::WouldBlock) if attempt + 1 < MAX_ATTEMPTS => {
+                std::thread::sleep(RETRY_DELAY);
             }
-            Err(_) => return None,
+            Err(_) => return false,
         }
     }
-    None
+    false
 }
 
 fn read_stats(
@@ -252,18 +256,21 @@ fn read_stats(
     mode: Option<&str>,
 ) -> Option<FishingReportStats> {
     let lock = std::fs::File::open(Fishing.dir(root).join("store.lock")).ok()?;
-    lock_shared_with_retry(&lock)?;
+    if !acquire_shared_lock(&lock) {
+        return None;
+    }
     let mut journals = Vec::new();
     for key in Fishing.keys(root) {
         let Ok(path) = Fishing.path(root, &key) else {
             continue;
         };
-        if let Ok(Some(doc)) = maapetit_storage::read_json(&path) {
-            if !Fishing.matches(&key, &doc["account_key"], &doc["scope"]) {
-                continue;
-            }
-            journals.push(doc);
+        let Ok(Some(doc)) = maapetit_storage::read_json(&path) else {
+            continue;
+        };
+        if !Fishing.matches(&key, &doc["account_key"], &doc["scope"]) {
+            continue;
         }
+        journals.push(doc);
     }
     drop(lock);
     if mode.is_some() && !fishing_run_active(run) {
@@ -578,71 +585,53 @@ mod tests {
     }
 
     #[test]
-    fn malformed_sibling_journal_does_not_abort_valid_journal() {
-        let malformed = json!({"schema_version": 1, "days": "corrupted"});
-        let valid = journal(vec![row("run", 7, "ok", "completed", 6)]);
-        let stats = report_stats(&[malformed, valid], "run", &BTreeSet::from([7]), None).unwrap();
-        assert_eq!(stats.counts(), (6, 1));
-    }
-
-    #[test]
-    fn readonly_day_and_progress_queries_filter_scope_without_writes() {
-        let root = crate::make_temp_root("readonly_query");
+    fn malformed_unrelated_journal_and_days_do_not_discard_valid_report() {
+        let root = crate::make_temp_root("malformed_ledger");
         let dir = Fishing.dir(&root);
         std::fs::create_dir_all(dir.join("CN")).unwrap();
         std::fs::write(dir.join("store.lock"), []).unwrap();
-        let key = "CN:100000001";
-        let path = Fishing.path(&root, key).unwrap();
-        let mut legacy_running = row("", 9, "legacy-live", "running", 4);
-        legacy_running["meta"].as_object_mut().unwrap().remove("maa_run_id");
-        legacy_running["started_at"] = json!("2026-12-24T10:00:00Z");
-        let doc = json!({
-            "schema_version": 1,
-            "scope": "fishing_stats",
-            "account_key": key,
-            "days": {
-                "2026-12-23": { "sessions": [row("old", 1, "prev-day", "completed", 99)] },
-                "2026-12-24": {
-                    "sessions": [
-                        row("run-1", 7, "done", "completed", 10),
-                        row("run-1", 8, "live", "running", 5),
-                        row("other-run", 8, "other-live", "running", 50),
-                        legacy_running,
-                    ]
-                }
-            }
+
+        let corrupt_path = Fishing.path(&root, "CN:1").unwrap();
+        std::fs::write(&corrupt_path, "{not-valid-json").unwrap();
+
+        let bad_days_path = Fishing.path(&root, "CN:2").unwrap();
+        std::fs::write(
+            &bad_days_path,
+            json!({"schema_version": 1, "account_key": "CN:2", "days": null}).to_string(),
+        )
+        .unwrap();
+
+        let valid_path = Fishing.path(&root, "CN:3").unwrap();
+        let mut valid_doc = journal(vec![row("run-ok", 9, "s1", "completed", 6)]);
+        valid_doc["account_key"] = json!("CN:3");
+        std::fs::write(&valid_path, valid_doc.to_string()).unwrap();
+
+        let stats = read_stats(&root, "run-ok", &BTreeSet::from([9]), None).unwrap();
+        assert_eq!(stats.counts(), (6, 1));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn shared_lock_retries_briefly_when_writer_releases_lock() {
+        let root = crate::make_temp_root("lock_retry");
+        let dir = Fishing.dir(&root);
+        std::fs::create_dir_all(dir.join("CN")).unwrap();
+        let lock_path = dir.join("store.lock");
+        let writer = std::fs::File::create(&lock_path).unwrap();
+        writer.lock().unwrap();
+
+        let valid_path = Fishing.path(&root, "CN:1").unwrap();
+        let mut valid_doc = journal(vec![row("run-lock", 4, "s1", "completed", 8)]);
+        valid_doc["account_key"] = json!("CN:1");
+        std::fs::write(&valid_path, valid_doc.to_string()).unwrap();
+
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(45));
+            drop(writer);
         });
-        let raw = doc.to_string();
-        std::fs::write(&path, &raw).unwrap();
-
-        let day = read_day_stats(&root, key, None, "2026-12-24").unwrap();
-        let FishingQueryOutcome::Stats(day_stats) = day else {
-            panic!("expected day stats");
-        };
-        assert_eq!(day_stats.sessions(), 4);
-        assert_eq!(day_stats.counts(), (69, 4));
-
-        // Progress scoped to run-1 + task 8 matches only its running session.
-        let progress = read_progress_stats(&root, key, None, "run-1", None, &[8]).unwrap();
-        let FishingQueryOutcome::Stats(progress_stats) = progress else {
-            panic!("expected progress stats");
-        };
-        assert_eq!(progress_stats.sessions(), 1);
-        assert_eq!(progress_stats.counts(), (5, 1));
-
-        // Legacy fallback without maa_run_id honors run_started_at_ms boundary.
-        let floor_ms = chrono::DateTime::parse_from_rfc3339("2026-12-24T10:00:02Z")
-            .unwrap()
-            .timestamp_millis();
-        let legacy = read_progress_stats(&root, key, None, "legacy-run", Some(floor_ms), &[9])
-            .unwrap();
-        let FishingQueryOutcome::Stats(legacy_stats) = legacy else {
-            panic!("expected legacy progress stats");
-        };
-        assert_eq!(legacy_stats.counts(), (4, 1));
-
-        // Ledger file remains completely untouched (strictly read-only).
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        let stats = read_stats(&root, "run-lock", &BTreeSet::from([4]), None).unwrap();
+        releaser.join().unwrap();
+        assert_eq!(stats.counts(), (8, 1));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

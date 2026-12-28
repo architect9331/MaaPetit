@@ -24,7 +24,8 @@ mod submission;
 mod telegram;
 mod webhook;
 pub use qq::{
-    qq_bot_access_token, qq_bot_invalidate_token, qq_bot_markdown_chunks, qq_bot_text_chunks,
+    next_qq_msg_seq, qq_bot_access_token, qq_bot_invalidate_token, qq_bot_markdown_chunks,
+    qq_bot_text_chunks,
 };
 use executor::deliver_batch;
 use submission::{Deadline, DeliveryProgress};
@@ -36,19 +37,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-
-/// 单批投递允许的最大渠道数（与 `maapetit_config::MAX_NOTIFICATION_CHANNELS` 对齐）。
-pub const MAX_CHANNELS_PER_BATCH: usize = maapetit_config::MAX_NOTIFICATION_CHANNELS;
-/// 直连 IPC 单批允许的最大渠道数（与投递历史上限对齐）。
-pub const MAX_CHANNELS_PER_DIRECT_BATCH: usize = 64;
-/// 单条通知标题字节上限。
-pub const MAX_NOTIFICATION_TITLE_BYTES: usize = 4 * 1024;
-/// 单条通知正文字节上限。
-pub const MAX_NOTIFICATION_CONTENT_BYTES: usize = 64 * 1024;
-/// 单渠道单次投递允许的最大分段数。
-pub const MAX_SEGMENTS_PER_CHANNEL: usize = 16;
-/// QQ 绑定门户响应体字节上限。
-const MAX_QQ_PORTAL_BODY_BYTES: usize = 64 * 1024;
 
 /// 单次 HTTP 请求超时（秒）：约束每一次 HTTP 请求，而非整个渠道的累计耗时
 const CHANNEL_TIMEOUT_SECS: u64 = 15;
@@ -327,6 +315,8 @@ pub struct NotificationChannelResult {
     pub error: Option<String>,
 }
 
+const QQ_PORTAL_MAX_BYTES: usize = 64 * 1024;
+
 fn build_http_client(
     operation: NotificationOperation,
     timeout_secs: u64,
@@ -503,37 +493,41 @@ async fn qq_portal_request_to(
     if operation == NotificationOperation::QqBindPoll && matches!(status.as_u16(), 401 | 403) {
         return Ok(serde_json::json!({ "code": status.as_u16() }));
     }
-    let body = submission::read_bounded_timeout(
-        response,
-        MAX_QQ_PORTAL_BODY_BYTES,
-        Duration::from_secs(CHANNEL_TIMEOUT_SECS),
-    )
-    .await
-    .map_err(|error| {
-        let http_status = Some(status.as_u16());
-        match error {
-            submission::BoundedReadError::Io(err) => match poll_log_throttle.as_deref() {
-                Some(throttle) => report_reqwest_error_throttled(
-                    operation,
-                    RequestStage::ResponseRead,
-                    &err,
-                    http_status,
-                    throttle,
-                ),
-                None => report_reqwest_error(
-                    operation,
-                    RequestStage::ResponseRead,
-                    &err,
-                    http_status,
-                ),
-            },
-            submission::BoundedReadError::Timeout | submission::BoundedReadError::LimitExceeded => {
-                status_error(status)
+    let bytes = submission::read_bounded_optional(response, QQ_PORTAL_MAX_BYTES, None)
+        .await
+        .map_err(|error| {
+            let http_status = Some(status.as_u16());
+            match error {
+                submission::BoundedReadError::Oversized => {
+                    log::warn!(
+                        "notification_response_too_large operation={} http_status={}",
+                        operation.as_str(),
+                        status.as_u16()
+                    );
+                    "QQ 服务响应过大，请稍后重试".to_string()
+                }
+                submission::BoundedReadError::Timeout(_) => "请求超时，请检查网络后重试。".to_string(),
+                submission::BoundedReadError::Read(error) => {
+                    match poll_log_throttle.as_deref() {
+                        Some(throttle) => report_reqwest_error_throttled(
+                            operation,
+                            RequestStage::ResponseRead,
+                            &error,
+                            http_status,
+                            throttle,
+                        ),
+                        None => report_reqwest_error(
+                            operation,
+                            RequestStage::ResponseRead,
+                            &error,
+                            http_status,
+                        ),
+                    }
+                }
             }
-        }
-    })?;
-    let text = String::from_utf8(body).map_err(|_| status_error(status))?;
-    let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| status_error(status))?;
+        })?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| status_error(status))?;
     if !status.is_success() {
         return Err(match qq_business_code(&value) {
             Some(code) => qq_binding_error("QQ 服务请求", code),
@@ -872,10 +866,6 @@ impl ChannelDeliveryResult {
 
     pub fn accepted(&self) -> bool {
         self.legacy.success
-    }
-
-    pub fn error_message(&self) -> Option<&str> {
-        self.legacy.error.as_deref()
     }
 }
 

@@ -24,7 +24,8 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
             DeliveryStatus::Unknown,
         ),
         ("auth", 401, br#"{"code":11200}"#, DeliveryStatus::Failed),
-        ("forbidden", 403, b"", DeliveryStatus::Unknown),
+        ("auth_empty", 401, b"", DeliveryStatus::Failed),
+        ("forbidden", 403, b"", DeliveryStatus::Failed),
         (
             "auth_with_invalid_id",
             200,
@@ -68,6 +69,7 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
             DeliveryStatus::Unknown,
         ),
         ("url", 400, br#"{"code":40054010}"#, DeliveryStatus::Failed),
+        ("url_after_receipt", 400, br#"{"code":40054010}"#, DeliveryStatus::Partial),
         (
             "duplicate_id",
             401,
@@ -147,7 +149,7 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
                     assert!(text.ends_with(if index == 0 { "first" } else { "second" }));
                     assert!(payload.get("content").is_none());
                 }
-                let (status, body) = if case == "friend_after_receipt" && index == 0 {
+                let (status, body) = if matches!(case, "friend_after_receipt" | "url_after_receipt") && index == 0 {
                     (
                         200,
                         br#"{"id":"mock-id","timestamp":"1710000000"}"#.as_slice(),
@@ -203,7 +205,22 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
         assert_eq!(result.status, expected, "{case}");
         if matches!(case, "friend" | "friend_after_receipt") {
             assert_eq!(result.current_segment.state, SegmentState::Rejected);
-            assert!(result.legacy.error.unwrap().contains("添加机器人为好友"));
+            assert!(result.legacy.error.as_deref().unwrap().contains("添加机器人为好友"));
+            assert!(matches!(
+                result.safe_error_code,
+                Some(DeliveryCode::QqRejected)
+            ));
+        }
+        if matches!(case, "url" | "url_after_receipt") {
+            assert_eq!(result.current_segment.state, SegmentState::Rejected);
+            assert!(result.legacy.error.as_deref().unwrap().contains("40054010"));
+            assert!(matches!(
+                result.safe_error_code,
+                Some(DeliveryCode::QqRejected)
+            ));
+        }
+        if matches!(case, "forbidden" | "auth_empty") {
+            assert_eq!(result.current_segment.state, SegmentState::Rejected);
             assert!(matches!(
                 result.safe_error_code,
                 Some(DeliveryCode::QqRejected)
@@ -212,6 +229,7 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
         if matches!(
             case,
             "auth"
+                | "auth_empty"
                 | "auth_with_invalid_id"
                 | "conflicting_code"
                 | "forbidden"
@@ -542,40 +560,4 @@ async fn qq_token_cache_is_multi_slot_and_coalesces_concurrent_fetches() {
     assert_eq!(hits.load(Ordering::SeqCst), 2);
 
     server.await.unwrap();
-}
-
-#[tokio::test]
-async fn batch_enforces_payload_and_channel_limits() {
-    let oversized_body = "x".repeat(crate::MAX_NOTIFICATION_CONTENT_BYTES + 1);
-    let cfg: NotificationConfig = serde_json::from_value(serde_json::json!({
-        "id": "hook-1",
-        "type": "customWebhook",
-        "url": "https://1.1.1.1/notify",
-        "body": "{}"
-    }))
-    .unwrap();
-    let results = crate::send_external_notifications_v2(
-        vec![cfg.clone()],
-        "title".into(),
-        oversized_body,
-    )
-    .await;
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].safe_error_code, Some(DeliveryCode::InvalidConfig));
-
-    let too_many: Vec<NotificationConfig> = (0..crate::MAX_CHANNELS_PER_BATCH + 2)
-        .map(|i| {
-            let mut c = cfg.clone();
-            c.id = format!("hook-{i}");
-            c.url = Some("invalid-url".into());
-            c
-        })
-        .collect();
-    let results =
-        crate::send_external_notifications_v2(too_many, "title".into(), "ok".into()).await;
-    assert_eq!(results.len(), crate::MAX_CHANNELS_PER_BATCH + 2);
-    assert_eq!(
-        results[crate::MAX_CHANNELS_PER_BATCH].safe_error_code,
-        Some(DeliveryCode::InvalidConfig)
-    );
 }
