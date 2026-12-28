@@ -775,6 +775,7 @@ export default {
       "copiedShop": "Đã nhập {{count}} món đồ cửa hàng",
       "copiedVegetable": "Đã nhập {{count}} giá rau củ",
       "duplicates": "Đã bỏ qua {{count}} mục trùng lặp",
+      "rejected": "Đã bỏ qua {{count}} mục không hợp lệ",
     },
     "validation": {
         "invalid_star_code": "Dùng 8 chữ cái in hoa/chữ số, có ít nhất một chữ cái.",

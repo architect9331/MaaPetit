@@ -899,6 +899,7 @@ export default {
       "copiedShop": "{{count}} 件の商品をインポートしました",
       "copiedVegetable": "{{count}} 件の野菜価格をインポートしました",
       "duplicates": "重複 {{count}} 件をスキップしました",
+      "rejected": "ルールに適合しない {{count}} 件をスキップしました",
     },
     "validation": {
         "invalid_star_code": "星空コードは英大文字・数字8文字で、英字を1文字以上含めてください。",

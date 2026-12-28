@@ -899,6 +899,7 @@ export default {
       "copiedShop": "상점 상품 {{count}}개 가져옴",
       "copiedVegetable": "채소 가격 {{count}}건 가져옴",
       "duplicates": "중복 {{count}}건 건너뜀",
+      "rejected": "규칙에 맞지 않는 {{count}}건 건너뜀",
     },
     "validation": {
         "invalid_star_code": "코드는 영문 대문자와 숫자 8자리이며 영문자가 1자 이상 필요합니다.",

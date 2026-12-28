@@ -133,10 +133,3 @@ export function mergeShopNames(existingRaw: string, incoming: readonly string[])
   }
   return { next: merged.join('\n'), added, duplicates };
 }
-
-export function marketImportExpired(payload: MarketImportPayload, now = Date.now()): { shop: boolean; vegetables: boolean } {
-  return {
-    shop: payload.shop.refresh_end_at > 0 && payload.shop.refresh_end_at < now,
-    vegetables: payload.vegetables.refresh_end_at > 0 && payload.vegetables.refresh_end_at < now,
-  };
-}

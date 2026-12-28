@@ -899,6 +899,7 @@ export default {
       "copiedShop": "Imported {{count}} shop items",
       "copiedVegetable": "Imported {{count}} vegetable prices",
       "duplicates": "{{count}} duplicates skipped",
+      "rejected": "Skipped {{count}} entries that do not meet the rules",
     },
     "validation": {
         "invalid_star_code": "Use 8 uppercase letters/digits with at least one letter.",

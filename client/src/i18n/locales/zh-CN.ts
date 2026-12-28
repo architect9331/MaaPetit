@@ -899,6 +899,7 @@ export default {
       "copiedShop": "已导入 {{count}} 件商品",
       "copiedVegetable": "已导入 {{count}} 条菜价",
       "duplicates": "{{count}} 件重复已跳过",
+      "rejected": "{{count}} 项不符合规则已跳过",
     },
     "validation": {
         "invalid_star_code": "星空码需8位大写字母数字，且至少含1个字母。",

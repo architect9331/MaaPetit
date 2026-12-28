@@ -7,7 +7,7 @@ import { parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDro
 import { openExternalUrl } from './aggregatorUtils';
 import { buttonClass } from './AggregatorDialog';
 import { isTauri } from '@/utils/paths';
-import type { MarketImportIdentity, MarketImportVegRow } from '@/services/marketImport';
+import { shopNamesFromPayload, vegetableRowsFromPayload, type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
 
 // Elevated WebView2 cannot use HTML file inputs (tileArtDesktop.ts) and Tauri
 // swallows DOM drops, so the button only opens the market page and the picture
@@ -66,8 +66,19 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
       if (result.issues.some(i => i.code === 'expired_hint')) toast.warning(t('aggregator.marketImage.expired'));
       if (result.issues.some(i => i.code === 'truncated')) toast.warning(t('aggregator.marketImage.truncated'));
       const id = result.payload.identity;
-      if (channel === 'shop') onNames?.(result.payload.shop.items.map(i => i.name), id);
-      else onRows?.(result.payload.vegetables.items.map(i => ({ cropName: i.crop, price: String(i.price), pct: i.pct })), id);
+      // Single validation source: names/rows pass the same kernel helpers the
+      // publish flow uses; rejected entries never reach the form.
+      if (channel === 'shop') {
+        const { names, rejected } = shopNamesFromPayload(result.payload);
+        if (rejected.length) toast.warning(t('aggregator.marketImage.rejected', { count: rejected.length }));
+        if (!names.length) { toast.error(t('aggregator.marketImage.no_data')); return; }
+        onNames?.(names, id);
+      } else {
+        const { rows, rejected } = vegetableRowsFromPayload(result.payload);
+        if (rejected.length) toast.warning(t('aggregator.marketImage.rejected', { count: rejected.length }));
+        if (!rows.length) { toast.error(t('aggregator.marketImage.no_data')); return; }
+        onRows?.(rows, id);
+      }
     } catch {
       toast.error(t('aggregator.marketImage.ocrFailed'));
     } finally { lockRef.current = false; setBusy(false); }
