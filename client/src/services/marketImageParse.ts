@@ -50,7 +50,7 @@ const HINT_CODES: ReadonlySet<MarketImageIssueCode> = new Set(['expired_hint', '
 export const isFatalMarketImageIssue = (code: MarketImageIssueCode): boolean => !HINT_CODES.has(code);
 
 const norm = (raw: string): string =>
-  raw.replace(/：/g, ':').replace(/•/g, '·').trim();
+  raw.replace(/：/g, ':').replace(/[•･・]/g, '·').trim();
 
 const isFiniteBox = (b: OcrBoxDto): boolean =>
   [b.x, b.y, b.w, b.h].every(Number.isFinite);

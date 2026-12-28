@@ -58,6 +58,15 @@ describe('parseMarketImage: 格连商店', () => {
     expect(r.payload?.identity.uid).toBe('100000001');
     expect(r.payload?.shop.refresh_end_at).toBe(Date.parse('2026-12-29T06:00:00+08:00'));
   });
+  it('半角片假名中点 ･(U+FF65) 与 ・(U+30FB) 归一为目录规范名 ·(U+00B7)', () => {
+    const variant: OcrBoxDto[] = shopBoxes.map(b => b.text === '塔法创想礼盒·' ? { ...b, text: '塔法创想礼盒･二' } : b);
+    variant.push({ text: '塔法创想礼盒・三', x: 375, y: 3900, w: 200, h: 50, score: 0.99 });
+    const rr = parseMarketImage(variant, [], 'shop', shop.shape[1]);
+    const ns = rr.payload?.shop.items.map(i => i.name) ?? [];
+    expect(ns).toContain('塔法创想礼盒·二');
+    expect(ns).toContain('塔法创想礼盒·三');
+    expect(ns.some(n => n.includes('･') || n.includes('・'))).toBe(false);
+  });
   it('杂散单字噪声槽被过滤：不产生错位与多出商品', () => {
     // 指挥会话 debug2 根因：末列带间距>120 的杂散「一」独立成槽 → 全图 27 槽 vs 槽位 26 → refine 错位双拼
     const withStray: OcrBoxDto[] = [...shopBoxes, { text: '一', x: 1182, y: 3900, w: 40, h: 50, score: 0.9 }];
