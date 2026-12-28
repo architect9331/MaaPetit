@@ -169,7 +169,7 @@ pub async fn run(
             }
             // Keep the persisted cursor when the same binding stays active so
             // toggling the switch off and on does not replay stale history.
-            if binding_lost(&state, weixin::binding_valid) {
+            if binding_lost(&state, |key| weixin::cursor_binding().is_none_or(|(_, owner)| owner == key)) {
                 state.reset();
             }
             connected_noted = false;
@@ -178,10 +178,17 @@ pub async fn run(
             continue;
         }
         let poll = Grant::weixin(&config.snapshot());
-        let expected_binding = state.binding.clone();
-        match weixin::poll_commands(&state.cursor, expected_binding.as_deref()).await {
+        let Some((session, owner)) = weixin::cursor_binding() else {
+            // Restore may not have loaded the vault yet. Never poll with an unowned cursor.
+            tokio::time::sleep(DISABLED_POLL_INTERVAL).await;
+            continue;
+        };
+        if binding_lost(&state, |key| key == owner) {
+            state.reset();
+        }
+        match weixin::poll_commands(&state.cursor, Some(&session)).await {
             Ok(None) => {
-                if binding_lost(&state, weixin::binding_valid) {
+                if binding_lost(&state, |key| weixin::cursor_binding().is_none_or(|(_, owner)| owner == key)) {
                     state.reset();
                 }
                 connected_noted = false;
@@ -192,7 +199,7 @@ pub async fn run(
                     connected_noted = false;
                     continue;
                 };
-                if !state.prepare_batch(&update.binding_id) {
+                if !state.prepare_batch(&owner) {
                     connected_noted = false;
                     continue;
                 }
@@ -297,7 +304,7 @@ pub async fn run(
                     }
                 }
                 if completed_batch {
-                    state.commit_cursor(&update.binding_id, &update.cursor);
+                    state.commit_cursor(&owner, &update.cursor);
                 }
             }
             Err(error) => {
@@ -305,7 +312,7 @@ pub async fn run(
                 // Rebind/unlink/suspension must drop the old cursor before any
                 // retry; keep it for the same binding on transient errors so a
                 // network blip does not replay history.
-                if binding_lost(&state, weixin::binding_valid) {
+                if binding_lost(&state, |key| weixin::cursor_binding().is_none_or(|(_, owner)| owner == key)) {
                     state.reset();
                     last_error.clear();
                     continue;

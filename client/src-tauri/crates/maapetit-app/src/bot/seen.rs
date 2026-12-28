@@ -1,7 +1,7 @@
 //! Bounded, persistent dedupe for inbound command messages.
 //!
 //! QQ may redeliver an event and WeChat may replay a poll batch after a
-//! reconnect or restart. The gateway stores salted hashes of recently handled
+//! reconnect or restart. The gateway stores fingerprints of recently handled
 //! command identities on disk so a duplicate start/stop command is executed at
 //! most once, while releasing pure-reply claims if dispatch is dropped before
 //! execution.
@@ -144,6 +144,7 @@ impl SeenTable {
 
     fn release(&mut self, key: &str) {
         self.entries.remove(key);
+        self.order.retain(|queued| queued != key);
     }
 
     fn persist(&mut self, now_secs: u64) {

@@ -1017,6 +1017,13 @@ fn command_messages(batch: &Value, owner: &str, bot: &str) -> Vec<CommandMessage
     messages
 }
 
+/// Snapshot the transient poll guard and persistent cursor owner under one lock.
+pub fn cursor_binding() -> Option<(String, String)> {
+    let state = STATE.lock().ok()?;
+    let active = state.active.as_ref()?;
+    Some((active.id.clone(), format!("{:02x?}", active.identity)))
+}
+
 /// 当前活动绑定的 opaque ID（仅用于变更检测，不暴露给 UI）。
 pub fn active_binding_id() -> Option<String> {
     STATE
