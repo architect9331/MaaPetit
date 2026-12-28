@@ -160,7 +160,7 @@ def verify_packages(version: str) -> dict[str, str]:
         entries[filename] = sha_hex
     optional = f"{prefix}-win-x86_64-setup.exe"
     if not set(names).issubset(entries) or not set(entries).issubset({*names, optional}):
-        raise ValueError("SHA256SUMS must contain runtime/source archives and only the optional NSIS installer")
+        raise ValueError("SHA256SUMS must contain runtime/source archives and only the optional Windows installer")
     for name in entries:
         if digest(ROOT / "artifacts" / name) != entries[name]:
             raise ValueError(f"Package checksum mismatch: {name}")

@@ -1,0 +1,27 @@
+﻿MaaPetit User Agreement
+
+Last updated: 2026-12-22
+
+MaaPetit ("the Software") is an unofficial open-source automation tool. It is not affiliated with, endorsed by, or authorized by the game's developer, publisher, or any related official entity. The Software's source code is released under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). This agreement describes basic terms for using the Software and does not limit your rights under AGPL-3.0-only.
+
+1. Use and risk
+
+The Software operates only by capturing game window images, recognizing them, and sending simulated keyboard or mouse input. It does not modify game client files and does not read or write process memory. Any third-party automation tool may still conflict with the game's Terms of Service or operating rules. You are responsible for evaluating and accepting those risks. Comply with applicable laws, the game's Terms of Service, and operator rules. Do not use the Software to disrupt the game environment, bypass management controls, evade payment, or gain unfair advantages.
+
+2. No warranty and limitation of liability
+
+The Software is provided "as is" without any express or implied warranty, including merchantability, fitness for a particular purpose, non-infringement, and error-free operation. The Software may stop working due to game updates, system environment, display settings, network, or other reasons. To the maximum extent permitted by applicable law, the authors and contributors are not liable for account penalties, data loss, device damage, or other direct or indirect losses.
+
+3. Third-party components and assets
+
+The Software includes or depends on third-party components, models, and assets. Their licenses and attribution are documented in THIRD_PARTY_NOTICES.md, the licenses/ directory, and the respective upstream projects. If a third-party license conflicts with this agreement, the third-party license controls.
+
+4. Distribution and modification
+
+The Software source code is distributed under AGPL-3.0-only. If you distribute modified versions or make the Software available to others over a network, you must comply with that license's requirements to provide corresponding source code and retain license notices. This agreement does not limit rights granted to you by AGPL-3.0-only.
+
+5. Acceptance
+
+By continuing to install, copy, or use the Software, you acknowledge that you have read, understood, and agree to this agreement. If you do not agree, stop the installation and delete any downloaded files.
+
+The MaaPetit Project
