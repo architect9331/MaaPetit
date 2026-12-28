@@ -6,12 +6,7 @@ import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { isTauri } from '@/utils/paths';
 
-function isLocalManagementClient(): boolean {
-  if (isTauri()) return true;
-  if (typeof window === 'undefined' || !window.location?.hostname) return true;
-  const host = window.location.hostname.toLowerCase();
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-}
+import { isLocalManagementClient } from '@/utils/localManagement';
 
 export function BotControlCard() {
   const show = useSettingMatch();
