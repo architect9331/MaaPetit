@@ -123,11 +123,11 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
   }, [channel, handleFile, t]);
 
   return (
-    <>
+    <div className="space-y-1">
       <button type="button" disabled={disabled || busy} className={`${buttonClass} mp-btn-sm`} onClick={() => void openExternalUrl(MARKET_CN_URL)}>
         <ImagePlus size={15} />{t(busy ? 'common.loading' : 'aggregator.marketImage.read')}
       </button>
-      <p className="basis-full text-xs text-text-muted">{t('aggregator.marketImage.dropHint')}</p>
-    </>
+      <p className="text-xs text-text-muted">{t('aggregator.marketImage.dropHint')}</p>
+    </div>
   );
 }
