@@ -6,7 +6,7 @@ The aggregator's "Publish Glenn's Goods Items" and "Report Today's Crop Prices" 
 
 1. Log in and open the Star Friends Market page in your own browser (via the Starsea Archive entry).
 2. Click Share on the "Today's Market" or "Glenn's Store" board and save the generated picture (a screenshot works too).
-3. Back in MaaPetit, open the matching publish dialog, then drag the picture into the upload area, press Ctrl+V to paste it, or click the button to pick a file.
+3. Back in MaaPetit, open the matching publish dialog and click "Read from Star Friends Market" to open the market page in your browser; then drag the share picture onto the input area or press Ctrl+V to paste it (this import is unavailable in the LAN web client).
 4. The client runs on-device text recognition and structured parsing, filling item names or crop prices automatically; blank star code, nickname, and UID fields are completed for you. Review the result and publish through the existing flow.
 
 Recognition works in two passes — "locate slots on the full picture, then re-recognize each slot region": the whole picture is OCR'd to find each slot, then every slot is cropped and re-recognized to recover small glyphs and wrapped line tails.
@@ -35,5 +35,3 @@ MaaPetit receives nothing but the picture pixels: recognition uses the client's 
 - "Recognition failed": the image is too large, too blurry, or malformed; retry with a sharper share picture.
 - "No importable data recognized": make sure the picture shows the full item list or price rows, not just the header.
 - A wrapped item name split into two fragments and joined imperfectly: simply complete it in the form — the name field has catalog checking and suggestions to help.
-
-> Note: OCR slot-cutting diagrams are provided as PR attachment images to explain the recognition principle; they are not UI screenshots.
