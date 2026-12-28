@@ -74,7 +74,6 @@ describe('parseMarketImage: 格连商店', () => {
     const ns = rr.payload?.shop.items.map(i => i.name) ?? [];
     expect(ns).toHaveLength(26);
     expect(ns).not.toContain('一');
-    console.log('NS', JSON.stringify(ns.slice(-3)));
     expect(ns).toContain('缤纷气球组2号');
     expect(ns.filter(n => n.startsWith('缤纷气球组2号')).length).toBe(1);
     expect(computeSlotRois(withStray, 'shop', shop.shape[1])).toHaveLength(26);

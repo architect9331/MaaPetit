@@ -42,8 +42,8 @@ const TITLES: Record<MarketImageChannel, string> = {
 // '空码' is intentionally absent: it would also match the 星空码 label box.
 const NOISE_WORDS = ['二维码', '扫码', '前往游戏', '拜访我家', '好星友市集', '布谷地'];
 const DEADLINE_RE = /(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})前/;
-const UID_RE = /^uid:\s*(\d{6,12})$/;
-const STAR_RE = /^星空码:\s*([A-Z0-9]{8})$/;
+const UID_RE = /^uid:\s*(\d{6,12})$/i;
+const STAR_RE = /^星空码:\s*([A-Z0-9]{8})$/i;
 
 // Anything below this severity set still yields a payload.
 const HINT_CODES: ReadonlySet<MarketImageIssueCode> = new Set(['expired_hint', 'truncated']);
