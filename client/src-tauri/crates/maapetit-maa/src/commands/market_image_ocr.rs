@@ -13,6 +13,9 @@ use super::types::MaaState;
 
 const MAX_ENCODED: usize = 16 * 1024 * 1024;
 const MAX_PIXELS: u64 = 40_000_000;
+const MAX_IMAGE_DIM: u32 = 8_000;
+const MAX_ALLOC: u64 = 64 * 1024 * 1024;
+const MAX_ROIS: usize = 80;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +66,17 @@ pub fn check_b64_size(len: usize) -> Result<(), String> {
 }
 
 pub fn decode_to_bgr(bytes: &[u8]) -> Result<(i32, i32, Vec<u8>), String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    // Decoder-level limits guard against decompression bombs before allocation;
+    // MAX_PIXELS below stays as a backstop for decoders that ignore them.
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    limits.max_alloc = Some(MAX_ALLOC);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?;
     let (w, h) = (img.width(), img.height());
     if (w as u64) * (h as u64) > MAX_PIXELS {
         return Err("image dimensions too large".into());
@@ -73,6 +86,25 @@ pub fn decode_to_bgr(bytes: &[u8]) -> Result<(i32, i32, Vec<u8>), String> {
         px.swap(0, 2);
     }
     Ok((w as i32, h as i32, rgb))
+}
+
+/// Validate and clamp requested ROIs: at most MAX_ROIS regions; degenerate ones
+/// (zero width/height after clamping) map to None so the caller skips inference.
+pub fn plan_rois(rois: &[[i32; 4]], w: i32, h: i32) -> Result<Vec<Option<[i32; 4]>>, String> {
+    if rois.len() > MAX_ROIS {
+        return Err("too many regions".into());
+    }
+    Ok(rois
+        .iter()
+        .map(|r| {
+            let c = clamp_roi(*r, w, h);
+            if c[2] <= 0 || c[3] <= 0 {
+                None
+            } else {
+                Some(c)
+            }
+        })
+        .collect())
 }
 
 pub fn clamp_roi(roi: [i32; 4], w: i32, h: i32) -> [i32; 4] {
@@ -124,13 +156,19 @@ pub async fn aggregator_market_image_ocr_impl(
                 })
             }
             Some(rs) => {
-                let mut slots = Vec::with_capacity(rs.len());
-                for r in rs {
-                    let boxes = run_ocr_on_roi(&tasker, &image, clamp_roi(r, w, h))?
-                        .iter()
-                        .map(to_dto)
-                        .collect();
-                    slots.push(boxes);
+                let plan = plan_rois(&rs, w, h)?;
+                let mut slots = Vec::with_capacity(plan.len());
+                for r in plan {
+                    match r {
+                        None => slots.push(vec![]),
+                        Some(roi) => {
+                            let boxes = run_ocr_on_roi(&tasker, &image, roi)?
+                                .iter()
+                                .map(to_dto)
+                                .collect();
+                            slots.push(boxes);
+                        }
+                    }
                 }
                 Ok(MarketImageOcrResult {
                     width: w,
@@ -179,5 +217,17 @@ mod tests {
     fn clamps_roi_to_image_bounds() {
         assert_eq!(clamp_roi([-10, -5, 100, 100], 40, 30), [0, 0, 40, 30]);
         assert_eq!(clamp_roi([10, 10, 500, 500], 40, 30), [10, 10, 30, 20]);
+    }
+
+    #[test]
+    fn plans_rois_with_cap_and_empty_skip() {
+        // cap: 81 regions rejected before any inference
+        let many = vec![[0, 0, 10, 10]; MAX_ROIS + 1];
+        assert!(plan_rois(&many, 100, 100).is_err());
+        // degenerate regions clamp to empty and are skipped (None), order preserved
+        let plan = plan_rois(&[[0, 0, 10, 10], [95, 95, 50, 50], [200, 200, 5, 5]], 100, 100).unwrap();
+        assert_eq!(plan[0], Some([0, 0, 10, 10]));
+        assert_eq!(plan[1], Some([95, 95, 5, 5]));
+        assert_eq!(plan[2], None);
     }
 }
