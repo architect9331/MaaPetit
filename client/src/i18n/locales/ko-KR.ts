@@ -887,7 +887,7 @@ export default {
     },
     "marketImage": {
       "read": "스타 프렌즈 마켓에서 읽기",
-      "dropHint": "마켓 공유 이미지를 드래그 / Ctrl+V 붙여넣기 / 선택 (인식은 로컬에서만 수행)",
+      "dropHint": "호성우 마켓에 로그인 후 공유로 공유 이미지를 생성하고, 입력란에 드래그하거나 Ctrl+V로 붙여넣기",
       "unsupportedType": "PNG/JPEG 이미지만 지원",
       "tooLarge": "이미지가 16MiB 제한을 초과했습니다",
       "ocrFailed": "인식 실패. 선명한 공유 이미지로 다시 시도하세요",

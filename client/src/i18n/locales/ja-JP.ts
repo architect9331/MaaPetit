@@ -887,7 +887,7 @@ export default {
     },
     "marketImage": {
       "read": "スターフレンドマーケットから読み取り",
-      "dropHint": "マーケットの共有画像をドラッグ / Ctrl+V で貼り付け / 選択（認識はローカルのみ）",
+      "dropHint": "好星友マーケットにログインし、分享でシェア画像を生成後、入力欄へドラッグ／Ctrl+V 貼り付け",
       "unsupportedType": "PNG/JPEG 画像のみ対応",
       "tooLarge": "画像が 16MiB の上限を超えています",
       "ocrFailed": "認識に失敗しました。より鮮明な共有画像で再試行してください",

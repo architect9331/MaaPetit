@@ -763,7 +763,7 @@ export default {
     },
     "marketImage": {
       "read": "Đọc từ Chợ Star Friends",
-      "dropHint": "Kéo / Ctrl+V dán / chọn ảnh chia sẻ chợ (nhận dạng chỉ trên máy)",
+      "dropHint": "Đăng nhập chợ Star Friends, nhấn Chia sẻ tạo ảnh chia sẻ, rồi kéo thả hoặc Ctrl+V dán ảnh vào ô nhập",
       "unsupportedType": "Chỉ hỗ trợ ảnh PNG/JPEG",
       "tooLarge": "Ảnh vượt giới hạn 16MiB",
       "ocrFailed": "Nhận dạng thất bại; hãy thử lại với ảnh chia sẻ rõ hơn",

@@ -4,7 +4,7 @@ import shop from './fixtures/market-image/shop.json';
 import vegSlots from './fixtures/market-image/veg-slots.json';
 import shopSlots from './fixtures/market-image/shop-slots.json';
 import {
-  parseMarketImage, computeSlotRois, isFatalMarketImageIssue,
+  parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget,
   type OcrBoxDto,
 } from '@/services/marketImageParse';
 import { vegetableRowsFromPayload, shopNamesFromPayload } from '@/services/marketImport';
@@ -114,6 +114,19 @@ describe('parseMarketImage: 异常输入', () => {
     expect(r.payload).not.toBeNull();
     expect(r.issues.map(i => i.code)).toContain('expired_hint');
     expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
+  });
+});
+
+describe('isMarketDropTarget', () => {
+  const inShop = { closest: (sel: string) => (sel === '[data-market-drop="shop"]' ? {} : null) };
+  const inVeg = { closest: (sel: string) => (sel === '[data-market-drop="vegetable_price"]' ? {} : null) };
+  const outside = { closest: () => null };
+  it('命中带本通道 data-market-drop 锚点为 true，其余为 false', () => {
+    expect(isMarketDropTarget(inShop, 'shop')).toBe(true);
+    expect(isMarketDropTarget(inShop, 'vegetable_price')).toBe(false);
+    expect(isMarketDropTarget(inVeg, 'vegetable_price')).toBe(true);
+    expect(isMarketDropTarget(outside, 'shop')).toBe(false);
+    expect(isMarketDropTarget(null, 'shop')).toBe(false);
   });
 });
 

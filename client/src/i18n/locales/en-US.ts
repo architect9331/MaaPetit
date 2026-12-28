@@ -887,7 +887,7 @@ export default {
     },
     "marketImage": {
       "read": "Read from Star Friends Market",
-      "dropHint": "Drag / Ctrl+V paste / pick a market share picture (recognized locally only)",
+      "dropHint": "Log in to the Star Friends Market, tap Share to generate a share picture, then drag or Ctrl+V paste it into the input box",
       "unsupportedType": "Only PNG/JPEG images are supported",
       "tooLarge": "Image exceeds the 16 MiB limit",
       "ocrFailed": "Recognition failed; retry with a sharper share picture",

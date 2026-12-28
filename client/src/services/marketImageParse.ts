@@ -215,6 +215,15 @@ export function refineWithSlots(
   return [...kept, ...active.flatMap(a => a.s)];
 }
 
+/**
+ * Hit-test for drop targets: true when the point's element sits inside the
+ * dialog input area marked by Forms (`data-market-drop`). Pure + DOM-free so
+ * elementFromPoint results can be injected from tests.
+ */
+export function isMarketDropTarget(el: { closest: (selector: string) => unknown } | null, channel: MarketImageChannel): boolean {
+  return el !== null && el.closest(`[data-market-drop="${channel}"]`) != null;
+}
+
 export function parseMarketImage(
   full: OcrBoxDto[],
   slots: OcrBoxDto[][],

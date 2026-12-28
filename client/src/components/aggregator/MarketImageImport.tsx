@@ -3,11 +3,16 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ImagePlus } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import { parseMarketImage, computeSlotRois, isFatalMarketImageIssue, type OcrBoxDto } from '@/services/marketImageParse';
-import { type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
+import { parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget, type OcrBoxDto } from '@/services/marketImageParse';
+import { openExternalUrl } from './aggregatorUtils';
 import { buttonClass } from './AggregatorDialog';
+import { isTauri } from '@/utils/paths';
+import type { MarketImportIdentity, MarketImportVegRow } from '@/services/marketImport';
 
-const MAX_BYTES = 16 * 1024 * 1024;
+// Elevated WebView2 cannot use HTML file inputs (tileArtDesktop.ts) and Tauri
+// swallows DOM drops, so the button only opens the market page and the picture
+// arrives via native onDragDropEvent / paste onto the input area.
+const MARKET_CN_URL = 'https://act.mihoyo.com/planet/event/e20261204market-r3pqf8/index.html?game_biz=hyg_cn';
 
 function toBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
@@ -33,14 +38,12 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
   const lockRef = useRef(false);
 
   const handleFile = useCallback(async (file: File) => {
     if (lockRef.current) return;
     if (!/image\/(png|jpeg)/.test(file.type)) { toast.error(t('aggregator.marketImage.unsupportedType')); return; }
-    if (file.size > MAX_BYTES) { toast.error(t('aggregator.marketImage.tooLarge')); return; }
+    if (file.size > 16 * 1024 * 1024) { toast.error(t('aggregator.marketImage.tooLarge')); return; }
     lockRef.current = true; setBusy(true);
     try {
       const b64 = toBase64(await file.arrayBuffer());
@@ -71,27 +74,60 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
   }, [channel, t, onNames, onRows]);
 
   useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
+    let disposed = false;
+    let unlistenDragDrop: (() => void) | undefined;
+    let removeDomHandlers: (() => void) | undefined;
+    const onDropFile = (file: File | null | undefined) => { if (file) void handleFile(file); };
+    const paste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented) return;
       const file = Array.from(e.clipboardData?.files ?? []).find(f => /image\/(png|jpeg)/.test(f.type));
       if (file) { e.preventDefault(); void handleFile(file); }
     };
-    document.addEventListener('paste', onPaste);
-    return () => document.removeEventListener('paste', onPaste);
-  }, [handleFile]);
+    document.addEventListener('paste', paste);
+    if (isTauri()) {
+      // Native drops report physical pixels; never accept paths from the DOM (mirrors useDesignFiles).
+      void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
+        getCurrentWebview().onDragDropEvent(({ payload }) => {
+          if (disposed || payload.type !== 'drop' || !payload.paths[0]) return;
+          const el = document.elementFromPoint(payload.position.x / window.devicePixelRatio, payload.position.y / window.devicePixelRatio);
+          if (!isMarketDropTarget(el, channel)) return;
+          const path = payload.paths[0];
+          void import('@/utils/tileArtDesktop').then(({ readDrop }) => readDrop(path, 'image'))
+            .then(file => void handleFile(file))
+            .catch(err => toast.error(t(err instanceof Error && err.message === 'size'
+              ? 'aggregator.marketImage.tooLarge'
+              : 'aggregator.marketImage.unsupportedType')));
+        })
+      ).then(stop => { if (disposed) stop(); else unlistenDragDrop = stop; }).catch(() => {});
+    } else {
+      const dragover = (e: DragEvent) => {
+        if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files') || !isMarketDropTarget(e.target as Element | null, channel)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      };
+      const drop = (e: DragEvent) => {
+        if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files') || !isMarketDropTarget(e.target as Element | null, channel)) return;
+        e.preventDefault();
+        onDropFile(e.dataTransfer.files[0]);
+      };
+      document.addEventListener('dragover', dragover);
+      document.addEventListener('drop', drop);
+      removeDomHandlers = () => { document.removeEventListener('dragover', dragover); document.removeEventListener('drop', drop); };
+    }
+    return () => {
+      disposed = true;
+      document.removeEventListener('paste', paste);
+      removeDomHandlers?.();
+      unlistenDragDrop?.();
+    };
+  }, [channel, handleFile, t]);
 
   return (
-    <div
-      className={`space-y-2 rounded-md border border-dashed p-2 ${dragOver ? 'border-accent' : 'border-border'}`}
-      onDragOver={e => { e.preventDefault(); setDragOver(true); }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={e => { e.preventDefault(); setDragOver(false); const f = e.dataTransfer.files[0]; if (f) void handleFile(f); }}
-    >
-      <input ref={inputRef} type="file" accept="image/png,image/jpeg" className="hidden"
-        onChange={e => { const f = e.target.files?.[0]; if (f) void handleFile(f); e.target.value = ''; }} />
-      <button type="button" disabled={disabled || busy} className={`${buttonClass} mp-btn-sm`} onClick={() => inputRef.current?.click()}>
+    <>
+      <button type="button" disabled={disabled || busy} className={`${buttonClass} mp-btn-sm`} onClick={() => void openExternalUrl(MARKET_CN_URL)}>
         <ImagePlus size={15} />{t(busy ? 'common.loading' : 'aggregator.marketImage.read')}
       </button>
-      <p className="text-xs text-text-muted">{t('aggregator.marketImage.dropHint')}</p>
-    </div>
+      <p className="basis-full text-xs text-text-muted">{t('aggregator.marketImage.dropHint')}</p>
+    </>
   );
 }

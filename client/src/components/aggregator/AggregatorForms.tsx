@@ -597,14 +597,26 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
             <label htmlFor={id + '-names'} className="font-medium">{t('aggregator.batchNames')}</label>
             <span className="ml-auto tabular-nums text-text-muted">{splitShopItemNames(names).length}/50</span>
           </div>
-          <textarea id={id + '-names'} className={`${inputClass} block min-h-32 resize-y`}
+          <textarea id={id + '-names'} data-market-drop="shop" className={`${inputClass} block min-h-32 resize-y`}
             value={names} onChange={e => { setError(''); setNames(e.target.value); }} placeholder={t('aggregator.batchHint')} />
-          {isTauri() && <div className="flex flex-wrap items-center gap-2">
-            <button type="button" disabled={busy || ocrBusy} className="mp-btn mp-btn-sm" onClick={() => void triggerShopOcrCapture()}>
+          {(isTauri() || marketImportEnabled) && <div className="flex flex-wrap items-center gap-2">
+            {isTauri() && <button type="button" disabled={busy || ocrBusy} className="mp-btn mp-btn-sm" onClick={() => void triggerShopOcrCapture()}>
               <Camera size={15} />{t(ocrBusy ? 'aggregator.ocr.capturing' : 'aggregator.ocr.captureNow')}
-            </button>
-            <HelpTip alwaysVisible content={t('aggregator.ocr.hint', { hotkey: ocrHotkey })} />
-            <div className="ml-auto flex items-center gap-2">
+            </button>}
+            {isTauri() && <HelpTip alwaysVisible content={t('aggregator.ocr.hint', { hotkey: ocrHotkey })} />}
+            {marketImportEnabled && <MarketImageImport
+              channel="shop"
+              disabled={busy}
+              onNames={(names, identity) => {
+                const res = mergeShopNames(namesRef.current, names);
+                namesRef.current = res.next;
+                setNames(res.next);
+                fillIdentityIfEmpty(identity);
+                toast.success(t('aggregator.marketImage.copiedShop', { count: res.added }));
+                if (res.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: res.duplicates }));
+              }}
+            />}
+            {isTauri() && <div className="ml-auto flex items-center gap-2">
               <button type="button" className="mp-kbd hover:text-accent" aria-pressed={recordingHotkey}
                 aria-label={recordingHotkey ? t('aggregator.ocr.pressAnyKey') : t('aggregator.ocr.hotkeyLabel', { hotkey: ocrHotkey })}
                 data-mp-tooltip={t(recordingHotkey ? 'aggregator.ocr.pressAnyKey' : 'optionEditor.hotkeyPlaceholder')}
@@ -617,20 +629,8 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
                 onClick={() => setOcrHotkeyEnabled(prev => !prev)}>
                 <SwitchTrack checked={ocrHotkeyEnabled} />
               </button>
-            </div>
+            </div>}
           </div>}
-          {marketImportEnabled && <MarketImageImport
-            channel="shop"
-            disabled={busy}
-            onNames={(names, identity) => {
-              const res = mergeShopNames(namesRef.current, names);
-              namesRef.current = res.next;
-              setNames(res.next);
-              fillIdentityIfEmpty(identity);
-              toast.success(t('aggregator.marketImage.copiedShop', { count: res.added }));
-              if (res.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: res.duplicates }));
-            }}
-          />}
           {ocrHotkeyError && <p role="alert" className="text-caption text-error">{ocrHotkeyError}</p>}
           {catalogChecking && (
             <p role="status" className="text-xs text-text-muted">{t('aggregator.catalog.checking')}</p>
@@ -673,7 +673,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
             </div>
           )}
         </div>}
-        {channel === 'vegetable_price' && <div className="space-y-3">
+        {channel === 'vegetable_price' && <div className="space-y-3" data-market-drop="vegetable_price">
           {marketImportEnabled && <MarketImageImport
             channel="vegetable_price"
             disabled={busy}

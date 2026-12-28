@@ -887,7 +887,7 @@ export default {
     },
     "marketImage": {
       "read": "從好星友市集讀取",
-      "dropHint": "拖曳 / Ctrl+V 貼上 / 點擊選擇市集分享圖（僅本機辨識）",
+      "dropHint": "登入好星友市集，點擊分享產生分享圖後，拖曳 / 複製Ctrl+V 貼上 分享圖至輸入框",
       "unsupportedType": "僅支援 PNG/JPEG 圖片",
       "tooLarge": "圖片超過 16MiB 上限",
       "ocrFailed": "辨識失敗，請重試或改用清晰分享圖",
