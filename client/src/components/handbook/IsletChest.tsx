@@ -5,17 +5,21 @@
 import { Check } from 'lucide-react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
+import { marketItemName } from '@/components/aggregator/aggregatorLocale';
 
 export interface ChestMark {
   opened: boolean;
   onToggle: () => void;
-  /** 丰饶宝箱内含的创想卡；该岛宝箱不含创想卡时为 null */
+  /** 丰饶宝箱内含的创想卡（简体中文标准名）；该岛宝箱不含创想卡时为 null */
   card?: string | null;
 }
 
 /** 详情里的一行：名称、内含创想卡与标记按钮 */
 export function IsletChestRow({ opened, onToggle, card }: ChestMark) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
+  const displayCard = card ? marketItemName(card, locale) : null;
   return (
     <div className="flex items-center justify-between gap-2" data-islet-chest={opened ? 'opened' : 'unopened'}>
       <div className="min-w-0 flex flex-col gap-0.5">
@@ -24,12 +28,11 @@ export function IsletChestRow({ opened, onToggle, card }: ChestMark) {
           <span
             className={clsx(
               'text-xs truncate',
-              card ? 'font-medium text-text-primary' : 'text-text-muted',
+              displayCard ? 'font-medium text-text-primary' : 'text-text-muted',
             )}
             data-islet-chest-card={card ?? ''}
-            title={card ? t('handbook.chest.card', { name: card }) : t('handbook.chest.noCard')}
           >
-            {card ? t('handbook.chest.card', { name: card }) : t('handbook.chest.noCard')}
+            {displayCard ? t('handbook.chest.card', { name: displayCard }) : t('handbook.chest.noCard')}
           </span>
         )}
       </div>
@@ -43,6 +46,21 @@ export function IsletChestRow({ opened, onToggle, card }: ChestMark) {
         <span>{t(opened ? 'handbook.chest.opened' : 'handbook.chest.mark')}</span>
       </button>
     </div>
+  );
+}
+
+/** 网格卡片与列表行复用的丰饶宝箱创想卡标签 */
+export function IsletChestCardLabel({ card }: { card: string }) {
+  const { t, i18n } = useTranslation();
+  const locale = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
+  const displayCard = marketItemName(card, locale);
+  return (
+    <span
+      className="text-caption text-text-secondary truncate"
+      data-islet-chest-card={card}
+    >
+      {t('handbook.chest.card', { name: displayCard })}
+    </span>
   );
 }
 

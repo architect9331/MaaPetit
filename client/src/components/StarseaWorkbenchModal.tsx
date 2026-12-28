@@ -4,7 +4,7 @@ import { uiLanguage } from '@/i18n';
 import { Check, ChevronRight, Map as MapIcon, MapPin, X } from 'lucide-react';
 import { HandbookBatchMarkButton } from './handbook/HandbookBatchMarkButton';
 import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
-import { IsletChestBadge, IsletChestFilter, IsletChestRow, type ChestMark } from './handbook/IsletChest';
+import { IsletChestBadge, IsletChestCardLabel, IsletChestFilter, IsletChestRow, type ChestMark } from './handbook/IsletChest';
 import clsx from 'clsx';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { handbookName, isVietnameseLanguage, localizedItemName, neighborText } from '@/utils/handbook';
@@ -1097,15 +1097,7 @@ export function StarseaWorkbenchModal({
                                   </span>
                                 )}
                               </div>
-                              {chestCard && (
-                                <span
-                                  className="text-caption text-text-secondary truncate"
-                                  data-islet-chest-card={chestCard}
-                                  title={t('handbook.chest.card', { name: chestCard })}
-                                >
-                                  {t('handbook.chest.card', { name: chestCard })}
-                                </span>
-                              )}
+                              {chestCard && <IsletChestCardLabel card={chestCard} />}
                             </div>
                           </div>
 
@@ -1216,15 +1208,7 @@ export function StarseaWorkbenchModal({
                                 )}
                                 {chests.owned.has(item.id) && <IsletChestBadge />}
                               </div>
-                              {chestCard && (
-                                <span
-                                  className="text-caption text-text-secondary truncate"
-                                  data-islet-chest-card={chestCard}
-                                  title={t('handbook.chest.card', { name: chestCard })}
-                                >
-                                  {t('handbook.chest.card', { name: chestCard })}
-                                </span>
-                              )}
+                              {chestCard && <IsletChestCardLabel card={chestCard} />}
                               {specialtyNames.length > 0 && (
                                 <div
                                   data-starsea-l2-specs={item.id}

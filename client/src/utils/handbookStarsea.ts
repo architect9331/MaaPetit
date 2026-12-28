@@ -1,4 +1,5 @@
 import data from '@/data/handbook/starsea.json';
+import { marketItemName } from '@/components/aggregator/aggregatorLocale';
 import { matchesHandbookQuery, type HandbookNames } from './handbook';
 import { creatureById } from './handbookCreatures';
 
@@ -64,7 +65,7 @@ export const chestCardByIsletId: Readonly<Record<string, string>> = {
   cascade: '向日葵砖火炉',
   claypot: '向日葵路灯',
   harborside: '向日葵拱门',
-  'dragon-fruit-village': '向日葵砖水池',
+  'dragon-fruit-village': '向日葵花砖水池',
   'bluehole-cliffs': '向日葵流水池',
   'sunward-steps': '向日葵编织吊椅',
   'night-market': '向日葵双耳陶罐',
@@ -80,8 +81,21 @@ export const chestCardByIsletId: Readonly<Record<string, string>> = {
   fjord: '报喜斑粉蝶挂画',
 };
 
+const CHEST_CARD_SEARCH_LOCALES = ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'] as const;
+
 export function getIsletChestCard(isletId: string): string | null {
   return chestCardByIsletId[isletId] ?? null;
+}
+
+export function getLocalizedIsletChestCard(isletId: string, language: string): string | null {
+  const card = chestCardByIsletId[isletId];
+  return card ? marketItemName(card, language) : null;
+}
+
+function getIsletChestCardSearchNames(isletId: string): string[] {
+  const card = chestCardByIsletId[isletId];
+  if (!card) return [];
+  return [card, ...CHEST_CARD_SEARCH_LOCALES.map((lang) => marketItemName(card, lang))];
 }
 
 export const isletById = new Map(islets.map((islet) => [islet.id, islet]));
@@ -127,7 +141,7 @@ export function filterIslets(region: string, query: string) {
     matchesHandbookQuery(query, ...Object.values(islet.names)) ||
     getIsletCreatureIds(islet).some((id) => matchesHandbookQuery(query, ...Object.values(getCreatureReference(id).names ?? {}), `#${id}`)) ||
     islet.specialties.some(({ itemId }) => matchesHandbookQuery(query, ...Object.values(starItems[itemId] ?? {}))) ||
-    (chestCardByIsletId[islet.id] ? matchesHandbookQuery(query, chestCardByIsletId[islet.id]) : false)
+    (chestCardByIsletId[islet.id] ? matchesHandbookQuery(query, ...getIsletChestCardSearchNames(islet.id)) : false)
   ));
 }
 
