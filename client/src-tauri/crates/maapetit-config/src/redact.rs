@@ -33,15 +33,15 @@ pub(super) fn remove_legacy_webhooks(config: &mut Value) -> usize {
 /// 返回删除的字段数量。保留 `credentialStorage` / `credentialVersion` 等非敏感元数据，
 /// 但 `*Last4`、`*Configured` 也一并删除，避免备份泄露凭据是否存在及其尾号。
 pub(super) fn strip_credential_fields(value: &mut Value) -> usize {
-    remove_legacy_webhooks(value) + scrub_fields(value, "")
+    remove_legacy_webhooks(value) + scrub_fields(value, "", false)
 }
 
 // Keep authenticated envelopes for local rollback. Legacy XOR, plaintext secrets,
 // channel identifiers and unknown/future channel fields never go into backups.
-fn scrub_fields(value: &mut Value, parent: &str) -> usize {
+fn scrub_fields(value: &mut Value, parent: &str, notification_field: bool) -> usize {
     match value {
         Value::Object(map) => {
-            if parent == "configs"
+            if notification_field && parent == "configs"
                 || (parent.is_empty()
                     && map
                         .get("type")
@@ -51,7 +51,7 @@ fn scrub_fields(value: &mut Value, parent: &str) -> usize {
             {
                 return scrub_notification_channel(map);
             }
-            if parent == "delivery" {
+            if notification_field && parent == "delivery" {
                 return scrub_notification_delivery(map);
             }
             let mut removed = 0;
@@ -69,12 +69,12 @@ fn scrub_fields(value: &mut Value, parent: &str) -> usize {
                     removed += 1;
                     return false;
                 }
-                removed += scrub_fields(child, key);
+                removed += scrub_fields(child, key, parent == "externalNotification");
                 true
             });
             removed
         }
-        Value::Array(items) => items.iter_mut().map(|v| scrub_fields(v, parent)).sum(),
+        Value::Array(items) => items.iter_mut().map(|v| scrub_fields(v, parent, notification_field)).sum(),
         _ => 0,
     }
 }
@@ -122,15 +122,29 @@ fn scrub_notification_channel(map: &mut serde_json::Map<String, Value>) -> usize
 /// Positive whitelist projection for `settings.externalNotification.delivery` in backups.
 fn scrub_notification_delivery(map: &mut serde_json::Map<String, Value>) -> usize {
     let mut removed = 0usize;
-    map.retain(|key, _| {
-        let allowed = key == "qqCommands"
-            || crate::channel_fields::DELIVERY_FIELDS.contains(&key.as_str());
+    map.retain(|key, value| {
+        let allowed = match key.as_str() {
+            "detailLevel" => matches!(value.as_str(), Some("compact" | "detailed")),
+            "qqCommands" => value.is_boolean(),
+            name => value.is_boolean() && crate::channel_fields::DELIVERY_FIELDS.contains(&name),
+        };
         if !allowed {
             removed += 1;
         }
         allowed
     });
     removed
+}
+
+#[test]
+fn delivery_projection_is_scoped_and_typed() {
+    use serde_json::json;
+    let mut value = json!({"delivery":{"keep":1},"configs":[{"keep":1}],
+        "externalNotification":{"delivery":{"qqCommands":{"token":"secret"},"detailLevel":"secret","enable":true}}});
+    scrub_fields(&mut value, "", false);
+    assert_eq!(value["delivery"]["keep"], 1);
+    assert_eq!(value["configs"][0]["keep"], 1);
+    assert_eq!(value["externalNotification"]["delivery"], json!({"enable":true}));
 }
 
 fn is_credential_key(key: &str) -> bool {

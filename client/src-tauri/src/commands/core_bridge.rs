@@ -30,6 +30,12 @@ use maapetit_update::{ChangesJson, DownloadResult, GitHubFetchError, GitHubRelea
 // Aggregator
 // ============================================================================
 
+/// Read the public Bugu Tunes catalog through the fixed local proxy.
+#[tauri::command]
+pub async fn get_bugu_tunes_songs() -> Result<Value, String> {
+    maapetit_web::music_library::get_bugu_tunes_songs_impl().await
+}
+
 #[tauri::command]
 pub async fn aggregator_fetch(
     state: State<'_, Arc<AggregatorState>>,
