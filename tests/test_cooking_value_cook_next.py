@@ -21,7 +21,7 @@ from maapetit.agent.next.l2.cooking_catalog import CookingCatalogVision
 from maapetit.agent.next.l2.cooking_picker import SlotIcon
 from maapetit.agent.next.l3 import PENDING, CookRun, RecipeCatalogMacros
 from maapetit.agent.next.l4.cooking_auto_cook import Recipes
-from maapetit.agent.next.l4.cooking_value_cook import OPEN_TO, Pantry, value_cook_task
+from maapetit.agent.next.l4.cooking_value_cook import LEAST, LOOSER, OPEN_TO, Pantry, value_cook_task
 from maapetit.agent.next.l4.cooking_value_plan import (
     Combo, Unit, best, only_choice, portions, rounding, sale, schedule,
 )
@@ -488,7 +488,32 @@ class ValueCookTaskTest(unittest.TestCase):
         """青鱼 1★ + 2★ (16 + 18 = 34) would add 0.2, but one fish does not go into two slots."""
         screen = self.kitchen(("青鱼", 1, 0, 50), ("青鱼", 2, 0, 50))
         self.assertTrue(self.run_task(screen))
-        self.assertEqual((screen.starts, screen.logs[-1]), (0, "性价比做饭结束：没有划算的搭配了。"))
+        self.assertEqual((screen.starts, screen.logs[-2:]), (0, ["「凑整要求」放宽了也没有能做的搭配。",
+                                                               "性价比做饭结束：没有划算的搭配了。"]))
+
+    def test_the_end_says_what_a_looser_choice_would_still_make(self):
+        """青鱼 1★ + 水虎鱼 2★ (16 + 18 = 34) adds 0.2, 草鱼 + 青鱼 (14 + 16 = 30) nothing, and no pair 0.4."""
+        end = "性价比做饭结束：没有划算的搭配了。"
+        stacks = ("青鱼", 1, 0, 40), ("水虎鱼", 2, 0, 6), ("草鱼", 1, 0, 9)
+        said = {"best": ["「凑整要求」放宽到「+0.2 及以上」还能做 6 份，放宽到「不少卖就做」还能做 15 份。", end],
+                "good": ["「凑整要求」放宽到「不少卖就做」还能做 9 份。", end]}
+        for least, made in (("best", 0), ("good", 6), ("even", 15)):  # as many as was said they would
+            with self.subTest(least=least):
+                screen = self.kitchen(*stacks)
+                self.assertTrue(self.run_task(screen, least=least), screen.logs)
+                self.assertEqual((self.metrics["portions"], screen.logs[-1]), (made, end))
+                self.assertEqual([line for line in screen.logs if "放宽" in line], said.get(least, [])[:1])
+        screen = self.kitchen(*stacks)
+        self.assertTrue(self.run_task(screen, least="best", preview=True))
+        self.assertEqual((screen.starts, screen.logs[-2:]), (0, said["best"]))
+        # With a plan there is no need for it, and after cooking it goes by what is left.
+        stacks = ("青鱼", 1, 0, 20), ("鲫鱼", 1, 0, 6), ("水虎鱼", 2, 0, 6)
+        screen = self.kitchen(*stacks)
+        self.assertTrue(self.run_task(screen, least="best", preview=True))
+        self.assertFalse(any("放宽" in line for line in screen.logs), screen.logs)
+        self.assertTrue(self.run_task(screen, least="best"))
+        self.assertEqual((self.metrics["portions"], screen.logs[-2:]),
+                         (6, ["「凑整要求」放宽到「+0.2 及以上」还能做 6 份。", end]))
 
     def test_only_a_dish_at_its_best_is_cooked(self):
         screen = self.kitchen(("草鱼", 1, 0, 30))
@@ -598,6 +623,11 @@ class ValueCookWiringTest(unittest.TestCase):
                     marked = [case["name"] for case in option["cases"] if mark in text[case["label"][1:]].lower()]
                     self.assertEqual(marked, [option["default_case"]], (locale, name))
         self.assertEqual([options[f"ValueCook_{name}"]["default_case"] for name in ("Least", "MaxStars")], ["best", "2"])
+        # The log calls the looser choices what the option calls them.
+        text = json.loads((ROOT / "resource" / "i18n" / "zh_cn.json").read_text(encoding="utf-8"))
+        self.assertEqual([wish for wish in LEAST if wish not in LOOSER], ["best"])
+        for wish, name in LOOSER.items():
+            self.assertTrue(text[f"option.ValueCook_Least.case.{wish}"].startswith(name), name)
 
     def test_the_overlay_has_its_words_in_every_language(self):
         source = (ROOT / "src/maapetit/agent/next/l4/cooking_value_cook.py").read_text(encoding="utf-8")

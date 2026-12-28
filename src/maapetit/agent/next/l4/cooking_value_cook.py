@@ -48,6 +48,7 @@ from .cooking_value_plan import Combo, Unit, best, only_choice, schedule, signed
 TASK = "性价比做饭"
 PERFECT = 4  # proficiency 完美: × 1.2. The levels below it sell for × 1, × 1.1 and × 1.15
 LEAST = {"best": 4, "good": 2, "even": 0}  # 凑整要求: the least the rounding is to add, in tenths
+LOOSER = {"good": "+0.2 及以上", "even": "不少卖就做"}  # its choices below 只做 +0.4, as the option names them
 # What each kind of ingredient is open to when the task does not say (a tier of ``load_tiers``).
 OPEN_TO = {"fruit": "tree", "vegetable": "crop", "fish": "home", "flower": "shop"}
 KIND_NAMES = {"fruit": "水果", "vegetable": "蔬菜", "fish": "鱼和海鲜", "flower": "花"}
@@ -317,6 +318,21 @@ def _plan_text(plan: Sequence[Combo], limit: int) -> str:
     return "\n".join([f"搭配方案{'' if limit else '（做到没有划算的搭配为止）'}：{len(plan)} 种搭配，共 {total.describe()}。", *lines])
 
 
+def _say_looser(stove: StoveMacros, pantry: Pantry, least: int) -> None:
+    """Nothing is left at ``least``: say how many portions the looser choices of 凑整要求 would still
+    make, each that adds some to the one before."""
+    looser = [wish for wish in LOOSER if LEAST[wish] < least]
+    more, made = [], 0
+    for wish in looser:
+        plan = schedule(pantry.slots, pantry.stock, least=LEAST[wish], twice=pantry.twice)
+        count = sum(combo.portions for combo in plan)
+        if count > made:
+            more.append(f"放宽到「{LOOSER[wish]}」还能做 {count} 份")
+            made = count
+    if looser:
+        stove.log("「凑整要求」" + ("，".join(more) or "放宽了也没有能做的搭配") + "。")
+
+
 def value_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
     """The task ``maapetit.next.value_cook`` (registered in ``next.wiring``): the dish selected at the
     stove, which has to be at 完美. With ``preview`` it only reads the lists and says what it would
@@ -399,6 +415,8 @@ def value_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
             if preview:
                 for combo in plan:
                     takings.add(combo, combo.portions)
+                if not plan:
+                    _say_looser(stove, pantry, least)
                 return end("只看方案，没有做菜" if plan else NO_PAIR_TEXT, done=True)
             reason, detail = cook_combinations(stove, pantry, account, settings, least, takings, board)
         except MacroFailed as error:
@@ -409,6 +427,8 @@ def value_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
         why = NO_PAIR_TEXT if reason == NO_PAIR else STOP_TEXT.get(reason, reason)
         if takings.portions:
             stove.log(f"「{dish}」做了 {takings.describe()}。")
+        if reason == NO_PAIR:
+            _say_looser(stove, pantry, least)
         finished = end(why + (f"（{detail}）" if detail else ""), done=reason == NO_PAIR or outcome(reason) == "done")
         record_task_metrics(rounds=takings.rounds, stop_reason=reason, portions=takings.portions,
                             max_portions=settings.max_portions, max_quality=settings.max_quality)

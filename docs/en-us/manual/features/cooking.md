@@ -52,7 +52,15 @@ A dish at Perfect sells for the total resale value of its ingredients plus 20%, 
 
 1. In the game, open the recipe list at a stove and **select a dish at Perfect proficiency**, such as Catch of the Day Soup. From the lowest of the four proficiency levels to the highest, a dish sells for 1, 1.1, 1.15 and 1.2 times the total resale value of its ingredients. Below Perfect you do not get the best return, so the task asks you to raise the proficiency first and cooks nothing.
 2. Add **Best-Value Cooking** to your current tab, change the options if you like, and click **Start Tasks**.
-3. The task opens the ingredient lists of the slots on the right, reads how many of each usable ingredient you have, and writes its plan to the log. It then starts with the combination that gains the most. When one combination is done it moves on to the next, until no worthwhile combination is left, the portions are made, or the backpack is full.
+3. The task opens the ingredient lists of the slots on the right, reads how many of each usable ingredient you have, and writes its plan to the log. It then starts with the combination that gains the most. When one combination is done it moves on to the next, until no worthwhile combination is left, the portions are made, or the backpack is full. When no worthwhile combination is left, the log says how many portions a looser **Rounding gain** would still make.
+
+When several fish dishes share the same fish, cook the ones that use the fewest white fish first. This order usually earns the most:
+
+1. Fruit with a purple fish, such as Fruit-Crusted Baked Fish and Fruit-Infused Fish Stew.
+2. A purple fish with any fish, such as Campfire-Grilled Fish.
+3. Any two fish, such as Catch of the Day Soup.
+
+The fruit allowed by default is Plum and Mango, and only a few purple fish gain 0.4 Dough with them. The other purple fish need another fish as their partner. Cooking Catch of the Day Soup first would use up the white fish they need, while white fish go together easily and can still be used at the end. The first two kinds have a slot that takes only purple fish, so set **Ingredient Quality Range** to Purple & Below.
 
 | Option | Values | Description |
 | --- | --- | --- |
