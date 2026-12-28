@@ -147,6 +147,15 @@
                 "zh-cn": "农作物与堆肥、花朵杂交、165 道料理食谱三大离线规划工作台。",
                 "en-us": "Offline workbenches for crops and fertilizer, flower hybridizing, and all 165 cooking recipes."
               }
+            },
+            {
+              "slug": "manual/features/market-bridge",
+              "file": "manual/features/market-bridge.md",
+              "title": { "zh-cn": "好星友市集导入", "en-us": "Star Friends Market Import" },
+              "description": {
+                "zh-cn": "用桥接脚本从官方好星友市集一键导入商店商品与今日菜价到聚合站发布表单。",
+                "en-us": "Import shop items and daily crop prices from the official Star Friends Market into aggregator publish forms via a bridge script."
+              }
             }
           ]
         },

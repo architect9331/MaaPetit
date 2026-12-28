@@ -86,3 +86,4 @@ Add these from **Add Task -> Game Control** and reorder them freely for unattend
 - [Auto Tree Chopping](tree-chopping.md): Chops trees along a white-line route; route layout and options.
 - [Resident Assist (11 Items)](resident-assist.md): Lightweight helpers for manual exploration, global hotkeys, dialogue menu protection, and pickup filters.
 - [Planning Workbenches](workbenches.md): Offline calculators and trackers for crops & N-P-K compost, flower hybridizing, and all 165 cooking recipes.
+- [Star Friends Market Import](market-bridge.md): Copy shop items and daily crop prices from the official market page with a bridge script and paste them straight into publish forms; your login never leaves the browser.
