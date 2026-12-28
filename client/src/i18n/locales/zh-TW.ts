@@ -748,6 +748,25 @@ export default {
         "recognitionFailed": "OCR 辨識失敗，請稍後重試。"
       }
     },
+    "marketBridge": {
+      "import": "從好星友市集匯入",
+      "pastePlaceholder": "貼上橋接腳本複製的 JSON 資料",
+      "pasteConfirm": "匯入",
+      "copiedShop": "已匯入 {{count}} 件商品",
+      "copiedVegetable": "已匯入 {{count}} 條菜價",
+      "duplicates": "{{count}} 件重複已略過",
+      "rejected": "{{count}} 項不符合規則已略過",
+      "expired": "市集資料可能已過期，請核對後再發布",
+      "clipboardFailed": "無法讀取剪貼簿，請手動貼上資料",
+      "errors": {
+        "invalid_json": "資料格式無效，請重新複製",
+        "too_large": "資料過大，已拒絕",
+        "unsupported_source": "資料來源不受支援",
+        "unsupported_version": "資料版本不受支援，請更新橋接腳本",
+        "empty_data": "沒有可匯入的資料",
+        "truncated": "超過 50 件上限，已截斷"
+      }
+    },
     "friendRow": "好友菜價 · 第{{count}}組",
     "removeRow": "移除此列",
     "addFriend": "新增一組好友菜價",

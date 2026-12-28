@@ -748,6 +748,25 @@ export default {
         "recognitionFailed": "OCR 인식에 실패했습니다. 다시 시도해 주세요."
       }
     },
+    "marketBridge": {
+      "import": "스타 프렌즈 마켓에서 가져오기",
+      "pastePlaceholder": "브리지 스크립트로 복사한 JSON 붙여넣기",
+      "pasteConfirm": "가져오기",
+      "copiedShop": "상점 상품 {{count}}개 가져옴",
+      "copiedVegetable": "작물 시세 {{count}}건 가져옴",
+      "duplicates": "중복 {{count}}건 건너뜀",
+      "rejected": "규칙에 맞지 않는 {{count}}건 건너뜀",
+      "expired": "마켓 데이터가 오래되었을 수 있습니다. 확인 후 게시하세요",
+      "clipboardFailed": "클립보드를 읽을 수 없습니다. 데이터를 직접 붙여넣어 주세요",
+      "errors": {
+        "invalid_json": "데이터 형식이 올바르지 않습니다. 다시 복사하세요",
+        "too_large": "데이터가 너무 커서 거부되었습니다",
+        "unsupported_source": "지원하지 않는 데이터 출처입니다",
+        "unsupported_version": "지원하지 않는 데이터 버전입니다. 브리지 스크립트를 업데이트하세요",
+        "empty_data": "가져올 데이터가 없습니다",
+        "truncated": "50개 한도를 초과하여 잘랐습니다"
+      }
+    },
     "friendRow": "친구 시세 · {{count}}번째 그룹",
     "removeRow": "행 삭제",
     "addFriend": "친구 시세 추가",

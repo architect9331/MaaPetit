@@ -624,6 +624,25 @@ export default {
         "recognitionFailed": "Nhận dạng OCR thất bại. Vui lòng thử lại."
       }
     },
+    "marketBridge": {
+      "import": "Nhập từ Chợ Star Friends",
+      "pastePlaceholder": "Dán JSON do script cầu nối sao chép",
+      "pasteConfirm": "Nhập",
+      "copiedShop": "Đã nhập {{count}} món đồ cửa hàng",
+      "copiedVegetable": "Đã nhập {{count}} giá cây trồng",
+      "duplicates": "Đã bỏ qua {{count}} mục trùng lặp",
+      "rejected": "Đã bỏ qua {{count}} mục không hợp quy tắc",
+      "expired": "Dữ liệu chợ có thể đã cũ; hãy kiểm tra trước khi đăng",
+      "clipboardFailed": "Không đọc được bộ nhớ tạm; hãy dán dữ liệu thủ công",
+      "errors": {
+        "invalid_json": "Định dạng dữ liệu không hợp lệ; hãy sao chép lại",
+        "too_large": "Dữ liệu quá lớn; đã từ chối",
+        "unsupported_source": "Nguồn dữ liệu không được hỗ trợ",
+        "unsupported_version": "Phiên bản dữ liệu không được hỗ trợ; hãy cập nhật script cầu nối",
+        "empty_data": "Không có dữ liệu để nhập",
+        "truncated": "Vượt quá giới hạn 50 mục; đã cắt bớt"
+      }
+    },
     "friendRow": "Giá của bạn bè · nhóm {{count}}",
     "removeRow": "Xóa dòng",
     "addFriend": "Thêm giá của bạn bè",

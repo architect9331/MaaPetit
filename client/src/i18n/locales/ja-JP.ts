@@ -748,6 +748,25 @@ export default {
         "recognitionFailed": "OCR 認識に失敗しました。もう一度お試しください。"
       }
     },
+    "marketBridge": {
+      "import": "スターフレンドマーケットからインポート",
+      "pastePlaceholder": "ブリッジスクリプトでコピーした JSON データを貼り付けてください",
+      "pasteConfirm": "インポート",
+      "copiedShop": "{{count}} 件の商品をインポートしました",
+      "copiedVegetable": "{{count}} 件の作物価格をインポートしました",
+      "duplicates": "重複 {{count}} 件をスキップしました",
+      "rejected": "ルールに合わない {{count}} 件をスキップしました",
+      "expired": "マーケットのデータが古くなっている可能性があります。確認してから公開してください",
+      "clipboardFailed": "クリップボードを読み取れません。データを貼り付けてください",
+      "errors": {
+        "invalid_json": "データ形式が無効です。もう一度コピーしてください",
+        "too_large": "データが大きすぎるため拒否されました",
+        "unsupported_source": "サポートされていないデータソースです",
+        "unsupported_version": "サポートされていないデータバージョンです。ブリッジスクリプトを更新してください",
+        "empty_data": "インポートできるデータがありません",
+        "truncated": "50件の上限を超えたため切り捨てられました"
+      }
+    },
     "friendRow": "フレンド価格・{{count}}組目",
     "removeRow": "行を削除",
     "addFriend": "フレンド価格を追加",

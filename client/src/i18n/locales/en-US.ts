@@ -748,6 +748,25 @@ export default {
         "recognitionFailed": "OCR recognition failed. Please try again."
       }
     },
+    "marketBridge": {
+      "import": "Import from Star Friends Market",
+      "pastePlaceholder": "Paste the JSON copied by the bridge script",
+      "pasteConfirm": "Import",
+      "copiedShop": "Imported {{count}} shop items",
+      "copiedVegetable": "Imported {{count}} crop prices",
+      "duplicates": "{{count}} duplicates skipped",
+      "rejected": "{{count}} invalid entries skipped",
+      "expired": "Market data may be stale; verify before publishing",
+      "clipboardFailed": "Cannot read clipboard; paste the data manually",
+      "errors": {
+        "invalid_json": "Invalid data format; copy again",
+        "too_large": "Data too large; rejected",
+        "unsupported_source": "Unsupported data source",
+        "unsupported_version": "Unsupported data version; update the bridge script",
+        "empty_data": "Nothing to import",
+        "truncated": "Exceeded the 50-item limit; truncated"
+      }
+    },
     "friendRow": "Friend prices · group {{count}}",
     "removeRow": "Remove row",
     "addFriend": "Add friend prices",
