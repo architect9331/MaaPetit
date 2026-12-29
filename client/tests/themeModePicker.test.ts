@@ -1,0 +1,97 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+const picker = readFileSync(
+  new URL('../src/components/settings/basic/ThemeModePicker.tsx', import.meta.url),
+  'utf8',
+);
+const appearance = readFileSync(
+  new URL('../src/components/settings/basic/AppearanceSection.tsx', import.meta.url),
+  'utf8',
+);
+const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
+
+describe('theme mode picker', () => {
+  it('replaces the segmented text control with preview orbs', () => {
+    // Three text labels carried no preview for the most visual setting on the page.
+    expect(appearance).toContain('<ThemeModePicker');
+    expect(appearance).not.toContain('<Segmented');
+    expect(appearance).not.toContain('theme${value.charAt');
+  });
+
+  it('gives every mode its own button, including system', () => {
+    // Following the system must be a visible option, not a second press on whichever mode
+    // happens to be active.
+    expect(picker).toContain("{ mode: 'light' as const");
+    expect(picker).toContain("{ mode: 'dark' as const");
+    expect(picker).toContain("{ mode: 'system' as const");
+    // A plain select: no toggle-back-to-system trick.
+    expect(picker).toContain('onClick={() => onChange(mode)}');
+    expect(picker).not.toContain("value === mode ? 'system'");
+  });
+
+  it('marks exactly one mode as selected and the live appearances as active', () => {
+    expect(picker).toContain('const selected = value === mode');
+    expect(picker).toContain("const live = mode === 'system' ? selected : selected || value === 'system'");
+    // aria-checked follows the real selection, so a screen reader hears one checked radio.
+    expect(picker).toContain('aria-checked={selected}');
+    expect(picker).toContain("data-selected={selected ? 'true' : 'false'}");
+  });
+
+  it('is a radiogroup so the orbs stay keyboard reachable', () => {
+    expect(picker).toContain('role="radiogroup"');
+    expect(picker).toContain('role="radio"');
+  });
+
+  it('previews the system orb with the appearance the OS actually reports', () => {
+    // A split light/dark graphic described an abstraction; the orb now shows the result of
+    // choosing "system", which is whatever appearance is currently in effect.
+    expect(picker).toContain('resolved');
+    expect(picker).toContain("const preview = mode === 'system' ? resolved : mode");
+    expect(picker).toContain('data-preview={preview}');
+    // The half-and-half graphic is gone.
+    expect(css).not.toContain('linear-gradient(to right, transparent 50%, #15171c 50%)');
+    expect(css).not.toMatch(/data-mode='system'\] \.mp-theme-mode-orb/);
+    // Both preview values share the same painting rules as the concrete modes.
+    expect(css).toMatch(/\.mp-theme-mode\[data-preview='light'\] \.mp-theme-mode-orb\s*\{[^}]*background-color:\s*var\(--color-bg-primary\)/s);
+    expect(css).toMatch(/\.mp-theme-mode\[data-preview='dark'\] \.mp-theme-mode-orb\s*\{[^}]*background-color:\s*#15171c/s);
+  });
+
+  it('follows the OS while the dialog is open', () => {
+    // Reading matchMedia once would leave the preview stale after a system theme change.
+    expect(appearance).toContain("useMediaQuery('(prefers-color-scheme: dark)')");
+    expect(appearance).toContain("theme === 'system' ? (systemPrefersDark ? 'dark' : 'light') : theme");
+  });
+
+  it('sits directly under the theme row with no accent label between them', () => {
+    // The accent row had its own heading, which read as a separate section.
+    const card = appearance.slice(
+      appearance.indexOf('className="mp-card"'),
+      appearance.indexOf('mp-accent-panel'),
+    );
+    expect(card).not.toContain("t('settings.accentColor')");
+    // The grid follows the theme row immediately, with no label row in between.
+    const between = appearance.slice(
+      appearance.indexOf('<ThemeModePicker'),
+      appearance.indexOf('className="mp-accent-panel"'),
+    );
+    expect(between).not.toContain('mp-set-row-label');
+    expect(between).not.toContain('mp-set-row-right');
+  });
+
+  it('distinguishes the selected orb from the ones that are merely live', () => {
+    // Under system, light and dark are live but only system is selected; the outer ring
+    // marks the real selection without adding a blurred shadow.
+    expect(css).toMatch(/\.mp-theme-mode\[data-selected='true'\]\s*\{[^}]*0 0 0 3px var\(--color-accent\)/s);
+    expect(css).toMatch(/\.mp-theme-mode\[data-active='true'\] \.mp-theme-mode-orb\s*\{[^}]*inset 0 0 0 2px var\(--color-accent\)/s);
+  });
+
+  it('drops the hover lift when motion is off', () => {
+    expect(css).toMatch(
+      /html:not\(\[data-mp-motion='off'\]\) \.mp-theme-mode:hover\s*\{[^}]*transform:\s*scale/s,
+    );
+    expect(css).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.mp-theme-mode\s*\{[^}]*transition:\s*none !important;/s,
+    );
+  });
+});

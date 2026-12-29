@@ -9,11 +9,12 @@ import { useShallow } from 'zustand/react/shallow';
 import { getAccentInfoList, type AccentColor, type CustomAccent } from '@/themes';
 import { UiScaleControl } from './UiScaleControl';
 import { AccentOrbGrid } from './AccentOrbGrid';
-import { Segmented } from '../../ui/Segmented';
+import { ThemeModePicker } from './ThemeModePicker';
 import { isTauri } from '@/utils/windowUtils';
 import { getApiBase } from '@/utils/backendApi';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
+import { useMediaQuery } from '@/hooks/useIsMobile';
 
 interface AppearanceSectionProps {
   onOpenCreateAccentModal: () => void;
@@ -66,6 +67,14 @@ export function AppearanceSection({
     () => getAccentInfoList(language, customAccents),
     [language, customAccents],
   );
+
+  /**
+   * The appearance the OS currently reports, used only by the system orb so it previews
+   * what choosing "system" actually gives you. Subscribed rather than read once, so the
+   * preview follows the OS while the dialog is open.
+   */
+  const systemPrefersDark = useMediaQuery('(prefers-color-scheme: dark)');
+  const resolvedMode = theme === 'system' ? (systemPrefersDark ? 'dark' : 'light') : theme;
 
   /**
    * Every accent is visible at once. The orb grid replaced a dropdown because a menu hid
@@ -149,6 +158,9 @@ export function AppearanceSection({
         card carries no padding of its own — `mp-set-row` already supplies its own inline
         padding, and adding more here would inset these rows relative to the rest of the
         settings page.
+
+        The accent row has no label of its own: the orb grid follows the theme row directly,
+        so the two read as one block instead of a heading followed by a detached list.
       */}
       <div hidden={!show('settings.theme', 'settings.accentColor')} className="mp-card">
         <div hidden={!show('settings.theme')} className="mp-set-row">
@@ -156,21 +168,11 @@ export function AppearanceSection({
             <div className="mp-set-row-label">{t('settings.theme')}</div>
           </div>
           <div className="mp-set-row-right">
-            <Segmented
-              semantic="toggle"
-              ariaLabel={t('settings.theme')}
+            <ThemeModePicker
               value={theme}
+              resolved={resolvedMode}
               onChange={setTheme}
-              options={(['light', 'dark', 'system'] as const).map((value) => ({
-                value,
-                label: t(`settings.theme${value.charAt(0).toUpperCase() + value.slice(1)}`),
-              }))}
             />
-          </div>
-        </div>
-        <div hidden={!show('settings.accentColor')} className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">{t('settings.accentColor')}</div>
           </div>
         </div>
         {/* Every accent is on screen; nothing is hidden behind a trigger. */}
