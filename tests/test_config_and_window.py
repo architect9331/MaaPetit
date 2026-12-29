@@ -58,6 +58,7 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
         self.assertIn("fishing_coastal", all_tasks)
         self.assertIn("InlandLakeFishing_TargetQuality", all_options)
         self.assertIn("CoastalFishing_TargetQuality", all_options)
+        self.assertIn("SixFishing_TargetQuality", all_options)
 
         for preset in presets:
             for item in preset.get("task", []):

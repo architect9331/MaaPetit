@@ -17,6 +17,7 @@
         "SixFishing_Settings",
         "SixFishing_Eat",
         "SixFishing_TravelFood",
+        "SixFishing_TargetQuality",
         "SixFishing_Strategy",
         "SixFishing_FastBite",
         "SixFishing_Debug"
@@ -156,6 +157,46 @@
             "MaaPetit_SixFishing": {
               "custom_action_param": {
                 "travel_food": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_TargetQuality": {
+      "type": "select",
+      "label": "$option.Fishing_TargetQuality.label",
+      "default_case": "all",
+      "cases": [
+        {
+          "name": "all",
+          "label": "$option.Fishing_TargetQuality.case.all",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "target_quality": "all"
+              }
+            }
+          }
+        },
+        {
+          "name": "gold_priority",
+          "label": "$option.Fishing_TargetQuality.case.gold_priority",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "target_quality": "gold_priority"
+              }
+            }
+          }
+        },
+        {
+          "name": "gold_only",
+          "label": "$option.CoastalFishing_TargetQuality.case.gold_only",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "target_quality": "gold_only"
               }
             }
           }

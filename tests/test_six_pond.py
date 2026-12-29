@@ -44,6 +44,29 @@ def test_six_tasks_are_opt_in_and_translated():
         assert all(strings[k] for k in re.findall(r'"\$([\w.]+)"', raw))
 
 
+def test_six_fishing_target_quality_option():
+    ui = json.loads((ROOT / "tasks/PondRoute.json").read_bytes())
+    nodes = json.loads((ROOT / "resource/pipeline/pond_route.json").read_bytes())
+    task = next(t for t in ui["task"] if t["name"] == "six_fishing")
+    assert "SixFishing_TargetQuality" in task["option"]
+    opt = ui["option"]["SixFishing_TargetQuality"]
+    assert opt["type"] == "select"
+    assert (
+        opt["default_case"]
+        == nodes["MaaPetit_SixFishing"]["custom_action_param"]["target_quality"]
+        == "all"
+    )
+    cases = {
+        c["name"]: c["pipeline_override"]["MaaPetit_SixFishing"]["custom_action_param"]["target_quality"]
+        for c in opt["cases"]
+    }
+    assert cases == {
+        "all": "all",
+        "gold_priority": "gold_priority",
+        "gold_only": "gold_only",
+    }
+
+
 def test_separate_cast_models_and_viewport_keys():
     models = [six.seed_model(calibration.SEED_KEY, n) for n in "123"]
     assert all(models) and len({id(m) for m in models}) == 3
