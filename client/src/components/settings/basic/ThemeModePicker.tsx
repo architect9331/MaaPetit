@@ -61,11 +61,11 @@ export function ThemeModePicker({
             data-selected={selected ? 'true' : 'false'}
           >
             <span aria-hidden="true" className="mp-theme-mode-orb" />
-            {live && (
-              <span aria-hidden="true" className="mp-theme-mode-badge">
-                <Icon className="size-3" strokeWidth={2.5} />
-              </span>
-            )}
+            {/* The badge identifies which mode this orb stands for, so it is always
+                present. Under "system" it is the only thing distinguishing the orbs. */}
+            <span aria-hidden="true" className="mp-theme-mode-badge">
+              <Icon className="size-3" strokeWidth={2.5} />
+            </span>
           </button>
         );
       })}

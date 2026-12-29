@@ -43,6 +43,25 @@ describe('theme mode picker', () => {
     expect(picker).toContain('role="radio"');
   });
 
+  it('shows every orb its own mode icon, not only the live ones', () => {
+    // The badge identifies which mode an orb stands for. Gating it on `live` meant picking
+    // dark mode removed the sun badge from the light orb, so the row lost its labels.
+    const badgeBlock = picker.slice(picker.indexOf('mp-theme-mode-badge'));
+    expect(badgeBlock).toContain('<Icon');
+    // No conditional wrapper around the badge.
+    expect(picker).not.toMatch(/\{live && \(\s*<span[^>]*mp-theme-mode-badge/);
+  });
+
+  it('keeps the light orb light while a dark theme is active', () => {
+    // `var(--color-bg-primary)` follows the current theme, so under a dark theme the light
+    // preview turned dark and the two orbs became indistinguishable.
+    expect(css).toMatch(/\.mp-theme-mode\[data-preview='light'\] \.mp-theme-mode-orb\s*\{[^}]*background-color:\s*#fbfbfc/s);
+    expect(css).not.toMatch(/data-preview='light'\][^{]*\{[^}]*background-color:\s*var\(--color-bg-primary\)/s);
+    // The badge also needs a fixed surface: a theme-tinted one vanishes on the dark orb.
+    expect(css).toMatch(/\.mp-theme-mode-badge\s*\{[^}]*background:\s*#1b1e26/s);
+    expect(css).not.toMatch(/\.mp-theme-mode-badge\s*\{[^}]*background:\s*var\(--color-bg-panel/s);
+  });
+
   it('previews the system orb with the appearance the OS actually reports', () => {
     // A split light/dark graphic described an abstraction; the orb now shows the result of
     // choosing "system", which is whatever appearance is currently in effect.
@@ -52,8 +71,9 @@ describe('theme mode picker', () => {
     // The half-and-half graphic is gone.
     expect(css).not.toContain('linear-gradient(to right, transparent 50%, #15171c 50%)');
     expect(css).not.toMatch(/data-mode='system'\] \.mp-theme-mode-orb/);
-    // Both preview values share the same painting rules as the concrete modes.
-    expect(css).toMatch(/\.mp-theme-mode\[data-preview='light'\] \.mp-theme-mode-orb\s*\{[^}]*background-color:\s*var\(--color-bg-primary\)/s);
+    // Both preview values share the same painting rules as the concrete modes. The light
+    // orb needs a fixed light surface, not the theme's own background.
+    expect(css).toMatch(/\.mp-theme-mode\[data-preview='light'\] \.mp-theme-mode-orb\s*\{[^}]*background-color:\s*#fbfbfc/s);
     expect(css).toMatch(/\.mp-theme-mode\[data-preview='dark'\] \.mp-theme-mode-orb\s*\{[^}]*background-color:\s*#15171c/s);
   });
 

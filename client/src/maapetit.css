@@ -1519,13 +1519,15 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.08);
 }
 
-/* 球的底色由 data-preview 决定：亮色球用浅底，暗色球用深底。
+/* 球的底色由 data-preview 决定，且必须是**固定**的浅色/深色。
+   这里不能用 var(--color-bg-primary)：那是当前主题的底色，深色主题下它本身是深色，
+   浅色预览球就会跟着变黑，两个球看起来一模一样。
    系统球不带自己的图形，它预览的是系统当前报告的外观，所以同样走这两条规则。 */
 .mp-theme-mode[data-preview='light'] .mp-theme-mode-orb {
-  background-color: var(--color-bg-primary);
+  background-color: #fbfbfc;
   background-image:
     radial-gradient(circle at 72% 22% in oklab, var(--color-accent) 0%, color-mix(in oklab, var(--color-accent) 55%, transparent) 30%, transparent 62%),
-    radial-gradient(circle at 20% 84% in oklab, color-mix(in oklab, var(--color-text-primary) 22%, transparent) 0%, transparent 58%);
+    radial-gradient(circle at 20% 84% in oklab, rgb(24 30 40 / 0.16) 0%, transparent 58%);
 }
 
 /* 暗色球：深底，光反向从右下打过来。 */
@@ -1550,7 +1552,9 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
   border-radius: 50%;
 }
 
-/* 角标：太阳/月亮/显示器，压在球右下，比文字标签更省空间。 */
+/* 角标：太阳/月亮/显示器，压在球右下。
+   底色固定为深色 + 白字，因为它在浅色球和深色球上都要能看清——
+   用主题表面色的话，深色主题下这个角标会变成深底压在深色球上，直接消失。 */
 .mp-theme-mode-badge {
   position: absolute;
   right: 0;
@@ -1560,9 +1564,9 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--color-bg-panel, var(--color-bg-primary));
-  color: var(--color-accent);
-  box-shadow: 0 0 0 1px var(--color-border);
+  background: #1b1e26;
+  color: #f2f4f8;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.22);
 }
 
 @media (prefers-reduced-motion: reduce) {
