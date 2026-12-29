@@ -2,6 +2,18 @@
 // event APIs used by ReactDOM so reconciliation can be exercised without a new dependency.
 type Listener = (event: WorkbenchEvent) => void;
 
+function matchesSimpleSelector(element: WorkbenchElement, selector: string): boolean {
+  if (selector.startsWith('.')) {
+    return element.className.split(/\s+/).includes(selector.slice(1));
+  }
+  const attribute = /^\[([^\]=]+)(?:=["']?([^"'\]]+)["']?)?\]$/.exec(selector);
+  if (attribute) {
+    const value = element.getAttribute(attribute[1]);
+    return attribute[2] === undefined ? value !== null : value === attribute[2];
+  }
+  return false;
+}
+
 export class WorkbenchEvent {
   target: WorkbenchNode | null = null;
   defaultPrevented = false;
@@ -142,7 +154,10 @@ export class WorkbenchElement extends WorkbenchNode {
       ? [...(!tag || child.localName === tag ? [child] : []), ...child.elements(tag)] : []);
   }
 
-  querySelectorAll() {
+  querySelectorAll(selector?: string) {
+    if (selector && (selector.startsWith('.') || selector.startsWith('['))) {
+      return this.elements().filter((element) => matchesSimpleSelector(element, selector));
+    }
     return this.elements().filter((element) =>
       ['button', 'input', 'select', 'textarea', 'a'].includes(element.localName) && !element.getAttribute('disabled'));
   }

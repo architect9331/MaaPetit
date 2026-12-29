@@ -237,16 +237,16 @@ export function AccentOrb({
   );
 }
 
-/** The trailing "add" cell: same footprint as an orb so the grid keeps one rhythm. */
-export function AddAccentOrb({ onClick, tabIndex = -1 }: { onClick: () => void; tabIndex?: number }) {
+/**
+ * The trailing "add" cell: same footprint as an orb so the grid keeps one rhythm.
+ * It is a normal button outside the radio group, so it stays in the Tab order.
+ */
+export function AddAccentOrb({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation();
   return (
     <div className="mp-accent-orb-cell">
       <button
         type="button"
-        role="radio"
-        aria-checked={false}
-        tabIndex={tabIndex}
         aria-label={t('settings.addCustomAccent', '添加')}
         title={t('settings.addCustomAccent', '添加')}
         onClick={onClick}

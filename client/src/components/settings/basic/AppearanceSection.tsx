@@ -63,10 +63,6 @@ export function AppearanceSection({
 
   // 获取强调色列表（包含自定义强调色）
   const inSeason = useWinterSnowSeason();
-  const accentColors = useMemo(
-    () => getAccentInfoList(language, customAccents),
-    [language, customAccents],
-  );
 
   /**
    * What the OS reports, independent of the theme the user picked. The system orb previews
@@ -78,6 +74,10 @@ export function AppearanceSection({
   const osAppearance: 'light' | 'dark' = systemPrefersDark ? 'dark' : 'light';
   /** The appearance currently in effect; the accent orbs are painted with it. */
   const resolvedMode = theme === 'system' ? osAppearance : theme;
+  const accentColors = useMemo(
+    () => getAccentInfoList(language, customAccents, resolvedMode),
+    [language, customAccents, resolvedMode],
+  );
 
   /**
    * Every accent is visible at once. The orb grid replaced a dropdown because a menu hid

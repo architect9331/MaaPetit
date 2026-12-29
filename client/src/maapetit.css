@@ -1350,6 +1350,11 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   gap: 14px 8px;
 }
 
+/* 单选组只是语义包装，不产生额外网格项；球与网格末尾的新增按钮共用同一套列。 */
+.mp-accent-radiogroup {
+  display: contents;
+}
+
 .mp-accent-orb-cell {
   position: relative;
   display: flex;
@@ -1482,10 +1487,10 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
   }
 }
 
-/* 主题模式：两个预览球，照 t3 的做法。
+/* 主题模式：浅色、深色、系统三个预览球，照 t3 的做法。
    球面本身是「该模式下界面的样子」——亮色球用浅底，暗色球用深底，
-   由 CSS 变量取当前主题色，因此换强调色时预览跟着变。
-   system 状态下两个球都标记，点已标记的那个回到跟随系统。 */
+   由 CSS 变量取当前强调色，因此换强调色时预览跟着变。
+   系统球预览 OS 当前报告的外观；跟随系统是独立按钮。 */
 .mp-theme-modes {
   display: inline-flex;
   align-items: center;

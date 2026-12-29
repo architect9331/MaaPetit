@@ -98,9 +98,20 @@ describe('accent orb picker', () => {
     expect(orb).toContain('aria-checked={selected}');
     expect(grid).toContain("case 'ArrowRight':");
     expect(grid).toContain('columnCount()');
-    expect(grid).toMatch(/tabIndex: index === \(activeIndex >= 0 \? activeIndex : tabStop\) \? 0 : -1/);
+    // The roving tab stop follows a stable accent name, not a list position that can go stale.
+    expect(grid).toContain("const [activeName, setActiveName] = useState<string | null>(null)");
+    expect(grid).toContain('const tabStopName = activeStillPresent');
+    expect(grid).toContain('tabIndex: String(accent.name) === tabStopName ? 0 : -1');
     // dnd-kit's keyboard sensor would steal the arrow keys from the radiogroup.
     expect(grid).not.toContain('KeyboardSensor');
+  });
+
+  it('keeps add outside the radio group as a normal tabbable button', () => {
+    const add = orb.slice(orb.indexOf('export function AddAccentOrb'));
+    expect(add).not.toContain('role="radio"');
+    expect(add).not.toContain('aria-checked');
+    expect(add).not.toContain('tabIndex');
+    expect(grid.indexOf('<AddAccentOrb')).toBeGreaterThan(grid.indexOf('</DndContext>'));
   });
 
   it('reorders custom accents through the store action the grid was given', () => {

@@ -78,10 +78,19 @@ export function AccentOrbGrid({
 }: AccentOrbGridProps) {
   const { t } = useTranslation();
   const gridRef = useRef<HTMLDivElement>(null);
-  const [activeIndex, setActiveIndex] = useState(-1);
+  /** Name of the orb that last owned the roving focus, independent of list positions. */
+  const [activeName, setActiveName] = useState<string | null>(null);
 
-  const selectedIndex = accents.findIndex((accent) => accent.name === selected);
-  const tabStop = selectedIndex >= 0 ? selectedIndex : 0;
+  const activeStillPresent =
+    activeName !== null && accents.some((accent) => String(accent.name) === activeName);
+  const selectedStillPresent = accents.some((accent) => accent.name === selected);
+  const tabStopName = activeStillPresent
+    ? activeName
+    : selectedStillPresent
+      ? String(selected)
+      : accents[0]
+        ? String(accents[0].name)
+        : null;
 
   const customByName = useMemo(() => {
     const map = new Map<string, CustomAccent>();
@@ -122,8 +131,9 @@ export function AccentOrbGrid({
   };
 
   const focusOrb = (index: number) => {
+    if (accents.length === 0) return;
     const target = Math.max(0, Math.min(index, accents.length - 1));
-    setActiveIndex(target);
+    setActiveName(String(accents[target].name));
     gridRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[target]?.focus();
   };
 
@@ -162,39 +172,43 @@ export function AccentOrbGrid({
   return (
     <div
       ref={gridRef}
-      role="radiogroup"
-      aria-label={t('settings.accentColor', '强调色')}
       className="mp-accent-grid"
     >
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-        <SortableContext items={customIds} strategy={rectSortingStrategy}>
-          {accents.map((accent, index) => {
-            const custom = accent.isCustom ? customByName.get(String(accent.name)) : undefined;
-            const shared = {
-              accent,
-              mode,
-              selected: accent.name === selected,
-              tabIndex: index === (activeIndex >= 0 ? activeIndex : tabStop) ? 0 : -1,
-              onSelect: () => {
-                // Keep the tab stop on the orb the user just used.
-                setActiveIndex(index);
-                onSelect(String(accent.name));
-              },
-              onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => handleKeyDown(event, index),
-            };
-            return custom ? (
-              <SortableAccentOrb
-                key={custom.id}
-                customAccent={custom}
-                onEdit={() => onEdit(custom)}
-                onDelete={() => onDelete(custom.id)}
-                {...shared}
-              />
-            ) : (
-              <AccentOrb key={accent.name} {...shared} />
-            );
-          })}
-        </SortableContext>
+        <div
+          role="radiogroup"
+          aria-label={t('settings.accentColor', '强调色')}
+          className="mp-accent-radiogroup"
+        >
+          <SortableContext items={customIds} strategy={rectSortingStrategy}>
+            {accents.map((accent, index) => {
+              const custom = accent.isCustom ? customByName.get(String(accent.name)) : undefined;
+              const shared = {
+                accent,
+                mode,
+                selected: accent.name === selected,
+                tabIndex: String(accent.name) === tabStopName ? 0 : -1,
+                onSelect: () => {
+                  // Keep the tab stop on the orb the user just used.
+                  setActiveName(String(accent.name));
+                  onSelect(String(accent.name));
+                },
+                onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => handleKeyDown(event, index),
+              };
+              return custom ? (
+                <SortableAccentOrb
+                  key={custom.id}
+                  customAccent={custom}
+                  onEdit={() => onEdit(custom)}
+                  onDelete={() => onDelete(custom.id)}
+                  {...shared}
+                />
+              ) : (
+                <AccentOrb key={accent.name} {...shared} />
+              );
+            })}
+          </SortableContext>
+        </div>
       </DndContext>
       <AddAccentOrb onClick={onAdd} />
     </div>
