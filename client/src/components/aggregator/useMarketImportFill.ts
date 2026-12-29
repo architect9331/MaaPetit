@@ -13,6 +13,27 @@ export const withRowId = <T extends object>(row: T): T & { rowId: string } => ({
 export type KeyedVegetableRow = VegetableRowInput & { rowId: string };
 
 /**
+ * Shop merge + 50-entry capacity plan: lines past 50 are dropped (counted
+ * post-dedup), success counts only real additions, and a full list flags
+ * capacityFull instead of pretending entries landed.
+ */
+export function planShopFill(existingRaw: string, incoming: readonly string[]): {
+  next: string; added: number; duplicates: number; dropped: number; capacityFull: boolean;
+} {
+  const res = mergeShopNames(existingRaw, incoming);
+  const lines = res.next.split('\n');
+  const beforeCount = lines.length - res.added;
+  const dropped = Math.max(lines.length - 50, 0);
+  return {
+    next: dropped ? lines.slice(0, 50).join('\n') : res.next,
+    added: Math.max(Math.min(res.added, 50 - beforeCount), 0),
+    duplicates: res.duplicates,
+    dropped,
+    capacityFull: beforeCount >= 50 && res.added > 0,
+  };
+}
+
+/**
  * Capacity/unedited-starter plan shared by the fill callback and its unit
  * tests. "Untouched starter" mirrors the changed-row test in aggregatorDraft:
  * one row, default crop, empty price/note, and identity equal to the saved one.
@@ -51,12 +72,14 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
   }, [setIdentity]);
 
   const onNames = useCallback((names: string[], identity: MarketImportIdentity) => {
-    const res = mergeShopNames(namesRef.current, names);
-    namesRef.current = res.next;
-    setNames(res.next);
+    const plan = planShopFill(namesRef.current, names);
+    namesRef.current = plan.next;
+    setNames(plan.next);
     fillIdentityIfEmpty(identity);
-    toast.success(t('aggregator.marketImage.copiedShop', { count: res.added }));
-    if (res.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: res.duplicates }));
+    if (plan.capacityFull) toast.warning(t('aggregator.marketImage.capacityFull'));
+    if (plan.added) toast.success(t('aggregator.marketImage.copiedShop', { count: plan.added }));
+    if (plan.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: plan.duplicates }));
+    if (plan.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: plan.dropped }));
   }, [namesRef, setNames, fillIdentityIfEmpty, t]);
 
   const fillToastRef = useRef<{ added: number; dropped: number } | null>(null);

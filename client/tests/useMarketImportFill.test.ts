@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planVegetableFill, type KeyedVegetableRow } from '@/components/aggregator/useMarketImportFill';
+import { planShopFill, planVegetableFill, type KeyedVegetableRow } from '@/components/aggregator/useMarketImportFill';
 import type { AggregatorIdentity } from '@/market/contract';
 
 const starter: AggregatorIdentity = { starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001' };
@@ -57,5 +57,33 @@ describe('planVegetableFill', () => {
     const p = planVegetableFill(changed, rows(3), starter);
     expect(p.base).toHaveLength(1);
     expect(p.added).toBe(3);
+  });
+});
+
+describe('planShopFill 容量截断', () => {
+  const namesOf = (raw: string) => raw.split('\n').filter(Boolean);
+  it('49 件 + 3 新 → 保 50、added=1、dropped=2（公式与菜价通道一致）', () => {
+    const existing = Array.from({ length: 49 }, (_, i) => `旧物${i}`).join('\n');
+    const p = planShopFill(existing, ['新物A', '新物B', '新物C']);
+    expect(namesOf(p.next)).toHaveLength(50);
+    expect(p.added).toBe(1);
+    expect(p.dropped).toBe(2);
+    expect(p.capacityFull).toBe(false);
+  });
+  it('含重复：49 件 + 3（1 重复）→ 51 行 → dropped=1', () => {
+    const existing = Array.from({ length: 49 }, (_, i) => `旧物${i}`).join('\n');
+    const p = planShopFill(existing, ['旧物7', '新物A', '新物B']);
+    expect(namesOf(p.next)).toHaveLength(50);
+    expect(p.duplicates).toBe(1);
+    expect(p.added).toBe(1);
+    expect(p.dropped).toBe(1);
+  });
+  it('满 50 + 3 → added=0、capacityFull（不发 success）', () => {
+    const existing = Array.from({ length: 50 }, (_, i) => `旧物${i}`).join('\n');
+    const p = planShopFill(existing, ['新物A', '新物B', '新物C']);
+    expect(p.added).toBe(0);
+    expect(p.capacityFull).toBe(true);
+    expect(namesOf(p.next)).toHaveLength(50);
+    expect(p.dropped).toBe(3);
   });
 });
