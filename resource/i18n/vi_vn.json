@@ -598,6 +598,7 @@
   "option.CoastalFishing_IntervalNotify.label": "Thông báo định kỳ",
   "option.CoastalFishing_IntervalNotify.description": "Chỉ gửi cập nhật tiến độ khi đang chạy câu cá tuần tra bờ biển. Hãy bật thông báo bên ngoài và cấu hình một kênh trong Cài đặt trước.",
   "option.InlandLakeFishing_IntervalNotify.description": "Chỉ gửi cập nhật tiến độ khi đang Tự động câu cá ở ao. Hãy bật thông báo bên ngoài và cấu hình một kênh trong Cài đặt trước.",
+  "option.SixFishing_IntervalNotify.description": "Gửi tiến độ định kỳ khi câu cá ở hai hàng sáu ao, trừ lúc thử lộ trình. Hãy bật thông báo bên ngoài và cấu hình kênh trong Cài đặt trước.",
   "option.CoastalFishing_IntervalMinutes.label": "Chu kỳ thông báo (phút)",
   "option.CoastalFishing_IntervalMinutes.error": "Nhập số nguyên từ 1 đến 9999.",
   "option.CoastalFishing_NoCatchStop.label": "Dừng khi không câu được cá",

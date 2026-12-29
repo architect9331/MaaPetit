@@ -143,7 +143,11 @@ impl Runner {
                     return None;
                 }
             }
-            ProgressKind::Fishing(FishingScene::Bazaar) if native_id.is_none() => return None,
+            ProgressKind::Fishing(FishingScene::Bazaar | FishingScene::SixPond)
+                if native_id.is_none() =>
+            {
+                return None;
+            }
             _ => {}
         }
         *timer = previous;
@@ -394,7 +398,7 @@ impl Runner {
                     evidence.stopped |= group.stopped();
                     evidence.exit_requested |= group.exit_requested();
                     if group.expected() == ids.len() {
-                        let entries = FishingScene::ALL.map(FishingScene::entry);
+                        let entries = FishingScene::RUN_SUMMARY.map(FishingScene::entry);
                         match group.ids_for_entries(&entries) {
                             Some(found) => evidence.fishing_tasks.extend(found),
                             None => evidence.fishing_complete = false,
@@ -988,11 +992,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn fishing_restarts_after_edits_even_if_the_period_was_restored_between_polls() {
-        for mode in [
-            FishingScene::Coast,
-            FishingScene::Pond,
-            FishingScene::Bazaar,
-        ] {
+        for mode in FishingScene::ALL {
             let mut timer = None;
             let mut tick = |revision, seconds| {
                 let interval = ProgressInterval {

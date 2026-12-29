@@ -4295,7 +4295,7 @@ export default {
       },
       empty: {
         title: 'No fishing stats yet',
-        desc: 'Once you run Fish Pond fishing, Coastal Patrol, Galactic Bazaar bridge loop or the resident auto reel-in, daily reports, purple/gold and Radiant yields and the all-time species ranking will accumulate here automatically.',
+        desc: 'Once you run Fish Pond fishing, Six-Pond Fishing, Coastal Patrol, Galactic Bazaar bridge loop or the resident auto reel-in, daily reports, purple/gold and Radiant yields and the all-time species ranking will accumulate here automatically.',
         goFlows: 'Set up fishing tasks in workflows',
         openAssist: 'Open resident assist',
       },
@@ -4416,6 +4416,11 @@ export default {
           shortLabel: 'Pond',
           desc: 'Patrols along the white line in 2D, segments the pond water with a lightweight model and casts from the shore automatically',
         },
+        six_ponds: {
+          label: 'Six-pond fishing',
+          shortLabel: 'Six ponds',
+          desc: 'Automatically patrol and cast at six ponds arranged in two rows.',
+        },
         assist: {
           label: 'Always-on Assist auto-reel',
           shortLabel: 'Auto-reel',
@@ -4478,7 +4483,7 @@ export default {
         },
         empty: {
           title: 'No fishing stats yet',
-          body: 'Once you run Pond fishing, Coastal Patrol, Bazaar Bridge or always-on auto-reel, daily reports, purple/gold and Radiant catches and all-time species rankings will build up here automatically.',
+          body: 'Once you run Pond fishing, Six-Pond Fishing, Coastal Patrol, Bazaar Bridge or always-on auto-reel, daily reports, purple/gold and Radiant catches and all-time species rankings will build up here automatically.',
           goFlows: 'Set up fishing tasks in Workflows',
           openAssist: 'Open Always-on Assist',
         },
@@ -4547,7 +4552,7 @@ export default {
           count: '{{n}} sessions',
           loading: 'Loading fishing stats…',
           noMatch: 'No fishing sessions match the current filters. Try another mode or species.',
-          noSessions: 'No fishing records on {{day}}. Runs of Pond fishing, Coastal Patrol, Bazaar Bridge or always-on auto-reel are logged here in real time.',
+          noSessions: 'No fishing records on {{day}}. Runs of Pond fishing, Six-Pond Fishing, Coastal Patrol, Bazaar Bridge or always-on auto-reel are logged here in real time.',
           running: 'In progress',
           catches: 'Caught {{n}}',
           casts: '{{n}} casts',
@@ -4586,7 +4591,7 @@ export default {
           expandMore: 'Show {{n}} more session(s)',
           collapse: 'Hide sessions',
         },
-        footnote: 'How it\'s counted: split by Petit Planet game days (06:00 daily), recording live catch progress from Pond fishing, Coastal Patrol, Galactic Bazaar bridge loop and Always-on Assist auto-reel. Long AFK sessions are saved as you fish; catches are kept even if you stop manually or the run exits abnormally.',
+        footnote: 'How it\'s counted: split by Petit Planet game days (06:00 daily), recording live catch progress from Pond fishing, Six-Pond Fishing, Coastal Patrol, Galactic Bazaar bridge loop and Always-on Assist auto-reel. Long AFK sessions are saved as you fish; catches are kept even if you stop manually or the run exits abnormally.',
         clearDialog: {
           messageScoped: 'Clear the local fishing stats for “{{label}}”? Other accounts are not affected. This cannot be undone, so consider clicking “Export” first.',
           messageAll: 'Clear all local fishing stats? This cannot be undone, so consider clicking “Export” first.',

@@ -6,6 +6,17 @@ mod analysis;
 pub mod live;
 mod prices;
 
+// Keep existing filter indices stable when adding new fishing modes.
+pub const FISHING_FILTERS: [(&str, &str); 7] = [
+    ("", "全部"),
+    ("coastal", "海岸"),
+    ("bazaar_bridge", "街市"),
+    ("inland_lake", "鱼塘"),
+    ("spot", "定点"),
+    ("assist", "常驻"),
+    ("six_ponds", "六池"),
+];
+
 #[derive(Default, serde::Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Selection {
     pub tab: u8,
@@ -288,6 +299,7 @@ pub fn project(
         "coastal" => "modeShortCoastal",
         "bazaar_bridge" => "modeShortBridge",
         "inland_lake" => "modeShortLake",
+        "six_ponds" => "modeShortSixPonds",
         "assist" => "modeShortAssist",
         _ => "modeShortSpot",
     });
@@ -764,7 +776,7 @@ pub fn project_beachcombing(
 
 impl Selection {
     pub fn change(&mut self, index: usize) {
-        self.change_for(index, 6);
+        self.change_for(index, FISHING_FILTERS.len() as u8);
     }
 
     pub fn change_for(&mut self, index: usize, mode_count: u8) {

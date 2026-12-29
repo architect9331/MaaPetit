@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_six_tasks_are_opt_in_and_translated():
     manifest = json.loads((ROOT / "interface.json").read_bytes())
     assert manifest["import"].count("tasks/PondRoute.json") == 1
+    assert "tasks/Fishing.json" in manifest["import"]
+    shared = json.loads((ROOT / "tasks/Fishing.json").read_bytes())["option"]
     raw = (ROOT / "tasks/PondRoute.json").read_text(encoding="utf8")
     ui = json.loads(raw)
     nodes = json.loads((ROOT / "resource/pipeline/pond_route.json").read_bytes())
@@ -37,7 +39,7 @@ def test_six_tasks_are_opt_in_and_translated():
     for task in ui["task"]:
         assert task["controller"] == ["petit_windows"]
         assert not task["default_check"]
-        assert set(task["option"]) <= ui["option"].keys()
+        assert set(task["option"]) <= ui["option"].keys() | shared.keys()
         assert nodes[task["entry"]]["custom_action"] == "maapetit.pond_route"
     for lang in ("zh_cn", "en_us"):
         strings = json.loads((ROOT / f"resource/i18n/{lang}.json").read_bytes())

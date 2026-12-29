@@ -1005,6 +1005,7 @@ export const MODE_TONE_COLORS: Record<FishingMode, string> = {
   coastal: '#38bdf8',
   bazaar_bridge: '#a855f7',
   inland_lake: '#14b8a6',
+  six_ponds: '#6366f1',
   assist: '#10b981',
   spot: '#6366f1',
 };

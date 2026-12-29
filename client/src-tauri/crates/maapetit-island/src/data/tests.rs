@@ -70,6 +70,26 @@ fn strategy_chooses_observed_pairs_only() {
     }
 }
 #[test]
+fn six_ponds_filter_separates_new_sessions_from_legacy_pond_rows() {
+    let mut stats = fixture();
+    let days = &mut stats["stats"]["days"];
+    let sessions = &mut days["2026-12-20"]["sessions"];
+    sessions[2]["meta"]["patrol_strategy"] = json!("six_ponds");
+    sessions[3]["mode"] = json!("six_ponds");
+    sessions[3]["meta"]["patrol_strategy"] = json!("six_ponds");
+    let mut sel = Selection { tab: 1, mode: 5, ..Default::default() };
+    sel.change(4);
+    let panel = analysis::panel(days, &json!({}), sel);
+    assert_eq!(panel["filters"][0], "六池");
+    assert_eq!(panel["history"]["count"], 1);
+    sel.change(4);
+    assert_eq!(sel.mode, 0);
+    sel.mode = 3;
+    let pond = analysis::panel(days, &json!({}), sel);
+    assert_eq!(pond["history"]["count"], 3);
+}
+
+#[test]
 fn six_ponds_is_grouped_by_route_and_observed_pair() {
     let mut stats = fixture();
     let sessions = &mut stats["stats"]["days"]["2026-12-20"]["sessions"];

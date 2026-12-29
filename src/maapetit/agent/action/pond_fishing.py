@@ -29,6 +29,7 @@ class HookVision(lake.FishingVision):
 
 
 class PondFishing(ABC):
+    stats_mode = "inland_lake"
     patrol_name = "six_ponds"
     label = "双排六池钓鱼"
     fixed_pond = True
@@ -112,7 +113,7 @@ class PondFishing(ABC):
             )
         )
         self.stats = lake.FishingSessionTracker(
-            "inland_lake",
+            self.stats_mode,
             record_harvest=self.record_harvest,
             meta=dict(
                 maa_task_id=task_id,

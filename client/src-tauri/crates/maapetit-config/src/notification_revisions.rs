@@ -363,6 +363,7 @@ mod tests {
             ("fishing_coastal", "CoastalFishing"),
             ("fishing_inland_lake", "InlandLakeFishing"),
             ("fishing_bazaar_bridge", "BazaarFishing"),
+            ("six_fishing", "SixFishing"),
         ] {
             let toggle = format!("{prefix}_IntervalNotify");
             let minutes = format!("{prefix}_IntervalMinutes");

@@ -167,8 +167,8 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Scan Items at Glenn's Goods",
     },
     BuiltinTask {
-        key: "six_fishing",
-        entry: "MaaPetit_SixFishing",
+        key: crate::FishingScene::SixPond.task_name(),
+        entry: crate::FishingScene::SixPond.entry(),
         zh: "双排六池钓鱼（顺时针）",
         en: "Clockwise fishing in six ponds",
     },

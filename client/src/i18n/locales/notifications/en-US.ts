@@ -130,6 +130,7 @@ export default {
     every: "Every {{minutes}} min",
     inland_lake: "Pond Auto-Fishing",
     bazaar_bridge: "Galactic Bazaar Bridge Auto-Fishing",
+    six_ponds: "Six-Pond Fishing",
     coastal: "Coastal Patrol",
     specialHint: "Instant alerts for radiant catches on Coastal Patrol and Pond Auto-Fishing. Independent of progress intervals and report statistics. Screenshots and window effects are unchanged.",
     special: "Special catch alerts",

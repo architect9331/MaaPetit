@@ -4171,7 +4171,7 @@ export default {
       },
       empty: {
         title: 'Chưa có thống kê câu cá',
-        desc: 'Sau khi chạy câu cá Ao cá, Tuần tra bờ biển, vòng cầu Chợ Ngân hà hoặc tự động kéo cần của Hỗ trợ thường trú, báo cáo hằng ngày, sản lượng Tím/Vàng và Rực Rỡ cùng bảng xếp hạng loài cá toàn thời gian sẽ tự động được tích lũy tại đây.',
+        desc: 'Sau khi chạy câu cá Ao cá, Câu cá tại sáu ao, Tuần tra bờ biển, vòng cầu Chợ Ngân hà hoặc tự động kéo cần của Hỗ trợ thường trú, báo cáo hằng ngày, sản lượng Tím/Vàng và Rực Rỡ cùng bảng xếp hạng loài cá toàn thời gian sẽ tự động được tích lũy tại đây.',
         goFlows: 'Đến luồng tự động để cấu hình tác vụ câu cá',
         openAssist: 'Mở Hỗ trợ thường trú',
       },
@@ -4292,6 +4292,11 @@ export default {
           shortLabel: 'Ao cá',
           desc: 'Tuần tra 2D dọc vạch trắng, phân vùng mặt nước ao cá bằng mô hình nhẹ rồi tự áp bờ quăng cần',
         },
+        six_ponds: {
+          label: 'Câu cá tại sáu ao',
+          shortLabel: 'Sáu ao',
+          desc: 'Tự động di chuyển và thả câu ở sáu ao xếp thành hai hàng.',
+        },
         assist: {
           label: 'Tự kéo cần thường trú',
           shortLabel: 'Tự kéo cần',
@@ -4354,7 +4359,7 @@ export default {
         },
         empty: {
           title: 'Chưa có thống kê câu cá',
-          body: 'Sau khi chạy câu Ao cá, Tuần tra bờ biển, Vòng cầu Chợ hoặc Tự kéo cần thường trú, báo cáo hằng ngày, sản lượng Tím & Vàng, Rực Rỡ và bảng xếp hạng loài cá mọi thời điểm sẽ tự cộng dồn tại đây.',
+          body: 'Sau khi chạy câu Ao cá, Câu cá tại sáu ao, Tuần tra bờ biển, Vòng cầu Chợ hoặc Tự kéo cần thường trú, báo cáo hằng ngày, sản lượng Tím & Vàng, Rực Rỡ và bảng xếp hạng loài cá mọi thời điểm sẽ tự cộng dồn tại đây.',
           goFlows: 'Tới Luồng tự động để cấu hình câu cá',
           openAssist: 'Mở Hỗ trợ thường trú',
         },
@@ -4423,7 +4428,7 @@ export default {
           count: '{{n}} lượt',
           loading: 'Đang tải thống kê cá câu…',
           noMatch: 'Không có lượt câu nào khớp bộ lọc hiện tại, hãy đổi chế độ hoặc loài cá.',
-          noSessions: '{{day}} chưa có bản ghi câu cá. Khi chạy câu Ao cá, Tuần tra bờ biển, Vòng cầu Chợ hoặc Tự kéo cần thường trú, dữ liệu sẽ được ghi vào đây theo thời gian thực.',
+          noSessions: '{{day}} chưa có bản ghi câu cá. Khi chạy câu Ao cá, Câu cá tại sáu ao, Tuần tra bờ biển, Vòng cầu Chợ hoặc Tự kéo cần thường trú, dữ liệu sẽ được ghi vào đây theo thời gian thực.',
           running: 'Đang chạy',
           catches: 'Câu được {{n}} con',
           casts: 'quăng cần {{n}} lượt',
@@ -4462,7 +4467,7 @@ export default {
           expandMore: 'Xem thêm {{n}} lượt',
           collapse: 'Thu gọn lượt câu',
         },
-        footnote: 'Cách tính: chia theo ngày game của Petit Planet (06:00 mỗi ngày), ghi nhận theo thời gian thực cá câu được từ Ao cá, Tuần tra bờ biển, Vòng cầu Chợ Ngân hà và Tự kéo cần thường trú. Các lượt treo máy dài được lưu ngay khi câu; dừng thủ công hay thoát bất thường giữa chừng vẫn giữ lại số cá đã câu.',
+        footnote: 'Cách tính: chia theo ngày game của Petit Planet (06:00 mỗi ngày), ghi nhận theo thời gian thực cá câu được từ Ao cá, Câu cá tại sáu ao, Tuần tra bờ biển, Vòng cầu Chợ Ngân hà và Tự kéo cần thường trú. Các lượt treo máy dài được lưu ngay khi câu; dừng thủ công hay thoát bất thường giữa chừng vẫn giữ lại số cá đã câu.',
         clearDialog: {
           messageScoped: 'Xóa thống kê câu cá cục bộ của “{{label}}”? Bản ghi của tài khoản khác không bị ảnh hưởng. Thao tác này không thể hoàn tác, nên bấm “Xuất” để sao lưu trước.',
           messageAll: 'Xóa toàn bộ thống kê câu cá cục bộ? Thao tác này không thể hoàn tác, nên bấm “Xuất” để sao lưu trước.',
