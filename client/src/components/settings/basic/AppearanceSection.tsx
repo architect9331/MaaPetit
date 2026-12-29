@@ -89,7 +89,7 @@ export function AppearanceSection({
       accents={accentColors}
       customAccents={customAccents}
       selected={accentColor}
-      mode={theme === 'dark' ? 'dark' : 'light'}
+      mode={resolvedMode}
       onSelect={chooseAccent}
       onAdd={onOpenCreateAccentModal}
       onEdit={onOpenEditAccentModal}

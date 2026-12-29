@@ -28,6 +28,14 @@ import terracottaAccent from './presets/accents/terracotta.json';
 import violetAccent from './presets/accents/violet.json';
 import twilightAccent from './presets/accents/twilight.json';
 import crimsonAccent from './presets/accents/crimson.json';
+import lukaSpringAccent from './presets/accents/lukaSpring.json';
+import lukaAmberAccent from './presets/accents/lukaAmber.json';
+import lukaGoldAccent from './presets/accents/lukaGold.json';
+import lukaVerdantAccent from './presets/accents/lukaVerdant.json';
+import lukaPineAccent from './presets/accents/lukaPine.json';
+import lukaSkyAccent from './presets/accents/lukaSky.json';
+import lukaAzureAccent from './presets/accents/lukaAzure.json';
+import lukaBlossomAccent from './presets/accents/lukaBlossom.json';
 
 /** 模式主题映射 */
 const modeThemes: Record<ThemeMode, ModeTheme> = {
@@ -45,6 +53,15 @@ const accentThemes: Record<AccentColor, AccentTheme> = {
   violet: violetAccent as AccentTheme,
   twilight: twilightAccent as AccentTheme,
   crimson: crimsonAccent as AccentTheme,
+  // 露卡果实系列：配色取自游戏内果实图，预览球带闪点纹理。
+  lukaSpring: lukaSpringAccent as AccentTheme,
+  lukaAmber: lukaAmberAccent as AccentTheme,
+  lukaGold: lukaGoldAccent as AccentTheme,
+  lukaVerdant: lukaVerdantAccent as AccentTheme,
+  lukaPine: lukaPineAccent as AccentTheme,
+  lukaSky: lukaSkyAccent as AccentTheme,
+  lukaAzure: lukaAzureAccent as AccentTheme,
+  lukaBlossom: lukaBlossomAccent as AccentTheme,
 };
 
 /** 默认强调色；配置中保存的旧预设已移除时也回到这里。 */
@@ -376,6 +393,8 @@ export function getAccentInfoList(lang: string, customAccents?: CustomAccent[]):
       color: accent.default,
       secondary: accent.secondary,
       isCustom,
+      // Only built-in presets carry a preview texture; custom accents stay plain.
+      texture: isCustom ? undefined : accent.texture,
     };
   });
 }

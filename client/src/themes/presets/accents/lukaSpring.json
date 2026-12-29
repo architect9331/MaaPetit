@@ -1,0 +1,26 @@
+{
+  "name": "lukaSpring",
+  "label": {
+    "zh-CN": "雪泉温泉水",
+    "zh-TW": "雪泉溫泉水",
+    "en-US": "Hot Spring",
+    "ja-JP": "雪泉の湯",
+    "ko-KR": "온천수",
+    "vi-VN": "Suối Nước Nóng"
+  },
+  "default": "#b1615f",
+  "hover": "#965251",
+  "cta": "#75403f",
+  "ctaHover": "#633635",
+  "secondary": "#dfa7a3",
+  "light": "#f4e9e9",
+  "lightDark": "#1c100f",
+  "dark": {
+    "default": "#c8908f",
+    "hover": "#d2a3a2",
+    "cta": "#7f4644",
+    "ctaHover": "#6e3c3b",
+    "secondary": "#e5b7b4"
+  },
+  "texture": "luka"
+}

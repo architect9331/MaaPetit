@@ -61,6 +61,32 @@ export function accentOrbBackground(
   ].join(', ');
 }
 
+/**
+ * The speckle texture from the 露卡果实 (Luka fruit) art: a scattered field of tiny bright
+ * dots, a couple of larger sparkles, and a soft top-down gradient that darkens the crown of
+ * the sphere.
+ *
+ * The dots are four dot grids at co-prime spacings. A single grid tiles into a visible
+ * weave; overlapping grids whose periods share no common multiple read as scattered. Each
+ * grid is also offset differently so the rows do not line up.
+ *
+ * Everything is a background layer: one paint, no extra elements, and no per-dot nodes.
+ */
+export function lukaTexture(accent: string, secondary: string): string {
+  return [
+    // A soft crown shadow so the sphere reads as round rather than flat.
+    'linear-gradient(to bottom, rgb(0 0 0 / 0.22), rgb(0 0 0 / 0) 40%, rgb(255 255 255 / 0.16))',
+    // Two sparkles, drawn as soft glows in the accent's own colours.
+    `radial-gradient(circle at 31% 33% in oklab, ${secondary} 0%, color-mix(in oklab, ${secondary} 50%, transparent) 40%, transparent 66%)`,
+    `radial-gradient(circle at 67% 27% in oklab, ${accent} 0%, color-mix(in oklab, ${accent} 45%, transparent) 38%, transparent 64%)`,
+    // Scattered glitter: four dot grids, co-prime periods, each offset differently.
+    'radial-gradient(circle, rgb(255 255 255 / 0.9) 0 0.6px, transparent 1.1px)',
+    'radial-gradient(circle, rgb(255 255 255 / 0.55) 0 0.5px, transparent 1px)',
+    'radial-gradient(circle, rgb(255 255 255 / 0.7) 0 0.45px, transparent 0.95px)',
+    'radial-gradient(circle, rgb(255 255 255 / 0.35) 0 0.4px, transparent 0.9px)',
+  ].join(', ');
+}
+
 /** The blurred, over-scaled layer that carries the gradients. */
 export function accentOrbLayerStyle(colors: AccentOrbColors, mode: OrbMode): CSSProperties {
   return {
@@ -68,6 +94,48 @@ export function accentOrbLayerStyle(colors: AccentOrbColors, mode: OrbMode): CSS
     // Blur melts the two gradients into each other; the parent crops the spill.
     filter: 'blur(3px)',
     transform: 'scale(1.1)',
+  };
+}
+
+/**
+ * The textured variant: the base gradient plus the fruit's glitter.
+ *
+ * The glitter layers are sized in pixels while the gradients cover the whole orb, so the
+ * two need separate `background-size` entries. The four dot grids use 11/17/23/29px
+ * periods — co-prime, so they never resynchronise into a visible weave.
+ */
+export function lukaOrbLayerStyle(colors: AccentOrbColors, mode: OrbMode): CSSProperties {
+  const second = colors.secondary ?? colors.accent;
+  return {
+    backgroundImage: [
+      lukaTexture(colors.accent, second),
+      accentOrbBackground(colors, mode),
+    ].join(', '),
+    backgroundSize: [
+      '100% 100%', // crown shadow
+      '100% 100%', // sparkle
+      '100% 100%', // sparkle
+      '11px 11px',
+      '17px 17px',
+      '23px 23px',
+      '29px 29px',
+      '100% 100%', // base gradient 1
+      '100% 100%', // base gradient 2
+    ].join(', '),
+    backgroundPosition: [
+      '0 0',
+      '0 0',
+      '0 0',
+      '0 0',
+      '5px 9px',
+      '13px 3px',
+      '7px 19px',
+      '0 0',
+      '0 0',
+    ].join(', '),
+    // Just enough blur to melt the dots into the surface, not enough to erase them.
+    filter: 'blur(0.35px)',
+    transform: 'scale(1.06)',
   };
 }
 
@@ -112,6 +180,9 @@ export function AccentOrb({
 }: AccentOrbProps) {
   const { t } = useTranslation();
   const editable = Boolean(onEdit && onDelete);
+  const colors = { accent: accent.color, secondary: accent.secondary };
+  // The texture comes from the preset, so only the 露卡果实 colours carry it.
+  const textured = accent.texture === 'luka';
   return (
     <div
       ref={dragHandle?.setNodeRef}
@@ -130,10 +201,10 @@ export function AccentOrb({
         className={clsx('mp-accent-orb', selected && 'is-selected')}
         {...(dragHandle?.listeners ?? {})}
       >
-        <span aria-hidden="true" className="mp-accent-orb-orb">
+        <span aria-hidden="true" className="mp-accent-orb-orb" data-textured={textured ? 'true' : undefined}>
           <span
             className="mp-accent-orb-paint"
-            style={accentOrbLayerStyle({ accent: accent.color, secondary: accent.secondary }, mode)}
+            style={textured ? lukaOrbLayerStyle(colors, mode) : accentOrbLayerStyle(colors, mode)}
           />
         </span>
       </button>

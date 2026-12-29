@@ -45,9 +45,24 @@ describe('accent orb picker', () => {
 
   it('mixes colour in oklab rather than sRGB', () => {
     // Mixing a saturated accent towards transparent in sRGB passes through grey.
-    const paintFn = orb.slice(orb.indexOf('export function accentOrbBackground'));
+    const start = orb.indexOf('export function accentOrbBackground');
+    const paintFn = orb.slice(start, orb.indexOf('/**', start));
     expect(paintFn).toContain('color-mix(in oklab,');
     expect(paintFn).not.toMatch(/rgba?\(/);
+  });
+
+  it('gives only the 露卡果实 presets the speckle texture', () => {
+    // The texture is data-driven, so the eight original accents keep their plain gradient.
+    expect(orb).toContain("const textured = accent.texture === 'luka'");
+    expect(orb).toContain('export function lukaOrbLayerStyle');
+    // Four dot grids at co-prime periods; one grid tiles into a visible weave.
+    expect(orb).toMatch(/11px 11px/);
+    expect(orb).toMatch(/17px 17px/);
+    expect(orb).toMatch(/23px 23px/);
+    expect(orb).toMatch(/29px 29px/);
+    // The plain painter must not carry any glitter layer.
+    const plain = orb.slice(orb.indexOf('export function accentOrbLayerStyle'));
+    expect(plain.slice(0, plain.indexOf('}'))).not.toContain('rgb(255 255 255 / 0.9)');
   });
 
   it('marks the selection with an inset ring, not a shadow or a scale', () => {

@@ -57,6 +57,11 @@ export interface AccentTheme {
   dark?: { default: string; hover: string; secondary?: string; cta?: string; ctaHover?: string };
   /** 辅助色，与强调色搭配使用的点缀。缺省时沿用强调色。 */
   secondary?: string;
+  /**
+   * 预览球的表面质感。缺省为纯渐变；`luka` 会在球面叠加露卡果实的闪点纹理。
+   * 只影响设置页的预览球，不影响主题应用后的界面配色。
+   */
+  texture?: 'luka';
 }
 
 /** 语义色（按昼夜模式保证 WCAG AA >= 4.5:1 可读对比度） */
@@ -101,7 +106,16 @@ export type PresetAccentColor =
   | 'terracotta' // 飞件暖橙
   | 'violet' // 紫藤梦境
   | 'twilight' // 星夜靛蓝
-  | 'crimson'; // 莓果绯红
+  | 'crimson' // 莓果绯红
+  // 露卡果实系列：配色取自游戏内果实图
+  | 'lukaSpring' // 雪泉温泉水
+  | 'lukaAmber' // 萤泽石崖
+  | 'lukaGold' // 塔法草地
+  | 'lukaVerdant' // 禾夏草地
+  | 'lukaPine' // 松塔星座
+  | 'lukaSky' // 眠角落云
+  | 'lukaAzure' // 仙鹤凌云
+  | 'lukaBlossom'; // 樱盐沙滩
 
 /** 支持的强调色名称
  *
@@ -119,6 +133,8 @@ export interface AccentInfo {
   secondary?: string;
   /** 是否为自定义强调色（用于在 UI 中区分） */
   isCustom?: boolean;
+  /** 预览球的表面质感，来自预设定义。 */
+  texture?: 'luka';
 }
 
 /** 自定义强调色配置（保存在配置文件中） */

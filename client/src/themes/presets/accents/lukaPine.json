@@ -1,0 +1,26 @@
+{
+  "name": "lukaPine",
+  "label": {
+    "zh-CN": "松塔星座",
+    "zh-TW": "松塔星座",
+    "en-US": "Pine Constellation",
+    "ja-JP": "松ぼっくりの星座",
+    "ko-KR": "솔방울 별자리",
+    "vi-VN": "Chòm Sao Thông"
+  },
+  "default": "#0d5740",
+  "hover": "#0b4a36",
+  "cta": "#0b4734",
+  "ctaHover": "#093f2e",
+  "secondary": "#2a559d",
+  "light": "#dde7e4",
+  "lightDark": "#020e0a",
+  "dark": {
+    "default": "#568979",
+    "hover": "#739e90",
+    "cta": "#093f2e",
+    "ctaHover": "#083628",
+    "secondary": "#5074af"
+  },
+  "texture": "luka"
+}
