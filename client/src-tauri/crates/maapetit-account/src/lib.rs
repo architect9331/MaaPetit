@@ -23,10 +23,7 @@ pub use bot_stats::{
     read_today_fishing_summary, resolve_bot_stats_account, BotStatsAccount, TodayFishingSummary,
 };
 pub use cuisine::{get_cuisine_record, update_cuisine_record};
-pub use fishing_report::{
-    fishing_report_stats, fishing_report_totals, query_fishing_day_readonly,
-    query_fishing_progress_readonly, FishingQueryOutcome,
-};
+pub use fishing_report::{fishing_report_stats, fishing_report_totals};
 pub use fishing_stats::{
     build_fishing_stats_readonly, clear_fishing_stats, get_fishing_stats,
     get_bot_fishing_stats_readonly, get_fishing_stats_readonly, island_fishing_keys,

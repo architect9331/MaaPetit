@@ -299,17 +299,20 @@ pub(super) async fn send_request(
         })
 }
 
+fn base_client_builder(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    // One submission covers one destination, even for a manual test.
+    builder
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none())
+}
+
 pub(super) fn delivery_client(
     builder: reqwest::ClientBuilder,
     operation: NotificationOperation,
 ) -> Result<reqwest::Client, Failure> {
-    #[cfg(test)]
-    let builder = builder.no_proxy();
-    // One submission covers one destination, even for a manual test.
-    let builder = builder
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none());
-    builder.build().map_err(|error| {
+    base_client_builder(builder).build().map_err(|error| {
         (
             DeliveryCode::ClientInit,
             report_reqwest_error(operation, RequestStage::ClientBuild, &error, None),
@@ -319,12 +322,9 @@ pub(super) fn delivery_client(
 
 static SHARED_FIXED_CLIENT: std::sync::LazyLock<Result<reqwest::Client, String>> =
     std::sync::LazyLock::new(|| {
-        let builder = reqwest::Client::builder()
-            .retry(reqwest::retry::never())
-            .redirect(reqwest::redirect::Policy::none());
-        #[cfg(test)]
-        let builder = builder.no_proxy();
-        builder.build().map_err(|error| error.to_string())
+        base_client_builder(reqwest::Client::builder())
+            .build()
+            .map_err(|error| error.to_string())
     });
 
 /// Shared connection-pooling HTTP client for fixed official notification endpoints

@@ -512,17 +512,23 @@ async fn qq_token_cache_is_multi_slot_and_coalesces_concurrent_fetches() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let hits = Arc::new(AtomicUsize::new(0));
+    let (first_accepted_tx, first_accepted_rx) = tokio::sync::oneshot::channel();
+    let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/token", listener.local_addr().unwrap());
     let server_hits = Arc::clone(&hits);
     let server = tokio::spawn(async move {
+        let mut first_accepted_tx = Some(first_accepted_tx);
+        let mut release_first_rx = Some(release_first_rx);
         for index in 0..2 {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut buf = [0u8; 1024];
             let _ = stream.read(&mut buf).await;
             server_hits.fetch_add(1, Ordering::SeqCst);
-            // Small delay so concurrent callers hit the singleflight lock.
-            tokio::time::sleep(Duration::from_millis(40)).await;
+            if index == 0 {
+                let _ = first_accepted_tx.take().unwrap().send(());
+                let _ = release_first_rx.take().unwrap().await;
+            }
             let body = format!(
                 r#"{{"access_token":"tok-slot-{index}","expires_in":3600}}"#
             );
@@ -536,13 +542,26 @@ async fn qq_token_cache_is_multi_slot_and_coalesces_concurrent_fetches() {
 
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     // 1) Two concurrent fetches for App A must coalesce into a single HTTP request.
-    let (a1, a2) = tokio::join!(
-        qq_access_token(&client, &url, "app-a-sf", "secret-a", false),
-        qq_access_token(&client, &url, "app-a-sf", "secret-a", false),
-    );
-    let a1 = a1.unwrap();
-    let a2 = a2.unwrap();
-    assert_eq!(a1, a2);
+    let client1 = client.clone();
+    let url1 = url.clone();
+    let task_a1 = tokio::spawn(async move {
+        qq_access_token(&client1, &url1, "app-a-sf", "secret-a", false).await
+    });
+    first_accepted_rx.await.unwrap();
+
+    let mut fut_a2 = Box::pin(qq_access_token(
+        &client, &url, "app-a-sf", "secret-a", false,
+    ));
+    tokio::select! {
+        biased;
+        res = &mut fut_a2 => panic!("concurrent caller must wait on singleflight lock, got {res:?}"),
+        _ = std::future::ready(()) => {}
+    }
+
+    let _ = release_first_tx.send(());
+    let a1 = task_a1.await.unwrap().unwrap();
+    let a2 = fut_a2.await.unwrap();
+    assert!(Arc::ptr_eq(&a1, &a2));
     assert_eq!(hits.load(Ordering::SeqCst), 1);
 
     // 2) Fetching App B populates a second slot without evicting App A.
@@ -556,8 +575,185 @@ async fn qq_token_cache_is_multi_slot_and_coalesces_concurrent_fetches() {
     let a3 = qq_access_token(&client, &url, "app-a-sf", "secret-a", false)
         .await
         .unwrap();
-    assert_eq!(a3, a1);
+    assert!(Arc::ptr_eq(&a3, &a1));
     assert_eq!(hits.load(Ordering::SeqCst), 2);
 
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn qq_bot_access_token_enforces_total_timeout_on_hung_headers_and_body_and_recovers() {
+    use crate::qq::qq_bot_access_token_at;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/token", listener.local_addr().unwrap());
+    let release_hung = Arc::new(tokio::sync::Notify::new());
+    let server_release = Arc::clone(&release_hung);
+    let server = tokio::spawn(async move {
+        // 0) Hang before sending response headers.
+        let (mut hung_hdr, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = hung_hdr.read(&mut buf).await;
+        let hold0 = Arc::clone(&server_release);
+        let holder0 = tokio::spawn(async move {
+            hold0.notified().await;
+            drop(hung_hdr);
+        });
+
+        // 1) Recovery response after hung headers timeout.
+        let (mut ok_hdr, _) = listener.accept().await.unwrap();
+        let _ = ok_hdr.read(&mut buf).await;
+        let body = r#"{"access_token":"recovered-hdr","expires_in":3600}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = ok_hdr.write_all(resp.as_bytes()).await;
+
+        // 2) Send 200 headers and partial body, then hang mid-body.
+        let (mut hung_body, _) = listener.accept().await.unwrap();
+        let _ = hung_body.read(&mut buf).await;
+        let _ = hung_body
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{\"access_to",
+            )
+            .await;
+        let _ = hung_body.flush().await;
+        let hold2 = Arc::clone(&server_release);
+        let holder2 = tokio::spawn(async move {
+            hold2.notified().await;
+            drop(hung_body);
+        });
+
+        // 3) Recovery response after hung body timeout.
+        let (mut ok_body, _) = listener.accept().await.unwrap();
+        let _ = ok_body.read(&mut buf).await;
+        let body = r#"{"access_token":"recovered-body","expires_in":3600}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = ok_body.write_all(resp.as_bytes()).await;
+
+        let _ = holder0.await;
+        let _ = holder2.await;
+    });
+
+    // Hung response headers must time out within budget and leave cache empty.
+    let err = qq_bot_access_token_at(&url, "app-timeout-hdr", "secret-hdr", Duration::from_millis(120))
+        .await
+        .unwrap_err();
+    assert!(err.contains("请求超时"), "unexpected error: {err}");
+    assert!(!qq::has_cached_token_for(&url, "app-timeout-hdr", "secret-hdr"));
+
+    // Subsequent request for the same credentials recovers cleanly and caches token.
+    let tok = qq_bot_access_token_at(&url, "app-timeout-hdr", "secret-hdr", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(tok.as_ref(), "recovered-hdr");
+    assert!(qq::has_cached_token_for(&url, "app-timeout-hdr", "secret-hdr"));
+
+    // Hung response body after 200 headers must also time out within total budget.
+    let err = qq_bot_access_token_at(&url, "app-timeout-body", "secret-body", Duration::from_millis(120))
+        .await
+        .unwrap_err();
+    assert!(err.contains("请求超时"), "unexpected error: {err}");
+    assert!(!qq::has_cached_token_for(&url, "app-timeout-body", "secret-body"));
+
+    // Subsequent request for the same credentials recovers cleanly and caches token.
+    let tok = qq_bot_access_token_at(&url, "app-timeout-body", "secret-body", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(tok.as_ref(), "recovered-body");
+    assert!(qq::has_cached_token_for(&url, "app-timeout-body", "secret-body"));
+
+    release_hung.notify_waiters();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn qq_token_singleflight_timeout_covers_lock_wait_and_recovers_after_cancellation() {
+    use crate::qq::qq_bot_access_token_at;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let (req1_accepted_tx, req1_accepted_rx) = tokio::sync::oneshot::channel();
+    let release_hung = Arc::new(tokio::sync::Notify::new());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/token", listener.local_addr().unwrap());
+    let server_hits = Arc::clone(&hits);
+    let server_release = Arc::clone(&release_hung);
+    let server = tokio::spawn(async move {
+        // 0) First caller hangs indefinitely while holding the per-credential lock.
+        let (mut hung_stream, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = hung_stream.read(&mut buf).await;
+        server_hits.fetch_add(1, Ordering::SeqCst);
+        let _ = req1_accepted_tx.send(());
+        let hold = Arc::clone(&server_release);
+        let holder = tokio::spawn(async move {
+            hold.notified().await;
+            drop(hung_stream);
+        });
+
+        // 1) After cancellation, the waiting caller issues a fresh request and succeeds.
+        let (mut ok_stream, _) = listener.accept().await.unwrap();
+        let _ = ok_stream.read(&mut buf).await;
+        server_hits.fetch_add(1, Ordering::SeqCst);
+        let body = r#"{"access_token":"recovered-after-cancel","expires_in":3600}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = ok_stream.write_all(resp.as_bytes()).await;
+
+        let _ = holder.await;
+    });
+
+    // Caller 1 acquires the singleflight lock and stalls on request 0.
+    let url1 = url.clone();
+    let task1 = tokio::spawn(async move {
+        qq_bot_access_token_at(&url1, "app-cancel-sf", "secret-cancel", Duration::from_secs(5))
+            .await
+    });
+    req1_accepted_rx.await.unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Caller 2 for the same credentials must time out while waiting on the lock within its own budget.
+    let wait_err = qq_bot_access_token_at(
+        &url,
+        "app-cancel-sf",
+        "secret-cancel",
+        Duration::from_millis(100),
+    )
+    .await
+    .unwrap_err();
+    assert!(wait_err.contains("请求超时"), "unexpected error: {wait_err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Caller 3 queues on the same credential lock; cancelling Caller 1 must release it immediately.
+    let mut fut3 = Box::pin(qq_bot_access_token_at(
+        &url,
+        "app-cancel-sf",
+        "secret-cancel",
+        Duration::from_secs(5),
+    ));
+    tokio::select! {
+        biased;
+        res = &mut fut3 => panic!("caller 3 must wait on singleflight lock, got {res:?}"),
+        _ = std::future::ready(()) => {}
+    }
+
+    task1.abort();
+    let _ = task1.await;
+
+    let recovered = fut3.await.unwrap();
+    assert_eq!(recovered.as_ref(), "recovered-after-cancel");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert!(qq::has_cached_token_for(&url, "app-cancel-sf", "secret-cancel"));
+
+    release_hung.notify_waiters();
     server.await.unwrap();
 }

@@ -21,6 +21,7 @@ pub(super) struct Qq {
 }
 
 const QQ_TOKEN_URL: &str = "https://bots.qq.com/app/getAppAccessToken";
+const QQ_TOKEN_TIMEOUT: Duration = Duration::from_secs(super::CHANNEL_TIMEOUT_SECS);
 const QQ_TOKEN_MAX_BYTES: usize = 16 * 1024;
 const QQ_RECEIPT_MAX_BYTES: usize = 64 * 1024;
 pub(super) const QQ_TEXT_CHUNK_LIMIT: usize = 3800;
@@ -137,12 +138,63 @@ fn token_slot_lock(key: [u8; 32]) -> Arc<tokio::sync::Mutex<()>> {
 }
 
 /// 换取并缓存 access_token（按 `(token_url, app_id, app_secret)` 多槽缓存 + 单飞互斥，提前 60 秒失效）。
+/// 默认受 15 秒总超时预算约束（覆盖单飞锁等待、HTTP 请求与有界响应体读取）。
 pub(super) async fn qq_access_token(
     client: &reqwest::Client,
     token_url: &str,
     app_id: &str,
     app_secret: &str,
     manual: bool,
+) -> Result<Arc<str>, TokenError> {
+    qq_access_token_before(
+        client,
+        token_url,
+        app_id,
+        app_secret,
+        manual,
+        Deadline::now() + QQ_TOKEN_TIMEOUT,
+    )
+    .await
+}
+
+async fn qq_access_token_before(
+    client: &reqwest::Client,
+    token_url: &str,
+    app_id: &str,
+    app_secret: &str,
+    manual: bool,
+    deadline: Deadline,
+) -> Result<Arc<str>, TokenError> {
+    let timeout_err = || {
+        log::warn!(
+            "notification_network_error operation=qq_token stage=request_send is_timeout=true is_connect=false is_request=false io_kind=- os_error=- http_status=- suppressed=0"
+        );
+        TokenError {
+            rejected: false,
+            message: "请求超时，请检查网络后重试。".into(),
+        }
+    };
+    if Deadline::now() >= deadline {
+        return Err(timeout_err());
+    }
+    match tokio::time::timeout_at(
+        deadline,
+        qq_access_token_inner(client, token_url, app_id, app_secret, manual, deadline),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Err(timeout_err()),
+    }
+}
+
+async fn qq_access_token_inner(
+    client: &reqwest::Client,
+    token_url: &str,
+    app_id: &str,
+    app_secret: &str,
+    manual: bool,
+    deadline: Deadline,
 ) -> Result<Arc<str>, TokenError> {
     let key = token_cache_key(token_url, app_id, app_secret);
     if !manual {
@@ -181,7 +233,7 @@ pub(super) async fn qq_access_token(
             ),
         })?;
     let status = response.status().as_u16();
-    let bytes = read_bounded_optional(response, QQ_TOKEN_MAX_BYTES, None)
+    let bytes = read_bounded_optional(response, QQ_TOKEN_MAX_BYTES, Some(deadline))
         .await
         .map_err(|error| match error {
             BoundedReadError::Oversized => {
@@ -271,13 +323,30 @@ pub fn qq_bot_invalidate_token(token: &Arc<str>) {
 }
 
 /// Shared QQ Bot access token lookup for notification delivery and the command gateway.
-/// Uses the same multi-slot singleflight cache and expiry handling as automatic notifications.
+/// Uses the same multi-slot singleflight cache, 15s total timeout budget (covering lock wait,
+/// HTTP request, and response body read), and expiry handling as automatic notifications.
 pub async fn qq_bot_access_token(app_id: &str, app_secret: &str) -> Result<Arc<str>, String> {
+    qq_bot_access_token_at(QQ_TOKEN_URL, app_id, app_secret, QQ_TOKEN_TIMEOUT).await
+}
+
+pub(super) async fn qq_bot_access_token_at(
+    token_url: &str,
+    app_id: &str,
+    app_secret: &str,
+    timeout: Duration,
+) -> Result<Arc<str>, String> {
     let client = shared_fixed_client(NotificationOperation::QqToken)
         .map_err(|(_, msg)| msg)?;
-    qq_access_token(&client, QQ_TOKEN_URL, app_id, app_secret, false)
-        .await
-        .map_err(|error| error.message)
+    qq_access_token_before(
+        &client,
+        token_url,
+        app_id,
+        app_secret,
+        false,
+        Deadline::now() + timeout,
+    )
+    .await
+    .map_err(|error| error.message)
 }
 
 /// Split a QQ text reply with the same limits used by automatic notifications.
@@ -413,9 +482,10 @@ pub(super) async fn send_qq_bot(
             .lock()
             .unwrap()
             .prepare_token(index, total, deadline)?;
+        let token_deadline = request_deadline(deadline);
         let token = before_deadline(
-            request_deadline(deadline),
-            qq_access_token(&client, service.token_url, app_id, secret, manual),
+            token_deadline,
+            qq_access_token_inner(&client, service.token_url, app_id, secret, manual, token_deadline),
         )
         .await?
         .map_err(|_| {
