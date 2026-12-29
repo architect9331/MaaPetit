@@ -1,0 +1,424 @@
+"""Offline tests of optional six-pond helpers at the inland fishing boundary."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+
+from maapetit.agent.action import pond_six as six
+from maapetit.agent.action.pond_fishing import PondFishing, pond_stop_policy
+from maapetit.agent.action.pond_route import Lost
+from maapetit.agent.fishing_stop import FishingStopController
+from maapetit.agent.task_control import TaskStopped
+
+
+ROOT = Path(__file__).resolve().parents[1]
+UI = json.loads((ROOT / "tasks/PondRoute.json").read_bytes())
+DEFAULTS = json.loads((ROOT / "resource/pipeline/pond_route.json").read_bytes())[
+    "MaaPetit_SixFishing"
+]["custom_action_param"]
+
+
+@pytest.fixture
+def session_factory(tmp_path, monkeypatch):
+    monkeypatch.setattr(six.SixFishing, "water_segmenter", Mock(return_value=NS(ready=True)))
+    monkeypatch.setattr(six.lake, "get_fish_detector", Mock(return_value=NS(ready=True)))
+    monkeypatch.setattr(six.lake, "FishingSessionTracker", Mock(return_value=Mock(account_key="default")))
+    monkeypatch.setattr(six.lake.NetworkReconnectGuard, "from_context", Mock())
+    monkeypatch.setattr(six.lake, "CollectionAssistVision", Mock(return_value=NS(ready=True)))
+    monkeypatch.setattr(six.lake, "maybe_claim_hud_footprints", Mock(return_value=NS(triggered=False, reason="not_due")))
+    monkeypatch.setattr(six.lake, "_fish_confirmed_target", Mock(return_value=NS(status="caught")))
+
+    def create(**settings):
+        rt = Mock(stopped=False, capture_horizontal_scale=1.0, capture_vertical_scale=1.0)
+        rt.capture.side_effect = lambda: np.zeros((720, 1280, 3), np.uint8)
+        route = six.SixPatrol(rt, tmp_path, {"auto_eat": False, **settings})
+        route.adapter.buttons = set()
+        session = six.SixFishing(route, task_id=42)
+        session.fv = Mock(tool_tab_ready=True, rod_action_ready=False)
+        session.fv.is_tool_visible.return_value = True
+        session.cast_setup = Mock(return_value=(session.adapter, {}))
+        session.equip = Mock()
+        session.stop = Mock()
+        session.stop.timed_stop.return_value = session.stop.check.return_value = None
+        return session
+
+    return create
+
+
+def test_footprints_options_use_inland_modes_and_defaults():
+    assert "SixFishing_AutoClaimFootprints" in UI["task"][0]["option"]
+    assert DEFAULTS["auto_claim_footprints"] is False
+    assert DEFAULTS["auto_claim_footprints_mode"] == "realtime"
+    assert DEFAULTS["auto_claim_footprints_time"] == "05:50"
+    assert DEFAULTS["auto_claim_footprints_interval_minutes"] == 60
+    inland = json.loads((ROOT / "tasks/Fishing.json").read_bytes())["option"]
+    for suffix in ("", "Mode", "Time", "Interval"):
+        name = "AutoClaimFootprints" + suffix
+        expected = json.dumps(inland["InlandLakeFishing_" + name]).replace("InlandLakeFishing", "SixFishing")
+        assert UI["option"]["SixFishing_" + name] == json.loads(expected)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_footprints_startup_and_cast_share_account_and_state(session_factory, enabled):
+    s = session_factory(**({"auto_claim_footprints": True} if enabled else {}))
+    s.stats.account_key = "player"
+    s.start_session()
+    PondFishing.cast(s, NS(is_gold=False), s.rt.capture())
+    assert six.lake.CollectionAssistVision.call_count == int(enabled)
+    assert six.lake.maybe_claim_hud_footprints.call_count == int(enabled)
+    if enabled:
+        call = six.lake.maybe_claim_hud_footprints.call_args
+        assert call.args[2] is s.footprints_vision
+        assert call.args[3] is s.footprints
+        assert call.kwargs["account_key"] == "player"
+    forwarded = six.lake._fish_confirmed_target.call_args.kwargs
+    assert forwarded["footprints_vision"] is s.footprints_vision
+    assert (s.footprints_vision is not None) is enabled
+    assert forwarded["footprints_state"] is s.footprints
+
+
+def test_footprints_due_at_bank_rechecks_hud_and_discards_preview(session_factory, monkeypatch):
+    s = session_factory(auto_claim_footprints=True, auto_claim_footprints_mode="periodic",
+                        auto_claim_footprints_interval_minutes=30)
+    assert s.footprints.normalized_periodic_interval_minutes == 30
+    s.route.hold_generation = s.adapter.generation
+    s.route.keep_running = Mock()
+    s.cached = s.transfer = object()
+    first, fresh = s.rt.capture(), s.rt.capture()
+    guard = Mock(side_effect=[("ok", first), ("ok", fresh)])
+    monkeypatch.setattr(six.lake, "_guard_patrol_frame", guard)
+    monkeypatch.setattr(six.lake, "is_scheduled_footprints_claim_due", Mock(side_effect=[True, False]))
+    claim = six.lake.maybe_claim_hud_footprints
+    claim.return_value = NS(triggered=True, reason="done")
+    assert s.check_hud() is fresh
+    assert s.cached is s.transfer is None
+    assert claim.call_count == 1 and claim.call_args.args[1] is first
+    assert claim.call_args.kwargs["account_key"] is None
+    assert guard.call_count == 2
+    s.route.keep_running.assert_called_once()
+
+
+def test_footprints_skip_recovery_and_propagate_stop(session_factory, monkeypatch):
+    s = session_factory(auto_claim_footprints=True, auto_claim_footprints_mode="scheduled",
+                        auto_claim_footprints_time="05:15")
+    assert s.footprints.normalized_scheduled_time == "05:15"
+    monkeypatch.setattr(six.lake, "is_scheduled_footprints_claim_due", Mock(return_value=True))
+    assert not s._claim_footprints(s.rt.capture())
+    s.route.hold_generation = s.adapter.generation
+    s.adapter.buttons.add(0)
+    assert not s._claim_footprints(s.rt.capture())
+    six.lake.maybe_claim_hud_footprints.assert_not_called()
+    s.adapter.buttons.clear()
+    six.lake.maybe_claim_hud_footprints.return_value = NS(triggered=True, reason="stopped")
+    with pytest.raises(TaskStopped):
+        s._claim_footprints(s.rt.capture())
+
+
+def test_footprints_after_catch_blocks_turn_on_missing_hud(session_factory):
+    s = session_factory(auto_claim_footprints=True)
+    s.fv.is_tool_visible.return_value = False
+
+    def catch(*args, footprints_state, **kwargs):
+        footprints_state.attempts += 1
+        return NS(status="caught")
+
+    six.lake._fish_confirmed_target.side_effect = catch
+    with pytest.raises(Lost, match="足迹"):
+        PondFishing.cast(s, NS(is_gold=False), s.rt.capture())
+    assert s.route.pending_right is None
+
+
+def test_visit_options_whitelist_only_when_enabled():
+    switch = UI["option"]["SixFishing_AutoAcceptVisit"]
+    assert switch["default_case"] == "No"
+    assert "SixFishing_AutoAcceptVisit" in UI["task"][0]["option"]
+    assert "SixFishing_VisitWhitelist" not in UI["task"][0]["option"]
+    for case in switch["cases"]:
+        params = case["pipeline_override"]["MaaPetit_SixFishing"]["custom_action_param"]
+        enabled = case["name"] == "Yes"
+        assert params["auto_accept_visit"] is enabled
+        assert case.get("option", []) == (["SixFishing_VisitWhitelist"] if enabled else [])
+    child = UI["option"]["SixFishing_VisitWhitelist"]
+    assert child["inputs"][0]["default"] == ""
+    assert child["pipeline_override"]["MaaPetit_SixFishing"]["custom_action_param"] == {
+        "visit_whitelist": "{keywords}"
+    }
+    assert not {"auto_accept_visit", "visit_whitelist"}.intersection(DEFAULTS)
+
+
+@pytest.mark.parametrize("params", [
+    {}, {"auto_accept_visit": False, "visit_whitelist": "River"},
+    {"auto_accept_visit": True, "visit_whitelist": " ;； "},
+    {"auto_accept_visit": "false", "visit_whitelist": "River"},
+])
+def test_visit_poll_needs_opt_in_and_a_name(session_factory, monkeypatch, params):
+    s = session_factory(**params)
+    monkeypatch.setattr(six.lake, "_finish_inland_tracker", Mock())
+
+    def run():
+        assert s.rt.passive_frame_poll is None
+        return True
+
+    s.run_session = run
+    assert s.run()
+    assert s.rt.passive_frame_poll is None
+
+
+def test_visit_poll_and_guard_share_live_state_and_clear_on_stop(session_factory, monkeypatch):
+    s = session_factory(auto_accept_visit=True, visit_whitelist="River")
+    frame = s.rt.capture()
+    guard = Mock(return_value=("ok", frame))
+    poll = Mock(return_value="clicked")
+    monkeypatch.setattr(six.lake, "_guard_patrol_frame", guard)
+    monkeypatch.setattr(six.lake, "_handle_visit_request", poll)
+    monkeypatch.setattr(six.lake, "_finish_inland_tracker", Mock())
+
+    def run():
+        assert s.check_hud() is frame
+        assert guard.call_args.kwargs["auto_accept_visit"] is True
+        assert guard.call_args.kwargs["visit_whitelist"] == "River"
+        s.adapter.buttons.add(0)
+        assert not s.rt.passive_frame_poll(frame)
+        poll.assert_not_called()
+        s.adapter.buttons.clear()
+        s.popup = six.lake._PatrolPopupState()  # recovery reset
+        assert s.rt.passive_frame_poll(frame)
+        assert poll.call_args.args[2] is s.popup
+        assert poll.call_args.kwargs["visit_whitelist"] == "River"
+        assert poll.call_args.kwargs["before_click"] is s.adapter.release
+        raise TaskStopped("stop")
+
+    s.run_session = run
+    with pytest.raises(TaskStopped):
+        s.run()
+    assert s.rt.passive_frame_poll is None
+
+
+def test_visit_acceptance_invalidates_stationary_confirmation(session_factory):
+    s = session_factory(auto_accept_visit=True, visit_whitelist="River")
+    s.rt.passive_frame_poll = Mock(return_value=True)
+    s.observe_school = Mock(return_value=([NS(source="fish")], 1))
+    s.observed_frame = s.rt.capture()
+    assert PondFishing.confirm(s, "A1", s.rt.capture()) is None
+    s.rt.passive_frame_poll.assert_called_once()
+    assert s.observed_frame is None
+    assert s.observe_school.call_count == 1
+
+
+def test_knock_setting_defaults_to_visual_and_limits_wait_input():
+    import re
+
+    switch = UI["option"]["SixFishing_KnockSound"]
+    assert switch["default_case"] == "No"
+    assert "SixFishing_KnockSound" in UI["task"][0]["option"]
+    for case in switch["cases"]:
+        params = case["pipeline_override"]["MaaPetit_SixFishing"]["custom_action_param"]
+        enabled = case["name"] == "Yes"
+        assert params["knock_sound_gate"] is enabled
+        assert case.get("option", []) == (["SixFishing_KnockSoundWait"] if enabled else [])
+    wait = UI["option"]["SixFishing_KnockSoundWait"]
+    assert wait["inputs"][0]["default"] == "8"
+    assert wait["pipeline_override"]["MaaPetit_SixFishing"]["custom_action_param"] == {
+        "knock_silence_seconds": "{seconds}"
+    }
+    pattern = wait["inputs"][0]["verify"]
+    assert [i for i in range(25) if re.fullmatch(pattern, str(i))] == list(range(4, 21))
+    assert not DEFAULTS.get("knock_sound_gate", False)
+
+
+@pytest.mark.parametrize("value,expected", [(None, 8), ("nan", 8), ("12", 12), (-2, 4), (23, 20)])
+def test_knock_threshold_normalization(session_factory, value, expected):
+    assert session_factory(knock_silence_seconds=value).knock_silence_seconds == expected
+
+
+@pytest.mark.parametrize("enabled,available", [(False, False), (True, False), (True, True)])
+def test_knock_monitor_optional_and_reused_on_all_casts(session_factory, monkeypatch, enabled, available):
+    s = session_factory(**({"knock_sound_gate": True} if enabled else {}))
+    monitor = Mock(running=available, source="process")
+    create = Mock(return_value=monitor)
+    monkeypatch.setattr(six.lake, "KnockMonitor", create)
+    monkeypatch.setattr(six.lake, "_finish_inland_tracker", Mock())
+
+    def run():
+        for _ in range(2):
+            PondFishing.cast(s, NS(is_gold=False), s.rt.capture())
+        return True
+
+    s.run_session = run
+    assert s.run()
+    gates = [c.kwargs["knock_gate"] for c in six.lake._fish_confirmed_target.call_args_list]
+    assert len(gates) == 2 and gates[0] is gates[1]
+    assert (gates[0] is not None) is available
+    assert create.call_count == monitor.start.call_count == monitor.stop.call_count == int(enabled)
+    assert s.knock_gate is None
+
+
+@pytest.mark.parametrize("error", [TaskStopped("stop"), RuntimeError("failed")])
+def test_knock_monitor_stops_and_releases_inputs_on_interruption(session_factory, monkeypatch, error):
+    s = session_factory(knock_sound_gate=True)
+    monitor = Mock()
+    monkeypatch.setattr(six.lake, "_setup_knock_gate", Mock(return_value=(Mock(), monitor)))
+    monkeypatch.setattr(six.lake, "_finish_inland_tracker", Mock())
+    s.run_session = Mock(side_effect=error)
+    with pytest.raises(type(error)):
+        s.run()
+    monitor.stop.assert_called_once()
+    s.adapter.release.assert_called()
+    assert s.knock_gate is s.rt.passive_frame_poll is None
+
+
+def test_no_knock_recast_arms_both_casts_without_turning(session_factory, monkeypatch):
+    from maapetit.agent.action.inland.cast import _fish_confirmed_target
+    from maapetit.agent.coastal.models import AimResult, FishShadow
+    from maapetit.agent.fishing_shared import CastMiss
+
+    s = session_factory(knock_sound_gate=True)
+    s.pond = "B1"
+    s.fv.hooked_at = None
+    s.pool_trackers = {}
+    s.adaptive = Mock()
+    s.stop.timed_stop.return_value = None
+    s.knock_gate = Mock()
+    frame = s.rt.capture()
+    target = FishShadow(630, 255, 500, 35.0, (615, 245, 30, 20), 155)
+    retry = FishShadow(700, 255, 500, 35.0, (685, 245, 30, 20), 180)
+    aim = Mock(side_effect=[
+        AimResult("hit_cast", frame, drop_xy=(630, 255), released_at=1.5),
+        AimResult("hit_cast", frame, drop_xy=(700, 255), released_at=12.0),
+    ])
+    reel = Mock(return_value=CastMiss(frame=frame, cause="no_knock"))
+    monkeypatch.setattr(six.lake, "_fish_confirmed_target", _fish_confirmed_target)
+    monkeypatch.setattr(six.lake, "aim_and_cast_reticle", aim)
+    monkeypatch.setattr(six.lake, "finish_cast_and_reel", reel)
+    monkeypatch.setattr(six.lake, "reacquire_nearby_fish", Mock(return_value=(retry, frame)))
+    assert s.cast(target, frame).status == "miss"
+    assert [call.args[0] for call in s.knock_gate.arm.call_args_list] == [1.5, 12.0]
+    assert s.count.casts == s.count.miss_causes["no_knock"] == 2
+    assert s.count.catches == 0
+    assert s.handoff is s.route.pending_right is s.rt.reel_frame is None
+    s.rt.move_camera.assert_not_called()
+
+
+def test_startup_footprints_retry_does_not_restart_timers(session_factory):
+    s = session_factory(auto_claim_footprints=True)
+    now = 0
+    s.task_id = None
+    s.stop = FishingStopController(pond_stop_policy({"custom_max_duration_minutes": 1}), now_fn=lambda: now)
+    s.fv.is_tool_visible.side_effect = [True, False, True]
+    six.lake.maybe_claim_hud_footprints.side_effect = [
+        NS(triggered=True, reason="close_failed"), NS(triggered=False, reason="cooldown")
+    ]
+    with pytest.raises(Lost):
+        s.start_session()
+    now = 20
+    s.start_session()
+    now = 61
+    assert s.stop.timed_stop() == "duration_reached"
+
+
+def test_scheduled_footprints_at_empty_bank_cannot_outlive_timer(session_factory, monkeypatch):
+    s = session_factory(auto_claim_footprints=True, auto_claim_footprints_mode="scheduled")
+    now = 0
+    s.stop = FishingStopController(pond_stop_policy({"no_catch_stop_minutes": 1}), now_fn=lambda: now)
+    s.stop.start()
+    s.route.hold_generation = s.adapter.generation
+    s.route.keep_running = Mock()
+    s.view_ok = Mock(return_value=True)
+    s.observe_school = Mock(return_value=([], 0))
+    s.report_school = Mock()
+    monkeypatch.setattr(six.lake, "_guard_patrol_frame", Mock(return_value=("ok", s.rt.capture())))
+    monkeypatch.setattr(six.lake, "is_scheduled_footprints_claim_due", Mock(side_effect=[False, False, True, False, False]))
+
+    def claim(*args, **kwargs):
+        nonlocal now
+        now += 12
+        return NS(triggered=True, reason="done")
+
+    six.lake.maybe_claim_hud_footprints.side_effect = claim
+    now = 55
+    assert s.work_pond("B1")
+    assert s.count.stop_reason.code == "no_catch"
+    assert s.route.keep_running.call_count == 2
+    assert s.observe_school.call_count == 2
+
+
+def test_limit_during_last_pond_recheck_prevents_departure(session_factory):
+    s = session_factory(custom_max_duration_minutes=1)
+    now = 0
+    s.stop = FishingStopController(pond_stop_policy(s.route.params), now_fn=lambda: now)
+    s.stop.start()
+    route = s.route
+    route.recovery = six.SixRecovery(s)
+    route.recovered = True
+    route.stand = route.ready = route.start_running = route.check_motion = Mock()
+    route.advance = Mock(side_effect=AssertionError("moved after the deadline"))
+
+    def visit(pond):
+        nonlocal now
+        if pond == "A2":
+            now = 60
+        return False
+
+    s.visit = visit
+    assert route.run(s)
+    assert s.count.stop_reason.code == "time_limit"
+    route.advance.assert_not_called()
+    s.adapter.release.assert_called_once()
+
+
+def test_stop_during_visit_confirmation_prevents_cast(session_factory, monkeypatch):
+    from maapetit.agent.coastal.models import FishShadow
+
+    s = session_factory(auto_accept_visit=True, visit_whitelist="River")
+    fish = FishShadow(630, 255, 500, 35.0, (615, 245, 30, 20), 155)
+    s.observe_school = Mock(return_value=([fish], 1))
+    s.check_hud = Mock(return_value=s.rt.capture())
+    s.view_ok = Mock(return_value=True)
+    s.cast = Mock(return_value=NS(status="stopped", cancel_reason=""))
+
+    def stop_on_approval(*args, **kwargs):
+        s.rt.stopped = True
+        return "stopped"
+
+    monkeypatch.setattr(six.lake, "_handle_visit_request", stop_on_approval)
+    s.run_session = lambda: PondFishing.visit(s, "B1")
+    with pytest.raises(TaskStopped):
+        s.run()
+    s.cast.assert_not_called()
+    assert s.rt.passive_frame_poll is None
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_visit_click_after_catch_invalidates_footprints_frame(session_factory, monkeypatch, stopped):
+    from maapetit.agent.action.inland.cast import _fish_confirmed_target
+    from maapetit.agent.coastal.models import AimResult, FishShadow
+    from maapetit.agent.fishing_shared import CastCaught
+
+    s = session_factory(auto_claim_footprints=True, auto_accept_visit=True, visit_whitelist="River")
+    s.adaptive = Mock()
+    old, new = s.rt.capture(), s.rt.capture()
+    s.rt.capture.reset_mock()
+    s.rt.capture.side_effect = [old, new]
+    target = FishShadow(630, 255, 500, 35.0, (615, 245, 30, 20), 155)
+    monkeypatch.setattr(six.lake, "_fish_confirmed_target", _fish_confirmed_target)
+    monkeypatch.setattr(six.lake, "aim_and_cast_reticle", Mock(return_value=AimResult("hit_cast", old)))
+    monkeypatch.setattr(six.lake, "finish_cast_and_reel", Mock(return_value=CastCaught(name="fish")))
+
+    def approve(frame):
+        assert frame is old
+        s.rt.stopped = stopped
+        return True
+
+    s.rt.passive_frame_poll = approve
+    PondFishing.cast(s, target, old)
+    assert s.count.catches == 1
+    claim = six.lake.maybe_claim_hud_footprints
+    if stopped:
+        claim.assert_not_called()
+        assert s.rt.capture.call_count == 1
+    else:
+        assert claim.call_args.args[1] is new

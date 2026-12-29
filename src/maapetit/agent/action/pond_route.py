@@ -297,7 +297,13 @@ class PondRouteAction(CustomAction):
         folder.mkdir(parents=True, exist_ok=True)
         rt = SixRuntime(context)
         patrol = SixPatrol(rt, folder, params)
-        patrol.event(f"start {params}")
+        # Route logs are included in feedback. Keep names and local paths out.
+        safe_params = {
+            key: value
+            for key, value in params.items()
+            if key not in ("visit_whitelist", "radiant_screenshot_dir")
+        }
+        patrol.event(f"start {safe_params}")
         try:
             rt.log(
                 "特定蓝图专用 / 实验性模式。仅支持 Windows 前台 16:9 游戏画面，"

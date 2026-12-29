@@ -16,7 +16,7 @@ import numpy as np
 from maapetit.agent import fishing_vision as fv
 from maapetit.agent import inland_fishing_vision as iv
 from maapetit.agent.action import inland_lake_fishing as lake
-from maapetit.agent.action.pond_fishing import PondFishing
+from maapetit.agent.action.pond_fishing import PondFishing, pond_limit_reached
 from maapetit.agent.action.pond_pair import PairFishing, pair_grid
 from maapetit.agent.action.pond_route import (
     BASE_PPD,
@@ -1474,6 +1474,8 @@ class SixFishing(PairFishing):
     def check_hud(self):
         began = perf_counter()
         frame = super().check_hud()
+        if self.rt.stopped or self.stop.timed_stop() is not None:
+            return frame
         if getattr(self, "rod_check_due", False):
             self.rod_check_due = False
             self.route.check_motion()
@@ -2025,9 +2027,7 @@ class SixFishing(PairFishing):
                 r.stand(pond)
         else:
             raise Lost("余鱼复核后无法安全确认钓位或空闲界面")
-        stop = self.stop.check(self.count.catches) or self.stop.timed_stop()
-        if stop:
-            self.count.stop_reason = str(stop)
+        if pond_limit_reached(self):
             return True
         r.check_motion()
         self.handoff = None
@@ -2503,11 +2503,8 @@ class SixRecovery:
         try:
             while not self.rt.stopped:
                 self.guard()
-                if started:
-                    reason = s.stop.check(s.count.catches) or s.stop.timed_stop()
-                    if reason:
-                        s.count.stop_reason = str(reason)
-                        return True
+                if pond_limit_reached(s):
+                    return True
                 try:
                     if not started:
                         self.clear_popup()
@@ -2516,6 +2513,8 @@ class SixRecovery:
                     else:
                         self.restore()
                     self.guard()
+                    if pond_limit_reached(s):
+                        return True
                     s.count.stop_reason = s.count.telemetry_stop_reason = ""
                     self.meter.resume()
                     completed = r.run(s)
@@ -3338,6 +3337,8 @@ class SixPatrol(Patrol):
                         fishing.forget_target()
                         fishing.handoff = None
                     continue
+                if self.recovery is not None and pond_limit_reached(self.recovery.s):
+                    return True
                 if not self.rt.stopped:
                     self.advance()
             return False

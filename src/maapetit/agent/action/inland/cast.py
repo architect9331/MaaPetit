@@ -496,8 +496,10 @@ def _fish_confirmed_target(
                 )
                 if fp_due:
                     cap = runtime.capture()
-                    if cap is not None:
-                        poll_passive_frame(runtime, cap)
+                    if cap is not None and poll_passive_frame(runtime, cap):
+                        # Accepting a visit invalidates the pre-click gift badge.
+                        cap = None if runtime.stopped else runtime.capture()
+                    if cap is not None and not runtime.stopped:
                         action.maybe_claim_hud_footprints(
                             runtime,
                             cap,
