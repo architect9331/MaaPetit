@@ -1,6 +1,6 @@
 //! Exclusive admission, one-shot preparation and native result collection.
 use super::maa_agent::Jobs;
-use super::types::{InstanceRuntime, MaaState, Prepared, TaskRunState, TaskStatus};
+use super::types::{InstanceRuntime, MaaState, Prepared, SegmentTasks, TaskRunState, TaskStatus};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -386,7 +386,7 @@ impl Reservation {
             };
             runtime.task_run_state = Default::default();
             runtime.remaining_segments = 0;
-            runtime.segment_task_ids.clear();
+            runtime.segment_tasks = Default::default();
             runtime.privileged_task_ids.clear();
             runtime.runtime_privileged_nodes.clear();
             runtime.stop = reservation.stop.clone();
@@ -439,7 +439,7 @@ impl Reservation {
         }
     }
 
-    fn finished_ids(&self, tasker: &maapetit_hdr::BoundTasker) -> Option<Box<[i64]>> {
+    fn finished_segment(&self, tasker: &maapetit_hdr::BoundTasker) -> Option<SegmentTasks> {
         let instances = self
             .state
             .instances
@@ -453,12 +453,7 @@ impl Reservation {
             runtime.active_run.as_ref().map(|run| &run.id),
             Some(&self.id)
         );
-        Some(
-            runtime
-                .segment_task_ids
-                .clone()
-                .into_boxed_slice(),
-        )
+        Some(runtime.segment_tasks.clone())
     }
 }
 
@@ -491,7 +486,7 @@ impl Drop for Reservation {
                     runtime.preparing = false;
                     runtime.connection = None;
                     runtime.remaining_segments = 0;
-                    runtime.segment_task_ids.clear();
+                    runtime.segment_tasks = Default::default();
                     runtime.privileged_task_ids.clear();
                     runtime.runtime_privileged_nodes.clear();
                 }
@@ -533,7 +528,7 @@ impl Reservation {
                 .map_err(|e| e.to_string())?;
             runtime.preparing = true;
             runtime.connection = None;
-            runtime.segment_task_ids.clear();
+            runtime.segment_tasks = Default::default();
             runtime.privileged_task_ids.clear();
             runtime.runtime_privileged_nodes.clear();
             runtime.start_generation = runtime.start_generation.wrapping_add(1);
@@ -842,7 +837,7 @@ impl TaskGroup {
 
     /// IDs accepted by MaaFramework.
     pub fn ids(&self) -> &[i64] {
-        &self.jobs.ids
+        &self.jobs.segment.ids
     }
     /// Recheck the live reservation, including tasks appended after submission.
     pub fn next_no_catch(
@@ -953,10 +948,19 @@ impl TaskGroup {
 
     /// Resolve native entries while the group still owns its tasker.
     pub fn ids_for_entries(&self, entries: &[&str]) -> Option<Vec<i64>> {
+        self.matching_ids(|_, entry| entries.contains(&entry))
+    }
+
+    /// Route tests share the six-pond entry but never open a fishing journal.
+    pub fn fishing_task_ids(&self) -> Option<Vec<i64>> {
+        self.matching_ids(|id, entry| self.jobs.segment.records_fishing(id, entry))
+    }
+
+    fn matching_ids(&self, matches: impl Fn(i64, &str) -> bool) -> Option<Vec<i64>> {
         let mut ids = Vec::new();
         for &id in self.ids() {
             let detail = self.jobs.tasker.get_task_detail(id).ok()??;
-            if entries.contains(&detail.entry.as_str()) {
+            if matches(id, &detail.entry) {
                 ids.push(id);
             }
         }
@@ -969,8 +973,7 @@ impl TaskGroup {
     }
     /// Query this group's task IDs even if the instance has since been replaced.
     pub fn statuses(&self) -> Box<[TaskStatus]> {
-        self.jobs
-            .ids
+        self.ids()
             .iter()
             .map(|id| TaskStatus::query(&self.jobs.tasker, *id).unwrap_or(TaskStatus::Failed))
             .collect()
@@ -993,13 +996,13 @@ impl TaskGroup {
     /// Pending tasks are included while the framework processes the queue.
     pub fn running(&mut self) -> bool {
         // Serialize the final running check with post_task, including late additions.
-        let Some(ids) = self.reservation.finished_ids(&self.jobs.tasker) else {
+        let Some(segment) = self.reservation.finished_segment(&self.jobs.tasker) else {
             return true;
         };
-        if let Some(appended) = ids.get(self.jobs.ids.len()..) {
+        if let Some(appended) = segment.ids.get(self.ids().len()..) {
             self.jobs.expected = self.jobs.submitted.append(self.jobs.expected, appended);
         }
-        self.jobs.ids = ids;
+        self.jobs.segment = segment;
         false
     }
 
@@ -1014,6 +1017,47 @@ impl TaskGroup {
 #[cfg(test)]
 mod update_activity_tests {
     use super::*;
+
+    #[test]
+    fn only_fishing_jobs_require_journals_in_a_mixed_segment() {
+        let mut runtime = InstanceRuntime::default();
+        let six = "MaaPetit_SixFishing";
+        let route = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":true}}}"#;
+        let normal = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":false}}}"#;
+        let other = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"laps":1}}}"#;
+        let tasks = [
+            (1, six, "[]".to_owned()),
+            (2, six, format!("[{route},{other}]")),
+            (3, six, format!("[{route},{normal}]")),
+            (4, "MaaPetit_InlandLakeFishing", route.to_owned()),
+            (5, "MaaPetit_CoastalFishing", "{}".to_owned()),
+            (6, "MaaPetit_BazaarBridgeFishing", "{}".to_owned()),
+            (7, "MaaPetit_SixCalibration", "{}".to_owned()),
+            (8, "MaaPetit_StartGame", "{}".to_owned()),
+        ];
+        for (id, entry, pipeline) in &tasks {
+            runtime.record_submitted_task(*id, entry, pipeline);
+        }
+        let selected = tasks
+            .iter()
+            .filter(|(id, entry, _)| runtime.segment_tasks.records_fishing(*id, entry))
+            .map(|(id, _, _)| *id)
+            .collect::<Vec<_>>();
+        assert_eq!(selected, [1, 3, 4, 5, 6]);
+        assert_eq!(runtime.segment_tasks.ids.len(), tasks.len());
+
+        // A late append and successful native overrides only affect their own IDs.
+        let initial = runtime.segment_tasks.clone();
+        runtime.record_submitted_task(9, six, route);
+        runtime.record_submitted_override(9, other);
+        assert!(!runtime.segment_tasks.records_fishing(9, six));
+        runtime.record_submitted_override(9, normal);
+        runtime.record_submitted_override(1, route);
+        assert!(runtime.segment_tasks.records_fishing(9, six));
+        assert!(!runtime.segment_tasks.records_fishing(1, six));
+        assert!(initial.records_fishing(1, six));
+        assert_eq!(runtime.segment_tasks.ids.last(), Some(&9));
+    }
 
     #[test]
     fn progress_follows_only_the_current_selection_and_native_slot() {
@@ -1388,7 +1432,12 @@ mod update_activity_tests {
             let mut instances = state.instances.lock().unwrap();
             let rt = instances.get_mut("i").unwrap();
             rt.preparing = false;
-            rt.segment_task_ids.push(101);
+            rt.record_submitted_task(
+                101,
+                "MaaPetit_SixFishing",
+                r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":true}}}"#,
+            );
+            assert!(!rt.segment_tasks.records_fishing(101, "MaaPetit_SixFishing"));
             rt.start_generation
         };
         permit.begin_next_segment().unwrap();
@@ -1397,7 +1446,8 @@ mod update_activity_tests {
             let rt = instances.get("i").unwrap();
             assert!(rt.preparing);
             assert!(rt.connection.is_none());
-            assert!(rt.segment_task_ids.is_empty());
+            assert!(rt.segment_tasks.ids.is_empty());
+            assert!(rt.segment_tasks.records_fishing(101, "MaaPetit_SixFishing"));
             assert_eq!(rt.start_generation, initial_gen.wrapping_add(1));
         }
         crate::stop_task(&state, "i", "run-1").unwrap();

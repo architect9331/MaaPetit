@@ -239,6 +239,54 @@ pub struct AllInstanceStates {
     pub cached_gamescope_instances: Vec<GamescopeInstance>,
 }
 
+/// Keep the native IDs and the six-pond route-test flag together across
+/// initial submission, late appends and segment resets. Never retain raw overrides.
+#[derive(Clone, Default)]
+pub(super) struct SegmentTasks {
+    pub(super) ids: Vec<i64>,
+    six_route_only: HashMap<i64, bool>,
+}
+
+impl SegmentTasks {
+    const SIX_POND_ENTRY: &'static str = "MaaPetit_SixFishing";
+
+    fn record(&mut self, id: i64, entry: &str, pipeline: &str) {
+        self.ids.push(id);
+        if entry == Self::SIX_POND_ENTRY {
+            self.six_route_only.insert(id, false);
+            self.apply_override(id, pipeline);
+        }
+    }
+
+    fn apply_override(&mut self, id: i64, pipeline: &str) {
+        let Some(route_only) = self.six_route_only.get_mut(&id) else {
+            return;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(pipeline) else {
+            return;
+        };
+        let layers = value
+            .as_array()
+            .map_or(std::slice::from_ref(&value), Vec::as_slice);
+        // Later options can update unrelated parameters. Only override the
+        // decision when the six-pond entry explicitly sets route_only.
+        for layer in layers.iter().rev() {
+            let node = &layer[Self::SIX_POND_ENTRY];
+            if let Some(flag) = node["custom_action_param"].get("route_only") {
+                *route_only = flag == true;
+                break;
+            }
+        }
+    }
+
+    pub(super) fn records_fishing(&self, id: i64, entry: &str) -> bool {
+        if entry == Self::SIX_POND_ENTRY {
+            return self.six_route_only.get(&id) != Some(&true);
+        }
+        crate::FishingScene::ALL.iter().any(|scene| scene.entry() == entry)
+    }
+}
+
 /// 实例运行时状态（持有 MaaFramework 对象句柄）
 #[derive(Default)]
 pub struct InstanceRuntime {
@@ -267,8 +315,8 @@ pub struct InstanceRuntime {
     pub task_run_state: TaskRunState,
     /// 当前分段之后仍待执行的分段数（为 0 时最后一个任务结束才触发整轮完成事件）
     pub(super) remaining_segments: usize,
-    /// 仅属于当前分段 Tasker 的原生任务 ID（供 TaskGroup 查询状态，避免跨分段查旧 ID）
-    pub(super) segment_task_ids: Vec<i64>,
+    /// 仅属于当前分段 Tasker 的原生任务与结算信息。
+    pub(super) segment_tasks: SegmentTasks,
     /// 已加载资源包中绑定宿主机特权动作的节点名集合（规范化小写）
     pub(super) resource_privileged_nodes: HashSet<String>,
     /// 当前运行期（含桌面端提交）涉及宿主机特权动作的任务 ID 集合
@@ -323,6 +371,7 @@ impl InstanceRuntime {
         entry: &str,
         pipeline_override: &str,
     ) {
+        self.segment_tasks.record(task_id, entry, pipeline_override);
         let known = self.known_privileged_nodes();
         let (is_priv, priv_nodes) =
             crate::pipeline_guard::inspect_submitted_task(entry, pipeline_override, &known);
@@ -333,6 +382,7 @@ impl InstanceRuntime {
     }
 
     pub(super) fn record_submitted_override(&mut self, task_id: i64, pipeline_override: &str) {
+        self.segment_tasks.apply_override(task_id, pipeline_override);
         let known = self.known_privileged_nodes();
         let (is_priv, priv_nodes) =
             crate::pipeline_guard::inspect_submitted_override(pipeline_override, &known);

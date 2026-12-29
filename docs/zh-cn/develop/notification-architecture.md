@@ -74,7 +74,9 @@ Bot 指令 → 回复发起私聊的会话
 
 ### 整轮报告如何确定任务名称
 
-整轮结束时，`history::Run::finish` 固定执行结果。`Summary::final_run` 通过 `maapetit-maa/src/submitted.rs` 的 `SubmittedJobs` 查找提交时的任务顺序和内置名称。两档报告最多列出 5 项失败和 10 项成功，失败在前，余项显示数量。无法确认名称时只显示序号，不能从当前队列猜测。`final_fishing` 按本轮提交的钓鱼任务收集统计依据。
+整轮结束时，`history::Run::finish` 固定执行结果。`Summary::final_run` 通过 `maapetit-maa/src/submitted.rs` 的 `SubmittedJobs` 查找提交时的任务顺序和内置名称。两档报告最多列出 5 项失败和 10 项成功，失败在前，余项显示数量。无法确认名称时只显示序号，不能从当前队列猜测。
+
+`TaskGroup::fishing_task_ids` 根据原生入口选出需要渔获记录的任务。双排六池与仅测试寻路共用入口，因此宿主按原生任务 ID 保存提交时的 `route_only` 标志，并在框架接受新的覆盖参数后更新该标志。仅寻路与校准不要求渔获记录。每个钓鱼任务都必须有本轮可核实的结算记录，缺失时省略整轮渔获合计。
 
 `Runner::report` 先保存运行记录，再决定是否发送整轮报告。`Skipped` 不生成报告。任务要求退出程序或运行入口已经关闭时，保存了运行记录也可能没有投递记录。
 
