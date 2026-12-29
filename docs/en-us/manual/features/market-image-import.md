@@ -1,6 +1,6 @@
 # Market Share Picture Import
 
-The aggregator's "Publish Glenn's Goods Items" and "Report Today's Crop Prices" dialogs support three data sources: manual input, reading from the game (OCR), and market share picture import. With the third option you share the "Today's Market" or "Glenn's Store" board as a picture on the official Star Friends Market page, then drop, paste, or pick that picture in the dialog; MaaPetit recognizes it on your machine and fills the form automatically — no browser script to install and no game client to open.
+The aggregator's "Publish Glenn's Goods Items" and "Report Today's Crop Prices" dialogs support three data sources: manual input, reading from the game (OCR), and market share picture import. With the third option you share the "Today's Market" or "Glenn's Store" board as a picture on the official Star Friends Market page, then drop it onto the input area or paste it with Ctrl+V in the dialog; MaaPetit recognizes it on your machine and fills the form automatically — no browser script to install and no game client to open.
 
 ## Workflow
 
