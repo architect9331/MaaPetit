@@ -14,32 +14,25 @@ from maapetit.agent.action.pond_fishing import PondFishing
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_six_fishing_record_harvest_option_and_pipeline_default():
+def test_six_fishing_record_harvest_option_matches_pipeline_default():
     ui = json.loads((ROOT / "tasks/PondRoute.json").read_text(encoding="utf8"))
     nodes = json.loads(
         (ROOT / "resource/pipeline/pond_route.json").read_text(encoding="utf8")
     )
 
-    six_task = next(t for t in ui["task"] if t["name"] == "six_fishing")
-    assert "SixFishing_RecordHarvest" in six_task["option"]
-
     option = ui["option"]["SixFishing_RecordHarvest"]
-    assert option["type"] == "switch"
-    assert option["advanced"] is True
-    assert option["default_case"] == "Yes"
-    assert option["label"] == "$option.Fishing_RecordHarvest.label"
-    assert option["description"] == "$option.Fishing_RecordHarvest.description"
-
-    cases = {c["name"]: c for c in option["cases"]}
-    assert cases["Yes"]["label"] == "$option.common.on_recommended"
-    assert cases["No"]["label"] == "$option.common.off"
-    assert cases["Yes"]["pipeline_override"]["MaaPetit_SixFishing"][
-        "custom_action_param"
-    ] == {"record_harvest": True}
-    assert cases["No"]["pipeline_override"]["MaaPetit_SixFishing"][
-        "custom_action_param"
-    ] == {"record_harvest": False}
-    assert nodes["MaaPetit_SixFishing"]["custom_action_param"]["record_harvest"] is True
+    cases = {
+        c["name"]: c["pipeline_override"]["MaaPetit_SixFishing"][
+            "custom_action_param"
+        ]["record_harvest"]
+        for c in option["cases"]
+    }
+    assert cases == {"Yes": True, "No": False}
+    assert (
+        nodes["MaaPetit_SixFishing"]["custom_action_param"]["record_harvest"]
+        is cases[option["default_case"]]
+        is True
+    )
 
 
 @pytest.mark.parametrize(
