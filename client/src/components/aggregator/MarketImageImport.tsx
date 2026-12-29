@@ -39,6 +39,8 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const lockRef = useRef(false);
+  const disposedRef = useRef(false);
+  useEffect(() => () => { disposedRef.current = true; }, []);
   // Desktop only: the LAN web client has no route for this import, and native
   // drop events require the Tauri webview.
   const desktop = isTauri();
@@ -51,10 +53,12 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
     try {
       const b64 = toBase64(await file.arrayBuffer());
       const full = await invoke<MarketImageOcrResponse>('aggregator_market_image_ocr', { imageB64: b64, rois: null });
+      if (disposedRef.current) return;
       let result = parseMarketImage(full.boxes, [], channel, full.width);
       const rois = computeSlotRois(full.boxes, channel, full.width);
       if (rois.length && !result.issues.some(i => isFatalMarketImageIssue(i.code))) {
         const refined = await invoke<MarketImageOcrResponse>('aggregator_market_image_ocr', { imageB64: b64, rois });
+        if (disposedRef.current) return;
         result = parseMarketImage(full.boxes, refined.slots, channel, full.width);
       }
       const fatal = result.issues.find(i => isFatalMarketImageIssue(i.code));
@@ -68,6 +72,7 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
       }
       if (result.issues.some(i => i.code === 'expired_hint')) toast.warning(t('aggregator.marketImage.expired'));
       if (result.issues.some(i => i.code === 'truncated')) toast.warning(t('aggregator.marketImage.truncated'));
+      if (disposedRef.current) return;
       const id = result.payload.identity;
       // Single validation source: names/rows pass the same kernel helpers the
       // publish flow uses; rejected entries never reach the form.

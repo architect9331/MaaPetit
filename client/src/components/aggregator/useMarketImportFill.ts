@@ -1,4 +1,4 @@
-import { useCallback, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { toast } from 'sonner';
 import type { TFunction } from 'i18next';
 import { normalizeStarCode } from '@/services/aggregatorService';
@@ -59,24 +59,40 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
     if (res.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: res.duplicates }));
   }, [namesRef, setNames, fillIdentityIfEmpty, t]);
 
+  const fillToastRef = useRef<{ added: number; dropped: number } | null>(null);
   const onRows = useCallback((rows: MarketImportVegRow[], identity: MarketImportIdentity) => {
-    const plan = planVegetableFill(vegetables, rows, starterIdentity);
-    if (plan.added === 0) { toast.warning(t('aggregator.marketImage.capacityFull')); return; }
-    const starCode = normalizeStarCode(identity.starCode);
-    const authorName = Array.from(identity.nickname.trim()).slice(0, 15).join('');
-    const gameUid = identity.uid.trim();
-    const filled = plan.filled.map(r => withRowId({
-      starCode: starCode || plan.base[0]?.starCode || starterIdentity.starCode || '',
-      authorName: authorName || plan.base[0]?.authorName || starterIdentity.authorName || '',
-      gameUid: gameUid || plan.base[0]?.gameUid || starterIdentity.authorUid || '',
-      cropName: r.cropName,
-      price: r.price,
-      note: '',
-    }));
-    setVegetables([...plan.base, ...filled]);
-    if (plan.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: plan.dropped }));
-    toast.success(t('aggregator.marketImage.copiedVegetable', { count: plan.added }));
-  }, [vegetables, starterIdentity, setVegetables, t]);
+    // Latest-prev fill: the plan runs inside the functional updater against the
+    // freshest state (deterministic values, safe under StrictMode double-run);
+    // toasts are emitted after commit from the ref, never inside the updater.
+    setVegetables(prev => {
+      const plan = planVegetableFill(prev, rows, starterIdentity);
+      fillToastRef.current = { added: plan.added, dropped: plan.dropped };
+      if (!plan.added) return prev;
+      const starCode = normalizeStarCode(identity.starCode);
+      const authorName = Array.from(identity.nickname.trim()).slice(0, 15).join('');
+      const gameUid = identity.uid.trim();
+      const filled = plan.filled.map(r => withRowId({
+        starCode: starCode || plan.base[0]?.starCode || starterIdentity.starCode || '',
+        authorName: authorName || plan.base[0]?.authorName || starterIdentity.authorName || '',
+        gameUid: gameUid || plan.base[0]?.gameUid || starterIdentity.authorUid || '',
+        cropName: r.cropName,
+        price: r.price,
+        note: '',
+      }));
+      return [...plan.base, ...filled];
+    });
+  }, [starterIdentity, setVegetables]);
+
+  useEffect(() => {
+    const st = fillToastRef.current;
+    if (!st) return;
+    fillToastRef.current = null;
+    if (st.added === 0) toast.warning(t('aggregator.marketImage.capacityFull'));
+    else {
+      if (st.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: st.dropped }));
+      toast.success(t('aggregator.marketImage.copiedVegetable', { count: st.added }));
+    }
+  }, [vegetables, t]);
 
   return { onNames, onRows };
 }

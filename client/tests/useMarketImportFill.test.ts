@@ -40,4 +40,22 @@ describe('planVegetableFill', () => {
     expect(p.filled).toEqual([]);
     expect(p.base).toHaveLength(50);
   });
+  it('C1 识别期间外部加行/改备注 → 以最新 prev 计算，编辑不丢', () => {
+    const edited = [row(), row({ rowId: 'r2', cropName: '茄子', price: '20', note: '自留备注' })];
+    const p = planVegetableFill(edited, rows(3), starter);
+    expect(p.base).toHaveLength(2);
+    expect(p.base[1].note).toBe('自留备注');
+    expect(p.added).toBe(3);
+  });
+  it('C1 识别期间被清空 → 正常填充不报错', () => {
+    const p = planVegetableFill([], rows(3), starter);
+    expect(p.base).toEqual([]);
+    expect(p.added).toBe(3);
+  });
+  it('C1 初始行中途被编辑成满额身份 → 不满足未编辑判定，保留追加', () => {
+    const changed = [row({ starCode: 'OTHER999' })];
+    const p = planVegetableFill(changed, rows(3), starter);
+    expect(p.base).toHaveLength(1);
+    expect(p.added).toBe(3);
+  });
 });
