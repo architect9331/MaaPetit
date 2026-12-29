@@ -326,6 +326,17 @@ export function applyTheme(mode: ThemeMode, accent: AccentColor): void {
 }
 
 /**
+ * 自定义强调色在指定语言下的显示名称。
+ *
+ * `CustomAccent.name` 是内部标识（`custom-<uuid>`），只用于选择与应用；面向用户展示时
+ * 必须走 `label`，否则界面上会直接露出那串 id。
+ */
+export function getCustomAccentLabel(accent: CustomAccent, lang: string): string {
+  const resolvedLang = resolveLanguagePreference(lang as LanguagePreference);
+  return accent.label[resolvedLang] || accent.label['en-US'] || accent.name;
+}
+
+/**
  * 获取强调色信息列表（用于 UI 展示）
  * @param lang 语言代码
  */
