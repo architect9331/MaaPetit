@@ -38,6 +38,8 @@ pub struct AgentOutputEvent {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RadiantCatchData {
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
     pub fish_name: Option<String>,
     pub cast_index: Option<u64>,
 }
@@ -450,6 +452,7 @@ mod tests {
             occurred_at: "2026-12-12T16:08:01+08:00".into(),
             instance_id: "maapetit".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "coastal".into(),
                 fish_name: Some("青鱼".into()),
                 cast_index: Some(12),

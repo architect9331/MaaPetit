@@ -7,6 +7,7 @@ export default {
     island: '게임 상단에 조과 아일랜드 표시 (Windows 전면 게임 전용; 그 외에는 기본 창 오로라로 대체)',
     glow: '글로우',
     whale: '별바다 고래',
+    sixPonds: '두 줄 연못 6개',
     pond: '연못',
     coast: '해안 순찰',
     cast: '{{n}}번째 입질',

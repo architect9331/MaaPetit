@@ -7,6 +7,7 @@ export default {
     island: 'Show catch island over the game (Windows foreground only; falls back to main window aurora)',
     glow: 'Aurora Glow',
     whale: 'Starlight Whale',
+    sixPonds: 'Six Ponds',
     pond: 'Pond',
     coast: 'Coastal Patrol',
     cast: 'Cast #{{n}}',

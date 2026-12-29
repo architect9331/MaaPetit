@@ -169,20 +169,17 @@ def emit_radiant_catch(
     mode: RadiantCatchMode,
     fish_name: str | None,
     cast_index: int | None,
+    route: str | None = None,
 ) -> None:
     """Notify the client that a radiant fish was caught in the given fishing mode."""
     if mode not in RADIANT_CATCH_MODES:
         raise ValueError(f"unsupported radiant-catch mode: {mode!r}")
     normalized_name = " ".join(str(fish_name or "").split())[:40] or None
     normalized_cast = max(0, int(cast_index)) if cast_index is not None else None
-    emit_client_event(
-        "fishing.radiant_catch",
-        {
-            "mode": mode,
-            "fish_name": normalized_name,
-            "cast_index": normalized_cast,
-        },
-    )
+    data = {"mode": mode, "fish_name": normalized_name, "cast_index": normalized_cast}
+    if mode == "inland_lake" and route == "six_ponds":
+        data["route"] = route
+    emit_client_event("fishing.radiant_catch", data)
 
 
 _tree_task: ContextVar[int | None] = ContextVar("tree_task", default=None)

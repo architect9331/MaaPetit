@@ -7,6 +7,7 @@ export default {
     island: '游戏顶部显示鱼获灵动岛（仅 Windows 前台游戏生效；其他场景回退主窗口极光）',
     glow: '泛光',
     whale: '星海鲸跃',
+    sixPonds: '双排六池',
     pond: '鱼塘',
     coast: '海岸巡逻',
     cast: '第 {{n}} 竿',

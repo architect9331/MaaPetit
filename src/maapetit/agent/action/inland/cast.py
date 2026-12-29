@@ -99,6 +99,7 @@ def _fish_confirmed_target(
     record_harvest: bool,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
+    radiant_route: str | None = None,
     footprints_vision: CollectionAssistVision | None,
     footprints_state: HudFootprintsClaimState,
     sampler: CoastalSampleCollector | None = None,
@@ -383,6 +384,7 @@ def _fish_confirmed_target(
             ):
                 action.emit_radiant_catch(
                     mode="inland_lake",
+                    route=radiant_route,
                     fish_name=loop_outcome.name,
                     cast_index=counters.casts + 1,
                 )

@@ -282,6 +282,7 @@ export function usePhotoAlbum(open: boolean) {
         const { key: preferred, custom } = prefs[source];
         const discovery = await getScreenshotFolders(source, instance, preferred, custom, {
           coastal: t('photoAlbum.coastal'), pond: t('photoAlbum.pond'),
+          sixPonds: t('stats.fishing.panel.sessions.six_ponds'),
           cook: t('photoAlbum.cook'),
           default: t('photoAlbum.defaultFolder'), custom: t('photoAlbum.customFolder'),
           legacy: t('photoAlbum.legacyFolder'),

@@ -7,6 +7,7 @@ export default {
     island: 'Hiện đảo cá bắt được phía trên game (chỉ Windows nền trước; trường hợp khác dùng cực quang cửa sổ chính)',
     glow: 'Ánh sáng rực',
     whale: 'Cá voi sao đêm',
+    sixPonds: 'Hai hàng sáu ao',
     pond: 'Ao',
     coast: 'Tuần tra bờ biển',
     cast: 'Lần câu #{{n}}',

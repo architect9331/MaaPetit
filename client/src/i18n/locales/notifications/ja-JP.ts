@@ -7,6 +7,7 @@ export default {
     island: 'ゲーム上部に釣果アイランドを表示（Windows 前面のみ；その他はメインウィンドウにフォールバック）',
     glow: 'オーロラグロー',
     whale: '星海クジラ',
+    sixPonds: '2列6池',
     pond: '池',
     coast: '海岸巡回',
     cast: '第 {{n}} 投',
