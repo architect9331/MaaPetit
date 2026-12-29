@@ -1553,8 +1553,8 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
 }
 
 /* 角标：太阳/月亮/显示器，压在球右下。
-   底色固定为深色 + 白字，因为它在浅色球和深色球上都要能看清——
-   用主题表面色的话，深色主题下这个角标会变成深底压在深色球上，直接消失。 */
+   配色跟着它所在的那个球走：浅色球上用深底浅字，深色球上用浅底深字，
+   这样两种球上都清晰。用主题表面色做不到——深色主题下角标会在深色球上消失。 */
 .mp-theme-mode-badge {
   position: absolute;
   right: 0;
@@ -1567,6 +1567,13 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
   background: #1b1e26;
   color: #f2f4f8;
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.22);
+}
+
+/* 深色球上的角标反过来：浅底深字。 */
+.mp-theme-mode[data-preview='dark'] .mp-theme-mode-badge {
+  background: #f2f4f8;
+  color: #1b1e26;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.28);
 }
 
 @media (prefers-reduced-motion: reduce) {

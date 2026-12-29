@@ -65,8 +65,8 @@ describe('theme mode picker', () => {
   it('previews the system orb with the appearance the OS actually reports', () => {
     // A split light/dark graphic described an abstraction; the orb now shows the result of
     // choosing "system", which is whatever appearance is currently in effect.
-    expect(picker).toContain('resolved');
-    expect(picker).toContain("const preview = mode === 'system' ? resolved : mode");
+    expect(picker).toContain('systemAppearance');
+    expect(picker).toContain("const preview = mode === 'system' ? systemAppearance : mode");
     expect(picker).toContain('data-preview={preview}');
     // The half-and-half graphic is gone.
     expect(css).not.toContain('linear-gradient(to right, transparent 50%, #15171c 50%)');
@@ -77,10 +77,25 @@ describe('theme mode picker', () => {
     expect(css).toMatch(/\.mp-theme-mode\[data-preview='dark'\] \.mp-theme-mode-orb\s*\{[^}]*background-color:\s*#15171c/s);
   });
 
+  it('keeps the system orb on the OS appearance even when another theme is picked', () => {
+    // Passing the theme in effect meant picking "dark" on a light OS made the system orb
+    // dark too, which misrepresents what following the system would give you.
+    expect(appearance).toContain("const osAppearance: 'light' | 'dark' = systemPrefersDark ? 'dark' : 'light'");
+    expect(appearance).toContain('systemAppearance={osAppearance}');
+    // The accent orbs still follow the theme in effect, so the two must not share a value.
+    expect(appearance).toContain("const resolvedMode = theme === 'system' ? osAppearance : theme");
+  });
+
+  it('flips the badge colours with the orb it sits on', () => {
+    // A single fixed badge colour disappears on one of the two orb brightnesses.
+    expect(css).toMatch(/\.mp-theme-mode\[data-preview='dark'\] \.mp-theme-mode-badge\s*\{[^}]*background:\s*#f2f4f8/s);
+    expect(css).toMatch(/\.mp-theme-mode\[data-preview='dark'\] \.mp-theme-mode-badge\s*\{[^}]*color:\s*#1b1e26/s);
+  });
+
   it('follows the OS while the dialog is open', () => {
     // Reading matchMedia once would leave the preview stale after a system theme change.
     expect(appearance).toContain("useMediaQuery('(prefers-color-scheme: dark)')");
-    expect(appearance).toContain("theme === 'system' ? (systemPrefersDark ? 'dark' : 'light') : theme");
+    expect(appearance).toContain("systemPrefersDark ? 'dark' : 'light'");
   });
 
   it('sits directly under the theme row with no accent label between them', () => {

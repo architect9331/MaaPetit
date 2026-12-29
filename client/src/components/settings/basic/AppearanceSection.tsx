@@ -69,12 +69,15 @@ export function AppearanceSection({
   );
 
   /**
-   * The appearance the OS currently reports, used only by the system orb so it previews
-   * what choosing "system" actually gives you. Subscribed rather than read once, so the
-   * preview follows the OS while the dialog is open.
+   * What the OS reports, independent of the theme the user picked. The system orb previews
+   * this — not the theme currently in effect — because that is what "follow the system"
+   * will actually show. Subscribed rather than read once, so the preview follows the OS
+   * while the dialog is open.
    */
   const systemPrefersDark = useMediaQuery('(prefers-color-scheme: dark)');
-  const resolvedMode = theme === 'system' ? (systemPrefersDark ? 'dark' : 'light') : theme;
+  const osAppearance: 'light' | 'dark' = systemPrefersDark ? 'dark' : 'light';
+  /** The appearance currently in effect; the accent orbs are painted with it. */
+  const resolvedMode = theme === 'system' ? osAppearance : theme;
 
   /**
    * Every accent is visible at once. The orb grid replaced a dropdown because a menu hid
@@ -170,7 +173,7 @@ export function AppearanceSection({
           <div className="mp-set-row-right">
             <ThemeModePicker
               value={theme}
-              resolved={resolvedMode}
+              systemAppearance={osAppearance}
               onChange={setTheme}
             />
           </div>

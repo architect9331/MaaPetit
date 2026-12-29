@@ -12,18 +12,18 @@ import type { ThemeMode } from '@/themes';
  * following the system is a visible option instead of a hidden second press on whichever
  * mode happens to be active.
  *
- * The system orb is not a split light/dark graphic: it previews the appearance the OS is
- * currently reporting, because that is what selecting "system" actually gives you. A
- * half-and-half orb described an abstraction; this describes the result.
+ * The system orb previews what the operating system currently reports, not the theme in
+ * effect: picking "dark" while the OS is light must still show the system orb as light,
+ * because that is what "follow the system" would give you.
  */
 export function ThemeModePicker({
   value,
-  resolved,
+  systemAppearance,
   onChange,
 }: {
   value: ThemeMode;
-  /** The appearance actually in effect right now, i.e. what `system` resolves to. */
-  resolved: 'light' | 'dark';
+  /** What the OS reports right now, independent of the selected theme. */
+  systemAppearance: 'light' | 'dark';
   onChange: (mode: ThemeMode) => void;
 }) {
   const { t } = useTranslation();
@@ -43,8 +43,8 @@ export function ThemeModePicker({
         const selected = value === mode;
         // Under "system" the concrete appearances are both in play, so both are marked.
         const live = mode === 'system' ? selected : selected || value === 'system';
-        // The system orb previews whatever the OS currently reports.
-        const preview = mode === 'system' ? resolved : mode;
+        // The system orb shows whatever the OS reports.
+        const preview = mode === 'system' ? systemAppearance : mode;
         return (
           <button
             key={mode}
@@ -62,7 +62,7 @@ export function ThemeModePicker({
           >
             <span aria-hidden="true" className="mp-theme-mode-orb" />
             {/* The badge identifies which mode this orb stands for, so it is always
-                present. Under "system" it is the only thing distinguishing the orbs. */}
+                present. Its colours follow the orb it sits on, see the CSS. */}
             <span aria-hidden="true" className="mp-theme-mode-badge">
               <Icon className="size-3" strokeWidth={2.5} />
             </span>
