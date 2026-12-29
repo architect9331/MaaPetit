@@ -4,7 +4,7 @@ import shop from './fixtures/market-image/shop.json';
 import vegSlots from './fixtures/market-image/veg-slots.json';
 import shopSlots from './fixtures/market-image/shop-slots.json';
 import {
-  parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget,
+  parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget, shouldRunRefinement,
   type OcrBoxDto,
 } from '@/services/marketImageParse';
 import { vegetableRowsFromPayload, shopNamesFromPayload } from '@/services/marketImport';
@@ -130,6 +130,26 @@ describe('parseMarketImage: 异常输入', () => {
     expect(r.payload).not.toBeNull();
     expect(r.issues.map(i => i.code)).toContain('expired_hint');
     expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
+  });
+});
+
+describe('C4 精识别门槛', () => {
+  it('数据缺失类 fatal 不阻断精识别，模板类阻断', () => {
+    expect(shouldRunRefinement([{ code: 'no_data' }])).toBe(true);
+    expect(shouldRunRefinement([{ code: 'truncated' }])).toBe(true);
+    expect(shouldRunRefinement([{ code: 'not_market_image' }])).toBe(false);
+    expect(shouldRunRefinement([{ code: 'type_mismatch' }])).toBe(false);
+  });
+  it('全图价格全漏时经 slots 恢复 3 行菜价', () => {
+    const noPrice = vegBoxes.filter(b => !/^\d+$/.test(b.text));
+    const first = parseMarketImage(noPrice, [], 'vegetable_price', veg.shape[1]);
+    expect(first.payload).toBeNull();
+    expect(first.issues.map(i => i.code)).toContain('no_data');
+    expect(shouldRunRefinement(first.issues)).toBe(true);
+    const final = parseMarketImage(noPrice, slotDtos(vegSlots), 'vegetable_price', veg.shape[1]);
+    expect(final.payload?.vegetables.items).toEqual([
+      { id: '', crop: '水稻', price: 9 }, { id: '', crop: '茄子', price: 38 }, { id: '', crop: '菠萝', price: 16 },
+    ]);
   });
 });
 

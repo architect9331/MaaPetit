@@ -49,6 +49,14 @@ const STAR_RE = /^星空码:\s*([A-Z0-9]{8})$/i;
 const HINT_CODES: ReadonlySet<MarketImageIssueCode> = new Set(['expired_hint', 'truncated']);
 export const isFatalMarketImageIssue = (code: MarketImageIssueCode): boolean => !HINT_CODES.has(code);
 
+/**
+ * Gate for spending the second (per-slot refinement) OCR pass: only template
+ * mismatches abort early. Missing-data fatals from the full pass are exactly
+ * what refinement recovers, so they must not skip it.
+ */
+export const shouldRunRefinement = (issues: readonly MarketImageIssue[]): boolean =>
+  !issues.some(i => i.code === 'not_market_image' || i.code === 'type_mismatch');
+
 const norm = (raw: string): string =>
   raw.replace(/：/g, ':').replace(/[•･・]/g, '·').trim();
 

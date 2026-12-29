@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ImagePlus } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import { parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget, type OcrBoxDto } from '@/services/marketImageParse';
+import { parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget, shouldRunRefinement, type OcrBoxDto } from '@/services/marketImageParse';
 import { openExternalUrl } from './aggregatorUtils';
 import { buttonClass } from './AggregatorDialog';
 import { isTauri } from '@/utils/paths';
@@ -56,7 +56,7 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
       if (disposedRef.current) return;
       let result = parseMarketImage(full.boxes, [], channel, full.width);
       const rois = computeSlotRois(full.boxes, channel, full.width);
-      if (rois.length && !result.issues.some(i => isFatalMarketImageIssue(i.code))) {
+      if (rois.length && shouldRunRefinement(result.issues)) {
         const refined = await invoke<MarketImageOcrResponse>('aggregator_market_image_ocr', { imageB64: b64, rois });
         if (disposedRef.current) return;
         result = parseMarketImage(full.boxes, refined.slots, channel, full.width);
