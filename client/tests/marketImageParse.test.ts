@@ -78,6 +78,14 @@ describe('parseMarketImage: 格连商店', () => {
     expect(ns.filter(n => n.startsWith('缤纷气球组2号')).length).toBe(1);
     expect(computeSlotRois(withStray, 'shop', shop.shape[1])).toHaveLength(26);
   });
+  it('C2 缺截止框时头部框仍严格隔离：标题/星空码/昵称不入商品', () => {
+    const noDeadline = shopBoxes.filter(b => !/前$/.test(b.text));
+    const rr = parseMarketImage(noDeadline, slotDtos(shopSlots), 'shop', shop.shape[1]);
+    const ns = rr.payload?.shop.items.map(i => i.name) ?? [];
+    expect(ns).toHaveLength(26);
+    expect(ns.some(n => n.includes('格连商店') || n.includes('星空码') || n.includes('示例昵称') || /^uid/.test(n))).toBe(false);
+    expect(computeSlotRois(noDeadline, 'shop', shop.shape[1])).toHaveLength(26);
+  });
 });
 
 describe('parseMarketImage: 异常输入', () => {

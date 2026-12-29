@@ -83,6 +83,8 @@ export interface MarketImageHeader {
   starCode: string;
   deadlineMs: number;
   deadlineBoxBottom: number;
+  headerBottom: number;
+  headerBoxes: Set<OcrBoxDto>;
 }
 
 /** One shared header parser for both picture kinds (identity / title / deadline). */
@@ -93,11 +95,12 @@ export function parseMarketHeader(boxes: OcrBoxDto[]): MarketImageHeader {
   const uidBox = header.find(b => UID_RE.test(b.text));
   const starBox = header.find(b => STAR_RE.test(b.text));
   let nickname = '';
+  let nicknameBox: OcrBoxDto | null = null;
   let bestH = 0;
   for (const b of header) {
     if (b === titleBox || b === uidBox || b === starBox || b === deadlineBox) continue;
     if (!/\p{Script=Han}/u.test(b.text)) continue;
-    if (b.h > bestH) { bestH = b.h; nickname = b.text; }
+    if (b.h > bestH) { bestH = b.h; nickname = b.text; nicknameBox = b; }
   }
   const deadlineMatch = deadlineBox ? deadlineBox.text.match(DEADLINE_RE) : null;
   const deadlineMs = deadlineMatch ? Date.parse(`${deadlineMatch[1].replace(' ', 'T')}+08:00`) : 0;
@@ -108,12 +111,19 @@ export function parseMarketHeader(boxes: OcrBoxDto[]): MarketImageHeader {
     starCode: starBox ? normalizeStarCode(starBox.text.match(STAR_RE)?.[1] ?? '') : '',
     deadlineMs: Number.isFinite(deadlineMs) ? deadlineMs : 0,
     deadlineBoxBottom: deadlineBox ? deadlineBox.y + deadlineBox.h : 0,
+    headerBottom: [titleBox, uidBox, starBox, deadlineBox, nicknameBox].reduce((acc, b) => Math.max(acc, b ? b.y + b.h : 0), 0),
+    headerBoxes: new Set([titleBox, uidBox, starBox, deadlineBox, nicknameBox].filter((b): b is OcrBoxDto => !!b)),
   };
 }
 
-/** Body region: below the deadline line (footer already cut in prepareBoxes). */
+/**
+ * Body region: starts below both the deadline line and the lowest claimed header
+ * box, and claimed boxes are also excluded by reference — title / uid / star code
+ * / nickname can never enter body candidates even when the deadline is missing.
+ */
 function bodyBoxes(boxes: OcrBoxDto[], header: MarketImageHeader): OcrBoxDto[] {
-  return boxes.filter(b => b.y >= header.deadlineBoxBottom);
+  const top = Math.max(header.deadlineBoxBottom, header.headerBottom);
+  return boxes.filter(b => b.y >= top && !header.headerBoxes.has(b));
 }
 
 export interface GridSlot { boxes: OcrBoxDto[]; name: string }
