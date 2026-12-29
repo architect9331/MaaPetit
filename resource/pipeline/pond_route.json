@@ -12,6 +12,7 @@
       "target_quality": "all",
       "fast_aim": true,
       "travel_food": true,
+      "recovery_attempts": 10,
       "route_only": false,
       "fast_bite": true,
       "six_debug": false

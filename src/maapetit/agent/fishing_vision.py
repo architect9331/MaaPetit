@@ -2935,6 +2935,15 @@ def run_reel_loop(
                 else:
                     tab_visible_streak = 0
 
+            # Confirm idle before any path that can release and re-press LMB.
+            # A scenery cue on the first idle frame could otherwise start a new cast.
+            if tab_visible_streak > 0:
+                _emit_reel_hud("tab_confirm", f"检测到空闲界面 · 复核收竿 ({tab_visible_streak}/2)")
+                if sleep_fn(0.05) is False:
+                    outcome = "stopped"
+                    break
+                continue
+
             # Priority 2.5: Blocking social/guide modal occluding the water during reeling.
             # Note: the game hides both the idle Tab badge and active cast-rod icon during
             # side-view reeling, so HUD absence must NEVER be treated as popup occlusion here.
@@ -2955,11 +2964,10 @@ def run_reel_loop(
                             bg_model.reset()
                         next_popup_check_at = now_fn() + 1.0
                         continue
-                    # Visual cue did not match a dismissible popup: back off and resume reeling immediately.
+                    # OCR may outlast the landing animation. Recheck a fresh frame
+                    # (including stop, focus, network and idle) before pressing again.
                     next_popup_check_at = now_fn() + 5.0
-                    if not _can_drive() or not _hold(True):
-                        outcome = "focus_lost"
-                        break
+                    continue
 
             # Priority 3: Initial hookset lift protection (unconditional hold, ignore early splash).
             # Across all 23 fish configs, minimum time to first danger state is 1.30s; any red-line
@@ -2985,15 +2993,6 @@ def run_reel_loop(
                     f"初提竿保护 ({elapsed:.1f}/{initial_lift_s:.1f}s) · 屏蔽背景红段 {len(bg_ignore_segments)}",
                     lmb_down=True,
                 )
-                if sleep_fn(0.05) is False:
-                    outcome = "stopped"
-                    break
-                continue
-
-            # If idle HUD was just spotted on this frame, never release & re-press LMB (which would
-            # start a brand-new aim/cast from idle); hold steady one more frame to confirm exit.
-            if tab_visible_streak > 0:
-                _emit_reel_hud("tab_confirm", f"检测到空闲界面 · 复核收竿 ({tab_visible_streak}/2)")
                 if sleep_fn(0.05) is False:
                     outcome = "stopped"
                     break

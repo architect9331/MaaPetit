@@ -15,6 +15,7 @@
       "option": [
         "SixFishing_RouteOnly",
         "SixFishing_Settings",
+        "SixFishing_RecoveryAttempts",
         "SixFishing_Eat",
         "SixFishing_TravelFood",
         "SixFishing_TargetQuality",
@@ -100,6 +101,28 @@
           "custom_action_param": {
             "max_catches": "{max_catches}",
             "laps": "{laps}"
+          }
+        }
+      }
+    },
+    "SixFishing_RecoveryAttempts": {
+      "type": "input",
+      "label": "$option.SixFishing_RecoveryAttempts.label",
+      "description": "$option.SixFishing_RecoveryAttempts.description",
+      "inputs": [
+        {
+          "name": "attempts",
+          "label": "$option.SixFishing_RecoveryAttempts.input.attempts.label",
+          "default": "10",
+          "pipeline_type": "int",
+          "verify": "^([1-9]|[12][0-9]|30)$",
+          "pattern_msg": "$option.SixFishing_RecoveryAttempts.input.attempts.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_SixFishing": {
+          "custom_action_param": {
+            "recovery_attempts": "{attempts}"
           }
         }
       }
