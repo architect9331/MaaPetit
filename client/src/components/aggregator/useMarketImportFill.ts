@@ -13,16 +13,34 @@ export const withRowId = <T extends object>(row: T): T & { rowId: string } => ({
 export type KeyedVegetableRow = VegetableRowInput & { rowId: string };
 
 /**
+ * Capacity/unedited-starter plan shared by the fill callback and its unit
+ * tests. "Untouched starter" mirrors the changed-row test in aggregatorDraft:
+ * one row, default crop, empty price/note, and identity equal to the saved one.
+ */
+export function planVegetableFill(prev: readonly KeyedVegetableRow[], rows: readonly MarketImportVegRow[], starter: AggregatorIdentity): {
+  base: KeyedVegetableRow[]; filled: MarketImportVegRow[]; added: number; dropped: number;
+} {
+  const untouched = prev.length === 1
+    && !prev[0].price.trim() && !prev[0].note.trim() && prev[0].cropName === '小麦'
+    && prev[0].starCode === starter.starCode && prev[0].authorName === starter.authorName && prev[0].gameUid === starter.authorUid;
+  const base = untouched ? [] : [...prev];
+  const added = Math.max(Math.min(rows.length, 50 - base.length), 0);
+  return { base, filled: rows.slice(0, added), added, dropped: rows.length - added };
+}
+
+/**
  * Fill callbacks shared by both MarketImageImport dialogs: identity lands only
  * into empty fields, shop names merge through the same dedupe helper the
  * clipboard-era flow used, and vegetable rows prepend onto a blank starter row.
  */
-export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables }: {
+export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity }: {
   t: TFunction;
   setIdentity: Dispatch<SetStateAction<AggregatorIdentity>>;
   setNames: Dispatch<SetStateAction<string>>;
   namesRef: { current: string };
   setVegetables: Dispatch<SetStateAction<KeyedVegetableRow[]>>;
+  vegetables: readonly KeyedVegetableRow[];
+  starterIdentity: AggregatorIdentity;
 }) {
   const fillIdentityIfEmpty = useCallback((id: MarketImportIdentity) => {
     setIdentity(prev => ({
@@ -42,23 +60,23 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
   }, [namesRef, setNames, fillIdentityIfEmpty, t]);
 
   const onRows = useCallback((rows: MarketImportVegRow[], identity: MarketImportIdentity) => {
+    const plan = planVegetableFill(vegetables, rows, starterIdentity);
+    if (plan.added === 0) { toast.warning(t('aggregator.marketImage.capacityFull')); return; }
     const starCode = normalizeStarCode(identity.starCode);
     const authorName = Array.from(identity.nickname.trim()).slice(0, 15).join('');
     const gameUid = identity.uid.trim();
-    setVegetables(prev => {
-      const base = prev.length === 1 && prev[0].price === '' ? [] : prev;
-      const filled = rows.map(r => withRowId({
-        starCode: starCode || prev[0]?.starCode || '',
-        authorName: authorName || prev[0]?.authorName || '',
-        gameUid: gameUid || prev[0]?.gameUid || '',
-        cropName: r.cropName,
-        price: r.price,
-        note: '',
-      }));
-      return [...base, ...filled].slice(0, 50);
-    });
-    toast.success(t('aggregator.marketImage.copiedVegetable', { count: rows.length }));
-  }, [setVegetables, t]);
+    const filled = plan.filled.map(r => withRowId({
+      starCode: starCode || plan.base[0]?.starCode || starterIdentity.starCode || '',
+      authorName: authorName || plan.base[0]?.authorName || starterIdentity.authorName || '',
+      gameUid: gameUid || plan.base[0]?.gameUid || starterIdentity.authorUid || '',
+      cropName: r.cropName,
+      price: r.price,
+      note: '',
+    }));
+    setVegetables([...plan.base, ...filled]);
+    if (plan.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: plan.dropped }));
+    toast.success(t('aggregator.marketImage.copiedVegetable', { count: plan.added }));
+  }, [vegetables, starterIdentity, setVegetables, t]);
 
   return { onNames, onRows };
 }

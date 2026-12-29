@@ -776,6 +776,8 @@ export default {
       "copiedVegetable": "Đã nhập {{count}} giá rau củ",
       "duplicates": "Đã bỏ qua {{count}} mục trùng lặp",
       "rejected": "Đã bỏ qua {{count}} mục không hợp lệ",
+      "capacityFull": "Đã đạt giới hạn 50 dòng; không thêm dòng giá rau",
+      "capacityTruncated": "Vượt dung lượng còn lại; {{count}} dòng chưa được nhập",
     },
     "validation": {
         "invalid_star_code": "Dùng 8 chữ cái in hoa/chữ số, có ít nhất một chữ cái.",

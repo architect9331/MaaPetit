@@ -900,6 +900,8 @@ export default {
       "copiedVegetable": "已导入 {{count}} 条菜价",
       "duplicates": "{{count}} 件重复已跳过",
       "rejected": "{{count}} 项不符合规则已跳过",
+      "capacityFull": "已达 50 行上限，未新增菜价行",
+      "capacityTruncated": "超出剩余容量，{{count}} 行未导入",
     },
     "validation": {
         "invalid_star_code": "星空码需8位大写字母数字，且至少含1个字母。",

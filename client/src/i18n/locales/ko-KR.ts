@@ -900,6 +900,8 @@ export default {
       "copiedVegetable": "채소 가격 {{count}}건 가져옴",
       "duplicates": "중복 {{count}}건 건너뜀",
       "rejected": "규칙에 맞지 않는 {{count}}건 건너뜀",
+      "capacityFull": "최대 50행에 도달하여 채소 가격 행이 추가되지 않음",
+      "capacityTruncated": "남은 용량을 초과하여 {{count}}행이 추가되지 않음",
     },
     "validation": {
         "invalid_star_code": "코드는 영문 대문자와 숫자 8자리이며 영문자가 1자 이상 필요합니다.",

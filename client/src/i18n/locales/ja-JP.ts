@@ -900,6 +900,8 @@ export default {
       "copiedVegetable": "{{count}} 件の野菜価格をインポートしました",
       "duplicates": "重複 {{count}} 件をスキップしました",
       "rejected": "ルールに適合しない {{count}} 件をスキップしました",
+      "capacityFull": "上限の 50 行に達したため、菜価行は追加されませんでした",
+      "capacityTruncated": "残り容量を超えたため {{count}} 行は追加されませんでした",
     },
     "validation": {
         "invalid_star_code": "星空コードは英大文字・数字8文字で、英字を1文字以上含めてください。",

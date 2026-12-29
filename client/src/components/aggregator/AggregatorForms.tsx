@@ -462,7 +462,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const changeFlower = (rowId: string, patch: Partial<{ flower: string; starCode: string }>) => setFlowers(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeConsignment = (rowId: string, patch: Partial<{ itemName: string; itemCount: string }>) => setConsignments(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const marketImportEnabled = useAppStore((state) => marketSource(state.gameServer)) === 'cn';
-  const marketFill = useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables });
+  const marketFill = useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity: savedIdentityRef.current });
   const publish = async () => {
     if (lock.current) return; setError('');
     const issue = channel === 'shop' ? validateShopPublishInput({ ...identity, rawItemNames: names }).error
