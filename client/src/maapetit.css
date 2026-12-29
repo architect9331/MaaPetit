@@ -1553,8 +1553,9 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
 }
 
 /* 角标：太阳/月亮/显示器，压在球右下。
-   配色跟着它所在的那个球走：浅色球上用深底浅字，深色球上用浅底深字，
-   这样两种球上都清晰。用主题表面色做不到——深色主题下角标会在深色球上消失。 */
+   配色跟随**当前选中的主题模式**，而不是每个球各自的明暗——整排角标看起来才是一个控件。
+   浅色模式一律浅底深字，深色模式一律深底浅字；系统模式下取 OS 报告的外观。
+   容器上的 data-mode 由 ThemeModePicker 写入。 */
 .mp-theme-mode-badge {
   position: absolute;
   right: 0;
@@ -1564,16 +1565,17 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #1b1e26;
-  color: #f2f4f8;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.22);
-}
-
-/* 深色球上的角标反过来：浅底深字。 */
-.mp-theme-mode[data-preview='dark'] .mp-theme-mode-badge {
+  /* 浅色模式：浅底深字 */
   background: #f2f4f8;
   color: #1b1e26;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.28);
+}
+
+/* 深色模式：深底浅字 */
+.mp-theme-modes[data-mode='dark'] .mp-theme-mode-badge {
+  background: #1b1e26;
+  color: #f2f4f8;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.22);
 }
 
 @media (prefers-reduced-motion: reduce) {

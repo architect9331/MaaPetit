@@ -38,6 +38,9 @@ export function ThemeModePicker({
       role="radiogroup"
       aria-label={t('settings.theme', '主题')}
       className="mp-theme-modes"
+      /* The badges are coloured by the picked mode, not by each orb's own brightness, so
+         the row reads as one control. Under "system" the OS appearance decides. */
+      data-mode={value === 'system' ? systemAppearance : value}
     >
       {modes.map(({ mode, label, Icon }) => {
         const selected = value === mode;

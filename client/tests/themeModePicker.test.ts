@@ -86,10 +86,15 @@ describe('theme mode picker', () => {
     expect(appearance).toContain("const resolvedMode = theme === 'system' ? osAppearance : theme");
   });
 
-  it('flips the badge colours with the orb it sits on', () => {
-    // A single fixed badge colour disappears on one of the two orb brightnesses.
-    expect(css).toMatch(/\.mp-theme-mode\[data-preview='dark'\] \.mp-theme-mode-badge\s*\{[^}]*background:\s*#f2f4f8/s);
-    expect(css).toMatch(/\.mp-theme-mode\[data-preview='dark'\] \.mp-theme-mode-badge\s*\{[^}]*color:\s*#1b1e26/s);
+  it('colours every badge by the picked mode, not by each orb brightness', () => {
+    // One badge colour per row keeps the three orbs reading as a single control. Colouring
+    // each badge by its own orb made the row look like a jumble.
+    expect(picker).toContain("data-mode={value === 'system' ? systemAppearance : value}");
+    // Light mode: light plate, dark glyph. Dark mode: the reverse, driven by the group.
+    expect(css).toMatch(/\.mp-theme-mode-badge\s*\{[^}]*background:\s*#f2f4f8;[^}]*color:\s*#1b1e26;/s);
+    expect(css).toMatch(/\.mp-theme-modes\[data-mode='dark'\] \.mp-theme-mode-badge\s*\{[^}]*background:\s*#1b1e26;[^}]*color:\s*#f2f4f8;/s);
+    // The per-orb variant must be gone, or the two rules fight.
+    expect(css).not.toMatch(/data-preview='dark'\] \.mp-theme-mode-badge/);
   });
 
   it('follows the OS while the dialog is open', () => {
