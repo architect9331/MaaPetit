@@ -1,7 +1,7 @@
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import type { ThemeMode } from '@/themes';
+import type { Theme } from '@/stores/types';
 
 /**
  * Theme mode picker: one preview orb per mode, built the way t3 code builds its theme
@@ -21,10 +21,10 @@ export function ThemeModePicker({
   systemAppearance,
   onChange,
 }: {
-  value: ThemeMode;
+  value: Theme;
   /** What the OS reports right now, independent of the selected theme. */
   systemAppearance: 'light' | 'dark';
-  onChange: (mode: ThemeMode) => void;
+  onChange: (mode: Theme) => void;
 }) {
   const { t } = useTranslation();
   const modes = [

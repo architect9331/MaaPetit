@@ -11,6 +11,20 @@ const appearance = readFileSync(
 );
 const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
 
+/**
+ * `ThemeMode` is the resolved pair ('light' | 'dark'); the picker needs the tri-state
+ * `Theme` from the store. Importing the wrong one type-checks every value except 'system'
+ * and only fails in `tsc`, which the test runner never invokes.
+ */
+describe('theme mode picker types', () => {
+  it('uses the tri-state Theme type, not the resolved ThemeMode', () => {
+    expect(picker).toContain("import type { Theme } from '@/stores/types';");
+    expect(picker).not.toContain("import type { ThemeMode } from '@/themes';");
+    expect(picker).toContain('value: Theme;');
+    expect(picker).toContain('onChange: (mode: Theme) => void;');
+  });
+});
+
 describe('theme mode picker', () => {
   it('replaces the segmented text control with preview orbs', () => {
     // Three text labels carried no preview for the most visual setting on the page.
