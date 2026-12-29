@@ -240,8 +240,11 @@ class TestTapRhythmKey(unittest.TestCase):
 
 
 class _FreePressVision:
+    def __init__(self, hit: bool = True) -> None:
+        self.hit = hit
+
     def detect_free_press(self, frame: object) -> bool:
-        return True
+        return self.hit
 
 
 class TestExplorationFreePressPoll(unittest.TestCase):
@@ -272,6 +275,39 @@ class TestExplorationFreePressPoll(unittest.TestCase):
         tap.assert_called_once()
         self.assertIn(tap.call_args.args[0], ("A", "W", "D"))
         self.assertTrue(any("自由按键阶段" in line for line in logs))
+
+    def test_poll_never_taps_on_a_frame_without_hit_during_exit_window(self) -> None:
+        fp = RhythmFreePress(
+            random.Random(5),
+            interval=(0.1, 0.1),
+            first_delay=(0.1, 0.1),
+            combo_gap=(0.1, 0.1),
+            confirm_polls=1,
+            exit_sec=1.5,
+        )
+        vision = _FreePressVision(True)
+        owner = SimpleNamespace(
+            _rhythm_free_press=fp,
+            _rhythm_vision=vision,
+            controller=object(),
+            _assist_pause=lambda seconds: True,
+            stopped=False,
+            log=lambda message, detail=False: None,
+        )
+        adapter = SimpleNamespace(foreground=lambda: True)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with mock.patch.object(rv, "tap_rhythm_key", return_value=True) as tap:
+            Exploration._rhythm_free_press_poll(owner, frame, 0.0, adapter)
+            self.assertTrue(fp.active)
+            vision.hit = False
+            Exploration._rhythm_free_press_poll(owner, frame, 0.1, adapter)
+            # Still inside the 1.5 s exit debounce, but a miss frame must not tap.
+            self.assertTrue(fp.active)
+            self.assertTrue(fp.due(0.1))
+            tap.assert_not_called()
+            vision.hit = True
+            Exploration._rhythm_free_press_poll(owner, frame, 0.2, adapter)
+        tap.assert_called_once()
 
     def test_poll_skips_tap_when_not_foreground(self) -> None:
         fp = RhythmFreePress(

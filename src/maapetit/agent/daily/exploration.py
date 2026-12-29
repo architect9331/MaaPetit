@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from maapetit.agent import rhythm_vision
 from maapetit.agent.client_events import confirmed, trace_now
 from maapetit.agent.img_types import F32Array, Frame, I16Array
 from maapetit.agent.client_config import node_action_params
@@ -398,8 +399,9 @@ class Exploration(Runtime):
         vision = self._rhythm_vision
         if fp is None or vision is None:
             return
+        hit = vision.detect_free_press(frame)
         was_active = fp.active
-        active = fp.observe(vision.detect_free_press(frame), frame_ts)
+        active = fp.observe(hit, frame_ts)
         if active != was_active:
             self.log(
                 "节奏挑战：已进入自由按键阶段，自动试按提示生效中。"
@@ -407,14 +409,15 @@ class Exploration(Runtime):
                 else "节奏挑战：已离开自由按键阶段。",
                 detail=True,
             )
-        if not active or not fp.due(frame_ts):
+        # The 1.5 s exit window only debounces the phase state: never tap on a frame
+        # whose hints are already gone (song start, leaving the stage, chat box, ...).
+        if not hit or not active or not fp.due(frame_ts):
             return
         if self.stopped or not adapter.foreground():
             return
-        from maapetit.agent.rhythm_vision import tap_rhythm_key
 
         key = fp.pick_key()
-        ok = tap_rhythm_key(
+        ok = rhythm_vision.tap_rhythm_key(
             key,
             controller=self.controller,
             adapter=adapter,

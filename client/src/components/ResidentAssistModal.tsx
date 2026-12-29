@@ -583,43 +583,48 @@ export function ResidentAssistModal({
                               </div>
                             )}
                             {item.key === 'AssistRhythm' && (
-                              <div className="mt-2 flex flex-nowrap items-center gap-x-4">
-                                <label
-                                  className="relative flex w-fit shrink-0 cursor-pointer items-center gap-1.5"
-                                  title={t('residentAssist.features.AssistRhythmAudio.hint')}
-                                  onClick={(event) => event.stopPropagation()}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    role="switch"
-                                    aria-label={t('residentAssist.features.AssistRhythmAudio.label')}
-                                    className="peer sr-only"
-                                    checked={rhythmAudio}
-                                    onChange={(event) => handleToggleRhythmAudio(event.target.checked)}
-                                  />
-                                  <SwitchTrack checked={rhythmAudio} compact />
-                                  <span className="whitespace-nowrap text-xs font-medium leading-4 text-text-primary">
-                                    {t('residentAssist.features.AssistRhythmAudio.label')}
-                                  </span>
-                                </label>
-                                <label
-                                  className="relative flex w-fit shrink-0 cursor-pointer items-center gap-1.5"
-                                  title={t('residentAssist.features.AssistRhythmFreePress.hint')}
-                                  onClick={(event) => event.stopPropagation()}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    role="switch"
-                                    aria-label={t('residentAssist.features.AssistRhythmFreePress.label')}
-                                    className="peer sr-only"
-                                    checked={rhythmFreePress}
-                                    onChange={(event) => handleToggleRhythmFreePress(event.target.checked)}
-                                  />
-                                  <SwitchTrack checked={rhythmFreePress} compact />
-                                  <span className="whitespace-nowrap text-xs font-medium leading-4 text-text-primary">
-                                    {t('residentAssist.features.AssistRhythmFreePress.label')}
-                                  </span>
-                                </label>
+                              <div className="mt-2">
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                                  <label
+                                    className="relative flex max-w-full cursor-pointer items-center gap-1.5"
+                                    title={t('residentAssist.features.AssistRhythmAudio.hint')}
+                                    onClick={(event) => event.stopPropagation()}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      role="switch"
+                                      aria-label={t('residentAssist.features.AssistRhythmAudio.label')}
+                                      className="peer sr-only"
+                                      checked={rhythmAudio}
+                                      onChange={(event) => handleToggleRhythmAudio(event.target.checked)}
+                                    />
+                                    <SwitchTrack checked={rhythmAudio} compact />
+                                    <span className="min-w-0 text-xs font-medium leading-4 text-text-primary">
+                                      {t('residentAssist.features.AssistRhythmAudio.label')}
+                                    </span>
+                                  </label>
+                                  <label
+                                    className="relative flex max-w-full cursor-pointer items-center gap-1.5"
+                                    title={t('residentAssist.features.AssistRhythmFreePress.hint')}
+                                    onClick={(event) => event.stopPropagation()}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      role="switch"
+                                      aria-label={t('residentAssist.features.AssistRhythmFreePress.label')}
+                                      className="peer sr-only"
+                                      checked={rhythmFreePress}
+                                      onChange={(event) => handleToggleRhythmFreePress(event.target.checked)}
+                                    />
+                                    <SwitchTrack checked={rhythmFreePress} compact />
+                                    <span className="min-w-0 text-xs font-medium leading-4 text-text-primary">
+                                      {t('residentAssist.features.AssistRhythmFreePress.label')}
+                                    </span>
+                                  </label>
+                                </div>
+                                <p className="mt-1 text-xs leading-4 text-text-muted">
+                                  {t('residentAssist.features.AssistRhythmAudio.hint')}
+                                </p>
                               </div>
                             )}
                           </div>
