@@ -146,7 +146,7 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `DailyClaims` | Daily Claims | `Gift` | `claim_mail` (`true`), `claim_events` (`true`), `claim_footprints` (`true`), `claim_encyclopedia` (`true`), `close_game` (`false`) |
 | `InlandLakeFishing` | Pond Auto-Fishing | `Compass` | `fishing_inland_lake` (`true`), `close_game` (`false`) |
 | `AutoCook` | Auto-Cooking | `ChefHat` | `auto_cook` (`true`), `close_game` (`false`) |
-| `TreeChopping` | Auto Tree Chopping | `TreePine` | `tree_chopping` (`true`), `close_game` (`false`) |
+| `TreeChopping` | Auto Tree Chopping | `TreePine` | `tree_chopping` (`true`), `tree_chopping_pickup` (`false`), `close_game` (`false`) |
 | `CoastalFishing` | Coastal Patrol Fishing | `Compass` | `fishing_coastal` (`true`), `close_game` (`false`) |
 | `BazaarBridgeFishing` | Bazaar Bridge Fishing | `Compass` | `fishing_bazaar_bridge` (`true`), `close_game` (`false`) |
 
@@ -316,12 +316,12 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 
 ## Additional tasks and options
 
-`Nav_Mode` and `NpcChat_Target` reveal `Nav_CustomNpc` and `NpcChat_CustomName` respectively only for the `custom` case.
+`Nav_Mode`, `NpcChat_Target` and `NpcChat_Rounds` reveal `Nav_CustomNpc`, `NpcChat_CustomName` and `NpcChat_CustomRounds` respectively only for the `custom` case.
 
 | Name | Label | Fragment | Type | Entry | Options |
 | --- | --- | --- | --- | --- | --- |
 | `start_game_macos` | Launch Game | `tasks/StartGame.json` | pretask | `MaaPetit_StartGame` | `StartGameProgram`, `StartGameTimeout` |
-| `npc_chat` | Auto-Chat with Neighbor | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_NavMode` |
+| `npc_chat` | Auto-Chat with Neighbor | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_CustomRounds`, `NpcChat_NavMode` |
 | `star_visit` | Visit by Star Code | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | Pond Auto-Fishing | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound`, `InlandLakeFishing_AutoAcceptVisit` |
 | `pier_bypass_test` | Wooden Pier Round-Trip Test (No Fishing) | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
@@ -329,6 +329,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `shop_item_scan` | Scan Items at Glenn's Goods | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
 | `recipe_explore` | Recipe discovery and hints | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | Auto Tree Chopping | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
+| `tree_chopping_pickup` | Pick Up Tree Drops | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChoppingPickup` | — |
 | `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
 | `island_map_update` | Island Map Update (Automated Incremental Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_ExportDiagnostic` |
 | `map_player_locate` | Map Player Locator Test | `tasks/Navigation.json` | task | `MaaPetit_MapPlayerLocate` | `MapLocate_TargetName`, `MapLocate_CloseOnFinish` |
@@ -361,7 +362,8 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `StarVisit_Code` | Destination Star Code | input | — | `star_code` |
 | `NpcChat_Target` | Target Neighbor | select | yunguo | `yunguo`, `mianduoli`, `huanxue`, `yizuoqi`, `duojielang`, `manman`, `rebeier`, `heyu`, `safeili`, `hapeinuo`, `tika`, `naleina`, `bayan`, `aisashani`, `mobai`, `gelian`, `moersi`, `custom` |
 | `NpcChat_CustomName` | Custom Neighbor Name | input | — | `custom_name` |
-| `NpcChat_Rounds` | Chat Rounds | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_0` |
+| `NpcChat_Rounds` | Chat Rounds | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_150`, `rounds_250`, `custom`, `rounds_0` |
+| `NpcChat_CustomRounds` | Custom Chat Rounds | input | — | `rounds` |
 | `NpcChat_NavMode` | Locate Mode | select | auto | `auto`, `nearby_only` |
 
 | Key | Label | Type | Default case | Cases or inputs |

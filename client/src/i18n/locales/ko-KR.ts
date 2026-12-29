@@ -486,6 +486,7 @@ export default {
     "starseaIsletFilter": "특정 작은 섬",
     "allIslets": "모든 작은 섬",
     "matchMode": "일치 방식",
+    currentSeason: '현재 계절: {{season}}',
     currentTimeFilter: '현재 시간대',
     "matchPool": "시나리오 풀(상시 출현 포함)",
     "matchExclusive": "조건 한정만 보기",

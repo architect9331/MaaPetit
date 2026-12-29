@@ -486,6 +486,7 @@ export default {
     "starseaIsletFilter": "具體小島",
     "allIslets": "全部小島",
     "matchMode": "配對方式",
+    currentSeason: '目前季節：{{season}}',
     currentTimeFilter: '目前時段可遇',
     "matchPool": "情境池子（含全天候）",
     "matchExclusive": "僅限條件專屬",

@@ -504,6 +504,52 @@ class CornerSeenOnceTests(unittest.TestCase):
         self.assertEqual(route.end_waits, 0)
 
 
+class EndJustPassedTests(unittest.TestCase):
+    """Close to the last tree the road's end shows only once or twice before the character hides it."""
+
+    def _decide(self, end: sv.EndRec, ahead: str) -> tuple[str, list[float]]:
+        tr = sv.LegTrack(+1)
+        tr.s = 500.0
+        tr.ends.append(end)
+        route, walks = _decider(tr, _sight(right=(ahead, None, None, None)))
+        try:
+            route.decide()
+        except side._Stop as stop:
+            return stop.reason, walks
+        return "walks on", walks
+
+    def test_nothing_ahead_just_past_an_end_seen_once_is_the_route_end(self) -> None:
+        self.assertEqual(self._decide(sv.EndRec(380.0, "stop"), "none"), ("route_end", []))
+
+    def test_an_end_further_back_or_ruled_out_or_a_covered_road_is_not(self) -> None:
+        for end, ahead in (
+            (sv.EndRec(250.0, "stop"), "none"),
+            (sv.EndRec(380.0, "stop", passes=2), "none"),  # The road was seen running on past it.
+            (sv.EndRec(380.0, "stop"), "hidden"),
+        ):
+            with self.subTest(end=end, ahead=ahead):
+                self.assertEqual(self._decide(end, ahead), ("walks on", [side.CREEP_PX]))
+
+
+class CornerOvershotTests(unittest.TestCase):
+    def test_a_corner_overshot_at_every_step_is_turned_at_in_the_end(self) -> None:
+        tr = sv.LegTrack(+1)
+        tr.s = 470.0
+        tr.ends.append(sv.EndRec(505.0, "up", seen=3))
+        route, walks = _decider(tr, _sight())
+
+        def walk(px: float) -> None:
+            walks.append(px)
+            tr.s = 505.0 + math.copysign(35.0, px)  # The shortest step is longer than the gap.
+
+        route.walk = walk
+        route.turn = lambda corner: "转弯"
+        for _ in range(side.CORNER_LOOKS):
+            self.assertNotEqual(route.decide(), "转弯")
+        self.assertEqual(route.decide(), "转弯")
+        self.assertEqual(len(walks), side.CORNER_LOOKS)
+
+
 class _PauseAdapter:
     """A foreground input on a fake task clock; `pause_after` polls the session bumps the generation (a pause)."""
 

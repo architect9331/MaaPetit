@@ -24,7 +24,7 @@ MaaPetit 采用 MaaFramework ProjectInterface v2 规范（`interface_version: 2`
 | `tasks/Routine.json` | `option`, `task` | 飞件箱、活动中心、络米足迹、万象收藏、星空街市交游、自动寻路、兑换码共 7 项日常任务 |
 | `tasks/Fishing.json` | `option`, `task` | 鱼塘自动钓鱼、海岸巡逻钓鱼、星空街市绕桥钓鱼，以及开发任务 `coastal_patrol_test` 与 `inspect_daily_ui` |
 | `tasks/Cooking.json` | `option`, `task` | 自动做菜 `auto_cook`、性价比做饭 `value_cook`、商店批量购买食材 `shop_bulk_buy` 及其品质范围、轮数与购买参数选项 |
-| `tasks/TreeChopping.json` | `option`, `task` | 自动砍树任务 `tree_chopping` 及路线选项 |
+| `tasks/TreeChopping.json` | `option`, `task` | 自动砍树任务 `tree_chopping` 及路线选项、拾取砍树掉落物任务 `tree_chopping_pickup` |
 | `tasks/CloseGame.json` | `option`, `task` | 队列收尾关闭游戏任务 `close_game` |
 | `tasks/Daily.json` | `option`, `task` | 开发中占位任务（`daily_routine`、`crop_market_check`、`galactic_bazaar_daily`）及其子模块选项 |
 | `tasks/Exploration.json` | `global_option`, `setting`, `option` | 11 项常驻辅助开关、自动拾取过滤规则与节奏挑战音频识别开关（通过设置项与 `MaaPetit_Exploration` 会话生效，不含队列 `task`） |
@@ -151,7 +151,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `DailyClaims` | 日常领奖 | `Gift` | `claim_mail`, `claim_events`, `claim_footprints`, `claim_encyclopedia` | `close_game` |
 | `InlandLakeFishing` | 鱼塘自动钓鱼 | `Compass` | `fishing_inland_lake` | `close_game` |
 | `AutoCook` | 自动做菜 | `ChefHat` | `auto_cook` | `close_game` |
-| `TreeChopping` | 自动砍树 | `TreePine` | `tree_chopping` | `close_game` |
+| `TreeChopping` | 自动砍树 | `TreePine` | `tree_chopping` | `tree_chopping_pickup`、`close_game` |
 | `CoastalFishing` | 海岸巡逻自动钓鱼 | `Compass` | `fishing_coastal` | `close_game` |
 | `BazaarBridgeFishing` | 星空街市绕桥自动钓鱼 | `Compass` | `fishing_bazaar_bridge` | `close_game` |
 
@@ -305,12 +305,12 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 ## 补充任务与选项
 
-`Nav_Mode` 和 `NpcChat_Target` 仅在选择 `custom` 时分别显示 `Nav_CustomNpc` 和 `NpcChat_CustomName`。
+`Nav_Mode`、`NpcChat_Target` 和 `NpcChat_Rounds` 仅在选择 `custom` 时分别显示 `Nav_CustomNpc`、`NpcChat_CustomName` 和 `NpcChat_CustomRounds`。
 
 | 名称 | 标签 | 分片 | 类型 | 入口 | 选项 |
 | --- | --- | --- | --- | --- | --- |
 | `start_game_macos` | 启动游戏 | `tasks/StartGame.json` | pretask | `MaaPetit_StartGame` | `StartGameProgram`, `StartGameTimeout` |
-| `npc_chat` | 自动找友邻聊天 | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_NavMode` |
+| `npc_chat` | 自动找友邻聊天 | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_CustomRounds`, `NpcChat_NavMode` |
 | `star_visit` | 星空码拜访 | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | 鱼塘自动钓鱼 | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound`, `InlandLakeFishing_AutoAcceptVisit` |
 | `pier_bypass_test` | 木码头往返绕行测试（不钓鱼） | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
@@ -318,6 +318,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `shop_item_scan` | 格连商店物品识别 | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
 | `recipe_explore` | 菜谱探索与配方提示 | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | 自动砍树 | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
+| `tree_chopping_pickup` | 拾取砍树掉落物 | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChoppingPickup` | — |
 | `island_map_init` | 岛屿地图初始化 / 重建（自动化扫图） | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
 | `island_map_update` | 岛屿地图更新（自动化增量扫图） | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_ExportDiagnostic` |
 | `map_player_locate` | 大地图角色定位测试 | `tasks/Navigation.json` | task | `MaaPetit_MapPlayerLocate` | `MapLocate_TargetName`, `MapLocate_CloseOnFinish` |
@@ -334,7 +335,8 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `StarVisit_Code` | 目标星空码 | input | — | `star_code` |
 | `NpcChat_Target` | 目标友邻 | select | yunguo | `yunguo`, `mianduoli`, `huanxue`, `yizuoqi`, `duojielang`, `manman`, `rebeier`, `heyu`, `safeili`, `hapeinuo`, `tika`, `naleina`, `bayan`, `aisashani`, `mobai`, `gelian`, `moersi`, `custom` |
 | `NpcChat_CustomName` | 自定义友邻名称 | input | — | `custom_name` |
-| `NpcChat_Rounds` | 聊天轮数 | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_0` |
+| `NpcChat_Rounds` | 聊天轮数 | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_150`, `rounds_250`, `custom`, `rounds_0` |
+| `NpcChat_CustomRounds` | 自定义聊天轮数 | input | — | `rounds` |
 | `NpcChat_NavMode` | 定位方式 | select | auto | `auto`, `nearby_only` |
 
 | 键 | 标签 | 类型 | 默认分支 | 分支或输入字段 |

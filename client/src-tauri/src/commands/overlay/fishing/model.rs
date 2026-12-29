@@ -325,11 +325,6 @@ pub(in crate::commands::overlay) fn compute_fishing_anchor_position(
     preview_anchor_width_px: Option<f64>,
 ) -> (i32, i32) {
     let is_island = options.ui_mode == "dynamic-island";
-    let fallback_pos = if is_island {
-        "top-center"
-    } else {
-        DEFAULT_POSITION
-    };
     let safe_scale = sanitize_scale(scale);
     if options.is_desktop_mode() {
         if options.position == "custom" {
@@ -355,7 +350,7 @@ pub(in crate::commands::overlay) fn compute_fishing_anchor_position(
             height_px,
             safe_scale,
             options.position.as_str(),
-            fallback_pos,
+            DEFAULT_POSITION,
             None,
             None,
         );
@@ -375,7 +370,7 @@ pub(in crate::commands::overlay) fn compute_fishing_anchor_position(
                 height_px,
                 safe_scale,
                 "custom",
-                fallback_pos,
+                DEFAULT_POSITION,
                 Some(compensated_x),
                 Some(py),
             );
@@ -396,7 +391,7 @@ pub(in crate::commands::overlay) fn compute_fishing_anchor_position(
         height_px,
         safe_scale,
         options.position.as_str(),
-        fallback_pos,
+        DEFAULT_POSITION,
         effective_custom_x,
         options.custom_y,
     )

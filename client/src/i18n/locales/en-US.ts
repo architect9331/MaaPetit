@@ -486,6 +486,7 @@ export default {
     "starseaIsletFilter": "Specific islet",
     "allIslets": "All islets",
     "matchMode": "Match mode",
+    currentSeason: 'Current season: {{season}}',
     currentTimeFilter: 'Available now',
     "matchPool": "Scenario pool (incl. always-available)",
     "matchExclusive": "Condition-exclusive only",

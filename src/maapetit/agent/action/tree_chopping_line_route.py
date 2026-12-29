@@ -888,6 +888,8 @@ def run_line_route(
             if adv.kind in ("turned_corner", "peek_turned"):
                 tc._rotate_chop_memories(memories, adv.quarter_turns)
                 _rotate_seen_tiles(seen_tiles, adv.quarter_turns)
+                tc._shift_chop_memories(memories, adv.lateral_shift_px)
+                tc._shift_chop_memories(seen_tiles, adv.lateral_shift_px)
                 leg_pos_px = 0.0
                 behind_cleared = {"west": -1e9, "east": -1e9}
                 continue

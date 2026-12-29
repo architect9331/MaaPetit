@@ -159,7 +159,7 @@ export class WorkbenchElement extends WorkbenchNode {
 class WorkbenchDocument extends WorkbenchNode {
   readonly oninput = null;
   readonly defaultView = Object.assign(new EventTarget(), {
-    document: this, HTMLIFrameElement: class {}, setInterval, clearInterval,
+    document: this, HTMLIFrameElement: class {}, setInterval, clearInterval, setTimeout, clearTimeout,
   });
   readonly documentElement = this.createElement('html');
   readonly body = this.createElement('body');

@@ -459,6 +459,33 @@
           }
         },
         {
+          "name": "rounds_150",
+          "label": "$option.NpcChat_Rounds.case.rounds_150",
+          "pipeline_override": {
+            "MaaPetit_NpcChat": {
+              "custom_action_param": {
+                "max_rounds": 150
+              }
+            }
+          }
+        },
+        {
+          "name": "rounds_250",
+          "label": "$option.NpcChat_Rounds.case.rounds_250",
+          "pipeline_override": {
+            "MaaPetit_NpcChat": {
+              "custom_action_param": {
+                "max_rounds": 250
+              }
+            }
+          }
+        },
+        {
+          "name": "custom",
+          "label": "$option.NpcChat_Rounds.case.custom",
+          "option": ["NpcChat_CustomRounds"]
+        },
+        {
           "name": "rounds_0",
           "label": "$option.NpcChat_Rounds.case.rounds_0",
           "pipeline_override": {
@@ -470,6 +497,26 @@
           }
         }
       ]
+    },
+    "NpcChat_CustomRounds": {
+      "type": "input",
+      "label": "$option.NpcChat_CustomRounds.label",
+      "description": "$option.NpcChat_CustomRounds.description",
+      "min_filled": 1,
+      "min_filled_msg": "$option.NpcChat_CustomRounds.input.rounds.pattern_msg",
+      "inputs": [
+        {
+          "name": "rounds",
+          "label": "$option.NpcChat_CustomRounds.label",
+          "default": "1",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]{0,2}$",
+          "pattern_msg": "$option.NpcChat_CustomRounds.input.rounds.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_NpcChat": { "custom_action_param": { "max_rounds": "{rounds}" } }
+      }
     },
     "NpcChat_NavMode": {
       "type": "select",

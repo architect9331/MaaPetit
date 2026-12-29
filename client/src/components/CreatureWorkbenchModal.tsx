@@ -23,12 +23,14 @@ import {
   creatureInArea,
   creatureKinds,
   creatures,
+  creatureSeasonAt,
   creatureSets,
   creatureStarseaScopes,
   creatureTimeOfDay,
   createDefaultCreatureFilters,
   filterCreatures,
   getHabitatsForKind,
+  isCreatureAvailableInSeason,
   type CreatureAreaFilter,
   type CreatureFilters,
   type CreatureMatchMode,
@@ -123,7 +125,6 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
 
 const FILTER_OPTIONS = {
   progress: ['all', 'missing', 'owned'],
-  season: ['any', 'spring', 'summer', 'autumn', 'winter'],
   time: ['any', 'day', 'night'],
   weather: ['any', 'clear', 'rain', 'snow'],
   rank: ['any', '1', '2', '3'],
@@ -172,9 +173,20 @@ export function CreatureWorkbenchModal({
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!open) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
+    // Align updates with local midnight even when the handbook opened mid-minute.
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      const ms = Date.now();
+      setNow(ms);
+      timer = window.setTimeout(refresh, 60_000 - ms % 60_000);
+    }
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [open]);
   const [mode, setMode] = useState<WorkbenchMode>('browse');
   const [id, setId] = useState(initialCreatureId);
@@ -182,6 +194,8 @@ export function CreatureWorkbenchModal({
   const [albumMode, setAlbumMode] = useState<'detailed' | 'compact'>('detailed');
   const inAlbum = layout === 'album';
   const [page, setPage] = useState(0);
+  const currentSeason = creatureSeasonAt(now);
+  useEffect(() => setPage(0), [currentSeason]);
   const [selectedIsletId, setSelectedIsletId] = useState<string>('any');
   const [neighborGift, setNeighborGift] = useState(EMPTY_NEIGHBOR_GIFT_FILTER);
   const [plannerArea, setPlannerArea] = useState<CreatureAreaFilter>('all');
@@ -256,22 +270,23 @@ export function CreatureWorkbenchModal({
     () => countGifts(creatures, neighbors.map((neighbor) => neighbor.id), creatureGiftReactions),
     [],
   );
-  // 友邻喜好只筛图鉴，不进 filters：规划页按 filters 算刷新池，和送给谁无关
-  const giftIds = useMemo(
-    () =>
-      neighborGift.neighbor
-        ? new Set(
-            creatures
-              .filter((item) => matchesGiftFilter(neighborGift, (neighborId) => creatureGiftReactions(item, neighborId)))
-              .map((item) => item.id),
-          )
-        : undefined,
-    [neighborGift],
+  // 当季可遇和友邻喜好只筛图鉴。刷取规划仍按原有情景条件计算。
+  const browseIds = useMemo(
+    () => new Set(
+      creatures
+        .filter((item) =>
+          isCreatureAvailableInSeason(item, currentSeason) &&
+          matchesGiftFilter(neighborGift, (neighborId) => creatureGiftReactions(item, neighborId)),
+        )
+        .map((item) => item.id),
+    ),
+    [currentSeason, neighborGift],
   );
   const allowedIds = useMemo(
-    () =>
-      isletAllowedIds && giftIds ? new Set([...isletAllowedIds].filter((entry) => giftIds.has(entry))) : isletAllowedIds ?? giftIds,
-    [isletAllowedIds, giftIds],
+    () => isletAllowedIds
+      ? new Set([...isletAllowedIds].filter((entry) => browseIds.has(entry)))
+      : browseIds,
+    [isletAllowedIds, browseIds],
   );
 
   const sortedIslets = useMemo(
@@ -299,10 +314,10 @@ export function CreatureWorkbenchModal({
             starseaScope: area === 'starsea' ? filters.starseaScope : 'any',
           },
           owned,
-          area === 'starsea' ? allowedIds : giftIds,
+          area === 'starsea' ? allowedIds : browseIds,
         ).length,
       })),
-    [filters, owned, allowedIds, giftIds],
+    [filters, owned, allowedIds, browseIds],
   );
 
   const currentScenarioPlan = useMemo(
@@ -323,7 +338,6 @@ export function CreatureWorkbenchModal({
     filters.kind !== 'all' ||
     filters.query.trim().length > 0 ||
     filters.progress !== 'all' ||
-    filters.season !== 'any' ||
     filters.time !== 'any' ||
     filters.weather !== 'any' ||
     filters.rank !== 'any' ||
@@ -340,6 +354,9 @@ export function CreatureWorkbenchModal({
   const members = set ? creatures.filter((item) => item.set === set.id) : [];
   if (inAlbum) members.sort(compareAlbumSlots);
   const collected = members.filter((item) => owned.has(item.id)).length;
+  const linkedMembers = mode === 'planner'
+    ? members
+    : members.filter((item) => isCreatureAvailableInSeason(item, currentSeason));
   const encounterIslets = creature ? isletsForCreature(creature.id) : [];
   const isCreatureTargeted = creature ? targetIds.includes(creature.id) : false;
 
@@ -526,7 +543,7 @@ export function CreatureWorkbenchModal({
             max={members.length}
           />
           <div className="flex flex-wrap gap-2">
-            {members.map((item) => (
+            {linkedMembers.map((item) => (
               <HandbookLink
                 key={item.id}
                 icon={item.names['zh-CN']}
@@ -827,6 +844,7 @@ export function CreatureWorkbenchModal({
 
                   <SelectDropdown
                     ariaLabel={t('handbook.matchMode')}
+                    className="max-w-full"
                     value={filters.matchMode ?? 'pool'}
                     onChange={(val) => change('matchMode', val as CreatureMatchMode)}
                     align="start"
@@ -881,7 +899,10 @@ export function CreatureWorkbenchModal({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <p className="text-text-secondary tabular-nums">
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-text-secondary tabular-nums">
+                    <span aria-live="polite" className="font-medium text-text-primary">
+                      {t('handbook.currentSeason', { season: label(currentSeason) })}
+                    </span>
                     {t('handbook.poolSummary', {
                       total: poolSummary.totalCount,
                       missing: poolSummary.missingCount,
