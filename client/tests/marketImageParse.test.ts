@@ -54,6 +54,14 @@ describe('parseMarketImage: 格连商店', () => {
   it('页脚/尾注噪声不进商品名', () => {
     expect(names.some(n => n.includes('扫码') || n.includes('好星友市集') || n.includes('随心挑'))).toBe(false);
   });
+  it('750 宽半尺寸夹具仍 26 组（SLOT_GAP 随宽度缩放）', () => {
+    const half = shopBoxes.map(b => ({ ...b, x: Math.round(b.x / 2), y: Math.round(b.y / 2), w: Math.round(b.w / 2), h: Math.round(b.h / 2) }));
+    const r = parseMarketImage(half, [], 'shop', 750);
+    const ns = r.payload?.shop.items.map(i => i.name) ?? [];
+    expect(ns).toHaveLength(26);
+    expect(ns).toContain('灰色长款羽绒服');
+    expect(ns).toContain('红伞之森落地灯');
+  });
   it('身份同样解析', () => {
     expect(r.payload?.identity.uid).toBe('100000001');
     expect(r.payload?.shop.refresh_end_at).toBe(Date.parse('2026-12-29T06:00:00+08:00'));

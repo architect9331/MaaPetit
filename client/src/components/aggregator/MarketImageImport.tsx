@@ -87,8 +87,11 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
         if (!rows.length) { toast.error(t('aggregator.marketImage.no_data')); return; }
         onRows?.(rows, id);
       }
-    } catch {
-      toast.error(t('aggregator.marketImage.ocrFailed'));
+    } catch (err) {
+      const message = String(err);
+      toast.error(t(/too large|dimensions too large/i.test(message)
+        ? 'aggregator.marketImage.tooLarge'
+        : 'aggregator.marketImage.ocrFailed'));
     } finally { lockRef.current = false; setBusy(false); }
   }, [channel, t, onNames, onRows]);
 

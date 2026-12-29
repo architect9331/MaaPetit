@@ -146,12 +146,14 @@ export function groupShopSlots(body: OcrBoxDto[], width: number): GridSlot[] {
     else if (cx > width * RIGHT_BAND) right.push(b);
   }
   const slots: GridSlot[] = [];
+  // Row/wrap spacing scales with picture width (probe baseline: 1500px → 120px).
+  const gapPx = Math.max(60, SLOT_GAP * (width / 1500));
   for (const col of [left, right]) {
     col.sort((a, b) => a.y - b.y);
     let cur: OcrBoxDto[] = [];
     let lastBottom: number | null = null;
     for (const b of col) {
-      if (lastBottom !== null && b.y - lastBottom > SLOT_GAP && cur.length) {
+      if (lastBottom !== null && b.y - lastBottom > gapPx && cur.length) {
         slots.push({ boxes: cur, name: cur.map(x => x.text).join('') });
         cur = [];
       }

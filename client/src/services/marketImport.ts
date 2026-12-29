@@ -6,6 +6,7 @@
  * share picture instead of a clipboard JSON string.
  */
 import { CROP_PRICE_RANGES, isValidCropPrice } from '@/market/listingRules';
+import { splitShopItemNames } from '@/services/aggregatorService';
 
 export const MARKET_IMPORT_SOURCE = 'hyg_wet_market';
 export const MARKET_IMPORT_VERSION = 1;
@@ -121,9 +122,9 @@ export function vegetableRowsFromPayload(payload: MarketImportPayload): {
   return { rows, rejected };
 }
 
-// 与 aggregatorService.splitShopItemNames 的分隔正则保持一致
+// 直接复用 aggregatorService.splitShopItemNames 的拆分与去重口径
 export function mergeShopNames(existingRaw: string, incoming: readonly string[]): { next: string; added: number; duplicates: number } {
-  const merged = [...new Set(existingRaw.split(/[\n,，]+/).map(v => v.trim()).filter(Boolean))];
+  const merged = [...splitShopItemNames(existingRaw)];
   let added = 0;
   let duplicates = 0;
   for (const name of incoming) {
