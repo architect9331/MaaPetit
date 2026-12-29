@@ -64,6 +64,7 @@ class PondFishing(ABC):
         self.task_id = task_id
         self.per_visit = max(0, int(params.get("per_visit", 0)))
         self.auto_eat = bool(params.get("auto_eat", True))
+        self.record_harvest = bool(params.get("record_harvest", True))
         self.quality = lake.normalize_fish_target_quality(
             params.get("target_quality", "all")
         )
@@ -112,7 +113,7 @@ class PondFishing(ABC):
         )
         self.stats = lake.FishingSessionTracker(
             "inland_lake",
-            record_harvest=True,
+            record_harvest=self.record_harvest,
             meta=dict(
                 maa_task_id=task_id,
                 patrol_strategy=self.patrol_name,
@@ -369,7 +370,7 @@ class PondFishing(ABC):
             bite_timeout=self.bite_limit(target),
             reel_timeout=45.0,
             auto_eat=self.auto_eat,
-            record_harvest=True,
+            record_harvest=self.record_harvest,
             footprints_vision=None,
             footprints_state=self.footprints,
             cast_strategy_key=self.strategy.key,

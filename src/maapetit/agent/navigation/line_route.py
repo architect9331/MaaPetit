@@ -119,7 +119,8 @@ END_PROBE_S: float = 0.30
 END_BACK_AIM_PX: float = 6.0
 END_ON_TILE_GAP_PX: float = 20.0
 BLIND_PROBE_MAX: int = 3
-PEEK_LEG_MIN_PX: float = 110.0
+# Up to above the character's head (~144 px): anything shorter vanishes behind it once it stands in that column.
+PEEK_LEG_MIN_PX: float = 150.0
 LINE_LOST_MAX: int = 2
 LINE_LOST_WINDOW_STEPS: int = 12
 LINE_LOST_WINDOW_MAX: int = 6
@@ -744,18 +745,20 @@ def track_corner(
     return max(ahead, key=lambda b: b.dy) if ahead else None
 
 
-def start_quarter_turns(view: LineRouteView) -> int | None:
-    """Camera turn that puts the route's way on from the start tile up the screen; `None` if no line at feet."""
+def start_quarter_turns(view: LineRouteView, *, back: bool = False) -> int | None:
+    """Camera turn that puts the route's way on from the start tile up the screen; `None` if no line at feet.
+
+    `back`: rather the way back, for a character that has just come along the line.
+    """
     ox = float(PLAYER_TILE_CENTER_XY[0])
     on_leg = view.rail_x is not None and abs(view.rail_x - ox) <= START_RAIL_MAX_PX
-    if on_leg and (view.ahead_px >= LEG_GOES_ON_PX or view.resume_ahead_px is not None):
-        return 0
     br = branch_at_feet(view)
-    if br is not None:
-        return -1 if br.side == "west" else 1
-    if on_leg and view.behind_px >= LEG_GOES_ON_PX:
-        return 2
-    return None
+    ways = [
+        0 if on_leg and (view.ahead_px >= LEG_GOES_ON_PX or view.resume_ahead_px is not None) else None,
+        None if br is None else -1 if br.side == "west" else 1,
+        2 if on_leg and view.behind_px >= LEG_GOES_ON_PX else None,
+    ]
+    return next((k for k in (reversed(ways) if back else ways) if k is not None), None)
 
 
 def quarter_turn_zh(k: int) -> str:
@@ -924,6 +927,7 @@ class LineRouteNavigator:
         self.corner: LineBranch | None = None
         self.came_from: str | None = None
         self.since_turn_px: float = 0.0
+        self.since_turn_known: bool = True  # `False`: moved by something else than walking, see how far the leg shows behind.
         self.hidden_walks: int = 0
         self.end_confirmed: bool = False
         self.end_seen_on_leg: bool = False
@@ -978,6 +982,34 @@ class LineRouteNavigator:
         self.lateral_facing = None
         self.pending_progress_px = 0.0
 
+    def return_from_detour(
+        self, runtime: Runtime, adapter: ForegroundInput, *, first_turn_s: float = 0.0, log_tag: str | None = None
+    ) -> bool:
+        """Get back onto the line after something else than walking took the character off it (fetching a drop).
+
+        That went along the leg as well: a corner or the end seen before is no longer where it was, and the corner last
+        turned at can lie well behind by now. Returns whether the line goes straight on ahead from here.
+        """
+        recenter_on_rail(runtime, adapter, self._observe_line, first_turn_s=first_turn_s, log_tag=log_tag)
+        here = settled_line_view(runtime, self._observe_line)
+        straight = here is not None and here.rail_x is not None and here.ahead_px >= LEG_GOES_ON_PX
+        if (
+            here is not None
+            and here.gap_behind_px is not None
+            and not here.under_feet
+            and here.behind_capped
+            and here.behind_px - here.gap_behind_px >= 0.5 * GRID_STEP_Y  # The leg walked, not a row that lies across.
+        ):
+            # Past a corner or the line's end. A line further ahead is another stretch, whatever it looks like.
+            self._back_onto_end(runtime, adapter, here)
+            straight = False
+        self.reset_leg()
+        self.reset_after_activity(runtime, adapter, align_camera=False)
+        self.since_turn_known = False
+        if here is not None and (bend := next((br for br in here.branches if br.back), None)) is not None:
+            self.came_from = bend.side  # Carried over it: right past a Z bend it would pass for a corner to turn at.
+        return straight
+
     def _walk(self, runtime: Runtime, adapter: ForegroundInput, binding: str, seconds: float) -> None:
         hold_binding_timed(adapter, binding, seconds)
         runtime.sleep(0.05)
@@ -988,12 +1020,16 @@ class LineRouteNavigator:
         adapter: ForegroundInput,
         *,
         align_camera: bool = True,
+        back: bool = False,
         missing_line_msg: str | None = None,
         no_camera_msg: str | None = None,
         on_start_frame: Callable[[Frame], None] | None = None,
         on_aligned_frame: Callable[[Frame], None] | None = None,
     ) -> LineStartupResult:
-        """Disable sprint, lock top-down pitch, align yaw onto the white line, and orient forward (`W`)."""
+        """Disable sprint, lock top-down pitch, align yaw onto the white line, and orient forward (`W`).
+
+        `back`: the character has just come along the line, start with the way back.
+        """
         light = line_light(self.clock_hour_fn(), self.sunrise_h, self.sunset_h)
         set_line_light(light)
         ensure_walk_mode(runtime, adapter, runtime.capture())
@@ -1014,7 +1050,7 @@ class LineRouteNavigator:
             )
             frame = _capture_or(runtime, frame)
         view = self._observe_line(frame)
-        k_start = start_quarter_turns(view)
+        k_start = start_quarter_turns(view, back=back)
 
         ox = float(PLAYER_TILE_CENTER_XY[0])
 
@@ -1034,7 +1070,7 @@ class LineRouteNavigator:
                     or cur_view.resume_ahead_px is not None
                 )
             ):
-                return cur_frame, cur_view, start_quarter_turns(cur_view), False
+                return cur_frame, cur_view, start_quarter_turns(cur_view, back=back), False
             if log_offset:
                 runtime.log(f"启动位置偏离白线 {cur_view.rail_x - ox:+.0f}px，先横移回到线上。", detail=True)
             recenter_on_rail(
@@ -1047,7 +1083,7 @@ class LineRouteNavigator:
             )
             next_frame = _capture_or(runtime, cur_frame)
             next_view = self._observe_line(next_frame)
-            return next_frame, next_view, start_quarter_turns(next_view), True
+            return next_frame, next_view, start_quarter_turns(next_view, back=back), True
 
         # Startup recovery 1: player started ~0.7–1.7 tiles beside a visible white line (e.g. on a chop tile).
         if k_start is None:
@@ -1069,7 +1105,7 @@ class LineRouteNavigator:
                 )
                 probe_frame = _capture_or(runtime, frame)
                 probe_view = self._observe_line(probe_frame)
-                probe_k = start_quarter_turns(probe_view)
+                probe_k = start_quarter_turns(probe_view, back=back)
                 if probe_k is None:
                     probe_frame, probe_view, probe_k, _ = _try_recenter_off_line(
                         probe_frame, probe_view, log_tag="启动转角后"
@@ -1204,6 +1240,8 @@ class LineRouteNavigator:
                 self.corner.jog,
             )
         self.since_turn_px += max(0.0, progress_px)
+        if not self.since_turn_known:
+            self.since_turn_px, self.since_turn_known = float(view.behind_px), True
         if self.since_turn_px >= GRID_STEP_Y:
             self.came_from = None
         self.pending_progress_px = 0.0
@@ -1221,13 +1259,14 @@ class LineRouteNavigator:
             self.back_steps = 0
             self.end_confirmed = False
 
-        br_here = branch_at_feet(view, self.came_from)
+        br_here = seen_here = branch_at_feet(view, self.came_from)
         if br_here is None and self.corner is not None and -CORNER_AT_FEET_DY_PX <= self.corner.dy <= CORNER_PASSED_DY_PX:
             br_here = self.corner
         # A line ahead that only starts past open ground (not under the sprite) is another stretch beyond the
-        # turn (a lane right next to this one), not this leg going on.
+        # turn (a lane right next to this one), not this leg going on. That takes a turn in sight: one only remembered
+        # may never have been there (the edge of a snowed-in road read as a branch), so any line ahead is walked on.
         corner_here = br_here is not None and (
-            view.ahead_px < LEG_GOES_ON_PX or view.ahead_gap_px > LEG_MAX_GAP_ROWS
+            view.ahead_px < LEG_GOES_ON_PX or (seen_here is not None and view.ahead_gap_px > LEG_MAX_GAP_ROWS)
         )
 
         return LineFrameState(
@@ -1332,6 +1371,27 @@ class LineRouteNavigator:
         self.lateral_facing = None
         self.end_confirmed = True
         self.end_dy = None
+
+    def _goes_on_ahead(self, runtime: Runtime, adapter: ForegroundInput) -> tuple[bool, float]:
+        """Turned aside at a hidden end: does the line go on up the screen from here? And the sideways steps taken (px).
+
+        One beside the character has to show from its own column as well: something else that reads as a line does not.
+        """
+        ox = float(PLAYER_TILE_CENTER_XY[0])
+        first: float | None = None
+        while True:
+            view = settled_line_view(runtime, self._observe_line)
+            if view is None or view.rail_x is None or view.ahead_px < PEEK_LEG_MIN_PX:
+                return False, 0.0
+            off = float(view.rail_x) - ox
+            if abs(off) > START_RAIL_MAX_PX:
+                return False, 0.0
+            if first is not None:
+                return True, off - first
+            if abs(off) <= RAIL_OFF_ROAD_PX:
+                return True, 0.0
+            first = off
+            recenter_on_rail(runtime, adapter, self._observe_line, min_offset_px=0.5 * RAIL_OFF_ROAD_PX)
 
     def _advance_corner(
         self,
@@ -1553,8 +1613,10 @@ class LineRouteNavigator:
 
         # 4. Last look from the side when a crown hid the line on this leg and its end never showed.
         if align_camera and self.hidden_on_leg and not self.end_seen_on_leg:
-            found = 0
+            found, shift = 0, 0.0
             for k in (-1, 1):
+                if self.came_from == ("west" if k < 0 else "east"):
+                    continue  # The line walked before the last turn, not a way on.
                 turn_quarter(
                     runtime,
                     adapter,
@@ -1562,14 +1624,8 @@ class LineRouteNavigator:
                     camera_move_fn=self.camera_move_fn,
                     yaw_calibration=self.yaw_calibration,
                 )
-                peek_frame = runtime.capture()
-                peek = self._observe_line(peek_frame) if peek_frame is not None else None
-                if (
-                    peek is not None
-                    and peek.rail_x is not None
-                    and abs(peek.rail_x - ox) <= START_RAIL_MAX_PX
-                    and peek.ahead_px >= PEEK_LEG_MIN_PX
-                ):
+                goes_on, shift = self._goes_on_ahead(runtime, adapter)
+                if goes_on:
                     found = k
                     break
                 turn_quarter(
@@ -1583,11 +1639,13 @@ class LineRouteNavigator:
             self.hidden_on_leg = False
             if found:
                 self.reset_leg()
+                # As after a corner: the line walked so far lies on this side now, at the feet.
+                self.came_from, self.since_turn_px = ("east" if found > 0 else "west"), 0.0
                 runtime.log(
                     f"白线被树冠挡住，转镜头后发现向{'左' if found < 0 else '右'}还有路，继续沿线前进。",
                     detail=True,
                 )
-                return LineAdvanceOutcome("peek_turned", quarter_turns=found)
+                return LineAdvanceOutcome("peek_turned", quarter_turns=found, lateral_shift_px=shift)
 
         # 5. Confirmed dead end: either turn 180° to patrol back-and-forth, or stop at route end.
         if loop_at_end:
@@ -1595,7 +1653,7 @@ class LineRouteNavigator:
                 return LineAdvanceOutcome("corner_needs_camera")
             if self.consecutive_turnarounds < MAX_CONSECUTIVE_TURNAROUNDS:
                 self.consecutive_turnarounds += 1
-                runtime.log("已到达白线终点，旋转 180° 掉头沿白线往返巡逻。", detail=True)
+                runtime.log("已到达白线终点，旋转 180° 掉头沿白线往回走。", detail=True)
                 turn_quarter(
                     runtime,
                     adapter,
@@ -1604,7 +1662,8 @@ class LineRouteNavigator:
                     yaw_calibration=self.yaw_calibration,
                 )
                 self.reset_leg()
-                self.came_from, self.since_turn_px = None, 0.0
+                # The line just walked lies ahead now: under a crown it is walked on, not taken for lost.
+                self.came_from, self.since_turn_px = "north", 0.0
                 self.grid_steps += 1
                 return LineAdvanceOutcome("turned_around", quarter_turns=2)
 

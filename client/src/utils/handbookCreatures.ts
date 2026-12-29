@@ -7,6 +7,7 @@ import { normalizeFishLookupName } from './fishRarity';
 export type CreatureKind = 'fish' | 'shore' | 'insect';
 export type CreatureArea = 'hexia' | 'tafa' | 'starsea';
 export type CreatureAreaFilter = 'all' | CreatureArea;
+export type CreatureSeason = 'spring' | 'summer' | 'autumn' | 'winter';
 export type CreatureMatchMode = 'pool' | 'exclusive';
 export type CreatureSortMode = 'default' | 'missingFirst' | 'rankDesc' | 'priceDesc';
 export type CreatureStarseaScope = 'any' | 'starsea-hexia' | 'starsea-tafa' | 'starsea-snow' | 'starsea';
@@ -207,6 +208,19 @@ export function createDefaultCreatureFilters(area: CreatureAreaFilter = 'all'): 
     matchMode: 'pool',
     sortBy: 'default',
   };
+}
+
+/** The handbook follows the local calendar, independently of the server's day/night clock. */
+export function creatureSeasonAt(ms: number): CreatureSeason {
+  const month = new Date(ms).getMonth() + 1;
+  if (month >= 3 && month <= 5) return 'spring';
+  if (month >= 6 && month <= 8) return 'summer';
+  if (month >= 9 && month <= 11) return 'autumn';
+  return 'winter';
+}
+
+export function isCreatureAvailableInSeason(creature: Creature, season: CreatureSeason): boolean {
+  return matchesCreatureSeason(creature, season) && !(season === 'winter' && creature.weather === 'rain');
 }
 
 export function sortCreatures(

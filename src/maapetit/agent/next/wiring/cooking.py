@@ -1,10 +1,10 @@
 """Shared assembly of the cooking components over one L1 adapter.
 
-The task modules (``cooking_inventory_scan``, ``cooking_recipe_scan``, ``cooking_auto_cook``)
-call these per callback. Every component built for one callback shares the adapter passed
-in, so an input sent through any of them makes the others' observations stale. The read-only
-pictures come from ``l2.cooking_resources``, loaded once per process and shared by every
-callback; what changes during a run is built anew for each.
+The task modules (``cooking_inventory_scan``, ``cooking_recipe_scan``, ``cooking_auto_cook``,
+``cooking_value_cook``) call these per callback. Every component built for one callback shares
+the adapter passed in, so an input sent through any of them makes the others' observations stale.
+The read-only pictures come from ``l2.cooking_resources``, loaded once per process and shared by
+every callback; what changes during a run is built anew for each.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from maapetit.agent.next.l1 import BasicOps
 from maapetit.agent.next.l2 import CookingInventoryVision, CookingStoveVision
 from maapetit.agent.next.l2.cooking_catalog import CookingCatalogVision, DishAtlas
 from maapetit.agent.next.l2.cooking_free import FreeCookingVision
+from maapetit.agent.next.l2.cooking_inventory import SLOT_LIST
 from maapetit.agent.next.l2.cooking_picker import IngredientPicker
 from maapetit.agent.next.l2.cooking_resources import INGREDIENT_ATLAS, ingredient_pictures
 from maapetit.agent.next.l3 import CookingMacros, FreeCookMacros, RecipeCatalogMacros, SlotMacros, StoveMacros
@@ -41,14 +42,14 @@ class Kitchen:
     recipe list, the slot picker (with the ingredient pictures) and free cooking are built the
     first time they are needed, so cooking the selected dish loads none of them. One stove
     vision serves the cooking screen, the slot macros and free cooking; one dish atlas the recipe
-    list and free cooking (which tells a dish by its picture on 获得物品)."""
+    list and free cooking (which tells a dish by its picture on 获得物品). The slot lists are read
+    with a list vision of their own: they reach lower than free cooking's list (``SLOT_LIST``)."""
 
     def __init__(self, ops: BasicOps, atlas_path: Path = ATLAS):
         self._ops = ops
         self._atlas_path = atlas_path
         self._vision = CookingStoveVision(ops)
         self._inventory: CookingInventoryVision | None = None
-        self._picker: list[IngredientPicker | None] = []  # empty until built; None without pictures
         self._catalog: RecipeCatalogMacros | None = None
         self._free: FreeCookMacros | None = None
         self._dishes: list[DishAtlas | None] = []  # empty until loaded; None when it cannot be read
@@ -64,17 +65,13 @@ class Kitchen:
             self._dishes.append(DishAtlas.load())
         return self._dishes[0]
 
-    def _slot_picker(self) -> IngredientPicker | None:
-        # The slot picker needs the ingredient pictures; without them chosen ingredients are refused.
-        if not self._picker:
-            pictures = ingredient_pictures(self._atlas_path) if self._atlas_path.exists() else None
-            self._picker.append(IngredientPicker(self._ops, self._inventory_vision(), pictures)
-                                if pictures is not None else None)
-        return self._picker[0]
-
     def _slot_macros(self) -> SlotMacros | None:
-        picker = self._slot_picker()
-        return SlotMacros(self._vision, picker) if picker is not None else None
+        # A picker needs the ingredient pictures; without them chosen ingredients are refused.
+        if not self._atlas_path.exists():
+            return None
+        lists = inventory_vision(self._ops, self._atlas_path)
+        lists.layout = SLOT_LIST
+        return SlotMacros(self._vision, IngredientPicker(self._ops, lists, ingredient_pictures(self._atlas_path)))
 
     @property
     def catalog(self) -> RecipeCatalogMacros:
@@ -86,8 +83,10 @@ class Kitchen:
     @property
     def free(self) -> FreeCookMacros:
         if self._free is None:
-            self._free = FreeCookMacros(FreeCookingVision(self._ops, self._inventory_vision(), self._vision,
-                                                          self._slot_picker(), self._dish_atlas()))
+            lists = self._inventory_vision()
+            picker = (IngredientPicker(self._ops, lists, ingredient_pictures(self._atlas_path))
+                      if self._atlas_path.exists() else None)
+            self._free = FreeCookMacros(FreeCookingVision(self._ops, lists, self._vision, picker, self._dish_atlas()))
         return self._free
 
 

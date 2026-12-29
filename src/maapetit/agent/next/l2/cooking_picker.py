@@ -2,10 +2,12 @@
 
 Clicking a slot on the right of the cooking screen opens the picker: the title reads
 ``需放入<类>`` and the left list shows every ingredient, the ones the slot does not accept
-greyed out. A stack in use carries an orange ``N −`` badge (``−`` takes one unit back out);
-clicking a stack puts one unit into the active slot and opens a small bar under its card,
-``− n +``, with the slot's count in a yellow bubble. Each slot shows ``placed/portions``
-under its icon, and the arrow at the top right goes back to the cooking screen.
+greyed out (under a category's tab they come after all the others). A stack in use carries an
+orange ``N −`` badge (``−`` takes one unit back out); clicking a stack puts one unit into the
+active slot and opens a small bar under its card, ``− n +``, with the slot's count in a yellow
+bubble. Each slot shows ``placed/portions`` under its icon, and the arrow at the top right goes
+back to the cooking screen. A slot can hold several ingredients: the game tops a short one up
+with others, and the icon is that of one of them.
 
 Swapping a slot, as players do it: take the game's units out with the badge ``−`` (the
 badge counts every slot's use of that stack), click the wanted stack, then ``+`` up to the
@@ -25,6 +27,7 @@ import unicodedata
 import cv2
 import numpy as np
 
+from maapetit.agent.cooking_vision import SLOT_CENTER_X_CANDIDATES, SLOT_SCAN_Y_MAX, SLOT_SCAN_Y_MIN
 from maapetit.agent.game_view import hud_x
 from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import NOT_SENT, REPEAT_INTERVAL, STALE, BasicOps, Command, Observation
@@ -32,9 +35,11 @@ from maapetit.agent.next.l1.ops import text_key
 
 from .cooking_ingredients import INVENTORY_TABS, SWATCHES, stack_stars, star_mask
 from .cooking_inventory import (
+    COLUMN_X,
     DETAIL_NAME_AREA,
     FREE_LIST,
     MIN_THUMB_DRAG,
+    MISREAD,
     RING_RADIUS,
     TRACK_X,
     CookingInventoryVision,
@@ -60,6 +65,11 @@ SLOT_ICON_SIZES = (44, 50, 54, 58)
 SLOT_ICON_CROP = 36  # half the square around a slot's centre that holds its icon
 SLOT_ICON_MIN = 0.55  # least shape score of a sure name
 SLOT_ICON_MARGIN = 0.08  # its lead in shape over every other candidate
+# A list stack in use: its badge hides the upper part of the icon, its number a corner (left, top, right,
+# bottom from the centre, with 2 px around). Matched whole it reads as another ingredient of that shape.
+BADGED_ICON_SIZES = (50, 54)
+BADGED_ICON_CROP = 30
+BADGED_ICON_COVERS = ((-24, -30, 28, -11), (8, 9, 28, 23))
 # Several ingredients share one picture in other colours (青鱼 and 草鱼, the 狗鱼, many flowers).
 # The shape score subtracts each channel's mean, so it hardly tells them apart: at the real slot
 # size 青鱼 led 草鱼 by 0.05, or 草鱼 came out first. Candidates within ``SLOT_ICON_MARGIN`` of the
@@ -69,9 +79,31 @@ SLOT_ICON_MARGIN = 0.08  # its lead in shape over every other candidate
 TWIN_COLOUR_MAX = 16.0
 TWIN_COLOUR_GAP = 12.0
 SLOT_COUNT_BOX = (-8, 14, 52, 22)  # "placed/portions" under a slot icon, from its centre
-EMPTY_SLOT_RADIUS = 25  # an empty slot is a dark disc with the category's outline and no count
+# Enlarged this much, the second when the first does not read whole: beside some icons 5/5 reads as 5.
+SLOT_COUNT_ZOOMS = (2.0, 3.0)
+# What shows of the icon above that text (left, top, right, bottom from the centre), and the mean change
+# there between two pictures up to which the slot still shows the same ingredient: more than a picture's own
+# noise, less than between any two that one slot can take.
+SLOT_ICON_BOX = (-24, -26, 24, 12)
+SAME_ICON = 3.0
+# An empty slot is a plain disc with the category's outline and no count: dark, or in the quality's colour
+# when the slot takes one quality only. The outline and the swap mark over its upper right take a share of
+# its box (``EMPTY_SLOT_FILL``: what is left in that colour).
+EMPTY_SLOT_RADIUS = 25
 EMPTY_SLOT_DARK = 0.5
+EMPTY_SLOT_SIZE = 64
+EMPTY_SLOT_COLOURS = ((53, 65, 77), *SWATCHES)
+EMPTY_SLOT_COLOUR_RANGE = 20
+EMPTY_SLOT_FILL = 0.55
+# Shares of the disc: at least this much in the colour, at most this much neither that nor the pale outline.
+# An ingredient drawn on its own colour leaves more than that.
+EMPTY_SLOT_PLAIN = 0.7
+EMPTY_SLOT_REST = 0.08
 DETAIL_STARS_AREA = (403, 91, 466, 139)  # stars at the top left of the card
+# The name on the card counts when it reads as the one looked for, however unsure: some, such as 鲑鱼, never
+# score high there. Another ingredient's name has to be a clear reading.
+CARD_NAME_MIN = 0.3
+CARD_OTHER_MIN = 0.9
 POPUP_AREA = (520, 90, 760, 700)  # where the "− n +" bar opens, right of the list
 POPUP_SPAN = 221  # from its "−" to its "+"
 STEP_DELAY = 0.18
@@ -231,6 +263,22 @@ def _greyed(panel: Frame, center: tuple[int, int]) -> bool:
     return float(cv2.cvtColor(area, cv2.COLOR_BGR2HSV)[..., 2].std()) < GREYED_STD
 
 
+# A list that has not drawn its stacks yet shows less spread than this anywhere, one of greyed stacks more.
+BLANK_STD = 6.0
+SPREAD_WINDOW = (44, 40)  # the part of a stack's icon ``_greyed`` looks at
+
+
+def _spread(panel: Frame, layout: ListLayout) -> float:
+    """The brightness spread at the most vivid spot of the list, whether or not a ring is found there."""
+    width, height = SPREAD_WINDOW
+    (top, bottom), left = layout.view, COLUMN_X[0] - width // 2
+    value = panel[top:bottom, left:COLUMN_X[-1] + width // 2, :3].max(axis=2).astype(np.float32)
+    mean, square = cv2.blur(value, SPREAD_WINDOW), cv2.blur(value * value, SPREAD_WINDOW)
+    columns = [x - left for x in COLUMN_X]
+    variance = (square - mean * mean)[height // 2:-(height // 2), columns]
+    return float(np.sqrt(max(0.0, float(variance.max()))))
+
+
 def _ring_rank(panel: Frame, center: tuple[int, int]) -> int:
     """The background rank of a stack whose ring the search missed (the picked one's ring is
     bright): the swatch most pixels around its edge match, white (0) when none does."""
@@ -272,7 +320,7 @@ class IngredientPicker:
         self._inventory = inventory
         self._atlas = pictures.atlas
         self._icons = pictures.by_name
-        self._scaled: dict[tuple[str, float, float], list[_Template]] = {}
+        self._scaled: dict[tuple[str, float, float, bool], list[_Template]] = {}
         self.pages = 0  # page turns and seeks so far, for the log
 
 
@@ -292,16 +340,20 @@ class IngredientPicker:
         return any(word in text_key(hit.text) for hit in self._ops.read(observation.frame, roi, min_score=0.5)
                    for word in TITLE_WORDS)
 
-    def _templates(self, name: str, scales: tuple[float, float]) -> list[_Template]:
+    def _templates(self, name: str, scales: tuple[float, float], badged: bool = False) -> list[_Template]:
         sx, sy = scales
-        key = (name, round(sx, 3), round(sy, 3))
+        key = (name, round(sx, 3), round(sy, 3), badged)
         if key not in self._scaled:
             icon = self._icons[name]
             templates: list[_Template] = []
-            for size in SLOT_ICON_SIZES:
+            for size in BADGED_ICON_SIZES if badged else SLOT_ICON_SIZES:
                 small = cv2.resize(icon, (max(8, round(size * sx)), max(8, round(size * sy))), interpolation=cv2.INTER_AREA)
                 image = np.ascontiguousarray(small[..., :3])
                 mask = ((small[..., 3] > 128) * 255).astype(np.uint8)
+                middle_y, middle_x = mask.shape[0] // 2, mask.shape[1] // 2
+                for left, top, right, bottom in BADGED_ICON_COVERS if badged else ():
+                    mask[max(0, middle_y + round(top * sy)):middle_y + round(bottom * sy),
+                         max(0, middle_x + round(left * sx)):middle_x + round(right * sx)] = 0
                 templates.append(_Template(image, mask, _mean_lab(image, mask)))
             self._scaled[key] = templates
         return self._scaled[key]
@@ -309,19 +361,27 @@ class IngredientPicker:
     def slot_icon(self, observation: Observation, center: tuple[int, int], candidates: Collection[str]) -> SlotIcon:
         """Which of ``candidates`` the slot (or the list stack) at ``center`` shows, from its icon.
 
-        A masked match of the whole icon: it also names a stack whose badge covers a corner of
-        the icon, which the list reader (``identify``) leaves unnamed. Candidates that come within
-        ``SLOT_ICON_MARGIN`` of the best in shape are told apart by colour (``SlotIcon``)."""
+        A masked match of the whole icon. Candidates that come within ``SLOT_ICON_MARGIN`` of the
+        best in shape are told apart by colour (``SlotIcon``)."""
+        return self._icon(observation, center, candidates)
+
+    def badged_icon(self, observation: Observation, center: tuple[int, int], candidates: Collection[str]) -> SlotIcon:
+        """``slot_icon`` for a list stack in use, from the part of the icon its badge leaves free."""
+        return self._icon(observation, center, candidates, badged=True)
+
+    def _icon(self, observation: Observation, center: tuple[int, int], candidates: Collection[str],
+              badged: bool = False) -> SlotIcon:
         sx, sy = observation.scales
         cx, cy = center
-        rx, ry = round(SLOT_ICON_CROP * sx), round(SLOT_ICON_CROP * sy)
+        half = BADGED_ICON_CROP if badged else SLOT_ICON_CROP
+        rx, ry = round(half * sx), round(half * sy)
         crop = observation.frame[max(0, cy - ry):cy + ry, max(0, cx - rx):cx + rx]
         found: list[_Placed] = []
         for name in candidates:
             if name not in self._icons:
                 continue
             best = _Placed(name, -1.0)
-            for template in self._templates(name, observation.scales):
+            for template in self._templates(name, observation.scales, badged):
                 if template.image.shape[0] > crop.shape[0] or template.image.shape[1] > crop.shape[1]:
                     continue
                 result = cv2.matchTemplate(crop, template.image, cv2.TM_CCOEFF_NORMED, mask=template.mask)
@@ -349,19 +409,28 @@ class IngredientPicker:
         return SlotIcon(winner.name, winner.score, winner.score - others, colours[winner.name],
                         nearest - colours[winner.name], ranking)
 
+    def same_icon(self, before: Observation, after: Observation, center: tuple[int, int]) -> bool:
+        """The slot at ``center`` surely shows one ingredient on both pictures. Much quicker than naming
+        it (``slot_icon``), which tries every candidate."""
+        (x, y), (sx, sy) = center, after.scales
+        left, top, right, bottom = SLOT_ICON_BOX
+        area = slice(max(0, y + round(top * sy)), y + round(bottom * sy)), slice(x + round(left * sx), x + round(right * sx))
+        return float(cv2.absdiff(before.frame[area], after.frame[area]).mean()) <= SAME_ICON
+
     def slot_counts(self, observation: Observation, center: tuple[int, int]) -> tuple[int, int] | None:
         """``placed/portions`` under a slot's icon."""
         dx, dy, w, h = SLOT_COUNT_BOX
         roi = (center[0] + dx, center[1] + dy, w, h)
-        for hit in self._ops.read(observation.frame, roi, zoom=2.0, min_score=0.3):
-            text = unicodedata.normalize("NFKC", hit.text).replace(" ", "")
-            parts = text.split("/")
-            if len(parts) == 2 and all(part.isdecimal() for part in parts):
-                return int(parts[0]), int(parts[1])
+        for zoom in SLOT_COUNT_ZOOMS:
+            for hit in self._ops.read(observation.frame, roi, zoom=zoom, min_score=0.3):
+                text = unicodedata.normalize("NFKC", hit.text).replace(" ", "")
+                parts = text.split("/")
+                if len(parts) == 2 and all(part.isdecimal() for part in parts):
+                    return int(parts[0]), int(parts[1])
         return None
 
     def slot_empty(self, observation: Observation, center: tuple[int, int]) -> bool:
-        """The slot holds nothing: its disc is dark (only the category outline) and has no count."""
+        """The slot holds nothing: its disc is plain (only the category's outline) and has no count."""
         sx, sy = observation.scales
         rx, ry = round(EMPTY_SLOT_RADIUS * sx), round(EMPTY_SLOT_RADIUS * sy)
         cx, cy = center
@@ -369,15 +438,43 @@ class IngredientPicker:
         if disc.size == 0:
             return False
         value = cv2.cvtColor(disc, cv2.COLOR_BGR2HSV)[..., 2]
-        return float((value < 80).mean()) >= EMPTY_SLOT_DARK
+        if float((value < 80).mean()) >= EMPTY_SLOT_DARK:
+            return True
+        yy, xx = np.ogrid[:disc.shape[0], :disc.shape[1]]
+        inside = disc[((xx - rx) / rx) ** 2 + ((yy - ry) / ry) ** 2 <= 1].astype(np.int16)
+        outline = (inside.min(axis=1) >= 170) & (inside.max(axis=1) >= 220)
+        for colour in EMPTY_SLOT_COLOURS:
+            plain = np.abs(inside - np.array(colour)).max(axis=1) <= EMPTY_SLOT_COLOUR_RANGE
+            if plain.mean() >= EMPTY_SLOT_PLAIN and (plain | outline).mean() >= 1 - EMPTY_SLOT_REST:
+                return True
+        return False
+
+    def empty_slots(self, observation: Observation, found: Collection[tuple[int, int]] = ()) -> list[tuple[int, int]]:
+        """Centres of the slots that hold nothing, besides those ``found``. The stove looks for slots by
+        the cream edge a filled one has, and so has an empty one only while its list is open."""
+        sx, sy = observation.scales
+        width, height = round(EMPTY_SLOT_SIZE * sx), round(EMPTY_SLOT_SIZE * sy)
+        left, top = hud_x(SLOT_CENTER_X_CANDIDATES[0], sx) - width, SLOT_SCAN_Y_MIN - height
+        column = observation.frame[top:SLOT_SCAN_Y_MAX + height, left:left + 2 * width]
+        if column.size == 0:
+            return []
+        centres = []
+        for colour in np.array(EMPTY_SLOT_COLOURS):
+            plain = cv2.inRange(column, colour - EMPTY_SLOT_COLOUR_RANGE, colour + EMPTY_SLOT_COLOUR_RANGE)
+            centres += [(left + x + w // 2, top + y + h // 2)
+                        for x, y, w, h, area in cv2.connectedComponentsWithStats(plain)[2][1:].tolist()
+                        if abs(w - width) <= 6 and abs(h - height) <= 6 and abs(x + w // 2 - width) <= 6
+                        and area >= EMPTY_SLOT_FILL * w * h]
+        return [(x, y) for x, y in centres if all(abs(y - other) > height // 2 for _, other in found)
+                and self.slot_empty(observation, (x, y))]
 
     def cells(self, observation: Observation, names: Collection[str],
               candidates: Collection[str] = (), *, counts: bool = False) -> list[ListCell]:
         """Stacks in view, named only when they are one of ``names`` (cheaper than a full read).
 
         A stack the list reading does not name (a badge over its icon when it is in use, or an
-        icon the list atlas misses) is named by matching the whole icon against ``candidates``
-        (the names the slot accepts) instead. Realtest 2026-12-19: a 青鱼 stack named through its
+        icon the list atlas misses) is named by matching the icon against ``candidates`` (the
+        names the slot accepts) instead. Realtest 2026-12-19: a 青鱼 stack named through its
         badge in the survey was not found again once its units were taken out. A greyed-out stack
         (one the slot does not take) is never named that way: matched against a single candidate,
         a greyed 菠萝 read as 苹果 (realtest 2026-12-20).
@@ -389,7 +486,8 @@ class IngredientPicker:
         layout = self._list
         every = cell_centers(panel, layout)
         rings = [ring for ring in every if not ring[2]]
-        for center in self._badged(panel):
+        in_use = self._badged(panel)
+        for center in in_use:
             if any(abs(center[0] - x) <= 14 and abs(center[1] - y) <= 14 for _, (x, y), _ in every):
                 continue  # its ring was found, whole or cut
             if center[1] - RING_RADIUS < layout.view[0] or center[1] + RING_RADIUS > layout.view[1]:
@@ -400,7 +498,8 @@ class IngredientPicker:
             name = identify(panel, self._atlas, center, rank)
             point = observation.panel_point(*center)
             if name is None and candidates and not _greyed(panel, center):
-                guess = self.slot_icon(observation, point, candidates)
+                badged = any(abs(center[0] - x) <= 14 and abs(center[1] - y) <= 14 for x, y in in_use)
+                guess = (self.badged_icon if badged else self.slot_icon)(observation, point, candidates)
                 name = guess.name if guess.sure else None
             if name not in names:
                 found.append(ListCell(None, rank, point))
@@ -435,17 +534,19 @@ class IngredientPicker:
             self._ops.move(*observation.panel_point(*TITLE_ROI[:2]), basis=observation)
 
     def detail_stars(self, observation: Observation, name: str, candidates: Sequence[str]) -> int | None:
-        """Read the star marks beside the ingredient picture, only on the named detail card."""
+        """Read the star marks beside the ingredient picture, only on the named detail card. None when
+        the card or its stars cannot be told; raises when it surely is another candidate's."""
         x, y = observation.panel_point(*DETAIL_NAME_AREA[:2])
         right, bottom = observation.panel_point(*DETAIL_NAME_AREA[2:])
         sx, sy = observation.scales
         hits = self._ops.read(observation.frame, (x, y, right - x, bottom - y), zoom=2.0,
-                              width_scale=sy / sx, min_score=0.90)
-        labels = {text_key(hit.text) for hit in hits}
-        actual = next((candidate for candidate in candidates if text_key(candidate) in labels), None)
-        if actual is None:
-            return None
-        if actual != name:
+                              width_scale=sy / sx, min_score=CARD_NAME_MIN)
+        labels = {text_key(hit.text).translate(MISREAD): hit.score for hit in hits}
+        if text_key(name).translate(MISREAD) not in labels:
+            actual = next((candidate for candidate in candidates
+                           if labels.get(text_key(candidate).translate(MISREAD), 0.0) >= CARD_OTHER_MIN), None)
+            if actual is None:
+                return None
             raise DetectionFailed(f"详情显示「{actual}」，与所选「{name}」不符")
         x, y = observation.panel_point(*DETAIL_STARS_AREA[:2])
         right, bottom = observation.panel_point(*DETAIL_STARS_AREA[2:])
@@ -580,6 +681,11 @@ class IngredientPicker:
     def thumb(self, observation: Observation) -> tuple[int, int] | None:
         """The list's scroll thumb as (top, bottom) in panel px, or None (the list fits)."""
         return self._inventory.thumb(observation)
+
+    def only_greyed(self, observation: Observation) -> bool:
+        """The page shows stacks, and the slot takes none of them."""
+        return (self.thumb(observation) is not None
+                and BLANK_STD <= _spread(observation.panel(), self._list) < GREYED_STD)
 
     def at_top(self, observation: Observation) -> bool:
         thumb = self.thumb(observation)

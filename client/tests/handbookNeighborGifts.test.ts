@@ -89,9 +89,12 @@ const withAttribute = (name: string): WorkbenchElement[] =>
   dom.document.body.elements().filter((entry) => entry.getAttribute(name) !== null);
 const summary = (count: number) => i18n.t('handbook.poolSummary', { total: count, missing: count, rare: 0, avgPrice: 0 }).split('·')[0].trim();
 
-describe('the creature handbook filtered by neighbor', () => {
+describe('the creature handbook filtered by neighbor and season', () => {
   it('lists only neighbors that react to creatures, splits by reaction, and resets', { timeout: 20_000 }, async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
     await React.act(async () => root.render(React.createElement(CreatureWorkbenchModal, { open: true, onClose: () => {} })));
+    expect(select('handbook.labels.season')).toBeUndefined();
+    expect(withAttribute('role').some((el) => el.getAttribute('role') === 'switch')).toBe(false);
     expect(options('handbook.neighborFilter')).toEqual(['any', 'medowlyn', 'isaki', 'dorjelang']);
     expect(select('handbook.neighborReaction')).toBeUndefined();
 
@@ -106,12 +109,66 @@ describe('the creature handbook filtered by neighbor', () => {
     // 绵朵莉 only dislikes shore creatures: a single reaction needs no second choice.
     await choose('handbook.neighborFilter', 'medowlyn');
     expect(select('handbook.neighborReaction')).toBeUndefined();
-    expect(dom.document.body.textContent).toContain(summary(having('medowlyn', 'dislike').length));
+    expect(dom.document.body.textContent).toContain(summary(65));
 
     const reset = dom.document.body.elements('button').find((entry) => entry.textContent.includes(i18n.t('handbook.resetFilters')))!;
     await React.act(async () => reset.click());
     expect(select('handbook.neighborFilter')!.getAttribute('data-value')).toBe('any');
-    expect(dom.document.body.textContent).toContain(summary(creatures.length));
+    expect(dom.document.body.textContent).toContain(summary(255));
+  });
+
+  it('intersects the local season, reaction and islet without narrowing other areas to the islet', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    await React.act(async () => root.render(React.createElement(CreatureWorkbenchModal, {
+      open: true, onClose: () => {}, variant: 'page',
+    })));
+    const counts = () => select('handbook.labels.area')!.elements('button').map((entry) => entry.textContent);
+    expect(select('handbook.labels.season')).toBeUndefined();
+    expect(select('handbook.currentSeason')).toBeUndefined();
+    expect(counts()).toEqual(['全部地区 (255)', '禾夏星球 (128)', '塔法星球 (127)', '星海探索 (133)']);
+    await choose('handbook.labels.area', 'starsea');
+    await choose('handbook.starseaIsletFilter', 'night-bamboo');
+    expect(counts()).toEqual(['全部地区 (255)', '禾夏星球 (128)', '塔法星球 (127)', '星海探索 (21)']);
+    expect(withAttribute('data-creature-card')).toHaveLength(21);
+    await choose('handbook.neighborFilter', 'isaki');
+    await choose('handbook.neighborReaction', 'dislike');
+    expect(counts()).toEqual(['全部地区 (117)', '禾夏星球 (53)', '塔法星球 (52)', '星海探索 (10)']);
+    expect(withAttribute('data-creature-card')).toHaveLength(10);
+    expect(dom.document.body.textContent).toContain(summary(10));
+    await choose('handbook.neighborFilter', 'any');
+    expect(withAttribute('data-creature-card')).toHaveLength(21);
+  });
+
+  it('shows a searched creature only during its season and keeps other filters on rollover', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    const timer = vi.spyOn(window, 'setTimeout');
+    await React.act(async () => root.render(React.createElement(CreatureWorkbenchModal, {
+      open: true, onClose: () => {}, variant: 'page',
+    })));
+    const body = dom.document.body;
+    const search = body.elements('input').find((entry) =>
+      entry.getAttribute('placeholder') === i18n.t('handbook.creatureSearchPlaceholder'))!;
+    await choose('handbook.labels.time', 'night');
+    await choose('handbook.matchMode', 'exclusive');
+    await React.act(async () => search.input('红纹刺鳅'));
+    expect(body.textContent).toContain(summary(0));
+    expect(body.textContent).toContain(i18n.t('handbook.noResults'));
+    expect(body.elements('nav')).toHaveLength(0);
+
+    const advanceTo = async (month: number) => {
+      clock.mockReturnValue(new Date(2026, month, 1).getTime());
+      const tick = timer.mock.calls.filter(([, delay]) => delay === 60_000).at(-1)![0] as () => void;
+      await React.act(async () => tick());
+    };
+    await advanceTo(2);
+    expect(body.textContent).toContain(summary(1));
+    expect(withAttribute('data-creature-card')[0].getAttribute('data-creature-card')).toBe('41009');
+    expect(select('handbook.matchMode')!.getAttribute('data-value')).toBe('exclusive');
+    expect(select('handbook.labels.time')!.getAttribute('data-value')).toBe('night');
+    await advanceTo(8);
+    expect(body.textContent).toContain(summary(0));
+    await React.act(async () => body.elements('button').find((entry) => entry.textContent === i18n.t('handbook.resetFilters'))!.click());
+    expect(body.textContent).toContain(summary(210));
   });
 });
 

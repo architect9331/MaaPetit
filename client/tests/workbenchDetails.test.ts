@@ -968,7 +968,18 @@ describe('starsea creature references', () => {
 });
 
 describe('creature planner workbench navigation', () => {
+  it('pins the full scenario even when the winter catalog hides targets', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose }));
+    expect(button('全部地区 (255)')).toBeDefined();
+    await click(button(i18n.t('handbook.pinCurrentScenario')));
+    await click(button(/^刷取规划/));
+    const metric = dom.document.body.elements('dt').find((el) => text(el) === i18n.t('handbook.compareMetricPool'));
+    expect(metric?.parentNode?.textContent).toContain('317');
+  });
+
   it('plans co-occurring bycatch from creature detail and pins plans in modal variant', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await render(React.createElement(CreatureWorkbenchModal, {
       open: true, onClose, initialCreatureId: '41009',
@@ -1023,9 +1034,80 @@ describe('creature planner workbench navigation', () => {
 });
 
 describe('creature album layout', () => {
+  const view = (name: 'creatureAlbum' | 'list' | 'grid') =>
+    click(buttons().find((b) => b.getAttribute('aria-label') === i18n.t(`handbook.${name}`))!);
+  const pagination = () => dom.document.body.elements('nav')[0].textContent;
+
+  it('refreshes the local season and page at midnight and on reopen', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 1, 28, 23, 59, 58, 750).getTime());
+    const timer = vi.spyOn(window, 'setTimeout');
+    const page = (open: boolean) => render(React.createElement(CreatureWorkbenchModal, { open, onClose, variant: 'page' }));
+    await page(true);
+    const body = dom.document.body;
+    expect(body.textContent).toContain('当前季节：冬');
+    expect(buttons().some((item) => item.getAttribute('role') === 'switch' ||
+      /当前季节|活跃季节/.test(item.getAttribute('aria-label') ?? ''))).toBe(false);
+    await click(button(i18n.t('handbook.next')));
+    expect(pagination()).toContain('2 / 8');
+    clock.mockReturnValue(new Date(2026, 2, 1).getTime());
+    const tick = timer.mock.calls.find(([, delay]) => delay === 1_250)![0] as () => void;
+    await React.act(async () => tick());
+    expect(body.textContent).toContain('当前季节：春');
+    expect(button('全部地区 (282)')).toBeDefined();
+    expect(pagination()).toContain('1 / 8');
+    await page(false);
+    clock.mockReturnValue(new Date(2026, 6, 15).getTime());
+    await page(true);
+    expect(body.textContent).toContain('当前季节：夏');
+    expect(button('全部地区 (257)')).toBeDefined();
+    clock.mockReturnValue(new Date(2026, 8, 1).getTime());
+    await React.act(async () => { dom.document.dispatchEvent(new WorkbenchEvent('visibilitychange')); });
+    expect(body.textContent).toContain('当前季节：秋');
+    expect(button('全部地区 (210)')).toBeDefined();
+    expect(pagination()).toContain('1 / 6');
+  });
+
+  it('updates collection links on rollover without changing full set progress', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 1, 28).getTime());
+    await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, initialCreatureId: '41059' }));
+    const progress = () => dom.document.body.elements('progress')
+      .find((el) => el.getAttribute('aria-label') === i18n.t('handbook.collection'));
+    expect(progress()?.getAttribute('max')).toBe('20');
+    expect(buttons().some((el) => text(el).includes('红钻吸鳅'))).toBe(false);
+    clock.mockReturnValue(new Date(2026, 2, 1).getTime());
+    await React.act(async () => { dom.document.dispatchEvent(new WorkbenchEvent('visibilitychange')); });
+    expect(buttons().some((el) => text(el).includes('红钻吸鳅'))).toBe(true);
+    expect(progress()?.getAttribute('max')).toBe('20');
+  });
+
+  it('updates the pool summary, paged layouts and original album slots together', { timeout: 20_000 }, async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
+    const body = dom.document.body;
+    expect(body.textContent).toContain(i18n.t('handbook.poolSummary', { total: 255, missing: 255, rare: 68, avgPrice: 75 }));
+    expect(body.elements('article')).toHaveLength(36);
+    expect(pagination()).toContain('1 / 8');
+    for (let i = 1; i < 8; i++) await click(button(i18n.t('handbook.next')));
+    expect(pagination()).toContain('8 / 8');
+    expect(body.elements('article')).toHaveLength(3);
+    await view('list');
+    expect(body.elements('article').filter((row) => row.getAttribute('data-creature-list-row'))).toHaveLength(3);
+    await click(button(/^当前时段可遇/));
+    await click(button(i18n.t('handbook.resetFilters')));
+    expect(pagination()).toContain('1 / 8');
+    expect(body.textContent).toContain('当前季节：冬');
+    await view('creatureAlbum');
+    expect(body.elements('nav')).toHaveLength(0);
+    expect(body.elements('details')).toHaveLength(24);
+    expect(body.elements('article')).toHaveLength(255);
+    expect(body.textContent).not.toContain('红钻吸鳅');
+    expect(button('13蛇仔鱼')).toBeDefined(); // slot 12 is rain-only
+    expect(body.elements('details').find((group) => text(group).includes('蛇仔鱼'))?.textContent).toContain('0 / 20');
+  });
+
   it('follows the server clock only while the current-time filter is selected', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 28, 7, 59)); // 15:59 CN
-    const timer = vi.spyOn(window, 'setInterval');
+    const timer = vi.spyOn(window, 'setTimeout');
     const current = () => button(/^当前时段可遇/);
     const visibleTimes = () => new Set(dom.document.body.elements('article')
       .map((card) => creatureById.get(card.getAttribute('data-creature-card')!)?.time));
@@ -1054,19 +1136,21 @@ describe('creature album layout', () => {
   });
 
   it('switches layouts, marks collection progress and opens details from a game slot', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
     await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
     await click(buttons().find((b) => b.getAttribute('aria-label') === i18n.t('handbook.creatureAlbum'))!);
-    expect(dom.document.body.elements('details')).toHaveLength(27);
+    expect(dom.document.body.elements('details')).toHaveLength(24);
     expect(dom.document.body.elements('nav')).toHaveLength(0);
     expect(button(i18n.t('handbook.albumDetailed')).getAttribute('aria-pressed')).toBe('true');
     const card = (id: string) => dom.document.body.elements('article').find((entry) => entry.getAttribute('data-creature-card') === id)!;
     expect(text(card('43070'))).toContain(`${i18n.t('handbook.labels.winter')} · ${i18n.t('handbook.labels.day')} · ${i18n.t('handbook.labels.snow')}`);
-    expect(text(card('41009'))).toContain(`${i18n.t('handbook.whereShort.home')} · ${i18n.t('handbook.labels.lowlake')}`);
+    expect(card('41009')).toBeUndefined();
+    expect(text(card('41013'))).toContain(`${i18n.t('handbook.whereShort.home')} · ${i18n.t('handbook.labels.lowlake')}`);
     expect(text(card('41104'))).toContain(i18n.t('handbook.labels.gold'));
     expect(text(card('41104'))).toContain(`${i18n.t('handbook.labels.yearRound')} · ${i18n.t('handbook.labels.allDay')}`);
     expect(text(card('41104'))).toContain(i18n.t('handbook.coinsAmount', { price: 152 }));
     await click(button(i18n.t('album.star')));
-    expect(dom.document.body.elements('details')).toHaveLength(7);
+    expect(dom.document.body.elements('details')).toHaveLength(6);
     const first = dom.document.body.elements('details')[0];
     expect(text(first)).toContain('浪潮涌岸·沐雪');
     const mark = buttons().find((b) => b.getAttribute('aria-label') === `${i18n.t('handbook.markOwned')} · 拟海螯虾`)!;

@@ -36,6 +36,62 @@ Game stoves automatically fill ingredient slots with higher-rarity items once lo
 > [!TIP]
 > Looking for dishes that restore plenty of Strength for AFK fishing without using rare ingredients? Open the **Recipes** tab of the Cooking Recipe Workbench, turn on **In stock** and sort by Strength.
 
+## Best-Value Cooking
+
+**Best-Value Cooking** (`value_cook`) under **Add Task -> Fishing & Cooking** cooks one dish that is already at Perfect and picks the ingredient combinations whose sale price rounds in your favor.
+
+A dish at Perfect sells for the total resale value of its ingredients plus 20%, rounded to a whole number. The 20% is the same for every combination. Only the rounding differs, and it depends on the last digit of the total resale value:
+
+| Last digit of the total | Per portion | Example |
+| --- | --- | --- |
+| 3, 8 | gains 0.4 Dough | 14 + 14 = 28, plus 20% is 33.6, sells for 34 |
+| 4, 9 | gains 0.2 Dough | 16 + 18 = 34, plus 20% is 40.8, sells for 41 |
+| 0, 5 | no difference | 15 + 15 = 30, plus 20% is 36, sells for 36 |
+| 1, 6 | loses 0.2 Dough | 14 + 17 = 31, plus 20% is 37.2, sells for 37 |
+| 2, 7 | loses 0.4 Dough | 16 + 16 = 32, plus 20% is 38.4, sells for 38 |
+
+1. In the game, open the recipe list at a stove and **select a dish at Perfect proficiency**, such as Catch of the Day Soup. From the lowest of the four proficiency levels to the highest, a dish sells for 1, 1.1, 1.15 and 1.2 times the total resale value of its ingredients. Below Perfect you do not get the best return, so the task asks you to raise the proficiency first and cooks nothing.
+2. Add **Best-Value Cooking** to your current tab, change the options if you like, and click **Start Tasks**.
+3. The task opens the ingredient lists of the slots on the right, reads how many of each usable ingredient you have, and writes its plan to the log. It then starts with the combination that gains the most. When one combination is done it moves on to the next, until no worthwhile combination is left, the portions are made, or the backpack is full. When no worthwhile combination is left, the log says how many portions a looser **Rounding gain** would still make.
+
+When several fish dishes share the same fish, cook the ones that use the fewest white fish first. This order usually earns the most:
+
+1. Fruit with a purple fish, such as Fruit-Crusted Baked Fish and Fruit-Infused Fish Stew.
+2. A purple fish with any fish, such as Campfire-Grilled Fish.
+3. Any two fish, such as Catch of the Day Soup.
+
+The fruit allowed by default is Plum and Mango, and only a few purple fish gain 0.4 Dough with them. The other purple fish need another fish as their partner. Cooking Catch of the Day Soup first would use up the white fish they need, while white fish go together easily and can still be used at the end. The first two kinds have a slot that takes only purple fish, so set **Ingredient Quality Range** to Purple & Below.
+
+| Option | Values | Description |
+| --- | --- | --- |
+| **Rounding gain** | `+0.4 only (default)`, `+0.2 and up`, `No loss (0 and up)` | How much a portion must gain to be cooked. Combinations that lose are never cooked |
+| **Maximum portions** | 0–999, 0 by default | Stops after this many; 0 means no limit. Each round makes up to 5 |
+| **Fruit Up To**, **Vegetables Up To**, **Fish & Seafood Up To**, **Flowers Up To** | See the steps below | How far down the steps each kind of ingredient may be used. The defaults are steps 1, 2, 1 and 1 |
+| **Ingredient Quality Range** | `White Only (Default)`, `Blue & Below`, `Purple & Below`, `Gold & Below` | Uses only ingredients of this quality and below. A dish with a slot that takes only purple ingredients, such as Fruit-Infused Fish Stew, needs Purple & Below |
+| **Star levels** | `1★ only`, `2★ & below (default)`, `Any stars` | Uses only ingredients up to this star level. Each level has its own resale value, so allowing more levels gives more combinations |
+| **Keep of each ingredient** | 0–999, 0 by default | Leaves at least this many of every ingredient at each star level |
+| **Plan only** | Off (default), On | Only reads your stock and writes the plan to the log; cooks nothing and uses no ingredients |
+
+Ingredients are sorted into steps by how hard they are to come by, the hardest at the bottom. The task uses the step you pick and every step above it:
+
+| Step | Fruit | Vegetables | Fish & seafood | Flowers |
+| --- | --- | --- | --- | --- |
+| 1 | Plum, Mango | Bamboo Shoot | Common lake and sea fish: all that can be caught on the home planets, seasonal ones included | Those the shop sells seeds for, such as Lily, Mooncycle Rose and Sunflower |
+| 2 | Apple, Avocado, Cactus Fruit | Common crops, grain included: 10 kinds such as Tomato, Potato and Wheat, stunted and normal | Seafood from beachcombing on the home planets | Those of the permanent islets, such as Bellflower and Canna |
+| 3 | Strawberry, Pineapple, Melon, stunted and normal | Mushrooms | Fish and seafood of the permanent islets | Bred blue, purple and gold flowers |
+| 4 | Bred kinds: Dragon Fruit, Passion Fruit, and Strange, Plump and Dreamcrown fruit | Bred kinds: Garlic, and Strange, Plump and Dreamcrown vegetables | Fish and seafood of the Season of Snowfall | Winter Adonis (Season of Snowfall) |
+| 5 | Blueberry (Season of Snowfall) | | | |
+
+- When combinations gain the same, the upper steps are used first, and within a step the ingredient you have the most of.
+- Some slots take nothing from the steps you allow, such as a slot that only takes Blueberry. Such a slot gets the uppermost step it takes, as the dish could not be cooked otherwise, and the log says so.
+- Meat, Egg and Milk have no steps. They only go into slots that take nothing else, and they count at their shop price of 10 Dough each. Combinations that do not make up for it are not cooked, so a dish with one of them may not be cooked at all when its other ingredients are cheap.
+- The limits on quality and stars still apply on top of this.
+- The task chooses the ingredient of every slot. Filling the slots and the checks before each round are the same as in Auto-Cooking, see [Checks and Portions](#checks-and-portions) and [Chosen Ingredients](#chosen-ingredients).
+- Every slot gets a different ingredient. With the same fish in two slots, the game may refill one of them with another fish for the next round, so one fish never goes into two slots, not even at two star levels. The only exception is a dish with several slots that take nothing but the same ingredient.
+- When a combination needs a 2★ or 3★ ingredient and your bag also holds it at a lower star level (even if that count does not read), the slot is filled again every round, which takes a few seconds more: the game's own refill always takes the lowest star level first.
+- An ingredient whose count does not read is left out at first. When the combinations it found are used up, the task looks through the lists once more and goes on with anything it missed.
+- Only dishes on the recipe list are supported, not the ones made only in Free cooking.
+
 ## Shop Bulk Buy Ingredients
 
 When stocking up on Meat, Egg, and Milk in the grocery shop before a batch cooking session, add `shop_bulk_buy` (**Shop Bulk Buy Ingredients**) from **Add Task -> Fishing & Cooking**:
@@ -112,7 +168,7 @@ The **Auto-Cook** tab of the Cooking Recipe Workbench lets you line up dishes an
 
 On the tab, or in the task's **Recipe list**, each dish lists its ingredient slots below it, counted from the top of the right side of the cooking screen. For each slot you can check one or several ingredients that fit it in a dropdown (with a search box when there are many); slots left at **Game's choice** get the game's own choice. With an inventory record, the dropdown shows how many of each ingredient can be used within the range, most first.
 
- Before the first round, the task opens the slot, switches to the ingredient's own tab (shorter than All, which it falls back to when the tab does not show it), reads the stock of that ingredient at each star level within the quality range, takes out what the game placed with the − on its badge, and puts in enough for the round, fewest stars first. In later rounds the game keeps the choice, so the slot is opened again only when the stack used last runs short of a round, but the slot icons are checked before every click of Start Cooking. If you request more than the chosen ingredient can supply, the task cooks as many portions as the available stock allows. This prevents the game from quietly substituting another ingredient. When one ingredient is chosen for several slots, each portion takes one from each of them, so the portions it allows are its stock divided by the number of those slots. When the ingredient is not in the list or the swap fails, the dish stops too.
+ Before the first round, the task opens the slot, switches to the ingredient's own tab (shorter than All, which it falls back to when the tab does not show it), reads the stock of that ingredient at each star level within the quality range, takes out what the game placed with the − on its badge, and puts in enough for the round, fewest stars first. After each round the game puts the same ingredient back by itself, always the lowest star level in your bag first. So as long as the slot holds that lowest level and there is enough of it, the slot is normally not opened again; when it holds a higher level (the lower one is not allowed, or is to be kept), it is filled again every round, which takes a few seconds more. The slot icons are checked before every click of Start Cooking. If you request more than the chosen ingredient can supply, the task cooks as many portions as the available stock allows. This prevents the game from quietly substituting another ingredient. When one ingredient is chosen for several slots, each portion takes one from each of them, so the portions it allows are its stock divided by the number of those slots. When the ingredient is not in the list or the swap fails, the dish stops too.
 
 With several ingredients checked for a slot, each round uses only one of them and never mixes them. Ingredients in the inventory record go first, lower quality before higher and then the larger stock; those the record does not have come last. When one falls short of a round, what is left of it is cooked first and the next round uses the next one, until all of them are used up. When slots share an ingredient, the inventory record is used to leave enough of it to the slot that has no other, and the other slots turn to something else. The combined usable stock limits the number of portions. When the record is incomplete, the task uses the quantities it can verify during selection. An ingredient that is not in the list is passed over, and after 5 in a row the ones the record does not have are not tried any more; scan the inventory first in that case. Ingredients above the quality range are not used, and each ingredient keeps its own reserve and star range. Dishes made only in Free cooking and Auto-Explore take the lowest quality and fewest stars among the checked ones.
 

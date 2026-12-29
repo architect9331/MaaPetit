@@ -486,6 +486,7 @@ export default {
     "starseaIsletFilter": "特定の小島",
     "allIslets": "すべての小島",
     "matchMode": "一致モード",
+    currentSeason: '現在の季節：{{season}}',
     currentTimeFilter: '現在の時間帯',
     "matchPool": "シナリオ全体（常時出現含む）",
     "matchExclusive": "条件限定のみ",

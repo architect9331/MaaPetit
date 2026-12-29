@@ -340,19 +340,28 @@ class TestStructuredTelemetry(unittest.TestCase):
 
         from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
         from maapetit.agent import registration as reg_mod
+        from maapetit.agent.task_control import active_session
 
-        def outcome_of(error: Exception, *, stopping: bool) -> tuple[str, bool]:
+        def outcome_of(error: Exception | None, *, stopping: bool, asked: bool = False) -> tuple[str, bool]:
+            """``asked``: the session was asked right before the stop, and keeps that answer for a moment.
+            No ``error``: the action returns False."""
             token = reg_mod._LOCAL_REGISTRATION.set(True)
             try:
                 @reg_mod.agent_action("test.stop_outcome")
                 class Probe:
                     def run(self, _context, _argv):
-                        raise error
+                        session = active_session()
+                        if asked and session is not None:
+                            session.stopped()
+                        tasker.stopping = stopping
+                        if error is not None:
+                            raise error
+                        return False
             finally:
                 reg_mod._LOCAL_REGISTRATION.reset(token)
                 reg_mod._ACTION_TYPES.pop("test.stop_outcome", None)
 
-            tasker = SimpleNamespace(stopping=stopping, controller=None)
+            tasker = SimpleNamespace(stopping=stopping and not asked, controller=None)
             context = SimpleNamespace(
                 tasker=tasker,
                 run_task=lambda *_a: None,
@@ -365,10 +374,15 @@ class TestStructuredTelemetry(unittest.TestCase):
                 patch("maapetit.agent.task_control.FailureEvidence.save") as save,
             ):
                 self.assertFalse(Probe().run(context, SimpleNamespace(node_name="test")))
-            self.assertEqual(print_exc.called, save.called)
-            return (emit.call_args.args[1]["outcome"], print_exc.called)
+            if error is not None:
+                self.assertEqual(print_exc.called, save.called)
+            return (emit.call_args.args[1]["outcome"], save.called)
 
         self.assertEqual(outcome_of(NavigationError("已停止导航。"), stopping=True), ("stopped", False))
+        # 停止前一刻刚查过停止状态，留着的答案还是「没停」。
+        self.assertEqual(outcome_of(NavigationError("未获取到游戏画面。"), stopping=True, asked=True), ("stopped", False))
+        self.assertEqual(outcome_of(None, stopping=True, asked=True), ("stopped", False))
+        self.assertEqual(outcome_of(None, stopping=False, asked=True), ("failed", True))
         # 未停止时的失败、游戏窗口被关闭和程序错误仍按异常处理。
         self.assertEqual(outcome_of(NavigationError("按键释放失败。"), stopping=False), ("exception", True))
         self.assertEqual(outcome_of(GameWindowClosed("游戏窗口已经关闭。"), stopping=True), ("exception", True))

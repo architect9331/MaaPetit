@@ -99,8 +99,8 @@ MIN_THUMB_DRAG = 10  # thumb px: shorter drags may not register
 
 @dataclass(frozen=True)
 class ListLayout:
-    """Where the stack list sits. Free cooking and the cooking screen's slot lists share one
-    place (the constants above); the 探索菜肴 page draws the same list with its top ``top`` px
+    """Where the stack list sits. Free cooking has it at the constants above; the 探索菜肴 page
+    and the cooking screen's slot lists draw the same list with its top ``top`` px
     lower, the band it shows ending ``bottom`` px lower and the scroll track ``track_end`` px
     lower; ``scan_bottom`` is where the thumb search stops and ``strip_end`` how much lower the
     category strip's down arrow sits (screenshots of 2026-12-20: the columns, the row pitch and
@@ -158,6 +158,9 @@ class ListLayout:
 
 FREE_LIST = ListLayout()
 EXPLORE_LIST = ListLayout(70, 46, 39, 662, 40)
+# A slot's list begins where free cooking's does and ends where the 探索菜肴 page's does. With free
+# cooking's end a walk may stop a page early, and it never sees the last row.
+SLOT_LIST = ListLayout(bottom=46, track_end=39, scan_bottom=662)
 # The most units one stack shows. The recorded lists have many stacks at 99 (several
 # ingredients) and none above; one unit shows no number at all, so a count drawn on a stack
 # is 2 to 99 without a leading zero.
@@ -671,7 +674,7 @@ class CookingInventoryVision:
         self._matcher: RankMatcher | None = None
         self._digits = DigitReader()
         self._scroll_method: str | None = None  # the way that last moved the list
-        self.layout = FREE_LIST  # where the list sits: free cooking, or the 探索菜肴 page
+        self.layout = FREE_LIST  # where the list sits: free cooking, the 探索菜肴 page or a slot's list
 
     def set_candidates(self, candidates: Mapping[int, Collection[str]] | None) -> None:
         """Names a stack of each background rank can be. Enables ``RankMatcher`` for unnamed stacks."""

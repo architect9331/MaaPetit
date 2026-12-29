@@ -815,20 +815,30 @@ def _execute_chop_and_pickup(
     )
 
 
+def _pickup_offered(runtime: Runtime, detector: PickupDetector, frame: Frame) -> bool:
+    """The game shows the plain `[F] 拾取` prompt, no other one."""
+    hit = detector.probe(frame, runtime, allow_key_fallback=True)
+    return isinstance(hit, PickupHit) and hit.label == PICKUP_LABEL_PICK
+
+
 def pickup_on_walk_frame(
     runtime: Runtime, adapter: ForegroundInput, detector: PickupDetector | None, frame: Frame,
-) -> None:
-    """Use the assist's hold mode once per completed walk step. Never take over movement or retry a step."""
+    *, log_tag: str = "随手拾取：赶路时",
+) -> bool:
+    """Use the assist's hold mode once per completed walk step. Never take over movement or retry a step.
+
+    Returns whether the interact key was held.
+    """
     if detector is None or not detector.ready or runtime.stopped:
-        return
+        return False
     generation = adapter.generation
-    hit = detector.probe(frame, runtime, allow_key_fallback=True)
-    if not isinstance(hit, PickupHit) or hit.label != PICKUP_LABEL_PICK:
-        return
+    if not _pickup_offered(runtime, detector, frame):
+        return False
     if runtime.stopped or not adapter.foreground() or adapter.generation != generation:
-        return
+        return False
     _hold_binding_timed(adapter, "interact", Exploration.PICKUP_HOLD_SECONDS)
-    runtime.log("随手拾取：赶路时识别到「拾取」，已长按交互键。", detail=True)
+    runtime.log(f"{log_tag}识别到「拾取」，已长按交互键。", detail=True)
+    return True
 
 
 def _pickup_after_chop(
@@ -2403,11 +2413,18 @@ def _run_tree_chopping_route(
         adapter.release()
 
 
+# The params of the last run in this process, for the pickup task after it (`tree_chopping_pickup.py`). The client
+# starts a new process for every queue.
+last_run: dict[str, Any] | None = None
+
+
 @agent_action("maapetit.tree_chopping")
 class TreeChoppingAction(CustomAction):
     """CustomAction entry point for top-down tile-guided auto tree chopping."""
 
     def run(self, context, argv) -> bool:
+        global last_run
+        last_run = parse_custom_param(argv.custom_action_param)
         with tree_task(getattr(getattr(argv, "task_detail", None), "task_id", None)):
             return self._run_route(context, argv)
 

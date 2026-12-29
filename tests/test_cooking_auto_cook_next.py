@@ -5,6 +5,7 @@ import dataclasses
 import json
 import re
 import unittest
+from itertools import groupby, product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -1093,6 +1094,8 @@ class FakeKitchen:
         # off; each page turn goes in ``turns`` ("down", "top", "seek").
         self.page_of = {}
         self.page = 0
+        self.greyed = None  # the first page of nothing but stacks the slot does not take
+        self.pictures = {}  # what the slots showed on each picture taken, by its ``seq``
         self.drift = 0
         self.turns = []
 
@@ -1113,11 +1116,15 @@ class FakeKitchen:
 
     # stove side
     def observe(self):
-        return Observation(np.zeros((720, 1280, 3), np.uint8))
+        seen = Observation(np.zeros((720, 1280, 3), np.uint8))
+        self.pictures[seen.seq] = {self.SLOT: self.slot[:1], self.OTHER: self.other[:1]}
+        return seen
 
     def slots(self, observation, tier):
-        return SimpleNamespace(slots=[SimpleNamespace(center=self.SLOT, rarity="normal"),
-                                      SimpleNamespace(center=self.OTHER, rarity="normal")],
+        """The slots with the cream edge: an empty one has it only while its list is open."""
+        return SimpleNamespace(slots=[SimpleNamespace(center=center, rarity="normal")
+                                      for center, units in ((self.SLOT, self.slot), (self.OTHER, self.other))
+                                      if units or (self.open and units is self.active)],
                                allowed=True, blocked_reason="")
 
     def button(self, observation):
@@ -1169,6 +1176,13 @@ class FakeKitchen:
         units = self.slot if center == self.SLOT else self.other
         return SlotIcon(self.stacks[units[0]][0] if units else None, 0.9 if units else 0.2, 0.3)
 
+    def badged_icon(self, observation, center, candidates):
+        return self.slot_icon(observation, center, candidates)
+
+    def same_icon(self, before, after, center):
+        was, now = (self.pictures.get(seen.seq, {}).get(center) for seen in (before, after))
+        return was == now
+
     def slot_counts(self, observation, center):
         units = self.slot if center == self.SLOT else self.other
         if not units or self.no_bar:
@@ -1181,6 +1195,10 @@ class FakeKitchen:
 
     def slot_empty(self, observation, center):
         return not (self.slot if center == self.SLOT else self.other)
+
+    def empty_slots(self, observation, found=()):
+        return [center for center in (self.SLOT, self.OTHER)
+                if center not in found and self.slot_empty(observation, center)]
 
     def is_open(self, observation):
         return self.open
@@ -1241,6 +1259,9 @@ class FakeKitchen:
 
     def at_top(self, observation):
         return self.page == 0
+
+    def only_greyed(self, observation):
+        return self.greyed is not None and self.page >= self.greyed
 
     def seek(self, observation, top, *, before=0):
         page = max(0, min(self.last_page(), round((top - 140) / self.PAGE_STEP) - before + self.drift))
@@ -1325,6 +1346,35 @@ class FakeKitchen:
                 if len(refill) < len(units) and self.free(center) + units.count(center) - refill.count(center) > 0:
                     refill.append(center)
             units[:] = refill
+
+
+class RefillingKitchen(FakeKitchen):
+    """``FakeKitchen`` whose slots are filled again as recordings of 80 rounds show it (2026-12-28):
+    with the same ingredient, from its lowest star level whatever the slot held, the fullest stack
+    first, then from anything else the slot takes (``takes``)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.takes = {}
+
+    def cells(self, *args, **kwargs):
+        """A stack that is used up is no longer on the list."""
+        return [cell for cell in super().cells(*args, **kwargs) if self.stacks[cell.center][3] != 0]
+
+    def cook(self, batch):
+        shown = [(units, center, self.stacks[units[0]][0] if units else None)
+                 for units, center in ((self.slot, self.SLOT), (self.other, self.OTHER))]
+        for units, _, _ in shown:
+            for center in units[::-1][:batch]:  # which of a mixed slot go first is not known: here those it does not show
+                self.stacks[center][3] -= 1
+            units.clear()
+        for units, center, name in shown:
+            if name is None:
+                continue
+            for stack in sorted(self.stacks, key=lambda at: (self.stacks[at][0] != name, self.stacks[at][1],
+                                                             -self.stacks[at][3])):
+                if self.stacks[stack][0] in (name, *self.takes.get(center, ())):
+                    units += [stack] * min(self.most() - len(units), self.free(stack))
 
 
 class KitchenMacros(StoveMacros):
@@ -1506,9 +1556,9 @@ class ChooseIngredientTest(unittest.TestCase):
             gone, missing[0] = missing[0], False
             return None if gone else thumb(observation)
 
-        def turn(macros):
+        def turn(macros, tab):
             missing[0] = kitchen.page == 5
-            return page_down(macros)
+            return page_down(macros, tab)
 
         kitchen.thumb = flicker  # type: ignore[method-assign]
         # As the real one: without a thumb there is nothing to page down.
@@ -1661,6 +1711,99 @@ class ChooseIngredientTest(unittest.TestCase):
         kitchen = self.kitchen(slot=[])
         self.assertEqual(self.prepare(kitchen, 2), (2, None))
         self.assertEqual(kitchen.slot, [self.SALMON1] * 2)
+
+    def test_an_empty_slot_above_another_one_keeps_its_place(self):
+        """The stove does not see an empty slot whose list is closed: a slot below it was taken for it
+        (realtest 2026-12-28: 「没有找到第 2 个食材槽」 after a fill that failed)."""
+        salmon, perch = self.CHOICE, SlotChoice(1, "黄脚立", ("黄脚立",), (("黄脚立", 3),))
+        for slot, other in (([], [self.PERCH] * 5), ([self.SALMON1] * 5, []), ([], [])):
+            with self.subTest(slot=slot, other=other):
+                kitchen = self.kitchen(slot=slot, other=other)
+                macros = SlotMacros(kitchen, kitchen)
+                for choice in (salmon, perch):
+                    self.assertEqual(macros.prepare(SlotPlan(choice), 5, 1), (5, None))
+                self.assertEqual((kitchen.slot, kitchen.other), ([self.SALMON1] * 5, [self.PERCH] * 5))
+
+    def test_a_list_that_moves_under_the_first_click_is_looked_at_again(self):
+        """The list still glides a few pixels after the click on a badge (realtest 2026-12-28): the rest
+        comes out on the same page, without a walk from the top."""
+        kitchen = self.kitchen()
+        kitchen.page_of = {self.PERCH: 1}  # a list with a second page
+        click, moved = kitchen.click, (self.BLUE[0], self.BLUE[1] - 11)
+
+        def gliding(observation, point, *, delay=0.18):
+            sent = click(observation, point, delay=delay)
+            if len(kitchen.slot) == 4 and self.BLUE in kitchen.stacks:
+                kitchen.stacks[moved] = kitchen.stacks.pop(self.BLUE)
+                kitchen.slot[:] = [moved] * 4
+            return sent
+
+        kitchen.click = gliding
+        self.assertEqual(self.prepare(kitchen, 3), (3, None))
+        self.assertEqual(kitchen.clicks.count((moved[0] + 13, moved[1] - 24)), 4)
+        self.assertEqual((kitchen.slot, kitchen.turns.count("down")), ([self.SALMON1] * 3, 1))  # the survey's
+
+    def test_a_slot_the_game_topped_up_with_other_fish_is_emptied_of_them_all(self):
+        """The game had put four 红纹鳜 and one 云纹蛇鳝 into a slot, which showed the first (realtest 2026-12-28).
+        With the four out the program went on looking for 红纹鳜, down to the end of the list and again from
+        the top."""
+        carp = (272, 265)
+        for slot in ([self.BLUE] * 4 + [self.PERCH], [self.BLUE, self.PERCH, self.BLUE, carp, carp], [self.PERCH, self.SALMON1]):
+            for page_of, tab_of in (({}, {}), ({self.PERCH: 4, carp: 2, self.SALMON_GOLD: 6}, {}), ({}, {"黄脚立": 5})):
+                for other in ([self.PERCH] * 5, []):
+                    with self.subTest(slot=slot, page_of=page_of, tab_of=tab_of, other=other):
+                        kitchen = self.kitchen(slot=slot, other=other)
+                        kitchen.stacks[carp] = ["鲫鱼", 1, 0, 9]
+                        kitchen.page_of = page_of
+                        kitchen.tab_of |= {"鲫鱼": 3} | tab_of
+                        names = "蓝带荷包鱼", "鲑鱼", "黄脚立", "鲫鱼"
+                        choice = SlotChoice(0, "鲑鱼", names, tuple((name, kitchen.tab_of[name]) for name in names))
+                        self.assertEqual(self.prepare(kitchen, 3, choice=choice), (3, None), kitchen.logs)
+                        self.assertEqual((kitchen.slot, kitchen.other), ([self.SALMON1] * 3, other))
+                        self.assertNotIn("食材列表在记下的位置附近没找到，从顶上重新找。", kitchen.logs)
+                        said = [line for line in kitchen.logs if line.startswith("正在取出第 1 格的")]
+                        self.assertEqual(said, [f"正在取出第 1 格的「{kitchen.stacks[center][0]}」。" for center, _ in groupby(slot)])
+
+    def test_a_badge_that_cannot_be_read_surely_is_taken_for_the_likeliest(self):
+        """银鱼 and a few others hardly differ from their twins in what the badge leaves of them."""
+        for sure in (False, True):
+            with self.subTest(sure=sure):
+                kitchen = self.kitchen(slot=[self.BLUE] * 5, other=[self.PERCH] * 5)
+                read = kitchen.slot_icon
+                kitchen.badged_icon = lambda observation, center, candidates: dataclasses.replace(
+                    read(observation, center, candidates), margin=0.3 if sure else 0.01)
+                self.assertEqual(self.prepare(kitchen, 3), (3, None), kitchen.logs)
+                self.assertEqual((kitchen.slot, kitchen.other), ([self.SALMON1] * 3, [self.PERCH] * 5))
+
+    def test_a_slot_with_more_in_it_than_its_stack_has_left_is_filled_anew(self):
+        """The round left two of the seven, and the game topped the slot up. It still shows the 鲑鱼."""
+        kitchen = self.kitchen(salmon=(0, 7, 0))
+        macros, plan = SlotMacros(kitchen, kitchen), SlotPlan(self.CHOICE)
+        self.assertEqual(macros.prepare(plan, 5, 1), (5, None))
+        for left, slot in ((7, [self.SALMON1] * 5), (2, [self.SALMON1] * 2 + [self.BLUE] * 3)):
+            kitchen.stacks[self.SALMON1][3] = plan.left = left
+            kitchen.slot[:] = slot
+            self.assertEqual(macros.prepare(plan, 2, 1), (2, None))
+            self.assertEqual(kitchen.slot, [self.SALMON1] * (5 if left == 7 else 2))
+        self.assertEqual(kitchen.opened, 2)  # nothing to do while the stack has all the slot holds
+
+    def test_a_slot_that_keeps_its_fish_is_given_up_on(self):
+        kitchen = self.kitchen(slot=[self.BLUE] * 4 + [self.PERCH])
+        click = kitchen.click
+        kitchen.click = lambda observation, point, *, delay=0.18: (  # the minus on 黄脚立 does nothing
+            SENT if point == (self.PERCH[0] + 13, self.PERCH[1] - 24) else click(observation, point, delay=delay))
+        self.assertEqual(self.prepare(kitchen, 3), (0, "没能把「黄脚立」从槽位里拿出来"))
+        self.assertEqual(kitchen.slot, [self.PERCH])
+
+    def test_the_greyed_end_of_a_tab_is_not_walked(self):
+        """Behind the last fish the slot takes the list goes on for pages with those it does not (realtest
+        2026-12-28). How 全部 sorts them is not known: it is still walked to its end."""
+        for tabs, downs in ((self.CHOICE.tabs, 3), ((), 9)):
+            with self.subTest(tabs=tabs):
+                kitchen = self.paged(salmon_page=1)
+                kitchen.greyed = 3
+                self.assertEqual(self.prepare(kitchen, 3, choice=SlotChoice(0, "鲑鱼", self.CHOICE.candidates, tabs)), (3, None))
+                self.assertEqual((kitchen.slot, kitchen.turns.count("down")), ([self.SALMON1] * 3, downs))
 
     def test_the_slot_is_emptied_even_though_an_empty_slot_shows_no_count(self):
         kitchen = self.kitchen(slot=[self.BLUE] * 2)
@@ -2130,6 +2273,116 @@ class CookWithChoicesTest(unittest.TestCase):
         run = KitchenMacros(kitchen).cook(max_portions=4, wait_for_menu=False, choices=choices)
         self.assertEqual((run.stop_reason, run.rounds), ("ingredient_choice_failed", 0))
         self.assertIn("只有 7 个", run.notes[-1])
+
+
+class RefilledByTheGameTest(unittest.TestCase):
+    """What the game fills a slot with again after a round, and when its list has to be opened."""
+
+    def test_a_round_is_taken_off_the_fullest_stack_of_the_level(self):
+        from maapetit.agent.next.l3.cooking_slots import Survey
+
+        # 彩石鳑鲏 on the recording: 11:08:39 and, 6 rounds of the game's own refill later, 11:09:30.
+        reading = Survey(3, ((3, 2, 11), (2, 2, 41), (1, 2, 35), (1, 2, 84), (1, 2, 84), (1, 2, 79)))
+        for _ in range(6):
+            reading = reading.after(1, 2, 5)
+        self.assertCountEqual(reading.stacks, [(3, 2, 11), (2, 2, 41), (1, 2, 35), (1, 2, 74), (1, 2, 74), (1, 2, 69)])
+        # Less than a round in each: it goes on in the next.
+        reading = Survey(3, ((1, 2, 4), (1, 2, 4), (1, 2, 4), (2, 2, 41))).after(1, 2, 5)
+        self.assertCountEqual(reading.stacks, [(1, 2, 3), (1, 2, 4), (2, 2, 41)])
+
+    def cook(self, *salmon, other="黄脚立", portions=38, names=None, reserve=Reserve(), unread=None, read=False):
+        """鲑鱼 in the first slot, from ``salmon`` stacks (stars, owned). The number of the 1★ ones does not
+        read from round ``unread`` on. ``read``: the list is read before the cook, as for a plan."""
+        fish = {(68 * column, 196): ("鲑鱼", stars, 0, owned) for column, (stars, owned) in enumerate(salmon, 3)}
+        perch = (204, 265)
+        kitchen = RefillingKitchen({**fish, perch: ("黄脚立", 1, 0, 99)}, [next(iter(fish))] * 5, [perch] * 5)
+        choice = dataclasses.replace(ChooseIngredientTest.CHOICE, reserve=reserve)
+        names = names or [choice.candidates] * 2
+        kitchen.takes = dict(zip((kitchen.SLOT, kitchen.OTHER), names))
+        choices = [choice]
+        if other:
+            choices.append(dataclasses.replace(choice, index=1, name=other,
+                                               reserve=reserve if other == choice.name else Reserve()))
+        if unread is not None:
+            cells = kitchen.cells
+            kitchen.cells = lambda *args, **kwargs: [
+                dataclasses.replace(cell, count=None) if cell.name == "鲑鱼" and cell.stars == 1 and kitchen.starts >= unread
+                else cell for cell in cells(*args, **kwargs)]
+        selected = SlotMacros(kitchen, kitchen).survey_selected(choices, {"鲑鱼"}) if read else None
+        run = KitchenMacros(kitchen).cook(max_portions=portions, wait_for_menu=False, choices=choices, slot_names=names,
+                                          selected=selected)
+        self.assertEqual((run.stop_reason, run.portions), ("portions_reached", portions), kitchen.logs)
+        self.logs = kitchen.logs
+        self.fills = [sum(line == f"正在为第 {slot} 格选择「{name}」。" for line in kitchen.logs)
+                      for slot, name in ((1, "鲑鱼"), (2, other))]
+        return [owned for name, stars, _, owned in kitchen.stacks.values() if name == "鲑鱼"]
+
+    def test_the_slot_is_let_be_from_stack_to_stack(self):
+        left = self.cook((1, 13), (1, 11), (1, 19), (2, 30))
+        self.assertEqual((sum(left[:3]), left[3]), (5, 30))
+        self.assertEqual(self.fills, [1, 1])
+
+    def test_the_level_running_out_is_filled_by_hand(self):
+        """38 of 38: the last round needs 3, and the game has put 2★ ones on top of them."""
+        self.assertEqual(self.cook((1, 13), (1, 6), (1, 19), (2, 30)), [0, 0, 0, 30])
+        self.assertEqual(self.fills, [2, 1])
+
+    def test_a_higher_level_is_filled_by_hand_every_round_while_there_is_a_lower_one(self):
+        """花鳅 on the recording: 25 2★ ones were to be used, and 20 1★ ones went instead."""
+        for reserve in (Reserve(stars=(2,)), Reserve(keep=(0, -1, 0, 0)), Reserve(keep=(0, 186, 0, 0))):
+            with self.subTest(reserve=reserve):
+                self.assertEqual(self.cook((3, 9), (2, 25), (1, 87), (1, 99), portions=25, reserve=reserve), [9, 0, 87, 99])
+                self.assertEqual(self.fills, [5, 1])
+                self.assertEqual(sum("游戏续料会先拿它们，所以每轮都要重新放一次 2★ 的" in line for line in self.logs), 1)
+        self.assertEqual(self.cook((3, 9), (2, 25), portions=25, reserve=Reserve(stars=(2,))), [9, 0])
+        self.assertEqual(self.fills, [1, 1])  # none lower: let be
+        for lower in ((1, 87), (2, 25)):  # 3★ just the same, over 1★ and over 2★ ones
+            with self.subTest(lower=lower):
+                self.assertEqual(self.cook((3, 14), lower, portions=14, reserve=Reserve(stars=(3,))), [0, lower[1]])
+                self.assertEqual(self.fills, [3, 1])
+
+    def test_a_lower_level_is_there_whether_its_number_reads_or_not(self):
+        for unread, read in ((0, False), (0, True), (2, False)):  # from the start, or in a later round only
+            with self.subTest(unread=unread, read=read):
+                self.assertEqual(self.cook((3, 9), (2, 25), (1, 87), (1, 99), portions=25, reserve=Reserve(stars=(2,)),
+                                           unread=unread, read=read), [9, 0, 87, 99])
+                self.assertEqual(self.fills, [5, 1])
+
+    def test_a_level_that_runs_out_on_the_books_is_looked_for_again(self):
+        """Nobody sees which units go from a slot that holds two star levels, so both are charged with them. With
+        that the last 1★ one was off the reading made for the plan while it was still there: the 2★ ones passed
+        for the lowest level, the slot was left to the game, and the one that was to be left went first."""
+        for salmon, keep, left in ((((2, 60), (1, 3)), (0, 1, 0, 0), [32, 1]),
+                                   (((3, 60), (1, 4), (2, 4)), (0, 1, 1, 0), [36, 1, 1])):
+            with self.subTest(salmon=salmon):
+                self.assertEqual(self.cook(*salmon, portions=30, reserve=Reserve(keep=keep), read=True), left)
+                self.assertEqual(self.fills, [6, 1])
+
+    def test_a_reading_says_how_much_there_is_at_least(self):
+        from maapetit.agent.next.l3.cooking_slots import Survey, take_off
+
+        for count in (None, 0):  # it did not read, or the list leaves out what a slot holds
+            reading = Survey(3, ((1, 2, count), (2, 2, 25))).after(2, 2, 5)
+            self.assertEqual((reading.stacks, reading.lowest, reading.complete), (((1, 2, count), (2, 2, 20)), 1, True))
+        readings = {"花鳅": Survey(3, ((1, 2, 5), (1, 2, 5), (2, 2, 25)))}
+        take_off(readings, "花鳅", 1, 2, 5)
+        self.assertEqual(readings["花鳅"].stacks, ((1, 2, 5), (2, 2, 25)))
+        take_off(readings, "花鳅", 1, 2, 5)  # the last 1★ ones as far as the books go: the list is read again
+        self.assertEqual(readings, {})
+
+    def test_a_reserve_of_the_lowest_level_is_not_touched_once_it_is_down_to_it(self):
+        self.assertEqual(self.cook((1, 10), (2, 25), portions=20, reserve=Reserve(keep=(0, 4, 0, 0))), [4, 11])
+
+    def test_two_slots_of_a_higher_level_leave_the_lower_one(self):
+        self.assertEqual(self.cook((1, 40), (2, 26), other="鲑鱼", portions=13, reserve=Reserve(stars=(2,))), [40, 0])
+
+    def test_a_slot_that_may_draw_on_it_too_keeps_to_one_stack(self):
+        """The game may put 鲑鱼 into the second slot as well: then the count of the level says nothing."""
+        self.assertEqual(sum(self.cook((1, 13), (1, 11), (1, 19), other="")), 43 - 38)
+        self.assertGreater(self.fills[0], 1)
+        names = [ChooseIngredientTest.CHOICE.candidates, ("黄脚立",)]  # one that does not take it is no matter
+        self.assertEqual(sum(self.cook((1, 13), (1, 11), (1, 19), other="", names=names)), 43 - 38)
+        self.assertEqual(self.fills[0], 1)
 
 
 class LaterRoundsTest(unittest.TestCase):
@@ -2781,6 +3034,112 @@ class PickerDetectorsTest(unittest.TestCase):
                     frame[y-3:y+3, x-3:x+3] = star
                     self.assertEqual(picker.detail_stars(view, "草鱼", ("草鱼",)), index)
 
+    def test_the_card_is_the_one_looked_for_however_unsure_its_name_reads(self):
+        """鲑鱼 reads right on the card and never above 0.77 (realtest 2026-12-28), so with it in both
+        slots the second one was never filled."""
+        from maapetit.agent.next.l2 import DetectionFailed
+        picker = self.picker()
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        frame[109:116, 412:419] = 255  # one star
+        view = Observation(frame)
+        fish = ("鲑鱼", "草鱼", "鸟喙鱼")
+        for text, score, name, stars in (("鲑鱼", 0.76, "鲑鱼", 1), ("乌喙鱼", 0.6, "鸟喙鱼", 1), ("鲑鱼", 0.2, "鲑鱼", None),
+                                         ("草鱼", 0.7, "鲑鱼", None), ("说明", 0.99, "鲑鱼", None)):
+            with self.subTest(text=text, score=score, name=name):
+                picker._ops.read = lambda image, roi, *, min_score=0.5, **kwargs: (
+                    [TextHit(text, score)] if score >= min_score else [])
+                self.assertEqual(picker.detail_stars(view, name, fish), stars)
+        picker._ops.read = lambda image, roi, **kwargs: [TextHit("草鱼", 0.95)]
+        with self.assertRaisesRegex(DetectionFailed, "详情显示「草鱼」，与所选「鲑鱼」不符"):
+            picker.detail_stars(view, "鲑鱼", fish)
+
+    def test_an_empty_slot_is_known_by_its_plain_disc(self):
+        """Dark, or in the quality's colour when it takes one only (purple: realtest 2026-12-28). On those
+        pictures the disc is 64 px across, two thirds of its box in the colour. Of the disc itself 0.83 is, and
+        0.03 is neither that nor the pale outline; every ingredient drawn on its own colour leaves 0.11 and more."""
+        from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
+        icons = self.picker()._icons
+        # Ingredients that cover little of their ground, one of each quality.
+        slots = [((53, 65, 77), "竹蛏", 0), *zip(SWATCHES, ("银鱼", "奶桃美人蕉", "云纹蛇鳝", "银龙鱼"), range(4))]
+        for (ground, held, rank), (sx, sy) in product(slots, ((1.0, 1.0), (0.75, 1.0), (1.0, 0.9))):
+            with self.subTest(ground=ground, sx=sx, sy=sy):
+                frame = np.full((720, 1280, 3), (96, 150, 176), np.uint8)
+                x, half = round(1280 - 75 * sx), (round(32 * sx), round(32 * sy))
+                colour = tuple(int(value) for value in ground)
+                cv2.ellipse(frame, (x, 322), half, 0, 0, 360, tuple(int(value) for value in SWATCHES[rank]), -1)
+                icon = cv2.resize(icons[held], (round(58 * sx), round(58 * sy)), interpolation=cv2.INTER_AREA).astype(np.float32)
+                top, left = 322 - icon.shape[0] // 2, x - icon.shape[1] // 2
+                area = frame[top:top + icon.shape[0], left:left + icon.shape[1]]
+                area[:] = area + (icon[..., :3] - area) * (icon[..., 3:] / 255)
+                cv2.rectangle(frame, (x - half[0], 500), (x + half[0], 519), colour, -1)  # no disc
+                view = Observation(frame, scales=(sx, sy))
+                self.assertEqual(self.picker().empty_slots(view), [])
+                self.assertFalse(self.picker().slot_empty(view, (x, 322)))
+                cv2.ellipse(frame, (x, 415), half, 0, 0, 360, colour, -1)
+                cv2.ellipse(frame, (x, 415), (round(18 * sx), round(10 * sy)), 0, 0, 360, (214, 236, 240), 3)
+                cv2.circle(frame, (x + round(24 * sx), 415 - round(24 * sy)), round(11 * sx), (214, 236, 240), -1)
+                self.assertTrue(self.picker().slot_empty(view, (x, 415)))
+                (found_x, found_y), = self.picker().empty_slots(view)
+                self.assertLess(abs(found_x - x) + abs(found_y - 415), 4)
+                self.assertEqual(self.picker().empty_slots(view, [(x + 2, 412)]), [])  # its list is open
+
+    def test_a_slot_that_shows_another_ingredient_is_seen_at_a_glance(self):
+        """On pictures of 2026-12-28 the icon changed by 0.9 at most while the slot kept its ingredient (by 4
+        once). Any two that one slot can take differ by 4.5 and up, computed from their pictures."""
+        icons = self.picker()._icons
+        noise = np.random.default_rng(3)
+        for scales in ((1.0, 1.0), (0.75, 0.9)):
+            def slot(name, scales=scales):
+                size = round(58 * scales[0]), round(58 * scales[1])
+                icon = cv2.resize(icons[name], size, interpolation=cv2.INTER_AREA).astype(np.float32)
+                left, top = 1204 - size[0] // 2, 414 - size[1] // 2
+                frame = np.full((720, 1280, 3), (217, 142, 176), np.float32)
+                area = frame[top:top + size[1], left:left + size[0]]
+                area += (icon[..., :3] - area) * (icon[..., 3:] / 255)
+                frame += noise.integers(-1, 2, frame.shape)
+                frame[430:450] = noise.integers(0, 255, (20, 1280, 3))  # the count under the icon
+                return Observation(frame.clip(0, 255).astype(np.uint8), scales=scales)
+
+            picker = self.picker()
+            self.assertTrue(picker.same_icon(slot("彩石鳑鲏"), slot("彩石鳑鲏"), (1204, 414)))
+            for name in ("云纹蛇鳝", "红纹鳜"):
+                self.assertFalse(picker.same_icon(slot("彩石鳑鲏"), slot(name), (1204, 414)))
+            self.assertFalse(picker.same_icon(slot("青鱼"), slot("草鱼"), (1204, 414)))  # one picture in two colours
+
+    def test_a_page_of_greyed_stacks_only_is_known(self):
+        """The largest spread on pictures of 2026-12-28: 12 and 15 on the pages with greyed stacks only, 41 and
+        up on those with three stacks or more the slot takes, next to none before the stacks are drawn."""
+        from maapetit.agent.next.l2 import CookingInventoryVision
+        from maapetit.agent.next.l2.cooking_inventory import COLUMN_X, LIST_BACKGROUND, SLOT_LIST, THUMB_COLOR
+        from maapetit.agent.next.l2.cooking_picker import IngredientPicker
+        inventory = CookingInventoryVision(self.Ops(""), SimpleNamespace())  # type: ignore[arg-type]
+        inventory.layout = SLOT_LIST
+        picker = IngredientPicker(self.Ops(""), inventory, SimpleNamespace(atlas=None, by_name={}))  # type: ignore[arg-type]
+        greyed, vivid = ((196, 214, 216), (172, 190, 192)), ((217, 142, 176), (60, 70, 90))
+
+        def page(stacks, scales, thumb=(352, 420)):
+            panel = np.full((720, 700, 3), LIST_BACKGROUND, np.uint8)
+            for index, (ring, icon) in enumerate(stacks):
+                centre = COLUMN_X[index % 4], 171 + 70 * (index // 4)
+                cv2.circle(panel, centre, 29, ring, -1)
+                cv2.ellipse(panel, centre, (20, 9), 30, 0, 360, icon, -1)
+            if thumb:
+                panel[thumb[0]:thumb[1] + 1, 383:388] = THUMB_COLOR
+            frame = np.zeros((720, 1280, 3), np.uint8)
+            size = round(700 * scales[0]), round(720 * scales[1])
+            top = round(360 - 360 * scales[1])
+            frame[top:top + size[1], :size[0]] = cv2.resize(panel, size, interpolation=cv2.INTER_AREA)
+            return Observation(frame, scales=scales)
+
+        for scales in ((1.0, 1.0), (0.9, 0.9)):
+            with self.subTest(scales=scales):
+                self.assertTrue(picker.only_greyed(page([greyed] * 28, scales)))
+                self.assertTrue(picker.only_greyed(page([greyed], scales)))
+                self.assertFalse(picker.only_greyed(page([vivid] + [greyed] * 27, scales)))
+                self.assertFalse(picker.only_greyed(page([greyed] * 27 + [vivid], scales)))
+                self.assertFalse(picker.only_greyed(page([], scales)))  # not drawn yet
+                self.assertFalse(picker.only_greyed(page([greyed] * 28, scales, thumb=None)))
+
     def test_the_slot_list_is_known_by_either_title(self):
         observation = Observation(np.zeros((720, 1280, 3), np.uint8))
         for text, open_ in (("需放入水果", True), ("当前菜谱需要苹果", True), ("开始烹饪", False)):
@@ -2886,6 +3245,27 @@ class PickerDetectorsTest(unittest.TestCase):
         self.assertIs(seen.verdict, True)
         self.assertEqual(seen.record()["seen"], "青鱼")
 
+    def test_a_stack_in_use_is_named_by_what_its_badge_leaves_of_the_icon(self):
+        """蓝莓 under its badge read as 丰硕蓝莓, so the game's own pick was never taken out of the slot
+        (realtest 2026-12-28)."""
+        picker = self.picker()
+        fruit = Recipes.load().slots["果酥烤鱼"][0]
+        for name, scales in product(("蓝莓", "丰硕蓝莓", "甜瓜", "李子"), ((1.0, 1.0), (0.75, 0.9))):
+            with self.subTest(name=name, scales=scales):
+                sx, sy = scales
+                frame = np.full((720, 1280, 3), (212, 234, 236), np.uint8)
+                at = lambda dx, dy: (204 + round(dx * sx), 311 + round(dy * sy))  # noqa: E731
+                cv2.ellipse(frame, (204, 311), (round(29 * sx), round(29 * sy)), 0, 0, 360, (187, 181, 132), -1)
+                icon = cv2.resize(picker._icons[name], (round(52 * sx), round(52 * sy)), interpolation=cv2.INTER_AREA).astype(np.float32)
+                left, top = 204 - icon.shape[1] // 2, 311 - icon.shape[0] // 2
+                area = frame[top:top + icon.shape[0], left:left + icon.shape[1]]
+                area[:] = area + (icon[..., :3] - area) * (icon[..., 3:] / 255)
+                cv2.rectangle(frame, at(-20, -33), at(2, -14), (40, 40, 50), -1)
+                cv2.rectangle(frame, at(2, -33), at(24, -14), (74, 126, 250), -1)
+                cv2.rectangle(frame, at(10, 12), at(26, 21), (60, 80, 95), -1)  # its number
+                guess = picker.badged_icon(Observation(frame, scales=scales), (204, 311), fruit)
+                self.assertEqual((guess.name, guess.sure), (name, True), guess)
+
     def test_a_picture_far_from_every_twin_is_not_named_surely(self):
         picker = self.picker()
         icon = picker._icons["青鱼"].copy()
@@ -2893,6 +3273,18 @@ class PickerDetectorsTest(unittest.TestCase):
         guess = picker.slot_icon(Observation(self.slot(icon, 57)), (1204, 322), ("青鱼", "草鱼"))
         self.assertIsNotNone(guess.colour_gap)  # the shapes tied, so colour had to decide
         self.assertFalse(guess.sure, guess)
+
+    def test_a_slot_count_that_reads_in_part_is_read_once_more_larger(self):
+        """5/5 beside 阴影钝鲈 read as 5 on every picture, so the next combination was given up (realtest
+        2026-12-28)."""
+        frame = Observation(np.zeros((720, 1280, 3), np.uint8))
+        for texts, counts, reads in ((("5/5", "4/4"), (5, 5), 1), (("5", "5/5"), (5, 5), 2), (("", ""), None, 2)):
+            with self.subTest(texts=texts):
+                picker = self.picker()
+                picker._ops.read = Mock(side_effect=[[TextHit(text, 0.9)] if text else [] for text in texts])
+                self.assertEqual(picker.slot_counts(frame, (1204, 414)), counts)
+                zooms = [call.kwargs["zoom"] for call in picker._ops.read.call_args_list]
+                self.assertEqual((len(zooms), zooms), (reads, sorted(set(zooms))))
 
     def test_slot_counts_and_popup_bar(self):
         self.assertEqual(self.picker("5／3").slot_counts(Observation(np.zeros((720, 1280, 3), np.uint8)), (1204, 322)), (5, 3))
@@ -3351,6 +3743,15 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(self.stock(max_rank=3).usable, 22)
         self.assertEqual(self.stock(((0, 3, 10),)).problem, "out_of_range")
         self.assertEqual(self.stock(((1, 0, None), (3, 0, 4))).problem, "unreadable")
+
+    def test_a_stack_whose_count_does_not_read_is_left_as_well_when_the_reserve_says_so(self):
+        stacks = ((1, 0, 40), (2, 0, None), (2, 0, 25), (2, 3, None))
+        for keep, usable in ((0, 25), (5, 20)):
+            reserve = Reserve((0, 0, keep, 0), (2,))
+            self.assertEqual(self.stock(stacks, reserve=reserve).problem, "unreadable")
+            stock = self.stock(stacks, reserve=reserve.with_minimum(Reserve(unread=True)))
+            self.assertEqual((stock.allowed, stock.usable, stock.problem), (((2, 0, 25),), usable, None))
+        self.assertEqual(self.stock(stacks[:2], reserve=Reserve(stars=(2,), unread=True)).problem, "unreadable")  # no other
 
     def test_all_fish_merges_per_level_without_overriding_individual_star_limits(self):
         recipes = Recipes({}, materials={"10": "草鱼", "11": "鲑鱼", "12": "虾"},

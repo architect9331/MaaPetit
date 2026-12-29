@@ -95,6 +95,7 @@ def parse_targets(params, names) -> list[Target]:
 MAX_PLACEMENT_SIDE = 15
 MAX_PREVIEW_RETRIES = 2
 MAX_TAB_RETRIES = 2
+MAX_LEVEL_CONFIRM_ATTEMPTS = 6
 DRAG_CLEARANCE_PX = 100
 DRAG_SIDE = 60
 DRAG_TOP = 50
@@ -293,6 +294,11 @@ class FlowerPlacement:
             point = self.vision.button(frame, name)
             if point and (name != "brush" or self.vision.button(frame, "plant")):
                 return point
+            if point and name == "brush" and self.vision.menu_stage(frame) == "raised":
+                _, collapsed = self.collapse_raised_bar(frame)
+                point = self.vision.button(collapsed, name)
+                if point and self.vision.button(collapsed, "plant"):
+                    return point
         raise PlacementError(error)
 
     def reset_heading(self):
@@ -338,6 +344,47 @@ class FlowerPlacement:
             if attempt == 0:
                 grid = self.hover_grid()
 
+    def _confirm_level_ten(self, selector: Point) -> None:
+        # The level menu can still be collapsing or fading in right after the swipe.
+        # Retry recognition on fresh frames without repeating the swipe.
+        frame = self.park()
+        best_score: float | None = None
+        best_scores: dict[str, float] | None = None
+        best_rank: tuple[float, float] | None = None
+        for attempt in range(MAX_LEVEL_CONFIRM_ATTEMPTS):
+            if attempt:
+                self.rt.sleep(.2)
+                frame = self.capture()
+            if self.vision.button(frame, "ten"):
+                return
+            scores = getattr(self.vision, "last_ten_scores", None)
+            if isinstance(scores, dict):
+                numeric: dict[str, float] = {
+                    str(k): float(v)
+                    for k, v in scores.items()
+                    if isinstance(k, str) and type(v) in (int, float)
+                }
+                if numeric:
+                    eligible = [v for k, v in numeric.items() if not k.endswith("_rejected")]
+                    top = max(eligible) if eligible else -1.0
+                    rank = (top, numeric.get("bright_bg_digits_rejected", -1.0))
+                    if best_rank is None or rank > best_rank:
+                        best_rank = rank
+                        best_scores = numeric
+                        if eligible:
+                            best_score = top
+        reason = "未确认已切到 10 层，请检查右侧层数后重试。"
+        details: dict[str, object] = {
+            "attempts": MAX_LEVEL_CONFIRM_ATTEMPTS,
+            "selector": selector,
+        }
+        if best_score is not None:
+            details["best_score"] = round(best_score, 4)
+        if best_scores:
+            details["scores"] = best_scores
+        self.rt.diagnostic("flower_camera_level", reason, image=frame, details=details)
+        raise PlacementError(reason)
+
     def prepare_camera(self, rows: int, cols: int):
         self.log("正在检查镜头层数，请暂时松开鼠标。")
         frame = self.park()
@@ -352,9 +399,7 @@ class FlowerPlacement:
                 raise PlacementError("没有识别到层数选单，已停止。")
             if not self.rt.swipe(x-44, y, x-44, y+410, duration_ms=590, post_delay=.65):
                 raise PlacementError("调整镜头远近失败。")
-            frame = self.park()
-            if not self.vision.button(frame, "ten"):
-                raise PlacementError("未确认已切到 10 层，请检查右侧层数后重试。")
+            self._confirm_level_ten(selector)
         # The wheel zoom is independent of the level selector and persists between runs.
         self.log("正在将镜头拉到最远。")
         if not self.rt.scroll_in_place(*SCREEN_CENTER, dy=-120, steps=12):
@@ -407,12 +452,32 @@ class FlowerPlacement:
                 break
         raise PlacementError(f"未能打开{label}，请检查游戏界面后重试。")
 
+    def collapse_raised_bar(self, frame):
+        self.log("检测到「物品」底栏已拉高展开，正在收起为单行。")
+        expected = ("items", "plants", "flowers")
+        for attempt in range(MAX_TAB_RETRIES + 1):
+            if self.rt.stopped:
+                raise TaskStopped("已停止收起底栏。")
+            point = self.vision.collapse_button(frame)
+            if not point:
+                raise PlacementError("检测到「物品」底栏已拉高展开，但未识别到右侧收起按钮，请先手动收起底栏恢复单行后重试。")
+            if attempt:
+                self.log(f"底栏仍处于拉高状态，正在重试收起（{attempt}/{MAX_TAB_RETRIES}）。")
+            self.click(point)
+            current, frame = self.current_menu(expected=expected)
+            if current in expected:
+                return current, frame
+            if current != "raised":
+                break
+        raise PlacementError("检测到「物品」底栏已拉高展开，未能自动收起，请先点击底栏右侧收起按钮恢复单行后重试。")
+
     def return_to_items(self, frame):
         """Leave another construction category (e.g. Road) for the Items category."""
         def in_items(current):
             return bool(self.vision.button(current, "items")
                         or self.vision.button(current, "brush")
-                        or self.vision.button(current, "plant"))
+                        or self.vision.button(current, "plant")
+                        or self.vision.menu_stage(current) == "raised")
 
         if in_items(frame):
             return frame
@@ -444,10 +509,15 @@ class FlowerPlacement:
         # Returning from the brush can reset the bottom tabs. Select them only
         # after returning to Items. Inventory-only scans leave the camera alone.
         if reset_heading:
+            if self.vision.menu_stage(frame) == "raised":
+                self.collapse_raised_bar(frame)
             self.reset_heading()
-        stage, frame = self.current_menu()
+        stage, frame = self.current_menu(expected=("raised", "items", "plants", "flowers"))
         while stage != "flowers":
-            stage, frame = self.open_next_tab(stage, frame)
+            if stage == "raised":
+                stage, frame = self.collapse_raised_bar(frame)
+            else:
+                stage, frame = self.open_next_tab(stage, frame)
         self.log("已确认花卉栏。")
         return frame
 

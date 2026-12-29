@@ -1434,6 +1434,26 @@ class VisionTest(unittest.TestCase):
         self.assertEqual([call[0] for call in ops.sent], ["drag"])  # the scrollbar goes first
         self.assertIsNone(vision.scroll(Observation(list_frame((560, 615)))))  # already at the end
 
+    def test_a_slot_list_ends_where_its_own_track_does(self):
+        """Realtest 2026-12-28, 12 pages of fish: the last page has the thumb at 589 to 656. At 546
+        to 614, where free cooking's list ends, a page of the slot list was still to come."""
+        from maapetit.agent.next.l2.cooking_inventory import SLOT_LIST
+
+        def slot_frame(thumb):
+            frame = list_frame(None)
+            frame[137:657, TRACK_X] = (204, 225, 228)
+            frame[thumb[0]:thumb[1] + 1, TRACK_X] = (184, 207, 212)
+            return Observation(frame)
+
+        ops = FakeOps([slot_frame((588, 656)).frame])
+        vision = CookingInventoryVision(ops, pictures=None)  # type: ignore[arg-type]
+        self.assertIsNone(vision.scroll(slot_frame((546, 614))))  # as free cooking's list
+        vision.layout = SLOT_LIST
+        self.assertIsNotNone(vision.scroll(slot_frame((546, 614))))
+        self.assertEqual([call[0] for call in ops.sent], ["drag"])
+        self.assertIsNone(vision.scroll(slot_frame((589, 656))))
+        self.assertEqual((SLOT_LIST.track, SLOT_LIST.view, SLOT_LIST.strip), ((140, 655), (136, 657), (133, 596, 180)))
+
     def test_a_stop_is_never_read_as_the_end_of_the_list(self):
         from maapetit.agent.task_control import TaskStopped
 

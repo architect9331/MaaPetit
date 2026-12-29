@@ -59,6 +59,7 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `maapetit.next.cooking_inventory_scan` | `agent/next/wiring/cooking_inventory_scan.py` | `False` | `MaaPetit_CookingInventoryScanNext` | 重构版实验任务：切换到自由烹饪的「全部」，逐屏读取食材种类、星级和数量，写入账号料理记录；图标认不出的格子点开读名字后从托盘取出，不用掉食材、不做菜 |
 | `maapetit.next.cooking_recipe_scan` | `agent/next/wiring/cooking_recipe_scan.py` | `False` | `MaaPetit_CookingRecipeScanNext` | 重构版实验任务：依次打开菜谱列表四个分类，按卡片图案认菜（先点开一张核对），读取熟练度，写入账号料理记录；不做菜 |
 | `maapetit.next.auto_cook` | `agent/next/wiring/cooking_auto_cook.py` | `False` | `MaaPetit_AutoCook` | 自动做菜：做当前选中的菜或按菜谱清单逐道制作，按份数自动分轮，也可以按轮数限定，可为槽位指定食材，开火前检查食材品质范围 |
+| `maapetit.next.value_cook` | `agent/next/wiring/cooking_value_cook.py` | `False` | `MaaPetit_ValueCook` | 性价比做饭：读出当前选中的「完美」菜能用的食材，先做售价四舍五入后多卖最多的搭配，食材用完换下一种；可以只写方案不做菜 |
 | `maapetit.next.album_scan` | `agent/next/wiring/album_scan.py` | `False` | `MaaPetit_AlbumScanNext` | 客户端「同步万象收藏」使用：从万象收藏首页逐栏翻阅生物、植物、菜肴、家具和服饰，读出已收集物品的名字，写入 `cache/album-sync.json`；只查看和翻页 |
 | `maapetit.next.bag_scan` | `agent/next/wiring/bag_scan.py` | `False` | `MaaPetit_BagScanNext` | 客户端「扫描背包」使用：打开背包，从头到尾翻阅家具页和服装页，用图标资源包（可选）或客户端下载过的图标、之前扫描存下的图片和排列顺序认出物品，剩下的点开从说明里读名字，再读右下角的数量，写入 `cache/bag-scan.json`；只查看、翻页和点开说明 |
 | `maapetit.exploration` | `agent/action/exploration.py:9` | `False` | `MaaPetit_Exploration` | 手操探索期间的常驻后台轮询入口，按开关调度 11 项轻量辅助 |

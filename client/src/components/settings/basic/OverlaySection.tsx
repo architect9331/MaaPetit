@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Eye, EyeOff } from 'lucide-react';
 import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
+import { defaultFishingOverlaySettings } from '@/types/config';
 import { useShallow } from 'zustand/react/shallow';
 import { isWindowsOS } from '@/utils/paths';
 import { SwitchButton } from '@/components/FormControls';
@@ -94,17 +95,7 @@ export function OverlaySection() {
                       ariaLabel={t('settings.fishingOverlayUiMode')}
                       value={fishingOverlay.uiMode}
                       onChange={(val) => {
-                        const nextMode = val === 'dynamic-island' ? 'dynamic-island' : 'classic';
-                        const patch: Partial<typeof fishingOverlay> = { uiMode: nextMode };
-                        if (
-                          nextMode === 'dynamic-island' &&
-                          fishingOverlay.position === 'top-right'
-                        ) {
-                          patch.position = 'top-center';
-                          patch.customX = undefined;
-                          patch.customY = undefined;
-                        }
-                        setFishingOverlay(patch);
+                        setFishingOverlay({ uiMode: val === 'dynamic-island' ? 'dynamic-island' : 'classic' });
                         if (fishingOverlayPreview) {
                           bumpFishingOverlayPreviewReset();
                         }
@@ -384,10 +375,7 @@ export function OverlaySection() {
                               key={opt.value}
                               onClick={() => {
                                 if (fishingOverlay.placementMode === opt.value) return;
-                                const defaultPos =
-                                  fishingOverlay.uiMode === 'dynamic-island'
-                                    ? 'top-center'
-                                    : 'top-right';
+                                const defaultPos = defaultFishingOverlaySettings.position;
                                 if (opt.value === 'desktop') {
                                   const hasDesktopCustom =
                                     fishingOverlay.desktopCustomX !== undefined &&

@@ -40,11 +40,14 @@ class Reserve:
     ``keep`` gives the units to leave of each star level, indexed 0 to 3 (0 is a material without
     star levels). ``stars`` are the star levels its chosen slots may use; None leaves that to the
     task's 默认可用星级. ``total`` is the old format: units to leave of every star level and
-    quality together. It can coexist with a per-level minimum from the all-fish rule."""
+    quality together. It can coexist with a per-level minimum from the all-fish rule. ``unread``
+    leaves the stacks whose count does not read as well and goes by the others, if there are any;
+    without it one such stack in range keeps the whole ingredient from being used."""
 
     keep: tuple[int, int, int, int] = (0, 0, 0, 0)
     stars: tuple[int, ...] | None = None
     total: int = 0
+    unread: bool = False
 
     def with_minimum(self, minimum: Reserve) -> Reserve:
         """Intersect legacy ranges and keep the larger minimum at each level and overall."""
@@ -56,7 +59,8 @@ class Reserve:
             stars = minimum.stars
         elif minimum.stars is not None:
             stars = tuple(level for level in stars if level in minimum.stars)
-        return Reserve((higher(0), higher(1), higher(2), higher(3)), stars, max(self.total, minimum.total))
+        return Reserve((higher(0), higher(1), higher(2), higher(3)), stars, max(self.total, minimum.total),
+                       self.unread or minimum.unread)
 
     @property
     def by_star(self) -> bool:
@@ -187,6 +191,9 @@ def read_stock(stacks: Sequence[Stack], *, max_rank: int, max_stars: int = 3,
                            key=lambda stack: (stack[0], stack[1])))
     if not allowed:
         return Stock((), 0, None, 0, "out_of_range")
+    if reserve.unread and any(stack[2] is not None for stack in allowed):
+        allowed = tuple(stack for stack in allowed if stack[2] is not None)
+        stacks = [stack for stack in stacks if stack[2] is not None]
     if any(stack[2] is None for stack in allowed):
         return Stock(allowed, 0, None, 0, "unreadable")
     in_range = sum(stack[2] or 0 for stack in allowed)

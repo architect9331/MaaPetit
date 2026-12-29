@@ -21,6 +21,8 @@ Every step looks at one frame and does one thing, checked in this order:
 Positions come from how far the ground moved between frames while walking (`ground_shift`), corrected on the tiles
 seen again (`LegTrack`). Whether a spot has a tree is not checked: a swing at an empty or already chopped spot only
 costs a few seconds, and the swing snaps to the nearest choppable tree.
+
+The pickup task walks the road the same way, without the tiles (`tree_chopping_pickup.SidePickup`).
 """
 
 from __future__ import annotations
@@ -84,6 +86,7 @@ UNSURE_LOOK_PX = 110.0  # A tile seen once: stop this far before it and look aga
 CREEP_PX = 70.0
 CORNER_TOL_PX = 22.0
 CORNER_TRIES = 3
+CORNER_LOOKS = 9  # Steps next to a corner, each overshooting it again: this is as close as it gets, turn.
 BLIND_CORNER_PX = 320.0  # Road not read at the feet: a confirmed corner this close ahead is still walked to.
 CORNER_NUDGE_PX = 35.0
 CORNER_WALK_CAP_PX = 200.0
@@ -91,6 +94,7 @@ CORNER_SHORT_PX = 60.0  # A corner seen from afar: stop this far before it and l
 END_NEAR_PX = 160.0
 END_CONFIRM = 3
 END_WAIT_MAX = 3  # Frames standing still to see the end again before moving on a bit.
+PAST_END_PX = 200.0  # Nothing ahead, and the road was seen to end up to this far behind: it did end there.
 UNSURE_LOOKS = 3  # Frames standing on a corner seen once to see it again before walking on.
 TURN_VERIFY_FRAMES = 3
 TURN_AHEAD_PX = 150.0  # After a turn the road at the feet goes on at least this far, or the turn was wrong.
@@ -357,7 +361,38 @@ class _Stop(Exception):
         self.message = message
 
 
+def clear_view(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    vision: TreeChoppingVision,
+    net_guard: NetworkReconnectGuard,
+    frame: Frame,
+) -> Frame | None:
+    """The frame without a popup in front; `None`: the connection was just restored."""
+    match net_guard.check_and_recover(runtime, frame, adapter=adapter, require_visual_hint=True):
+        case NetworkOk():
+            pass
+        case NetworkRecovered():
+            return None
+        case NetworkFatal() | NetworkStopped():
+            raise _Stop(False, "network_disconnected")
+        case _ as unreachable:
+            assert_never(unreachable)
+    if (
+        vision.tool_tab_ready
+        and not vision.is_tool_visible(frame, runtime=runtime)
+        and callable(getattr(runtime, "ocr", None))
+    ):
+        cleared, refreshed = dismiss_blocking_popup(runtime, frame)
+        if cleared and refreshed is not None:
+            return refreshed
+    return frame
+
+
 class _SideRoute:
+    past_end_reasons: tuple[str, ...] = ("none",)  # What the road ahead reads as when its end was walked past.
+    return_tries = 6
+
     def __init__(
         self,
         runtime: Runtime,
@@ -523,10 +558,13 @@ class _SideRoute:
         return sight
 
     # --- Start --------------------------------------------------------------------------------------------------
+    def equip(self) -> None:
+        if not ensure_axe_equipped(self.runtime, self.adapter, self.vision):
+            raise _Stop(False, "axe_equip_failed", "没能切换到斧头，自动砍树停止。")
+
     def startup(self) -> None:
         rt = self.runtime
-        if not ensure_axe_equipped(rt, self.adapter, self.vision):
-            raise _Stop(False, "axe_equip_failed", "没能切换到斧头，自动砍树停止。")
+        self.equip()
         lr.pitch_to_top_down(rt, self.adapter, steps=4, dy_step=180)
         frame = self.capture()
         viewport = getattr(rt, "viewport", None)
@@ -570,10 +608,15 @@ class _SideRoute:
             ))
         e = sight.road.end("right" if self.ahead > 0 else "left")
         if e.x is None or abs(e.x - sv.OX) < TURN_AHEAD_PX and e.reason == "stop":
-            raise _Stop(False, "nothing_ahead", (
-                f"侧向平移：脚下的路没有往屏幕{'右' if self.ahead > 0 else '左'}边延伸，"
-                "请确认「行走方式」里树在哪一侧和镜头方向。"
-            ))
+            self.nothing_ahead(sight.road)
+
+    def nothing_ahead(self, road: sv.SideRoad) -> None:
+        """The road at the start does not go on the way to walk."""
+        del road
+        raise _Stop(False, "nothing_ahead", (
+            f"侧向平移：脚下的路没有往屏幕{'右' if self.ahead > 0 else '左'}边延伸，"
+            "请确认「行走方式」里树在哪一侧和镜头方向。"
+        ))
 
     def _infer_start_tile(self) -> None:
         """The start tile is under the character: the nearest visible tiles on both sides two spacings apart (the
@@ -620,42 +663,21 @@ class _SideRoute:
                 + (f" 脚下竖路={'/'.join(r.feet_turn)}" if r.feet_turn else "") + f" 砖=[{tiles}] {sight.ms:.0f}ms")
 
     # --- Checks every step -----------------------------------------------------------------------------------------
+    def clear_view(self, frame: Frame) -> Frame | None:
+        shown = clear_view(self.runtime, self.adapter, self.vision, self.net_guard, frame)
+        if shown is None:
+            self.log("网络恢复后重新对正镜头。", show=True)
+            lr.pitch_to_top_down(self.runtime, self.adapter, steps=4, dy_step=180)
+            self._new_leg()
+            self.align_yaw(6)
+        return shown
+
     def guards(self, frame: Frame) -> Frame | None:
         rt = self.runtime
-        match self.net_guard.check_and_recover(rt, frame, adapter=self.adapter, require_visual_hint=True):
-            case NetworkOk():
-                pass
-            case NetworkRecovered():
-                self.log("网络恢复后重新对正镜头。", show=True)
-                lr.pitch_to_top_down(rt, self.adapter, steps=4, dy_step=180)
-                self.track = sv.LegTrack(self.ahead)
-                self.walk_mark = (self.track, 0.0)
-                self.pending_turn = None
-                self.turn_bad = 0
-                self.turn_d = 0.0
-                self.no_road = 0
-                self.last_skew = None
-                self.yaw_flips = 0
-                self.last_rail = 0.0
-                self.stuck = 0
-                self.align_tries = 0
-                self.corner_tries = 0
-                self.end_waits = 0
-                self.break_vo()
-                self.align_yaw(6)
-                return None
-            case NetworkFatal() | NetworkStopped():
-                raise _Stop(False, "network_disconnected")
-            case _ as unreachable:
-                assert_never(unreachable)
-        if (
-            self.vision.tool_tab_ready
-            and not self.vision.is_tool_visible(frame, runtime=rt)
-            and callable(getattr(rt, "ocr", None))
-        ):
-            cleared, refreshed = dismiss_blocking_popup(rt, frame)
-            if cleared and refreshed is not None:
-                frame = refreshed
+        shown = self.clear_view(frame)
+        if shown is None:
+            return None
+        frame = shown
         if tc._has_vitality_exhausted_toast(rt, frame):
             raise _Stop(True, "vitality_exhausted", f"检测到「联机生机值已耗尽」提示，自动砍树停止（共 {self.trees} 处）。")
         ok, eaten, after = tc._ensure_stamina(
@@ -666,6 +688,23 @@ class _SideRoute:
         if not ok:
             raise _Stop(True, "no_stamina", f"体力不足且没有可吃的食物，自动砍树停止（共 {self.trees} 处）。")
         return after
+
+    def _new_leg(self) -> None:
+        """Forget what was read and tried on the leg so far: the position on it is not known any more."""
+        self.track = sv.LegTrack(self.ahead)
+        self.walk_mark = (self.track, 0.0)
+        self.pending_turn = None
+        self.turn_bad = 0
+        self.turn_d = 0.0
+        self.no_road = 0
+        self.last_skew = None
+        self.yaw_flips = 0
+        self.last_rail = 0.0
+        self.stuck = 0
+        self.align_tries = 0
+        self.corner_tries = 0
+        self.end_waits = 0
+        self.break_vo()
 
     # --- Main loop ----------------------------------------------------------------------------------------------
     def run(self) -> tc.TreeChoppingResult:
@@ -784,6 +823,14 @@ class _SideRoute:
             self.walk_from = (s0, self.mover.last)
         self.mover.settle(0.06)
 
+    def next_tile(self, stop: sv.EndRec | None) -> sv.TileRec | None:
+        return self.track.target(stop, BACK_PX)
+
+    def at_end(self, left_px: float) -> str:
+        """The road ends `left_px` ahead."""
+        del left_px
+        raise _Stop(True, "route_end", f"侧向平移：走到路线尽头，砍了 {self.trees} 处，完成。")
+
     def decide(self) -> str:
         self.end_wait_kept = False
         decision = self._decide()
@@ -853,7 +900,7 @@ class _SideRoute:
 
         # 4. Tiles.
         stop = tr.stop_at()
-        tgt = tr.target(stop, BACK_PX)
+        tgt = self.next_tile(stop)
         if tgt is not None:
             d = tgt.u - tr.s
             if abs(d) <= ALIGN_TOL_PX or (self.align_tries >= ALIGN_TRIES and abs(d) <= ALIGN_ACCEPT_PX) \
@@ -881,7 +928,7 @@ class _SideRoute:
                 reason, far = tr.ahead_end(sight)
                 goes_on = reason == "edge" or (far is not None and far > tr.fwd(stop.u) + sv.PASS_MARGIN_PX)
                 if tr.fwd(stop.u) <= END_NEAR_PX and stop.seen >= END_CONFIRM and not goes_on:
-                    raise _Stop(True, "route_end", f"侧向平移：走到路线尽头，砍了 {self.trees} 处，完成。")
+                    return self.at_end(tr.fwd(stop.u))
                 if goes_on and tr.fwd(stop.u) <= END_NEAR_PX:
                     # This frame sees the road running on past that end (a shadow across the road read as its end).
                     self.walk(CREEP_PX * self.ahead)
@@ -915,6 +962,11 @@ class _SideRoute:
                 stop.u = tr.s + dx
                 self.walk(dx)
                 return f"脚下的竖路差 {dx * self.ahead:+.0f}px，对准拐角"
+            if abs(d) <= 2 * CORNER_TOL_PX:
+                stop.looks += 1
+                if stop.looks > CORNER_LOOKS:
+                    self.corner_tries = 0
+                    return self.turn(stop)
             if abs(d) <= CORNER_TOL_PX:
                 # There, but no vertical road at the feet yet (a corner seen from afar reads short): a bit further.
                 if self.corner_tries >= CORNER_TRIES:
@@ -946,6 +998,11 @@ class _SideRoute:
 
         # 7. Nothing ahead: walk on; slower when the road ahead is covered or broken not far off.
         reason, far = tr.ahead_end(sight)
+        if far is None and reason in self.past_end_reasons and any(
+            r.kind == "stop" and not r.overruled and -PAST_END_PX <= tr.fwd(r.u) <= -sv.BEHIND_OK_PX for r in tr.ends
+        ):
+            # Close to the last tree the end shows only once or twice before the character hides it.
+            return self.at_end(0.0)
         if reason in ("hidden", "stop", "none") and (far is None or far < CRUISE_PX + 100):
             step = CREEP_PX if far is None or far < 160 else max(CREEP_PX, far - 120)
             self.walk(step * self.ahead)
@@ -1073,12 +1130,18 @@ class _SideRoute:
             raise _Stop(True, "max_trees_reached", f"已达到设定的砍树数量（{self.trees} 处），自动砍树完成。")
         return "砍树"
 
+    def road_is_above(self, looks: int) -> bool:
+        """The `looks`-th look without a road in sight: whether it is up the screen. After a chop it never is."""
+        del looks
+        return False
+
     def return_to_road(self) -> bool:
         mv = self.mover
+        blind = 0
         trail: list[str] = []
         prev_dy = last_cmd = None
         skip_learn = False  # The last press turned the character first or was cut by a pause.
-        for _ in range(6):
+        for _ in range(self.return_tries):
             if self.runtime.stopped:
                 return False
             frame = self.capture()
@@ -1092,8 +1155,10 @@ class _SideRoute:
                 self.break_vo()
                 return True
             if dy is None:
-                mv.vertical(-60.0, lo=0.18, hi=0.35)
-                trail.append("S")
+                blind += 1
+                up = self.road_is_above(blind)
+                mv.vertical(60.0 if up else -60.0, lo=0.18, hi=0.35)
+                trail.append("W" if up else "S")
                 prev_dy = last_cmd = None
             else:
                 dur, turned = mv.vertical(-dy, hi=0.5)

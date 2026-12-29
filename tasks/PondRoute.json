@@ -17,8 +17,10 @@
         "SixFishing_Settings",
         "SixFishing_Eat",
         "SixFishing_TravelFood",
+        "SixFishing_TargetQuality",
         "SixFishing_Strategy",
         "SixFishing_FastBite",
+        "SixFishing_RecordHarvest",
         "SixFishing_Debug"
       ]
     },
@@ -162,6 +164,46 @@
         }
       ]
     },
+    "SixFishing_TargetQuality": {
+      "type": "select",
+      "label": "$option.Fishing_TargetQuality.label",
+      "default_case": "all",
+      "cases": [
+        {
+          "name": "all",
+          "label": "$option.Fishing_TargetQuality.case.all",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "target_quality": "all"
+              }
+            }
+          }
+        },
+        {
+          "name": "gold_priority",
+          "label": "$option.Fishing_TargetQuality.case.gold_priority",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "target_quality": "gold_priority"
+              }
+            }
+          }
+        },
+        {
+          "name": "gold_only",
+          "label": "$option.CoastalFishing_TargetQuality.case.gold_only",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "target_quality": "gold_only"
+              }
+            }
+          }
+        }
+      ]
+    },
     "SixFishing_Strategy": {
       "type": "select",
       "label": "$option.SixFishing_Strategy.label",
@@ -226,6 +268,37 @@
             "MaaPetit_SixFishing": {
               "custom_action_param": {
                 "fast_bite": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_RecordHarvest": {
+      "type": "switch",
+      "advanced": true,
+      "label": "$option.Fishing_RecordHarvest.label",
+      "description": "$option.Fishing_RecordHarvest.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "record_harvest": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "record_harvest": false
               }
             }
           }

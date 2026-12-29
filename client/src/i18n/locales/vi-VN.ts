@@ -362,6 +362,7 @@ export default {
     "starseaIsletFilter": "Đảo nhỏ cụ thể",
     "allIslets": "Tất cả đảo nhỏ",
     "matchMode": "Chế độ khớp",
+    currentSeason: 'Mùa hiện tại: {{season}}',
     currentTimeFilter: 'Có thể gặp lúc này',
     "matchPool": "Nhóm theo bối cảnh (gồm loài luôn xuất hiện)",
     "matchExclusive": "Chỉ loài riêng của điều kiện",

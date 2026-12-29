@@ -35,7 +35,8 @@ def test_interface_reference():
 
 def test_custom_names_belong_only_to_custom_cases():
     routine = load("tasks/Routine.json")
-    for parent, child in (("Nav_Mode", "Nav_CustomNpc"), ("NpcChat_Target", "NpcChat_CustomName")):
+    for parent, child in (("Nav_Mode", "Nav_CustomNpc"), ("NpcChat_Target", "NpcChat_CustomName"),
+                          ("NpcChat_Rounds", "NpcChat_CustomRounds")):
         task = next(item for item in routine["task"] if parent in item.get("option", []))
         assert child not in task["option"]
         cases = routine["option"][parent]["cases"]

@@ -74,7 +74,7 @@ from maapetit.agent.cooking_text import CookingText
 from maapetit.agent.cuisine_catalog import CuisineCatalog, load_catalog
 from maapetit.agent.ingredient_groups import IngredientGroup, IngredientGroupError
 from maapetit.agent.next.l3.cooking_budget import KEEP_ALL, higher_keep
-from maapetit.agent.next.l3.cooking_slots import Survey
+from maapetit.agent.next.l3.cooking_slots import Survey, take_off
 from maapetit.agent.next.l3 import (
     INVENTORY_TABS,
     NO_RESERVE,
@@ -90,6 +90,7 @@ from maapetit.agent.next.l3 import (
     RecipeCatalogMacros,
     Reserve,
     SlotChoice,
+    SlotPlan,
     Stack,
     StoveMacros,
     Used,
@@ -700,15 +701,15 @@ class Settings:
     text: CookingText = field(default_factory=CookingText, compare=False, repr=False)
 
 
-def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Callable[[CookRun], None],
-          *, wait_for_menu: bool = True, choices: Sequence[SlotChoice] = (),
-          stage: Callable[[str], None] | None = None,
-          bar_expected: bool | None = None, account: Account | None = None,
-          slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0,
-          selected: dict[str, Survey] | None = None) -> CookRun:
+def cook_dish(stove: StoveMacros, settings: Settings, portions: int, progress: Callable[[CookRun], None],
+              *, wait_for_menu: bool = True, choices: Sequence[SlotChoice] = (),
+              stage: Callable[[str], None] | None = None,
+              bar_expected: bool | None = None, account: Account | None = None,
+              slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0,
+              selected: dict[str, Survey] | None = None, held: Sequence[SlotPlan] = ()) -> CookRun:
     """One dish at the stove. With ``account`` what each round used is taken off its inventory
-    record as the round ends (``Account.consume``), and said once the dish is done. ``rotate``: see
-    ``StoveMacros.cook``."""
+    record as the round ends (``Account.consume``), and said once the dish is done. ``rotate`` and
+    ``held``: see ``StoveMacros.cook``."""
     # A plan's portion count is an upper bound. Apply the stove's per-stack limit
     # to a single choice too, even when there is no replacement to rotate to.
     rotate = rotate or bool(choices)
@@ -717,7 +718,7 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
                    stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
                    mask_uid=settings.mask_uid, wait_for_menu=wait_for_menu, choices=choices,
                    bar_expected=bar_expected, rotate=rotate, stage=stage, text=settings.text,
-                   selected=selected, slot_names=slot_names)
+                   selected=selected, slot_names=slot_names, held=held)
     if account is None:
         return cook(progress=progress)
     noted = [0]
@@ -776,9 +777,9 @@ def run_single(stove: StoveMacros, show: Callable[..., None], settings: Settings
     t = settings.text
     title = t("自动做菜") + " · " + t("当前选中的菜")
     show(title)
-    return _cook(stove, settings, settings.max_portions,
-                 lambda run: show(f"{title}\n{_done(run, settings.max_portions, rounds, t)}"),
-                 account=account, rounds=rounds)
+    return cook_dish(stove, settings, settings.max_portions,
+                     lambda run: show(f"{title}\n{_done(run, settings.max_portions, rounds, t)}"),
+                     account=account, rounds=rounds)
 
 
 def _done(run: CookRun, target: int, rounds: int = 0, t: CookingText = CookingText()) -> str:
@@ -853,8 +854,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
             unlocked_now = unlocked.status == "unlocked"
             result.unlocked += unlocked_now
             for unit in unlocked.used:
-                if unit.name in selected:
-                    selected[unit.name] = selected[unit.name].after(unit.stars, unit.rank, 1)
+                take_off(selected, unit.name, unit.stars, unit.rank, 1)
             if unlocked.used and account is not None:
                 used = [Used(unit.name, unit.rank, unit.stars, 1) for unit in unlocked.used]
                 taken = set(account.consume(used, stove.log))
@@ -1001,9 +1001,9 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
         if refused is not None:
             return CookRun(), portions, refused
         if len({choice.part for choice in choices}) == len({choice.name for choice in choices}):
-            run = _cook(stove, settings, portions, lambda run: progress(run, portions), wait_for_menu=False,
-                        choices=choices, bar_expected=bar, account=account, slot_names=slot_names, stage=stage,
-                        selected=selected)
+            run = cook_dish(stove, settings, portions, lambda run: progress(run, portions), wait_for_menu=False,
+                            choices=choices, bar_expected=bar, account=account, slot_names=slot_names, stage=stage,
+                            selected=selected)
             if portions != entry.portions and run.stop_reason == "portions_reached":
                 run.stop_reason = "reserve_held"
             return run, portions, None
@@ -1077,12 +1077,12 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
             + (f"（{choice.reserve.describe()}）" if not choice.reserve.empty else "") for choice in turn.choices) + "。")
         before = replace(total)
         part = bool(turn.most) and (not portions or turn.most < portions)  # then others, to leave enough for each slot
-        run = _cook(stove, settings, turn.most if part else portions,
-                    lambda run, before=before: progress(replace(run, rounds=before.rounds + run.rounds,
-                                                                portions=before.portions + run.portions),
-                                                        target),
-                    wait_for_menu=False, choices=choices, bar_expected=bar, account=account,
-                    slot_names=slot_names, rotate=True, stage=stage, selected=selected)
+        run = cook_dish(stove, settings, turn.most if part else portions,
+                        lambda run, before=before: progress(replace(run, rounds=before.rounds + run.rounds,
+                                                                    portions=before.portions + run.portions),
+                                                            target),
+                        wait_for_menu=False, choices=choices, bar_expected=bar, account=account,
+                        slot_names=slot_names, rotate=True, stage=stage, selected=selected)
         total.rounds += run.rounds
         total.portions += run.portions
         total.notes.extend(run.notes)

@@ -24,7 +24,9 @@ from maapetit.agent.next.l2 import CatalogCard, CatalogPage, CookingCatalogVisio
 from maapetit.agent.next.l2 import cooking_resources
 from maapetit.agent.next.l3.checkpoint import Requirement, checkpoint
 from maapetit.agent.next.l3.cooking_stove import PREPARE_REQUIRES
-from maapetit.agent.next.wiring import album_scan, bag_scan, cooking_auto_cook, cooking_inventory_scan, cooking_recipe_scan
+from maapetit.agent.next.wiring import (
+    album_scan, bag_scan, cooking_auto_cook, cooking_inventory_scan, cooking_recipe_scan, cooking_value_cook,
+)
 from maapetit.agent.task_control import TaskStopped
 
 FRAME = np.zeros((720, 1280, 3), np.uint8)
@@ -109,6 +111,7 @@ class AssemblyTest(unittest.TestCase):
         "inventory scan": cooking_inventory_scan.assemble,
         "recipe scan": cooking_recipe_scan.assemble,
         "auto cook": cooking_auto_cook.assemble,
+        "value cook": cooking_value_cook.assemble,
         "album scan": album_scan.assemble,
         "backpack scan": bag_scan.assemble,
     }
@@ -133,9 +136,24 @@ class AssemblyTest(unittest.TestCase):
         self.assertIsNot(_adapters(first)[0], _adapters(second)[0])
 
 
+class KitchenListLayoutTest(unittest.TestCase):
+    def test_the_slot_lists_are_read_to_their_own_end(self):
+        from maapetit.agent.next.l2.cooking_inventory import EXPLORE_LIST, FREE_LIST, SLOT_LIST
+        from maapetit.agent.next.wiring import cooking
+
+        kitchen = cooking.kitchen(RecordingOps())  # type: ignore[arg-type]
+        slots, free = kitchen.stove.slots, kitchen.free
+        assert slots is not None
+        self.assertIs(slots._picker._list, SLOT_LIST)
+        self.assertIs(free._vision._picker._list, FREE_LIST)
+        free._vision.use_page("explore")  # the page of free cooking's list, not of the slot lists
+        self.assertEqual((free._vision._picker._list, slots._picker._list), (EXPLORE_LIST, SLOT_LIST))
+
+
 class KitchenOnDemandTest(unittest.TestCase):
     """Auto cook builds what it uses: the selected dish only the cooking screen; the recipe list,
-    the slot picker and free cooking when a plan first asks, once, over one stove vision."""
+    the slot picker and free cooking when a plan first asks, once, over one stove vision. The slot
+    lists have a picker and a list vision of their own: they end lower than free cooking's list."""
 
     def test_the_selected_dish_builds_neither_the_recipe_list_nor_the_slot_picker(self):
         from contextlib import contextmanager
@@ -168,9 +186,9 @@ class KitchenOnDemandTest(unittest.TestCase):
                 self.assertIsNotNone(kitchen.free)
                 self.assertIsNotNone(kitchen.stove.slots)
             self.assertEqual((built["DishAtlas"].load.call_count, built["CookingInventoryVision"].call_count,
-                              built["IngredientPicker"].call_count, built["FreeCookingVision"].call_count), (1, 1, 1, 1))
-            # The ingredient pictures come from the shared loader: the inventory and the picker ask it.
-            self.assertEqual(built["ingredient_pictures"].call_count, 2)
+                              built["IngredientPicker"].call_count, built["FreeCookingVision"].call_count), (1, 2, 2, 1))
+            # The ingredient pictures come from the shared loader: each list vision and each picker asks it.
+            self.assertEqual(built["ingredient_pictures"].call_count, 4)
             self.assertEqual(stoves.call_count, 1)
             self.assertIs(built["FreeCookingVision"].call_args.args[2], kitchen.stove._stove)
 

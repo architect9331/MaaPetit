@@ -335,8 +335,8 @@ class _VirtualTileWorld:
     def click(self, x: int, y: int, post_delay: float = 0.0) -> None:
         del x, y, post_delay
 
-    def ocr(self, roi=None, frame=None):
-        del roi, frame
+    def ocr(self, roi=None, frame=None, anchor="auto"):
+        del roi, frame, anchor
         return []
 
     def find_text(self, keywords, roi=None, frame=None, ignore_case=False):
