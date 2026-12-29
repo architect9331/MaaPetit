@@ -461,7 +461,10 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const changeVegetable = (rowId: string, patch: Partial<VegetableRowInput>) => setVegetables(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeFlower = (rowId: string, patch: Partial<{ flower: string; starCode: string }>) => setFlowers(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeConsignment = (rowId: string, patch: Partial<{ itemName: string; itemCount: string }>) => setConsignments(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
-  const marketImportEnabled = useAppStore((state) => marketSource(state.gameServer)) === 'cn';
+  const cnServerMarket = useAppStore((state) => marketSource(state.gameServer)) === 'cn';
+  // Desktop-only feature: the LAN web client has no import route (keeps the
+  // store hook unconditional while gating on isTauri).
+  const marketImportEnabled = isTauri() && cnServerMarket;
   const marketFill = useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity: savedIdentityRef.current });
   const publish = async () => {
     if (lock.current) return; setError('');

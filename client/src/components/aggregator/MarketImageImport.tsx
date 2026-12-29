@@ -100,12 +100,12 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
     // Native drops report physical pixels; never accept paths from the DOM (mirrors useDesignFiles).
     void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
       getCurrentWebview().onDragDropEvent(({ payload }) => {
-        if (disposed || payload.type !== 'drop' || !payload.paths[0]) return;
+        if (disposed || disabled || payload.type !== 'drop' || !payload.paths[0]) return;
         const el = document.elementFromPoint(payload.position.x / window.devicePixelRatio, payload.position.y / window.devicePixelRatio);
         if (!isMarketDropTarget(el, channel)) return;
         const path = payload.paths[0];
         void import('@/utils/tileArtDesktop').then(({ readDrop }) => readDrop(path, 'image'))
-          .then(file => void handleFile(file))
+          .then(file => { if (!disposed) void handleFile(file); })
           .catch(err => toast.error(t(err instanceof Error && err.message === 'size'
             ? 'aggregator.marketImage.tooLarge'
             : 'aggregator.marketImage.unsupportedType')));
