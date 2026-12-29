@@ -1334,6 +1334,154 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   gap: 8px;
 }
 
+/* 强调色全展开球阵。
+   球体的画法照搬 t3 code 的 ThemePreviewCircle：两层错位的径向渐变 + 模糊 + 放大，
+   由外圈裁掉溢出的模糊边缘。错位是「受光」的来源——居中的渐变只会像一块平涂圆片。
+   混色用 oklab 而不是 sRGB：饱和色向透明过渡时，sRGB 会中途穿过灰色，
+   这就是普通 rgb(.../50%) 渐变看着发脏的原因。 */
+.mp-accent-panel {
+  padding: 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.mp-accent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 14px 8px;
+}
+
+.mp-accent-orb-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mp-accent-orb-cell.is-dragging {
+  z-index: 1;
+  cursor: grabbing;
+}
+
+.mp-accent-orb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border-radius: 50%;
+  background: transparent;
+  transition: transform var(--mp-motion-press) var(--mp-ease);
+}
+.mp-accent-orb:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+/* 悬停只是轻微放大，和 t3 的 hover:scale-105 一致——动态感来自这里，不来自旋转。 */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-mp-motion='off']) .mp-accent-orb:hover {
+    transform: scale(1.06);
+  }
+  html:not([data-mp-motion='off']) .mp-accent-orb.is-selected:hover {
+    transform: none;
+  }
+}
+
+/* 球本体：圆形容器负责裁切，里面的渐变层被放大到 1.1 并模糊，溢出部分在这里被剪掉。 */
+.mp-accent-orb-orb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border-radius: 50%;
+  /* 边缘：亮色主题用内描边，暗色主题用更亮的描边，保证球与背景有分界。 */
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.08);
+}
+html.dark .mp-accent-orb-orb {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.18);
+}
+
+/* 渐变层：模糊 3px + 放大 1.1，由上面的 overflow:hidden 裁边。 */
+.mp-accent-orb-paint {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+/* 选中态：一圈内描边，不加投影、不缩放。 */
+.mp-accent-orb.is-selected .mp-accent-orb-orb {
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 0.1),
+    inset 0 0 0 2px var(--color-accent);
+}
+html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.14),
+    inset 0 0 0 2px var(--color-accent);
+}
+
+.mp-accent-orb-add .mp-accent-orb-orb {
+  border: 1px dashed var(--color-border-strong);
+  box-shadow: none;
+  color: var(--color-text-muted);
+}
+
+.mp-accent-orb-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  line-height: 1.35;
+  color: var(--color-text-secondary);
+}
+.mp-accent-orb.is-selected + .mp-accent-orb-name {
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+/* 自定义强调色的编辑 / 删除：悬停或聚焦时浮在球右上角，触屏常显。 */
+.mp-accent-orb-actions {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  display: flex;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity var(--mp-motion-press) var(--mp-ease);
+}
+.mp-accent-orb-cell:hover .mp-accent-orb-actions,
+.mp-accent-orb-cell:focus-within .mp-accent-orb-actions {
+  opacity: 1;
+}
+@media (any-hover: none) {
+  .mp-accent-orb-actions {
+    opacity: 1;
+  }
+}
+.mp-accent-orb-action {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-panel, var(--color-bg-primary));
+  color: var(--color-text-muted);
+  box-shadow: 0 0 0 1px var(--color-border);
+}
+.mp-accent-orb-action:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-accent-orb,
+  .mp-accent-orb-actions {
+    transition: none !important;
+  }
+}
+
 /* Unified WCAG AA semantic pills (backed by theme semantic tokens) */
 .mp-pill {
   display: inline-flex;

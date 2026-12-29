@@ -1,7 +1,6 @@
 import { useSettingMatch } from '@/components/settings/settingFilter';
 import clsx from 'clsx';
 import { WallpaperPad } from './WallpaperPad';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useWinterSnowSeason } from '@/utils/winterSnow';
 import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,24 +8,12 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { getAccentInfoList, type AccentColor, type CustomAccent } from '@/themes';
 import { UiScaleControl } from './UiScaleControl';
-import { SelectDropdown, type SelectDropdownOption } from '../../ui/SelectDropdown';
+import { AccentOrbGrid } from './AccentOrbGrid';
 import { Segmented } from '../../ui/Segmented';
 import { isTauri } from '@/utils/windowUtils';
 import { getApiBase } from '@/utils/backendApi';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
-
-/** Sentinel option value for the "add accent" row in the accent dropdown. */
-const ADD_ACCENT_VALUE = '__add-accent__';
-
-/**
- * The default 180px menu is too narrow for a selected custom accent: the selected
- * check, edit and delete controls all share the row with a hex-code name such as
- * `#5D4E6D`, which then wraps onto a second line. Give the accent list enough
- * width to keep the name on one line while still leaving long custom names room
- * to wrap gracefully.
- */
-const ACCENT_MENU_MIN_WIDTH = 210;
 
 interface AppearanceSectionProps {
   onOpenCreateAccentModal: () => void;
@@ -47,6 +34,7 @@ export function AppearanceSection({
     accentColor,
     setAccentColor,
     customAccents,
+    reorderCustomAccents,
     language,
     backgroundImage,
     setBackgroundImage,
@@ -61,6 +49,7 @@ export function AppearanceSection({
       accentColor: state.accentColor,
       setAccentColor: state.setAccentColor,
       customAccents: state.customAccents,
+      reorderCustomAccents: state.reorderCustomAccents,
       language: state.language,
       backgroundImage: state.backgroundImage,
       setBackgroundImage: state.setBackgroundImage,
@@ -79,87 +68,26 @@ export function AppearanceSection({
   );
 
   /**
-   * The accent list as dropdown options: a colour swatch on the left, the name on the
-   * right. The swatch shows both halves of a two-tone accent so a gradient accent is
-   * recognisable before it is applied.
-   *
-   * The swatch uses `box-shadow` for its edge rather than `border`: a border sits inside
-   * the element and the gradient is painted up to it, which leaves a ring of the element's
-   * own background showing between the colour and the edge.
+   * Every accent is visible at once. The orb grid replaced a dropdown because a menu hid
+   * the colours behind a click, which is the one thing a colour picker must not do.
    */
-  const accentOptions = useMemo<SelectDropdownOption[]>(() => {
-    const list: SelectDropdownOption[] = accentColors.map((accent) => {
-      const custom = customAccents.find((item) => item.name === accent.name);
-      return {
-        value: accent.name,
-        label: accent.label,
-        leading: (
-          <span
-            aria-hidden="true"
-            className="block size-4 shrink-0 rounded-full"
-            style={{
-              background: `linear-gradient(135deg, ${accent.color} 50%, ${accent.secondary ?? accent.color} 50%)`,
-              boxShadow: 'inset 0 0 0 1px rgba(0, 0, 0, 0.12)',
-            }}
-          />
-        ),
-        // A custom accent carries its own edit and delete affordances; a built-in one
-        // cannot be changed, so it has none.
-        trailing: custom ? (
-          <span className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              aria-label={t('settings.editCustomAccent', '编辑')}
-              title={t('settings.editCustomAccent', '编辑')}
-              className="grid size-6 place-items-center rounded-sm text-text-muted hover:bg-bg-hover hover:text-text-primary"
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenEditAccentModal(custom);
-              }}
-            >
-              <Pencil className="size-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label={t('settings.deleteCustomAccent', '删除')}
-              title={t('settings.deleteCustomAccent', '删除')}
-              className="grid size-6 place-items-center rounded-sm text-text-muted hover:bg-bg-hover hover:text-error"
-              onClick={(event) => {
-                event.stopPropagation();
-                onDeleteAccent(custom.id);
-              }}
-            >
-              <Trash2 className="size-3.5" aria-hidden="true" />
-            </button>
-          </span>
-        ) : null,
-      };
-    });
-
-    // Adding an accent is a choice in the same list, not a control beside it.
-    list.push({
-      value: ADD_ACCENT_VALUE,
-      label: t('settings.addCustomAccent'),
-      leading: (
-        <span
-          aria-hidden="true"
-          className="grid size-4 shrink-0 place-items-center rounded-full border border-dashed border-border-strong text-text-muted"
-        >
-          <Plus className="size-2.5" />
-        </span>
-      ),
-    });
-    return list;
-  }, [accentColors, customAccents, onOpenEditAccentModal, onDeleteAccent, t]);
-
-  /** Choosing the add entry opens the create dialog instead of selecting a colour. */
-  const chooseAccent = (value: string) => {
-    if (value === ADD_ACCENT_VALUE) {
-      onOpenCreateAccentModal();
-      return;
-    }
-    setAccentColor(value as AccentColor);
+  const chooseAccent = (name: string) => {
+    setAccentColor(name as AccentColor);
   };
+
+  const accentGrid = (
+    <AccentOrbGrid
+      accents={accentColors}
+      customAccents={customAccents}
+      selected={accentColor}
+      mode={theme === 'dark' ? 'dark' : 'light'}
+      onSelect={chooseAccent}
+      onAdd={onOpenCreateAccentModal}
+      onEdit={onOpenEditAccentModal}
+      onDelete={onDeleteAccent}
+      onReorder={reorderCustomAccents}
+    />
+  );
 
   const importSequence = useRef(0);
   const chooseBackground = async () => {
@@ -244,16 +172,10 @@ export function AppearanceSection({
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">{t('settings.accentColor')}</div>
           </div>
-          <div className="mp-set-row-right">
-            <SelectDropdown
-              ariaLabel={t('settings.accentColor')}
-              className="w-40 max-w-full"
-              value={accentColor}
-              options={accentOptions}
-              onChange={chooseAccent}
-              minMenuWidth={ACCENT_MENU_MIN_WIDTH}
-            />
-          </div>
+        </div>
+        {/* Every accent is on screen; nothing is hidden behind a trigger. */}
+        <div hidden={!show('settings.accentColor')} className="mp-accent-panel">
+          {accentGrid}
         </div>
       </div>
 
