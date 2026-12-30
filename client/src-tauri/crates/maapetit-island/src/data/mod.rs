@@ -18,7 +18,8 @@ pub struct Selection {
 }
 
 fn latest_catch<'a>(doc: &'a Value, daily: &'a Value, today: bool) -> &'a Value {
-    if !s(&doc["last_catch"], "name").is_empty() || !today {
+    let recorded = |v: &Value| !s(v, "name").is_empty() || !s(v, "time").is_empty();
+    if recorded(&doc["last_catch"]) || !today {
         return &doc["last_catch"];
     }
     daily["sessions"]
@@ -27,7 +28,7 @@ fn latest_catch<'a>(doc: &'a Value, daily: &'a Value, today: bool) -> &'a Value 
         .flatten()
         .rev()
         .map(|row| &row["last_catch"])
-        .find(|lc| !s(lc, "name").is_empty())
+        .find(|lc| recorded(lc))
         .unwrap_or(&doc["last_catch"])
 }
 fn n(v: &Value, k: &str) -> f64 {
@@ -66,25 +67,28 @@ fn version(row: &Value) -> String {
         format!("v{raw}")
     }
 }
-pub fn owned<'a>(doc: &'a Value, run: &str) -> Option<&'a Value> {
+pub fn owned_task<'a>(doc: &'a Value, run: &str, task: Option<u64>) -> Option<&'a Value> {
     let rows = doc["sessions"].as_array()?;
     rows.iter()
         .rev()
-        .find(|r| s(&r["meta"], "maa_run_id") == run)
+        .find(|r| {
+            s(&r["meta"], "maa_run_id") == run
+                && task.is_none_or(|id| r["meta"]["maa_task_id"] == id)
+        })
         .or_else(|| {
             let mut live = rows.iter().filter(|r| r["status"] == "running");
             let a = live.next()?;
-            (live.next().is_none()
-                && s(&a["meta"], "maa_run_id").is_empty()
-                && n(a, "revision") == 0.)
-                .then_some(a)
+            let owner = s(&a["meta"], "maa_run_id");
+            (live.next().is_none() && a["meta"]["maa_task_id"].is_null()
+                && (owner == run || (owner.is_empty() && n(a, "revision") == 0.)))
+            .then_some(a)
         })
 }
-fn pick<'a>(days: &'a Value, day: &str, run: Option<&str>) -> Option<(&'a str, &'a Value)> {
+fn pick<'a>(days: &'a Value, day: &str, run: Option<&str>, task: Option<u64>) -> Option<(&'a str, &'a Value)> {
     let docs = days.as_object()?;
     if let Some(run) = run {
         let (k, doc) = docs.get_key_value(day)?;
-        return Some((k, owned(doc, run)?));
+        return Some((k, owned_task(doc, run, task)?));
     }
     docs.iter()
         .flat_map(|(k, d)| {
@@ -125,6 +129,8 @@ fn hourly_with(doc: &Value, today: bool, beachcombing: bool, offset: i64) -> Vec
     };
     for row in rows {
         let mut hours = buckets(row);
+        // Daily buckets aggregate only sessions written with hourly support.
+        let add_hours = daily.is_empty() || hours.is_empty();
         if hours.is_empty() {
             let mut left = n(row, "duration_secs").min(86400.);
             let mut hits = n(row, "catches");
@@ -153,7 +159,7 @@ fn hourly_with(doc: &Value, today: bool, beachcombing: bool, offset: i64) -> Vec
         };
         let mut remaining = fails;
         for (i, &(h, c, d)) in hours.iter().enumerate() {
-            if daily.is_empty() {
+            if add_hours {
                 bins[h][0] += c;
                 bins[h][1] += d
             }
@@ -222,12 +228,13 @@ pub fn project(
     let offset = server_hours(server);
     let day = game_day(now, server);
     let days = &response["stats"]["days"];
-    let days = if run.is_some() && pick(days, &day, run).is_none() {
+    let selected = pick(days, &day, run, c["ownerTask"].as_u64());
+    let days = if run.is_some() && selected.is_none() {
         &Value::Null
     } else {
         days
     };
-    let (dk, row) = pick(days, &day, run).unwrap_or((&day, &Value::Null));
+    let (dk, row) = selected.unwrap_or((&day, &Value::Null));
     let daily = &days[if today { &day } else { dk }];
     let doc = if today { daily } else { row };
     let summary = if today { &daily["summary"] } else { doc };
@@ -365,7 +372,7 @@ pub fn project(
         .or(item["rarity"].as_str())
         .unwrap_or("normal");
     let total_sep: u64 = sp.counts.iter().sum();
-    let species_total = if total_sep > 0 { total_sep } else { hits };
+    let species_total = total_sep.max(hits);
     let escaped = n(summary, "escaped") as u64;
     let timeouts = n(summary, "timeouts") as u64;
     let catch_rate = if casts > 0 {
@@ -404,8 +411,10 @@ pub fn project(
             word_or("filterPurple", "紫 {{count}}").replace("{{count}}", &sp.counts[2].to_string()),
         ],
         "counts": sp.counts,
-        "gold_total": sp.gold_total,
-        "purple_total": sp.purple_total,
+        "total_catches": species_total,
+        "radiant_total": sp.counts[0].max(n(summary, "radiant_catches") as u64),
+        "gold_total": sp.gold_total.max(n(summary, "gold_rarity_catches") as u64),
+        "purple_total": sp.purple_total.max(n(summary, "purple_catches") as u64),
         "filter": 0,
         "items": sp.entries,
     });
@@ -420,11 +429,11 @@ pub fn project(
  "trendTitle":l("trendTitle"),"trendEmpty":l("trendEmpty"),"perHour":l("perHour"),"countUnit":word_or("countUnit", "条"),"trend":trend,"trendLabels":[l("seriesActual"),l("seriesEst"),l("seriesCatches"),l("seriesFails")],"analysis":analysis::panel(days,c,sel)})
 }
 
-fn pick_shore<'a>(days: &'a Value, day: &str, run: Option<&str>) -> Option<(&'a str, &'a Value)> {
+fn pick_shore<'a>(days: &'a Value, day: &str, run: Option<&str>, task: Option<u64>) -> Option<(&'a str, &'a Value)> {
     let docs = days.as_object()?;
     if let Some(run) = run {
         let (k, doc) = docs.get_key_value(day)?;
-        return Some((k, owned(doc, run)?));
+        return Some((k, owned_task(doc, run, task)?));
     }
     docs.iter()
         .flat_map(|(k, d)| {
@@ -470,12 +479,13 @@ pub fn project_beachcombing(
     let offset = server_hours(server);
     let day = game_day(now, server);
     let days = &response["stats"]["kinds"]["shore"]["days"];
-    let days = if run.is_some() && pick_shore(days, &day, run).is_none() {
+    let selected = pick_shore(days, &day, run, c["ownerTask"].as_u64());
+    let days = if run.is_some() && selected.is_none() {
         &Value::Null
     } else {
         days
     };
-    let (dk, row) = pick_shore(days, &day, run).unwrap_or((&day, &Value::Null));
+    let (dk, row) = selected.unwrap_or((&day, &Value::Null));
     let daily = &days[if today { &day } else { dk }];
     let doc = if today { daily } else { row };
     let summary = if today { &daily["summary"] } else { doc };
@@ -643,7 +653,7 @@ pub fn project_beachcombing(
         .or(item["rarity"].as_str())
         .unwrap_or("normal");
     let total_sep: u64 = sp.counts.iter().sum();
-    let species_total = if total_sep > 0 { total_sep } else { hits };
+    let species_total = total_sep.max(hits);
     let (raw_attempts, rate_hits, sum_unconfirmed) = if today {
         daily["sessions"]
             .as_array()
@@ -699,8 +709,10 @@ pub fn project_beachcombing(
             or_word("filterPurple", "紫 {{count}}").replace("{{count}}", &sp.counts[2].to_string()),
         ],
         "counts": sp.counts,
-        "gold_total": sp.gold_total,
-        "purple_total": sp.purple_total,
+        "total_catches": species_total,
+        "radiant_total": sp.counts[0].max(n(summary, "radiant_catches") as u64),
+        "gold_total": sp.gold_total.max(n(summary, "gold_rarity_catches") as u64),
+        "purple_total": sp.purple_total.max(n(summary, "purple_catches") as u64),
         "filter": 0,
         "items": sp.entries,
     });
@@ -745,7 +757,9 @@ pub fn project_beachcombing(
         "catchNotice": {
             "owner": format!("beach:{}:{}", today, s(row, "started_at")),
             "count": hits,
-            "label": if rare { name } else { "" }
+            "label": if rare { name } else { "" },
+            "rarity": last_rarity,
+            "radiant": last["radiant"] == true
         },
         "trendTitle": or_word("trendTitle", "每小时走势"),
         "trendEmpty": or_word("beachTrendEmpty", "开始自动赶海后，会画出每小时效率与收获曲线。"),

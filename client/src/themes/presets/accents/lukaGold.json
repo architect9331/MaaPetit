@@ -1,0 +1,26 @@
+{
+  "name": "lukaGold",
+  "label": {
+    "zh-CN": "塔法草地",
+    "zh-TW": "塔法草地",
+    "en-US": "Tafa Gold",
+    "ja-JP": "タファの金草",
+    "ko-KR": "타파 금빛",
+    "vi-VN": "Cỏ Vàng Tafa"
+  },
+  "default": "#c9a406",
+  "hover": "#ab8b05",
+  "cta": "#856c04",
+  "ctaHover": "#715c03",
+  "secondary": "#ebeb52",
+  "light": "#f7f2dc",
+  "lightDark": "#201a01",
+  "dark": {
+    "default": "#d9bf51",
+    "hover": "#e0ca6f",
+    "cta": "#917604",
+    "ctaHover": "#7d6604",
+    "secondary": "#efef71"
+  },
+  "texture": "luka"
+}

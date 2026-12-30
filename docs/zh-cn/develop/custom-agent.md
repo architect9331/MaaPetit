@@ -224,7 +224,7 @@ import maapetit.agent.recognition.demo_badge
 
 - **零新增推理依赖**：Python 运行包不打包 `onnxruntime`、`torch` 或 `onnx` wheel。加载和运行 `.onnx` 模型统一调用 `ort_ctypes.py`（自动探测并绑定 `maafw/onnxruntime_maa.dll`）。
 - **并发与回退保护**：跨函数缓存模型实例时须配合 `threading.Lock`，在锁内检查会话实例是否为 `None` 后再执行推理，并处理非 Windows 开发机或 DLL 缺失时的 `cv2.dnn` 回退或明确报错（可参考 `coastal_ai.py` 与 `tests/test_coastal_ai.py`）。
-- **UID 遮黑红线**：在动作中保存任何调试截图或采样帧前，必须先通过 `diagnostics.diagnostic_image(frame, full_frame=True)` 遮黑画面右下角 UID 区域，禁止直接把原始游戏帧写入磁盘或上报队列。
+- **UID 遮黑红线**：在动作中保存任何调试截图或采样帧前，必须先通过 `diagnostics.diagnostic_image(frame, full_frame=True)` 遮黑画面右下角和游戏内手机标题处的 UID，禁止直接把原始游戏帧写入磁盘或上报队列。游戏四周可能有黑边，函数不看像素判断，凡是游戏可能占的位置都遮这两处。任务拿到的画面是压成 `1280x720` 的，黑边没被认出来时会一起压进去，函数会向正在运行的任务取原截图的尺寸来补上。在自己开的线程里调用时取不到，要传入 `capture_size`。遮黑后的画面只用来保存和上报，不要再拿去识别。留给玩家的截图（例如焕彩鱼获）用 `capture_original_frame` 取得，没有黑边，拍下时手机也关着，传入 `phone_closed=True` 即可只遮右下角。
 
 ### 6. 复用 `game_audio` 采集游戏音频
 

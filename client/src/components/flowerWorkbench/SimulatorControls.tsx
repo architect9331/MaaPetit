@@ -20,7 +20,7 @@ import { FlowerOptimizationSettings } from '../FlowerOptimization';
 import { FlowerStock, RouteDetails, useFlowerCopy } from '../FlowerStock';
 import { handbookSelected } from '../handbook/HandbookUI';
 import { SelectDropdown } from '../ui/SelectDropdown';
-import { MIN_MAX_FLOWER_COUNT, type FlowerPlanModel } from './useFlowerPlan';
+import { MIN_MAX_FLOWER_COUNT, type FlowerPlanModel } from '@/features/flower/useFlowerPlan';
 
 function QuantityNumberInput({
   value,

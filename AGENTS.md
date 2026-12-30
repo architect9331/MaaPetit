@@ -51,7 +51,7 @@ cargo test --manifest-path client/src-tauri/Cargo.toml --workspace --locked
 - **分层框架（`agent/next/`）**：改这里的代码时，画面识别放 L2，多步操作放 L3，流程和策略放 L4，只有 L1 接触 `Runtime`；每层只导入本层和下一层，旧代码不导入这个包（`main.py` 只导入 `next/wiring`），由 `tests/test_next_layers.py` 检查。步骤多的新任务可以参考这套写法，不强制。
 - **双语与文档镜像**：修改 `$` 文案须同步 `resource/i18n/zh_cn.json` 与 `en_us.json`；`docs/zh-cn/` 与 `docs/en-us/` 保持 1:1 路径镜像并维护 `docs/nav.json`，文档正文禁用原始 HTML 标签。
 - **更新日志**：用户可见改动或需署名的内部重构在 `changelog.d/<slug>.<feat|opt|fix|refactor|docs>.md` 新增独立碎片（单级 `- ` 列表，无标题），不要直接修改 `CHANGELOG.md`。
-- **隐私与仓库卫生**：游戏截图与诊断图入库/保存前必须遮黑右下角玩家 UID（代码中调用 `diagnostics.diagnostic_image(frame, full_frame=True)`）；禁止提交 `.build/`、`artifacts/`、`config/`、`logs/`、`debug/`、密钥、本机路径及个人本地 AI 配置文件（如 `AGENTS.override.md`、`CLAUDE*.md`、`.cursor/`、`.mcp.json` 等）。
+- **隐私与仓库卫生**：游戏截图与诊断图入库/保存前必须遮黑玩家 UID，包括画面右下角和游戏内手机标题里名字下面的一行（代码中调用 `diagnostics.diagnostic_image(frame, full_frame=True)`）；禁止提交 `.build/`、`artifacts/`、`config/`、`logs/`、`debug/`、密钥、本机路径及个人本地 AI 配置文件（如 `AGENTS.override.md`、`CLAUDE*.md`、`.cursor/`、`.mcp.json` 等）。
 
 ## 深入文档
 

@@ -218,7 +218,7 @@ class FailurePictures:
         self.saved += 1
         name = f"p{page:02d}-{failure.kind}-{self.saved:02d}.png"
         try:
-            save_image(self.folder / name, failure.image, full_frame=False)  # crops already UID-masked
+            save_image(self.folder / name, failure.image, full_frame=False)  # crops of the list: no UID
         except (OSError, ValueError, cv2.error):
             return None
         return (self.relative / name).as_posix()

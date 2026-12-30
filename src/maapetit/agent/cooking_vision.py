@@ -1,7 +1,7 @@
 """Shared OpenCV cooking vision helpers for 《星布谷地》(Petit Planet).
 
 Kept in a registration-free module so resident assist (`daily/exploration.py`),
-standalone auto-cooking (`action/cooking.py`), and offline unit tests can
+auto-cooking (`next/l2/cooking_stove.py`), and offline unit tests can
 import it cleanly without re-running `@agent_action`.
 
 Detects:
@@ -1370,7 +1370,7 @@ class CookingSkipController:
     """Shared 3-stage cooking accelerator gated strictly on the cooking recipe screen.
 
     Stage 1 (`[Esc] 跳过 ⏭`) is ONLY allowed to trigger after the cooking main screen (`开始烹饪`)
-    has been observed (or explicitly armed by `AutoCookAction`), and the gate clears immediately
+    has been observed (or explicitly armed by auto-cooking), and the gate clears immediately
     whenever the 3D world `Tab` HUD reappears or the arming window expires. This prevents unrelated
     story/event cutscenes with `[Esc] 跳过` from ever triggering Esc or Stage 2 rapid Esc.
 

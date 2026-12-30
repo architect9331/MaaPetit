@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
+from maapetit.agent.cuisine_record import certain_account_key
 from maapetit.agent.file_io import write_json
 from maapetit.agent.message_log import write_message
 from maapetit.agent.navigation.models import GameWindowClosed
@@ -19,6 +20,7 @@ from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
 
 MAX_LINES = 120
+UID_LOOKS = 5
 
 
 def cache_path(*parts: str) -> Path:
@@ -63,6 +65,33 @@ class Macros(Protocol):
     def stopped(self) -> bool: ...
 
     def log(self, text: str) -> None: ...
+
+
+class AccountMacros(Protocol):
+    def account_key(self) -> str | None: ...
+
+
+def scan_account(macros: AccountMacros, note: Callable[[str], None]) -> str:
+    """Whose game a scan reads, settled before it starts: what it finds goes there whatever the client
+    has open when it is saved. The UID the game shows, or without any the account the client treats as
+    current, and then ``note`` says so.
+
+    A UID that is not the current account's has to read the same twice: one digit read wrong must not
+    start a record of its own. When it does not, nothing is scanned: somebody else may be logged in,
+    and what is theirs must not go into the current account's record."""
+    current = certain_account_key()
+    seen: set[str] = set()
+    for _ in range(UID_LOOKS):
+        shown = macros.account_key()
+        if shown is None:
+            continue
+        if shown == current or shown in seen:
+            return shown
+        seen.add(shown)
+    if seen or current is None:
+        raise MacroFailed("不知道现在登录的是哪个账号：没有读清游戏右下角的 UID。请回到主界面，让 UID 露出来，再扫描一次。")
+    note("没有读到游戏右下角的 UID，结果会存到客户端当前的账号。")
+    return current
 
 
 def run_scan(macros: Macros, report: ScanReport, scan: Callable[[], str]) -> bool:

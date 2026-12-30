@@ -606,7 +606,7 @@
     {"id": 30112, "name": "猴面包木", "category": "material", "quality": 1, "sellPrices": [5], "pinyin": "houmianbaomu", "pinyinInitials": "hmbm"},
     {"id": 30113, "name": "龙血树木", "category": "material", "quality": 1, "sellPrices": [5], "pinyin": "longxueshumu", "pinyinInitials": "lxsm"},
     {"id": 30114, "name": "仙人掌纤维", "category": "material", "quality": 1, "sellPrices": [5], "pinyin": "xianrenzhangxianwei", "pinyinInitials": "xrzxw"},
-    {"id": 30115, "name": "寒松木", "category": "material", "quality": 0, "sellPrices": [2], "pinyin": "hansongmu", "pinyinInitials": "hsm"},
+    {"id": 30115, "name": "寒松木", "category": "material", "quality": 1, "sellPrices": [5], "pinyin": "hansongmu", "pinyinInitials": "hsm"},
     {"id": 30128, "name": "碎石", "category": "material", "quality": 0, "sellPrices": [3], "pinyin": "suishi", "pinyinInitials": "ss"},
     {"id": 30129, "name": "石英", "category": "material", "quality": 1, "sellPrices": [20], "pinyin": "shiying", "pinyinInitials": "sy"},
     {"id": 30130, "name": "铁矿石", "category": "material", "quality": 1, "sellPrices": [20], "pinyin": "tiekuangshi", "pinyinInitials": "tks"},

@@ -2902,6 +2902,55 @@ def test_late_shell_reward_does_not_credit_a_more_recent_crab(run, blank):
     assert [p.kind for p in run._pending_clamps] == [1]
 
 
+@pytest.mark.parametrize("outcome", ["success", "timeout", "late_dialogue"])
+def test_cross_day_pending_clamp_preserves_origin_day_counts(tmp_path, run, blank, monkeypatch, outcome):
+    import json
+    from datetime import datetime, timedelta, timezone
+    from maapetit.agent.harvest_stats import HarvestSessionTracker, harvest_stats_path
+
+    start = datetime(2026, 12, 13, 5, 59, 59, tzinfo=timezone(timedelta(hours=8)))
+    t0 = beach.task_time.monotonic()
+    tracker = HarvestSessionTracker(
+        "shore",
+        mode="beachcombing",
+        root=tmp_path,
+        min_flush_interval_s=0.0,
+        clock=lambda: beach.task_time.monotonic() - t0,
+        now_dt=lambda: start + timedelta(seconds=beach.task_time.monotonic() - t0),
+    )
+    run._harvest_stats = tracker
+    _queue_clamp(run, blank, 4)
+    assert run._pending_clamps[0].session_id == tracker.session_id
+
+    if outcome == "success":
+        run.rt.sleep(2.0)  # 06:00:01 on the new game day
+        run._credit_clamp("椰子螺", blank, radiant=False, new=False, dialogue=False)
+    elif outcome == "timeout":
+        run.rt.sleep(3.0)  # 06:00:02 (> 2.8s confirm timeout)
+        run._expire_clamps(beach.task_time.monotonic())
+    else:
+        run.rt.sleep(3.0)  # 06:00:02 expires the clamp into _late_clamp
+        run._expire_clamps(beach.task_time.monotonic())
+        assert run._late_clamp is not None
+        run.rt.sleep(7.0)  # 06:00:09 (<= 15s late dialogue window)
+        hit = DialogueHit("typing", "arrow", 1, 1)
+        monkeypatch.setattr(beach, "wait_for_catch_dialogue_settle", lambda *_a, **_kw: (blank, None))
+        monkeypatch.setattr(beach, "_dialogue_species_info", lambda *_a, **_kw: ("椰子螺", False, True))
+        with pytest.raises(beach._Rescan):
+            run._handle_catch_dialogue(blank, hit)
+
+    assert tracker.finish()
+    days = json.loads(harvest_stats_path(tmp_path, "default").read_text(encoding="utf-8"))["kinds"]["shore"]["days"]
+    old = days["2026-12-12"]["sessions"][0]
+    new = days["2026-12-13"]["sessions"][0]
+    if outcome == "timeout":
+        assert (old["meta"]["attempts"], old["catches"], old["meta"]["unconfirmed"]) == (1, 0, 1)
+    else:
+        assert (old["meta"]["attempts"], old["catches"], old["meta"].get("unconfirmed", 0)) == (1, 1, 0)
+        assert old["species"] == {"椰子螺": 1}
+    assert (new["meta"]["attempts"], new["catches"], new["meta"].get("unconfirmed", 0)) == (0, 0, 0)
+
+
 def test_fishing_contour_is_the_default_route():
     assert beach._Options.parse({}).contour_patrol
     assert beach._Options().contour_patrol
@@ -3657,9 +3706,9 @@ def test_exit_frame_uses_last_good_capture_without_recapturing_or_leaking_uid(ru
     assert data["screenshot"] in run.rt.log.call_args.args[0]
     assert data["rechase_confidence_percent"] == 18
     saved = cv2.imdecode(np.fromfile(tmp_path / data["screenshot"], dtype=np.uint8), cv2.IMREAD_COLOR)
-    _, (x, y, w, h) = diagnostic_image(last, full_frame=True)
+    _, boxes = diagnostic_image(last, full_frame=True)
     assert saved[0, 0].mean() == pytest.approx(210, abs=2)
-    assert saved[y + h // 2, x + w // 2].max() < 4
+    assert boxes and all(saved[y + h // 2, x + w // 2].max() < 4 for x, y, w, h in boxes)
     assert last.min() == 210 and len(list(tmp_path.glob("*.jpg"))) == 1
 
 

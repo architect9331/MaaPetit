@@ -698,6 +698,165 @@ class NoBatchControlTest(unittest.TestCase):
         self.assertEqual((run.stop_reason, macros.batches), ("portions_reached", [1]))
 
 
+class DayRuntime(BarRuntime):
+    """A dish whose 今日熟练度 fills with 5 portions: the game then shows 今日熟练度已满 above
+    开始烹饪. ``lost`` are the portions (from 0, in the order cooked) that turn out 奇怪的料理 or a
+    奇迹盛宴 and do not count; ``counted`` is what the day had before. ``mastered_after`` counted
+    portions bring a dish that starts without batch controls to 掌握."""
+
+    def __init__(self, menu, cutscene, *, lost=(), counted=0, mastered_after=None, **kwargs):
+        super().__init__(menu, cutscene, **kwargs)
+        self.lost, self.counted, self.mastered_after = set(lost), counted, mastered_after
+
+    def click(self, x, y, *, post_delay=0.0):
+        rounds, first = len(self.cooked), sum(self.cooked)
+        sent = super().click(x, y, post_delay=post_delay)
+        if len(self.cooked) > rounds:
+            self.counted += sum(portion not in self.lost for portion in range(first, sum(self.cooked)))
+            if self.bar is None and self.mastered_after is not None and self.counted >= self.mastered_after:
+                self.bar = 1
+        return sent
+
+    def ocr(self, *, roi, frame, anchor="world"):
+        if self.counted >= 5 and frame.shape[0] >= 100 and tuple(roi) != BACKPACK_TOAST_ROI:
+            return [SimpleNamespace(text="今日熟练度已满", score=0.95)]
+        return super().ocr(roi=roi, frame=frame, anchor=anchor)
+
+
+class FillTheDayTest(unittest.TestCase):
+    """Without a limit and with 今日熟练度已满时停止 on: 5 portions, then 1 a round until the game says
+    the day is full, so that a portion that did not count is made up for without cooking 4 too many."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.screens = StoveScreens()
+        StoveScreens.setUpClass()
+        cls.vision = StoveScreens.vision
+
+    menu = UpstreamFixesTest.menu
+
+    def runtime(self, **kwargs):
+        return DayRuntime(self.menu(), self.screens._make_skip_screen(), **kwargs)
+
+    def run_single(self, rt, portions=0, **params):
+        return SelectedPortionsTest.run_single(self, rt, portions, stop_when_daily_full=True, **params)  # type: ignore[arg-type]
+
+    def test_five_that_all_count_fill_the_day_in_one_round(self):
+        rt = self.runtime()
+        run = self.run_single(rt)
+        self.assertEqual((rt.cooked, run.portions, run.stop_reason), ([5], 5, "daily_proficiency_full"))
+        self.assertTrue(any("先做 5 份，之后每轮 1 份，做到今日熟练度已满" in text for text in rt.logs), rt.logs)
+        self.assertFalse(any("之后每轮只做 1 份" in text for text in rt.logs), rt.logs)
+
+    def test_each_portion_that_did_not_count_is_made_up_for_with_one(self):
+        for lost, cooked in (({2}, [5, 1]), ({0, 4}, [5, 1, 1]), ({1, 5}, [5, 1, 1])):  # the last: a made-up one lost too
+            with self.subTest(lost=lost):
+                rt = self.runtime(lost=lost)
+                run = self.run_single(rt)
+                self.assertEqual((rt.cooked, run.portions, run.stop_reason),
+                                 (cooked, sum(cooked), "daily_proficiency_full"))
+                self.assertEqual(sum("游戏还没有显示「今日熟练度已满」" in text for text in rt.logs), 1)
+
+    def test_fewer_a_round_make_up_the_five_first(self):
+        rt = self.runtime(bar=3, most=3, lost={0})  # the ingredients allow 3 at a time
+        self.run_single(rt)
+        self.assertEqual(rt.cooked, [3, 2, 1])
+
+    def test_a_dish_that_gets_its_batch_controls_on_the_way(self):
+        """Below 掌握 a cook makes 1. The controls appear once enough portions counted; what the day
+        still lacks is then cooked together, and what did not count one by one."""
+        for lost, mastered_after, cooked in (((), 5, [1] * 5), ({1}, 5, [1] * 6), ((), 2, [1, 1, 3]),
+                                             ({0}, 2, [1, 1, 1, 2, 1])):
+            with self.subTest(lost=lost, mastered_after=mastered_after):
+                rt = self.runtime(bar=None, lost=lost, mastered_after=mastered_after)
+                run = self.run_single(rt)
+                self.assertEqual((rt.cooked, run.portions, run.stop_reason),
+                                 (cooked, sum(cooked), "daily_proficiency_full"))
+
+    def test_a_limit_or_a_batch_left_alone_keeps_the_rounds_as_they_were(self):
+        for params, cooked in (({"portions": 12}, [5, 5]), ({"max_rounds": 3}, [5, 5]), ({"auto_max_batch": False}, [5, 5])):
+            with self.subTest(params=params):
+                rt = self.runtime(lost={0})
+                self.run_single(rt, **params)
+                self.assertEqual(rt.cooked, cooked)
+
+    def test_a_batch_that_cannot_be_set_ends_neither_the_dish_nor_the_plan(self):
+        """What a round makes is only a wish here: a bar that does not read, one that does not move and one
+        that is missing at 掌握 cook on as they come, as they did before the day had any say in it."""
+        for bar, tier, cooked, said in (({"readable": False}, None, [5, 5], 2),
+                                        ({"minus_lands": False, "lost": {2}}, None, [5, 5, 5], 1),  # the first dish lacks one
+                                        ({"bar": None}, 2, [1] * 10, 2)):
+            with self.subTest(bar=bar):
+                rt = self.runtime(**bar)
+
+                class Catalog(FakeCatalog):
+                    def select_dish(self, *args):
+                        rt.counted = 0
+                        return super().select_dish(*args)
+
+                stove = CookingStoveVision(RuntimeOps(rt), self.vision)
+                result = run_plan(Catalog(), StoveMacros(stove, StoveTimings(settle=0, double_check=0, poll=0)),
+                                  lambda *args: None, settings_from({"stop_when_daily_full": True}),  # type: ignore[arg-type]
+                                  [PlanEntry("甲", 0), PlanEntry("乙", 0)], RunPlanTest.RECIPES, proficiency=lambda recipe: tier)
+                self.assertEqual((rt.cooked, result.endings), (cooked, ["daily_proficiency_full"] * 2))
+                self.assertEqual(sum("之后不限份数，接着做" in text for text in rt.logs), said)
+
+    def test_the_selected_dish_goes_on_too_when_its_batch_cannot_be_set(self):
+        for bar, cooked in (({"readable": False}, [5]), ({"minus_lands": False, "lost": {2}}, [5, 5])):
+            with self.subTest(bar=bar):
+                rt = self.runtime(**bar)
+                run = self.run_single(rt)
+                self.assertEqual((rt.cooked, run.stop_reason), (cooked, "daily_proficiency_full"))
+
+    def test_the_rounds_go_back_to_five_when_the_game_never_says_that_the_day_is_full(self):
+        """Its words did not read, or it does not say them of this dish: no reason to cook all there is one by one."""
+        kitchen = CookWithChoicesTest().kitchen(20)
+        macros = KitchenMacros(kitchen)
+        run = macros.cook(wait_for_menu=False, choices=[ChooseIngredientTest.CHOICE], singles_after=5)
+        self.assertEqual((run.stop_reason, run.portions, macros.batches),
+                         ("ingredients_exhausted", 20, [5, 1, 1, 1, 1, 1, 5, 5]))
+        self.assertEqual(sum("之后每轮照常最多做 5 份" in text for text in kitchen.logs), 1)
+
+    def test_when_a_dish_is_cooked_to_fill_the_day(self):
+        from maapetit.agent.next.l4.cooking_auto_cook import fills_day
+        on = settings_from({"stop_when_daily_full": True})
+        self.assertEqual([fills_day(on, False, tier) for tier in (None, 1, 2, 3, 4)], [True, True, True, True, False])
+        self.assertFalse(fills_day(on, True))
+        self.assertFalse(fills_day(settings_from({}), False))
+        self.assertFalse(fills_day(settings_from({"stop_when_daily_full": True, "auto_max_batch": False}), False))
+
+    def test_the_plan_fills_the_day_of_each_dish_without_a_target(self):
+        rt = self.runtime(lost={3})
+        stove = CookingStoveVision(RuntimeOps(rt), self.vision)
+        macros = StoveMacros(stove, StoveTimings(settle=0, double_check=0, poll=0))
+        settings = settings_from({"stop_when_daily_full": True})
+        result = run_plan(FakeCatalog(), macros, lambda *args: None, settings,  # type: ignore[arg-type]
+                          [PlanEntry("甲", 0)], RunPlanTest.RECIPES)
+        self.assertEqual((rt.cooked, result.endings), ([5, 1], ["daily_proficiency_full"]))
+        self.assertEqual(result.lines, ["甲：6 份（2 轮），今日熟练度已满"])
+
+    def test_the_plan_leaves_other_dishes_as_they_were(self):
+        class Stove(FakeStove):
+            def cook(self, **kwargs):
+                self.after.append(kwargs["singles_after"])
+                return super().cook(**kwargs)
+
+        stove = Stove({}, {})
+        stove.after = []
+        tiers = {"甲": 3, "乙": 4, "丙": 3}
+        run_plan(FakeCatalog(), stove, lambda *args: None,  # type: ignore[arg-type]
+                 settings_from({"stop_when_daily_full": True}),
+                 [PlanEntry("甲", 0), PlanEntry("乙", 0), PlanEntry("丙", 5)], RunPlanTest.RECIPES, proficiency=tiers.get)
+        self.assertEqual(stove.after, [5, None, None])
+
+    def test_chosen_ingredients_go_in_one_by_one_after_the_five(self):
+        kitchen = CookWithChoicesTest().kitchen(8)
+        macros = KitchenMacros(kitchen)
+        run = macros.cook(wait_for_menu=False, choices=[ChooseIngredientTest.CHOICE], singles_after=5)
+        self.assertEqual((run.stop_reason, run.portions, macros.batches), ("ingredients_exhausted", 8, [5, 1, 1, 1]))
+        self.assertEqual(kitchen.stacks[ChooseIngredientTest.SALMON1][3], 0)
+
+
 class ProficiencyPriorTest(unittest.TestCase):
     """What the account record says of a dish's batch controls."""
 
@@ -2446,6 +2605,126 @@ class LaterRoundsTest(unittest.TestCase):
                 self.assertEqual(kitchen.stacks[self.SALMON1][3], 6)
 
 
+class DayKitchen(FakeKitchen):
+    """``FakeKitchen`` with a 今日熟练度 for each dish, of whose portions the first ``lost`` do not count, and a batch
+    bar that goes wrong once ``after`` rounds are cooked: "stuck" where it stands, "unread", or "gone" from a dish
+    that the record has at 掌握. After ``times`` settings it works again. ``made`` is what each click of 开始烹饪
+    made, by dish: as many as the bar stands at, whatever was read off it."""
+
+    BLUE, SALMON, PERCH = ChooseIngredientTest.BLUE, ChooseIngredientTest.SALMON1, ChooseIngredientTest.PERCH
+
+    def __init__(self, bad="", *, after=0, times=99, lost=1, salmon=7):
+        stacks = {self.BLUE: ("蓝带荷包鱼", 1, 0, 40), self.SALMON: ("鲑鱼", 1, 0, salmon), self.PERCH: ("黄脚立", 1, 0, 60)}
+        super().__init__({center: stack for center, stack in stacks.items() if stack[3]}, ())
+        self.bad, self.after, self.times, self.lost = bad, after, times, lost
+        self.made: list[list[int]] = []
+
+    def select(self):
+        """Another dish: the game puts its own choice into the slots."""
+        self.made.append([])
+        self.slot[:], self.other[:] = [self.BLUE] * self.most(), [self.PERCH] * self.most()
+
+    @property
+    def fault(self):
+        return self.bad if self.times > 0 and sum(len(rounds) for rounds in self.made) >= self.after else ""
+
+    no_bar = property(lambda self: self.fault == "gone", lambda self, value: None)
+
+    def set_quantity(self, observation, button, target, **kwargs):
+        from maapetit.agent.next.l2.cooking_stove import Quantity
+        fault = self.fault
+        if fault not in ("stuck", "unread"):
+            return super().set_quantity(observation, button, target, **kwargs)
+        self.times -= 1
+        shows = (self.bar, "read") if fault == "stuck" else (None, "unread")
+        return Quantity(observation, button, 3, None, *shows)
+
+    def maximize(self, observation, button, *, delay):
+        return self.set_quantity(observation, button, 5)
+
+    def batch(self, observation, button):
+        from maapetit.agent.next.l2 import Batch
+        return Batch("unread") if self.fault == "unread" else super().batch(observation, button)
+
+    def dish_status(self, observation, button):
+        return "daily_full" if sum(self.made[-1]) - self.lost >= 5 else "cookable"
+
+    def cook(self, batch):
+        made = 1 if self.no_bar else self.bar
+        assert batch in (None, made), f"counted {batch}, made {made}"
+        super().cook(made)
+        self.made[-1].append(made)
+
+
+class FillTheDayWithinALimitTest(unittest.TestCase):
+    """What a round makes for the day is a wish, but how many portions the dish may make at all is not: past that the
+    game would use what is to be kept, or what was not chosen. So a batch that cannot be had ends such a dish, and
+    only that: the plan goes on, and a dish without a limit goes on as the screen shows."""
+
+    RECIPES = Recipes({"甲": "simple", "乙": "simple"},
+                      {"甲": [["蓝带荷包鱼", "鲑鱼"], ["黄脚立"]], "乙": [["蓝带荷包鱼"], ["黄脚立"]]})
+    KEEP = {"鲑鱼": Reserve((0, 3, 0, 0))}  # 乙 has no slot for it
+    LINE = "份数读不出来或调不动，做多了会用到要保留或没选的食材"
+
+    def cook(self, kitchen, *, stock=None, chosen=(), dishes="甲乙"):
+        """The plan over ``kitchen``. ``stock``: 鲑鱼 is kept back, and 甲 may make so many portions of the 蓝带荷包鱼 that
+        the game put in; ``chosen``: the ingredients for the first slot of 甲."""
+        class Catalog(FakeCatalog):
+            def select_dish(self, *args):
+                kitchen.select()
+                return super().select_dish(*args)
+
+        keep = {} if stock is None else self.KEEP
+        choices = {"甲": (self.RECIPES._choice(0, chosen[0], ("蓝带荷包鱼", "鲑鱼"), keep, tuple(chosen[1:])),) if chosen else ()}
+        account = None if stock is None else SimpleNamespace(
+            stock=lambda name, rank: stock, consume=lambda used, log: [], update_stock=lambda surveys, log: None)
+        return run_plan(Catalog(), KitchenMacros(kitchen), lambda *args: None,  # type: ignore[arg-type]
+                        settings_from({"stop_when_daily_full": True}),
+                        [PlanEntry(dish, 0, choices.get(dish, ())) for dish in dishes], self.RECIPES, keep=keep,
+                        account=account, proficiency=lambda dish: 2)  # type: ignore[arg-type]
+
+    def test_a_reserve_holds_when_the_batch_fails_after_the_first_round(self):
+        """5 of the 7 that 甲 may make are made, one of them did not count, and no batch can be had any more."""
+        for bad, second in (("stuck", [5, 5]), ("unread", [5, 5]), ("gone", [1] * 6)):
+            with self.subTest(bad=bad):
+                kitchen = DayKitchen(bad, after=1)
+                result = self.cook(kitchen, stock=7)
+                self.assertEqual((kitchen.made, result.endings), ([[5], second], ["batch_unsafe", "daily_proficiency_full"]))
+                self.assertEqual((result.lines or [""])[0], f"甲：5 份（1 轮），{self.LINE}")
+
+    def test_what_was_made_still_counts_when_the_batch_fails_only_once(self):
+        for bad in ("stuck", "unread"):
+            with self.subTest(bad=bad):
+                kitchen = DayKitchen(bad, after=1, times=1, lost=99)
+                result = self.cook(kitchen, stock=7, dishes="甲")
+                self.assertEqual((kitchen.made, result.endings), ([[5, 2]], ["reserve_held"]))  # 7 in all, not 5 and 7 more
+
+    def test_a_dish_with_chosen_ingredients_is_left_and_the_plan_goes_on(self):
+        for bad, after, first in (("stuck", 0, [5]), ("stuck", 1, [5]), ("unread", 0, []), ("unread", 1, [5]),
+                                  ("gone", 0, []), ("gone", 1, [5])):
+            with self.subTest(bad=bad, after=after):
+                kitchen = DayKitchen(bad, after=after)
+                result = self.cook(kitchen, chosen=("鲑鱼",))
+                self.assertEqual((kitchen.made[0], result.endings), (first, ["batch_unsafe", "daily_proficiency_full"]))
+                self.assertEqual(kitchen.stacks[kitchen.SALMON][3], 7 - sum(first))
+                self.assertIn(self.LINE, (result.lines or [""])[0])
+
+    def test_only_the_wish_is_dropped_as_long_as_the_batch_is_within_the_limit(self):
+        """A bar stuck at 5 makes no single portions, but as many full rounds as without the day's wish."""
+        for kitchen, how, made, ending in (
+                (DayKitchen("stuck", salmon=20), {"chosen": ("鲑鱼",)}, [5, 5], "daily_proficiency_full"),
+                (DayKitchen("stuck", lost=99), {"stock": 12}, [5, 5], "batch_unsafe"),
+                (DayKitchen("stuck", lost=99), {"stock": 10}, [5, 5], "reserve_held")):
+            with self.subTest(how=how, ending=ending):
+                result = self.cook(kitchen, dishes="甲", **how)
+                self.assertEqual((kitchen.made, result.endings), ([made], [ending]))
+                self.assertIn("甲：10 份（2 轮）", (result.lines or [""])[0])
+
+    def test_the_plan_tells_the_batch_and_not_an_ingredient_that_ran_out_before(self):
+        result = self.cook(DayKitchen("unread", salmon=0), chosen=("鲑鱼", "蓝带荷包鱼"), dishes="甲")
+        self.assertEqual(result.lines, [f"甲：0 轮，{self.LINE}"])
+
+
 class StarReserveTest(unittest.TestCase):
     """A reserve per star level, and a star range of the ingredient's own, at the stove."""
 
@@ -3624,8 +3903,8 @@ class TaskEndingTest(unittest.TestCase):
         "skipped": ("hq_warning_modal", "blue_slot", "purple_slot", "gold_slot", "no_slots", "unknown_slot",
                     "ingredient_choice_failed", "free_cook_skipped"),
         "failed": ("missing_templates", "cooking_ui_not_found", "cooking_ui_closed", "quantity_not_set",
-                   "quantity_unknown", "batch_bar_missing", "cook_start_no_response", "hq_confirm_no_response",
-                   "round_timeout", "start_stale", "cook_other_dish", "ingredient_picker_failed"),
+                   "quantity_unknown", "batch_bar_missing", "batch_unsafe", "cook_start_no_response",
+                   "hq_confirm_no_response", "round_timeout", "start_stale", "cook_other_dish", "ingredient_picker_failed"),
         "unknown": ("cook_start_unknown", "cook_unverified"),
     }
 
@@ -3859,6 +4138,12 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual([round_cap(left) for left in (12, 7, 2, None)], [5, 5, 2, 5])
         self.assertEqual(round_cap(5, 3, 4), 3)  # the slots hold only 3
         self.assertEqual(round_cap(None, 5, 2), 2)  # the stock allows 2
+
+    def test_the_cap_of_a_round_that_fills_the_day(self):
+        from maapetit.agent.next.l3.cooking_budget import day_cap
+        self.assertEqual([day_cap(5, done) for done in (0, 3, 5, 9, 10)], [5, 2, 1, 1, 5])
+        self.assertEqual([day_cap(-3, done) for done in (0, 1, 2)], [1, 1, 5])  # 8 of them made with another ingredient
+        self.assertIsNone(day_cap(None, 3))
 
 
 class StaleAimTest(unittest.TestCase):

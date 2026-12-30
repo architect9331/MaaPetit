@@ -1263,7 +1263,7 @@ fn startup_prunes_stale_cached_icons_across_legacy_and_manifest_updates() {
     assert!(state.icon_manifest_ready.load(Ordering::Acquire));
     assert_eq!(
         std::fs::read(icons_dir.join("manifest.json")).unwrap(),
-        ICON_MANIFEST_RAW.as_bytes()
+        icon_manifest()
     );
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1304,7 +1304,7 @@ fn concurrent_cold_start_icon_downloads_write_manifest_once_without_tmp_collisio
         let icons_dir = dir.join("icons");
         assert_eq!(
             std::fs::read(icons_dir.join("manifest.json")).unwrap(),
-            ICON_MANIFEST_RAW.as_bytes()
+            icon_manifest()
         );
         for entry in std::fs::read_dir(&icons_dir).unwrap() {
             let name = entry.unwrap().file_name().to_string_lossy().into_owned();

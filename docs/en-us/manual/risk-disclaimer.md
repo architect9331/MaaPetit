@@ -1,6 +1,6 @@
 # MaaPetit Risk Disclaimer
 
-Version 1.0 | Revised December 22, 2026
+Version 1.0 | Revised December 27, 2026
 
 This Disclaimer is entered into between you and the MaaPetit Project Team ("the Team") regarding usage risks, technical support boundaries, and liability limits for MaaPetit, and applies together with the [User Agreement](user-agreement.md). Please read this Disclaimer before enabling automation features for the first time. You may ask the Team to explain any terms that materially affect your rights.
 
@@ -40,7 +40,7 @@ Unofficial modified builds, patches, repacks, and remote piloting services may i
 
 1. **Remote Control.** Paired devices can view screens, inspect logs, change settings, and run tasks with the client's existing permissions. Both the built-in desktop Web server and the headless daemon (`maapetitd`) serve plain HTTP only without built-in LAN TLS certificate support; use them only on trusted local networks, never expose ports directly to the public internet, and place a reverse proxy in front if HTTPS is needed. If unexpected connections occur, unpair devices under Settings -> Remote Access, stop the Web server, and restart as prompted.
 2. **Notifications and External Integrations.** QQ bots, WeChat ClawBot, ServerChan Max, custom webhooks, and other receivers may retain notification content, task results, and remote commands; misconfiguration can send messages to unintended recipients. Enabling MCP write access for external AI tools can also change subsequent task selections and parameters.
-3. **Screenshots and Logs.** Automatic UID masking only covers the standard lower-right region and may miss UIDs under unusual layouts, resolutions, or cropping; nicknames, island names, chat messages, or other window contents may still appear in screenshots or logs. Review files carefully before exporting or sharing. Enabling Error & Crash Diagnostics or Visual Scene Sampling may automatically upload screenshots as detailed in the [Privacy and Telemetry Policy](privacy-policy.md).
+3. **Screenshots and Logs.** Automatic UID masking only covers the standard lower-right region and the title of the in-game phone, and may miss UIDs under unusual layouts, resolutions, or cropping; nicknames, island names, chat messages, or other window contents may still appear in screenshots or logs. Review files carefully before exporting or sharing. Enabling Error & Crash Diagnostics or Visual Scene Sampling may automatically upload screenshots as detailed in the [Privacy and Telemetry Policy](privacy-policy.md).
 
 ## 5. Service Warranties and Liability Boundaries
 

@@ -86,6 +86,7 @@
     "数量没能调到要做的份数": ["Không chỉnh được số phần cần nấu", "Could not set portions", "無法設定份數", "数量を設定できません", "수량 설정 실패"],
     "数量条上的份数读不出来": ["Không đọc được số phần trên thanh số lượng", "Could not read portions", "讀不到份數", "数量を読み取れません", "수량 인식 실패"],
     "料理记录说这道菜已到「掌握」，画面上却没有数量条": ["Dữ liệu cho biết món đã thành thạo nhưng màn hình không có thanh số lượng", "Mastered dish but no quantity bar", "已掌握但未顯示數量條", "習得済みですが数量バーがありません", "습득한 요리에 수량 표시줄이 없습니다"],
+    "份数读不出来或调不动，做多了会用到要保留或没选的食材": ["Không đọc hoặc chỉnh được số phần. Nấu quá nhiều sẽ dùng vào nguyên liệu cần giữ hoặc không được chọn", "Could not read or set portions. Cooking too many would use reserved or unchosen ingredients", "讀不到或無法設定份數，做多了會用到保留或未選的食材", "数量を読み取れないか設定できません。作りすぎると確保分や選んでいない食材を消費します", "수량을 읽거나 설정하지 못했습니다. 너무 많이 만들면 보관할 재료나 선택하지 않은 재료를 사용하게 됩니다"],
     "点击开始烹饪后结果不明，请到背包核对食材": ["Chưa xác định được kết quả sau khi nhấn Bắt đầu nấu. Hãy kiểm tra nguyên liệu trong túi.", "Start result unknown. Check your bag.", "開始後結果不明，請查看背包。", "開始結果が不明です。バッグを確認してください。", "시작 결과를 알 수 없습니다. 가방을 확인하세요."],
     "开火前画面一直在变，没有点击": ["Màn hình liên tục thay đổi nên trợ lý chưa nhấn nấu", "Screen changed before start. No click sent.", "開始前畫面持續變化，未點選。", "画面が変化したため開始を押していません", "화면이 바뀌어 시작을 누르지 않았습니다"],
     "指定食材没有完成": ["Chưa chọn xong nguyên liệu chỉ định", "Ingredient selection incomplete", "指定食材未完成", "食材選択が未完了です", "재료 선택 미완료"],

@@ -1,7 +1,9 @@
 import { SortControl } from '@/components/ui/SortControl';
 import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useAppStore } from '@/stores/appStore';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { creatureCollection } from '@/modules/creature/collection';
+import { areaForCreature, useCreatureBrowser } from '@/modules/creature/useCreatureBrowser';
+import { useCreaturePlans } from '@/modules/creature/useCreaturePlans';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { PageHeaderTabs } from '@/components/ui/PageFrame';
@@ -12,40 +14,26 @@ import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { creatureCardInfo, creatureThumbClass, creatureRankTagClass } from './handbook/creatureCardInfo';
 import { CreatureCard } from './handbook/CreatureCard';
 import { CreatureAlbum } from './handbook/CreatureAlbum';
-import { albumKindLabel, albumKinds, compareAlbumSlots } from '@/utils/creatureAlbum';
+import { albumKindLabel, albumKinds } from '@/utils/creatureAlbum';
 import { AlbumControls } from './handbook/AlbumControls';
+import { BagControls, BagLine, useBagEntry } from './living/BagControls';
+import { loadBagShelves } from '@/services/bagService';
 import { HandbookBatchMarkButton } from './handbook/HandbookBatchMarkButton';
 import { handbookCreatureDescription, handbookName, isVietnameseLanguage } from '@/utils/handbook';
 import {
-  creatureAreaFilters,
-  creatureAreas,
   creatureById,
-  creatureInArea,
   creatureKinds,
   creatures,
-  creatureSeasonAt,
-  creatureSets,
   creatureStarseaScopes,
-  creatureTimeOfDay,
-  createDefaultCreatureFilters,
-  filterCreatures,
-  getHabitatsForKind,
-  isCreatureAvailableInSeason,
   type CreatureAreaFilter,
   type CreatureFilters,
   type CreatureMatchMode,
   type CreatureSortMode,
 } from '@/utils/handbookCreatures';
-import { creatureGiftReactions, usesWikiCreatures } from '@/utils/handbookNeighborGifts';
-import { neighbors } from '@/utils/handbookNeighbors';
-import { countGifts, EMPTY_NEIGHBOR_GIFT_FILTER, matchesGiftFilter } from '@/utils/neighborGifts';
-import { getIsletCreatureIds, isletById, islets, isletsForCreature } from '@/utils/handbookStarsea';
-import {
-  buildPlanFromFilters,
-  summarizeCreaturePool,
-  type FarmingPlan,
-} from '@/utils/creaturePlanner';
+import { usesWikiCreatures } from '@/utils/handbookNeighborGifts';
+import { isletsForCreature } from '@/utils/handbookStarsea';
 import { DialogFrame } from './ui/DialogFrame';
+import { CreatureExcludeSection, CreatureExcludeTrigger } from './handbook/CreatureExcludeFilter';
 import { CreaturePlannerPanel } from './handbook/CreaturePlannerPanel';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { NeighborGiftSelect } from './handbook/NeighborGiftSelect';
@@ -65,8 +53,6 @@ import {
 } from './handbook/HandbookUI';
 
 const IDS = new Set(creatureById.keys());
-const PAGE_SIZE = 36;
-const MAX_COMPARE_PLANS = 3;
 
 /** Creature catalog sources are published in Chinese; unknown ones are shown as-is. */
 const HIGHLIGHT_LABELS: Readonly<Record<'zh-TW' | 'en' | 'ja' | 'ko' | 'vi', Readonly<Record<string, string>>>> = {
@@ -162,45 +148,11 @@ export function CreatureWorkbenchModal({
   const { t, i18n } = useTranslation();
   const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const isPage = variant === 'page';
-  const gameServer = useAppStore((state) => state.gameServer);
-  const sunHours = useAppStore((state) => {
-    const tasks = state.instances.find((instance) => instance.id === state.activeInstanceId)?.selectedTasks;
-    for (const task of tasks ?? []) {
-      const option = task.optionValues.InlandLakeFishing_SunHours ?? task.optionValues.TreeChopping_SunHours;
-      if (option?.type === 'input') return option.values;
-    }
-  });
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!open) return;
-    // Align updates with local midnight even when the handbook opened mid-minute.
-    let timer: number;
-    function refresh() {
-      window.clearTimeout(timer);
-      const ms = Date.now();
-      setNow(ms);
-      timer = window.setTimeout(refresh, 60_000 - ms % 60_000);
-    }
-    refresh();
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [open]);
   const [mode, setMode] = useState<WorkbenchMode>('browse');
   const [id, setId] = useState(initialCreatureId);
   const [layout, setLayout] = useState<HandbookLayout | 'album'>('grid');
   const [albumMode, setAlbumMode] = useState<'detailed' | 'compact'>('detailed');
   const inAlbum = layout === 'album';
-  const [page, setPage] = useState(0);
-  const currentSeason = creatureSeasonAt(now);
-  useEffect(() => setPage(0), [currentSeason]);
-  const [selectedIsletId, setSelectedIsletId] = useState<string>('any');
-  const [neighborGift, setNeighborGift] = useState(EMPTY_NEIGHBOR_GIFT_FILTER);
-  const [plannerArea, setPlannerArea] = useState<CreatureAreaFilter>('all');
-  const [targetIds, setTargetIds] = useState<string[]>([]);
-  const [pinnedPlans, setPinnedPlans] = useState<FarmingPlan[]>([]);
   const { owned, toggle, mark, saveFailed } = useHandbookProgress(
     'maapetit-creature-owned-v1',
     IDS,
@@ -211,18 +163,15 @@ export function CreatureWorkbenchModal({
     },
   );
 
-  const [selectedFilters, setFilters] = useState<CreatureFilters>(() => {
-    const target = initialCreatureId ? creatureById.get(initialCreatureId) : undefined;
-    const area = target ? creatureAreas.find((a) => creatureInArea(target, a)) : undefined;
-    return createDefaultCreatureFilters(area ?? 'all');
-  });
-  const liveTime = creatureTimeOfDay(now, gameServer, sunHours);
-  const followTime = selectedFilters.time === 'current';
-  // Counts, the catalog and the planner all need a concrete time, including after a day/night change.
-  const filters = useMemo(
-    () => followTime ? { ...selectedFilters, time: liveTime } : selectedFilters,
-    [selectedFilters, followTime, liveTime],
-  );
+  const {
+    filters, change, resetAllFilters, hasNonDefaultFilters, excludeControls, currentSeason, liveTime, followTime,
+    habitatOptions, sortedIslets, selectedIsletId, selectIslet, neighborGift, giftCounts, selectGift,
+    visible, poolSummary, counts, pageItems, maxPage, shownPage, setPage,
+  } = useCreatureBrowser(open, language, owned, inAlbum, initialCreatureId);
+  const {
+    plannerArea, setPlannerArea, targetIds, pinnedPlans, plannerBadgeCount, toggleTarget, addTargets,
+    removeTargets, togglePinPlan, clearTargets, clearPinnedPlans, currentScenarioPinned, atLimit, toggleScenario,
+  } = useCreaturePlans(filters, selectedIsletId, owned);
 
   const lastAppliedJumpSeqRef = useRef<number>(0);
   const initializedModalRef = useRef(false);
@@ -239,16 +188,8 @@ export function CreatureWorkbenchModal({
     }
     if (initialCreatureId === undefined) return;
     setId(initialCreatureId);
-    if (initialCreatureId) {
-      const target = creatureById.get(initialCreatureId);
-      const area = target ? creatureAreas.find((a) => creatureInArea(target, a)) : undefined;
-      if (area) {
-        setFilters((prev) => ({
-          ...prev,
-          area: prev.area === 'all' ? 'all' : area,
-        }));
-      }
-    }
+    const area = areaForCreature(initialCreatureId);
+    if (area && filters.area !== 'all' && filters.area !== area) change('area', area);
   }, [open, isPage, jumpSeq, initialCreatureId]);
 
   const creature = id ? creatureById.get(id) : undefined;
@@ -259,183 +200,22 @@ export function CreatureWorkbenchModal({
     id: kind,
     label: inAlbum && kind !== 'all' ? t(albumKindLabel[kind]) : label(kind),
   }));
-  const habitatOptions = useMemo(() => getHabitatsForKind(filters.kind), [filters.kind]);
-  const isletAllowedIds = useMemo(() => {
-    if (filters.area !== 'starsea' || selectedIsletId === 'any') return undefined;
-    const islet = isletById.get(selectedIsletId);
-    return islet ? new Set(getIsletCreatureIds(islet)) : undefined;
-  }, [filters.area, selectedIsletId]);
-
-  const giftCounts = useMemo(
-    () => countGifts(creatures, neighbors.map((neighbor) => neighbor.id), creatureGiftReactions),
-    [],
+  const { set, total, collected, linkedMembers } = creatureCollection(
+    creature, owned, inAlbum, mode === 'planner' ? null : currentSeason,
   );
-  // 当季可遇和友邻喜好只筛图鉴。刷取规划仍按原有情景条件计算。
-  const browseIds = useMemo(
-    () => new Set(
-      creatures
-        .filter((item) =>
-          isCreatureAvailableInSeason(item, currentSeason) &&
-          matchesGiftFilter(neighborGift, (neighborId) => creatureGiftReactions(item, neighborId)),
-        )
-        .map((item) => item.id),
-    ),
-    [currentSeason, neighborGift],
-  );
-  const allowedIds = useMemo(
-    () => isletAllowedIds
-      ? new Set([...isletAllowedIds].filter((entry) => browseIds.has(entry)))
-      : browseIds,
-    [isletAllowedIds, browseIds],
-  );
-
-  const sortedIslets = useMemo(
-    () =>
-      [...islets].sort((a, b) =>
-        handbookName(a.names, language).localeCompare(handbookName(b.names, language), language),
-      ),
-    [language],
-  );
-
-  const visible = useMemo(
-    () => filterCreatures(filters, owned, allowedIds),
-    [filters, owned, allowedIds],
-  );
-  const poolSummary = useMemo(() => summarizeCreaturePool(visible, owned), [visible, owned]);
-
-  const counts = useMemo(
-    () =>
-      creatureAreaFilters.map((area) => ({
-        area,
-        count: filterCreatures(
-          {
-            ...filters,
-            area,
-            starseaScope: area === 'starsea' ? filters.starseaScope : 'any',
-          },
-          owned,
-          area === 'starsea' ? allowedIds : browseIds,
-        ).length,
-      })),
-    [filters, owned, allowedIds, browseIds],
-  );
-
-  const currentScenarioPlan = useMemo(
-    () =>
-      buildPlanFromFilters(filters, owned, {
-        isletId: filters.area === 'starsea' && selectedIsletId !== 'any' ? selectedIsletId : undefined,
-        targetIds,
-      }),
-    [filters, owned, selectedIsletId, targetIds],
-  );
-  const currentScenarioPinned = useMemo(
-    () => pinnedPlans.some((plan) => plan.id === currentScenarioPlan.id),
-    [pinnedPlans, currentScenarioPlan.id],
-  );
-
-  const hasNonDefaultFilters =
-    filters.area !== 'all' ||
-    filters.kind !== 'all' ||
-    filters.query.trim().length > 0 ||
-    filters.progress !== 'all' ||
-    filters.time !== 'any' ||
-    filters.weather !== 'any' ||
-    filters.rank !== 'any' ||
-    (filters.habitat ?? 'any') !== 'any' ||
-    (filters.starseaScope ?? 'any') !== 'any' ||
-    selectedIsletId !== 'any' ||
-    neighborGift.neighbor !== null ||
-    (filters.matchMode ?? 'pool') !== 'pool' ||
-    (!inAlbum && (filters.sortBy ?? 'default') !== 'default');
-
-  const maxPage = Math.max(0, Math.ceil(visible.length / PAGE_SIZE) - 1);
-  const shownPage = Math.min(page, maxPage);
-  const set = creature?.set ? creatureSets.get(creature.set) : undefined;
-  const members = set ? creatures.filter((item) => item.set === set.id) : [];
-  if (inAlbum) members.sort(compareAlbumSlots);
-  const collected = members.filter((item) => owned.has(item.id)).length;
-  const linkedMembers = mode === 'planner'
-    ? members
-    : members.filter((item) => isCreatureAvailableInSeason(item, currentSeason));
   const encounterIslets = creature ? isletsForCreature(creature.id) : [];
   const isCreatureTargeted = creature ? targetIds.includes(creature.id) : false;
-
-  function change<K extends keyof CreatureFilters>(key: K, value: CreatureFilters[K]) {
-    setFilters((previous) => {
-      const next: CreatureFilters = { ...previous, [key]: value };
-      if (key === 'kind') {
-        const allowedHabitats = getHabitatsForKind(value as CreatureFilters['kind']);
-        if (next.habitat && next.habitat !== 'any' && !allowedHabitats.includes(next.habitat)) {
-          next.habitat = 'any';
-        }
-      }
-      if (key === 'area' && value !== 'starsea') {
-        next.starseaScope = 'any';
-        setSelectedIsletId('any');
-      }
-      if (key === 'starseaScope' && value !== 'any') {
-        setSelectedIsletId('any');
-      }
-      return next;
-    });
-    setPage(0);
-  }
-
-  function resetAllFilters() {
-    setFilters(createDefaultCreatureFilters('all'));
-    setSelectedIsletId('any');
-    setNeighborGift(EMPTY_NEIGHBOR_GIFT_FILTER);
-    setPage(0);
-  }
-
-  function toggleTarget(creatureId: string) {
-    setTargetIds((previous) =>
-      previous.includes(creatureId)
-        ? previous.filter((entry) => entry !== creatureId)
-        : [...previous, creatureId],
-    );
-  }
-
-  function addTargets(ids: readonly string[]) {
-    if (ids.length === 0) return;
-    setTargetIds((previous) => {
-      const existing = new Set(previous);
-      const next = [...previous];
-      for (const id of ids) {
-        if (existing.has(id) || !creatureById.has(id)) continue;
-        existing.add(id);
-        next.push(id);
-      }
-      return next.length === previous.length ? previous : next;
-    });
-  }
-
-  function removeTargets(ids: readonly string[]) {
-    if (ids.length === 0) return;
-    setTargetIds((previous) => {
-      const removing = new Set(ids);
-      const next = previous.filter((entry) => !removing.has(entry));
-      return next.length === previous.length ? previous : next;
-    });
-  }
+  const inBag = useBagEntry(creature?.id ?? null);
+  useEffect(() => {
+    if (open) void loadBagShelves();
+  }, [open]);
 
   function openPlannerForCreature(creatureId: string) {
-    setTargetIds((previous) => (previous.includes(creatureId) ? previous : [...previous, creatureId]));
+    addTargets([creatureId]);
     setId(null);
     setMode('planner');
   }
 
-  function togglePinPlan(plan: FarmingPlan) {
-    setPinnedPlans((previous) => {
-      if (previous.some((entry) => entry.id === plan.id)) {
-        return previous.filter((entry) => entry.id !== plan.id);
-      }
-      if (previous.length >= MAX_COMPARE_PLANS) return previous;
-      return [...previous, plan];
-    });
-  }
-
-  const plannerBadgeCount = targetIds.length + pinnedPlans.length;
   const areaLabel = (area: CreatureAreaFilter) => (area === 'all' ? label('allAreas') : label(area));
 
   const detailContent = creature && (
@@ -459,6 +239,7 @@ export function CreatureWorkbenchModal({
             {creature.highlights.map((h) => localizeHighlight(h, language)).join(' · ')}
           </p>
         )}
+        <BagLine entry={inBag} />
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -534,13 +315,13 @@ export function CreatureWorkbenchModal({
       {set && (
         <HandbookSection title={`${t('handbook.collection')} · ${handbookName(set.names, language)}`}>
           <p className="text-sm">
-            {t('handbook.collectedCount', { count: collected, total: members.length })}
+            {t('handbook.collectedCount', { count: collected, total })}
           </p>
           <progress
             className="h-2 w-full accent-accent"
             aria-label={t('handbook.collection')}
             value={collected}
-            max={members.length}
+            max={total}
           />
           <div className="flex flex-wrap gap-2">
             {linkedMembers.map((item) => (
@@ -625,7 +406,7 @@ export function CreatureWorkbenchModal({
           />
         ) : undefined
       }
-      actions={isPage ? <AlbumControls /> : undefined}
+      actions={isPage ? <><BagControls section="creatures" /><AlbumControls /></> : undefined}
     >
       {!isPage && detailContent ? (
         detailContent
@@ -644,14 +425,14 @@ export function CreatureWorkbenchModal({
               onToggleTarget={toggleTarget}
               onAddTargets={addTargets}
               onRemoveTargets={removeTargets}
-              onClearTargets={() => setTargetIds([])}
+              onClearTargets={clearTargets}
               onToggleOwned={(creatureId) => {
                 const target = creatureById.get(creatureId);
                 toggle(creatureId, target ? handbookName(target.names, language) : undefined);
               }}
               onOpenCreature={(creatureId) => setId(creatureId)}
               onTogglePinPlan={togglePinPlan}
-              onClearPinnedPlans={() => setPinnedPlans([])}
+              onClearPinnedPlans={clearPinnedPlans}
               onJumpToStarsea={onJumpToStarsea}
             />
           ) : (
@@ -693,13 +474,13 @@ export function CreatureWorkbenchModal({
                     {visible.length > 0 && (
                       <button
                         type="button"
-                        disabled={!currentScenarioPinned && pinnedPlans.length >= MAX_COMPARE_PLANS}
+                        disabled={atLimit}
                         data-mp-tooltip={
-                          !currentScenarioPinned && pinnedPlans.length >= MAX_COMPARE_PLANS
+                          atLimit
                             ? t('handbook.compareLimitHint')
                             : undefined
                         }
-                        onClick={() => togglePinPlan(currentScenarioPlan)}
+                        onClick={toggleScenario}
                         className={clsx(
                           'mp-btn mp-btn-sm',
                           currentScenarioPinned &&
@@ -789,13 +570,7 @@ export function CreatureWorkbenchModal({
                       <SelectDropdown
                         ariaLabel={t('handbook.starseaIsletFilter')}
                         value={selectedIsletId}
-                        onChange={(val) => {
-                          setSelectedIsletId(val);
-                          if (val !== 'any') {
-                            setFilters((previous) => ({ ...previous, starseaScope: 'any' }));
-                          }
-                          setPage(0);
-                        }}
+                        onChange={selectIslet}
                         align="start"
                         minMenuWidth={160}
                         triggerClassName={SELECT_CLASS}
@@ -836,10 +611,7 @@ export function CreatureWorkbenchModal({
                     value={neighborGift}
                     counts={giftCounts}
                     triggerClassName={SELECT_CLASS}
-                    onChange={(next) => {
-                      setNeighborGift(next);
-                      setPage(0);
-                    }}
+                    onChange={selectGift}
                   />
 
                   <SelectDropdown
@@ -886,6 +658,12 @@ export function CreatureWorkbenchModal({
                     <span className="text-caption opacity-75">{label(liveTime)}</span>
                   </button>
 
+                  <CreatureExcludeTrigger
+                    open={excludeControls.excludeOpen}
+                    count={excludeControls.exclusionCount}
+                    onToggleOpen={excludeControls.toggleExcludeOpen}
+                  />
+
                   {hasNonDefaultFilters && (
                     <button
                       type="button"
@@ -897,6 +675,15 @@ export function CreatureWorkbenchModal({
                     </button>
                   )}
                 </div>
+
+                <CreatureExcludeSection
+                  open={excludeControls.excludeOpen}
+                  exclusions={excludeControls.activeExclusions}
+                  dimensions={excludeControls.dimensions}
+                  onToggle={excludeControls.toggleExclude}
+                  onClear={excludeControls.clearExclusions}
+                  variant="browse"
+                />
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-text-secondary tabular-nums">
@@ -951,7 +738,7 @@ export function CreatureWorkbenchModal({
                       <span className="text-right">{t('handbook.creatureColPrice')}</span>
                     </div>
                     <div className="flex flex-col gap-3.5 @[940px]:gap-2 pt-2 pr-2 @[940px]:pt-0 @[940px]:pr-0">
-                      {visible.slice(shownPage * PAGE_SIZE, (shownPage + 1) * PAGE_SIZE).map((item) => {
+                      {pageItems.map((item) => {
                         const displayName = handbookName(item.names, language);
                         const { rankText, locText, seasonPart, timePart, isSeasonRestricted, isTimeRestricted } =
                           creatureCardInfo(item, language, t);
@@ -1054,7 +841,7 @@ export function CreatureWorkbenchModal({
                   </div>
                 ) : (
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 pt-2 pr-2 items-stretch" data-creature-grid="true">
-                    {visible.slice(shownPage * PAGE_SIZE, (shownPage + 1) * PAGE_SIZE).map((item) => (
+                    {pageItems.map((item) => (
                       <CreatureCard
                         key={item.id}
                         item={item}

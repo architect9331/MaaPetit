@@ -337,10 +337,10 @@ pub async fn sync_fishing_overlay(
         return Ok(());
     };
 
+    // The coordinator also owns the subscription cache. Unsubscribing here can
+    // lose a disable/enable pair between ticks and leave telemetry off forever.
     if needs_coordinator || app.get_webview_window(OVERLAY_WINDOW_LABEL).is_some() {
         ensure_coordinator_running(&app);
-    } else {
-        super::super::debug::set_fishing_island_telemetry_consumer(&app, false);
     }
     Ok(())
 }

@@ -436,6 +436,7 @@ class _PendingClamp:
     pursuit: int
     kind: int | None
     issued: float
+    session_id: str | None = None
 
 
 def _yaw_step(
@@ -620,6 +621,7 @@ class _BeachRun:
         *,
         pier_segmenter: CoastalSegmenterAI | None = None,
         harvest_tracker: HarvestSessionTracker | None = None,
+        maa_task_id: int | None = None,
         summary_path: Path | None = None,
         screenshot_dir: Path | None = None,
     ) -> None:
@@ -723,6 +725,7 @@ class _BeachRun:
                     "shore",
                     mode="beachcombing",
                     meta={
+                        "maa_task_id": maa_task_id,
                         "target_mode": options.target_mode,
                         "patrol_direction": options.patrol_direction,
                         "max_catches": options.max_catches,
@@ -764,10 +767,8 @@ class _BeachRun:
     def _sync_harvest_meta(self) -> None:
         tracker = self._harvest_stats
         meta = getattr(tracker, "meta", None)
-        if not isinstance(meta, dict):
+        if tracker is None or not isinstance(meta, dict):
             return
-        meta["attempts"] = self.attempts
-        meta["unconfirmed"] = self.unconfirmed
         meta["max_catches"] = self.options.max_catches
         if self.patrol_dir in ("ccw", "cw"):
             meta["patrol_direction"] = self.patrol_dir
@@ -1559,6 +1560,9 @@ class _BeachRun:
             if expired.number == self.attempts:
                 self._late_clamp = expired
             self.unconfirmed += 1
+            if isinstance(self._harvest_stats, HarvestSessionTracker):
+                self._harvest_stats.record_clamp_unconfirmed(session_id=expired.session_id)
+                self._sync_harvest_meta()
             if save:
                 self._save_summary("running")
             self.rt.log(f"赶海第 {expired.number} 次出钳未确认收获（已过 {now - expired.issued:.2f} 秒）。")
@@ -1578,11 +1582,16 @@ class _BeachRun:
             self._toast_gap = 0
             self._unreadable_toast = False
             self._next_toast_ocr = ts + 0.18
+        session_id: str | None = None
+        if isinstance(self._harvest_stats, HarvestSessionTracker):
+            _, session_id = self._harvest_stats.record_clamp_attempt()
+            self._sync_harvest_meta()
         self._pending_clamps.append(_PendingClamp(
             clamp_no,
             self._active_pursuit or clamp_no,
             target.class_id if target is not None else None,
             ts,
+            session_id=session_id,
         ))
         self._last_registered_clamp = clamp_no
         self.next_status = ts + 0.35
@@ -1715,6 +1724,7 @@ class _BeachRun:
         # still lets _observe_clamps() / _expire_clamps() settle it.
         self._register_clamp(frame, target)
         # Persist the input before confirmation, even if focus is lost immediately.
+        self._sync_harvest_meta()
         self._save_summary("running")
         self._emit_hud(
             "clamping",
@@ -2606,6 +2616,8 @@ class _BeachRun:
                 "y": round(target.center[1]),
                 "claw_warning": lobster_warning(target) is not None,
                 "cautious": entry_strategy.cautious,
+                "dist_px": None,
+                "move_mode": None,
             },
             clear_timer=True,
             force=True,
@@ -2782,6 +2794,8 @@ class _BeachRun:
                     and appeared - late.issued <= 15.0):
                 self._late_clamp = None
                 self.unconfirmed -= 1
+                if isinstance(self._harvest_stats, HarvestSessionTracker):
+                    self._harvest_stats.reopen_clamp_unconfirmed(session_id=late.session_id)
                 self._pending_clamps.append(late)
                 self.rt.log(f"首次捕获展示晚到，补记第 {late.number} 次出钳。")
             if self._pending_clamps:
@@ -2861,7 +2875,12 @@ class _BeachRun:
             if self._harvest_stats.account_key == "default":
                 self._harvest_stats.try_detect_account(self.rt, frame=frame)
             self._sync_harvest_meta()
-            self._harvest_stats.record_catch(name, is_radiant=radiant, is_new=new)
+            if isinstance(self._harvest_stats, HarvestSessionTracker) and pending.session_id is not None:
+                self._harvest_stats.record_catch(
+                    name, is_radiant=radiant, is_new=new, session_id=pending.session_id,
+                )
+            else:
+                self._harvest_stats.record_catch(name, is_radiant=radiant, is_new=new)
         self._emit_hud(
             "caught",
             "确认赶海收获",
@@ -4551,6 +4570,7 @@ class BeachcombingAction(CustomAction):
             options,
             network,
             pier_segmenter=pier_segmenter,
+            maa_task_id=getattr(getattr(argv, "task_detail", None), "task_id", None),
             summary_path=data_directory(app_root()) / "cache" / "beachcombing-last-run.json",
             screenshot_dir=data_directory(app_root()) / "debug" / "beachcombing",
         ).run()
