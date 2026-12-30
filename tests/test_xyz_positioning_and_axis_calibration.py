@@ -729,7 +729,7 @@ def test_reprobe_and_calibrators_propagate_task_stopped() -> None:
             ImageRecognitionCalibrator().calibrate(rt_close, close_on_finish=True)
 
 
-def test_dump_debug_tiles_masks_bottom_right_uid(tmp_path: Path) -> None:
+def test_dump_debug_tiles_masks_uid(tmp_path: Path) -> None:
     from maapetit.agent.action.island_map import _dump_debug_tiles
 
     full_frame = np.full((720, 1280, 3), (200, 210, 220), dtype=np.uint8)
@@ -737,6 +737,7 @@ def test_dump_debug_tiles_masks_bottom_right_uid(tmp_path: Path) -> None:
     assert out_dir
     saved = cv2.imread(str(Path(out_dir) / "tile_00.png"), cv2.IMREAD_COLOR)
     assert saved is not None and saved.shape == (720, 1280, 3)
-    # 右下角 UID 区域 [1140:1280, 700:720] 必须被 diagnostic_image(..., full_frame=True) 彻底遮黑。
+    # 右下角和手机标题里的 UID 必须被 diagnostic_image(..., full_frame=True) 彻底遮黑。
     assert int(saved[700:720, 1140:1280].max()) == 0
+    assert int(saved[148:196, 96:280].max()) == 0
     assert int(saved[300:320, 600:620].min()) >= 190

@@ -638,6 +638,19 @@ class CatchOcrFilteringTests(unittest.TestCase):
         expected[-40:, -280:] = 0
         np.testing.assert_array_equal(saved, expected)
 
+    def test_pillarboxed_radiant_dialogue_keeps_only_the_game_and_masks_its_uid(self) -> None:
+        raw = np.zeros((1440, 3440, 3), np.uint8)
+        content = raw[:, 440:-440]
+        content[:] = 45
+        content[-40:, -280:] = 240
+        with tempfile.TemporaryDirectory() as tmp:
+            _recognize_radiant_dialogue(_CaptureController((3440, 1440), raw), np.zeros((720, 1280, 3), np.uint8), Path(tmp))
+            path, = Path(tmp).glob("*.png")
+            saved = fv_mod.cv2.imdecode(np.fromfile(path, np.uint8), fv_mod.cv2.IMREAD_COLOR)
+        expected = content.copy()
+        expected[-40:, -280:] = 0
+        np.testing.assert_array_equal(saved, expected)
+
     def test_radiant_toast_preserves_evidence_without_controller(self) -> None:
         frame = np.full((720, 1280, 3), 127, dtype=np.uint8)
         rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [

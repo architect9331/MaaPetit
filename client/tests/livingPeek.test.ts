@@ -82,6 +82,21 @@ describe('the furniture and clothing card on the friends page', () => {
     expect(hint('data-gift-tag-hint')!.textContent).toContain('聚合站');
   });
 
+  it('drops a gift and its parent tag when another neighbor is opened from a page jump', async () => {
+    const page = (initialNeighborId: string, jumpSeq: number) => React.createElement(NeighborWorkbenchModal, {
+      open: true, variant: 'page', onClose: vi.fn(), initialNeighborId, jumpSeq,
+    });
+    await render(page('manna', 1));
+    await click(elements().find((element) => element.getAttribute('data-gift-tag') === '黑色')!);
+    await click(button('公园长凳')!);
+    expect(peek()).toBeDefined();
+    await render(page('harpeno', 2));
+    expect(Boolean(peek())).toBe(false);
+    expect(elements().some((element) => element.getAttribute('data-gift-tag-peek'))).toBe(false);
+    await render(page('manna', 3));
+    expect(Boolean(peek())).toBe(false);
+  });
+
   it('opens from a named gift, an outfit and a tag list, and goes back to where it was', async () => {
     const onSearchAggregator = vi.fn();
     await render(React.createElement(NeighborWorkbenchModal, {

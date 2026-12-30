@@ -5,9 +5,11 @@ import {
   beachcombingInstance,
   fishingInstance,
   islandTask,
+  overlayDragUpdate,
   isBeachcombingOverlayActive,
   isFishingOverlayActive,
   isIslandOverlayActive,
+  residentAssistStatus,
   resolveOverlaySyncState,
   shouldShowFishingOverlay,
 } from '@/hooks/useFishingOverlaySync';
@@ -55,6 +57,18 @@ function makeInstance(
 }
 
 describe('fishing overlay visibility & active detection', () => {
+  it('follows the assist switch through task pauses, non-task pauses, resumption and shutdown', () => {
+    expect(residentAssistStatus({ enabled: false, status: 'off', pauseReason: null })).toBe('disabled');
+    expect(residentAssistStatus({ enabled: true, status: 'waiting', pauseReason: null })).toBe('enabled');
+    expect(residentAssistStatus({ enabled: true, status: 'paused', pauseReason: 'task' })).toBe('pausedByTask');
+    expect(residentAssistStatus({ enabled: true, status: 'paused', pauseReason: 'update' })).toBe('paused');
+    expect(residentAssistStatus({ enabled: true, status: 'paused', pauseReason: 'reconnect' })).toBe('paused');
+    expect(residentAssistStatus({ enabled: true, status: 'paused', pauseReason: null })).toBe('paused');
+    expect(residentAssistStatus({ enabled: true, status: 'paused' })).toBe('paused');
+    expect(residentAssistStatus({ enabled: true, status: 'running', pauseReason: null })).toBe('enabled');
+    expect(residentAssistStatus({ enabled: false, status: 'paused', pauseReason: 'task' })).toBe('disabled');
+  });
+
   it('stays inactive when no fishing task is running', () => {
     const active = isFishingOverlayActive({
       instances: [
@@ -520,6 +534,50 @@ describe('fishing overlay sync queue and config ordering', () => {
   });
 });
 
+describe('island delivery and positioning', () => {
+  it('retries a failed final close with the same sequence number and bounded delays', async () => {
+    vi.useFakeTimers();
+    const send = vi.fn().mockRejectedValue(new Error('IPC'));
+    const queue = createOverlaySyncQueue({ send, sessionRetryDelaysMs: [50, 100] });
+    try {
+      queue.enqueue({ enabled: false });
+      await vi.advanceTimersByTimeAsync(49);
+      expect(send).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(send).toHaveBeenLastCalledWith({ enabled: false, syncSeq: 1 });
+    } finally {
+      queue.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('supersedes a failed close and cancels retries on disposal', async () => {
+    vi.useFakeTimers();
+    const send = vi.fn().mockRejectedValue(new Error('IPC'));
+    const queue = createOverlaySyncQueue({ send, sessionRetryDelaysMs: [100] });
+    try {
+      queue.enqueue({ enabled: false });
+      await vi.advanceTimersByTimeAsync(10);
+      queue.enqueue({ enabled: true });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(send).toHaveBeenLastCalledWith({ enabled: true, syncSeq: 2 });
+      queue.dispose();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      queue.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the active preset when a drag from the previous area arrives late', () => {
+    expect(overlayDragUpdate('game', 'desktop', -30, 40)).toEqual({ desktopCustomX: -30, desktopCustomY: 40 });
+    expect(overlayDragUpdate('desktop', 'game', 100, 200)).toEqual({ customX: 100, customY: 200 });
+    expect(overlayDragUpdate('game', 'game', 99.8, 200)).toEqual({ position: 'custom', customX: 100, customY: 200 });
+  });
+});
+
 describe('native scene ownership', () => {
   const state = {
     instances: [
@@ -539,6 +597,34 @@ describe('native scene ownership', () => {
   it('does not switch when a different running task is renamed', () => {
     const instances = [makeInstance('a', true, [makeTask('s', 'auto_cook', true, '钓鱼')])];
     expect(islandTask({ ...state, instances }, 'auto')).toBeNull();
+  });
+
+  it('binds Six Fishing to the current native task and ignores route-only runs', () => {
+    const task = makeTask('s', 'six_fishing');
+    const current = {
+      ...state,
+      activeInstanceId: 'a',
+      instances: [{ ...makeInstance('a', true, [task]), activeRunId: 'six' }],
+      maaTaskIdMapping: { a: { 11: 'prev', 12: 's' } },
+      projectInterface: { task: [{ name: 'six_fishing', label: '六池', entry: 'MaaPetit_SixFishing' }] },
+    };
+    expect(islandTask(current, 'auto')).toMatchObject({ run: 'six', scene: 'fish', taskId: 12 });
+    expect(islandTask({ ...current, projectInterface: null }, 'fish')?.scene).toBe('fish');
+    expect(islandTask({ ...current, instanceTaskRunStatus: {} }, 'auto')).toBeNull();
+    task.optionValues.SixFishing_RouteOnly = { type: 'switch', value: true };
+    expect(islandTask(current, 'auto')).toBeNull();
+    expect(islandTask({ ...current, projectInterface: null }, 'fish')).toBeNull();
+  });
+
+  it('only keeps the previous automatic scene for the instance that ran it', () => {
+    const idle = (activeInstanceId: string) => resolveOverlaySyncState({
+      enabled: true, trackActive: true, uiMode: 'dynamic-island', islandSceneMode: 'auto',
+      showMode: 'always', preview: false, residentRun: null,
+      lastAutoInstance: 'a', lastAutoScene: 'beachcombing',
+      activeTaskState: { ...state, activeInstanceId, instanceTaskRunStatus: {} },
+    });
+    expect(idle('a').resourceScene).toBe('beachcombing');
+    expect(idle('b')).toMatchObject({ resourceScene: 'fish', ownerInstance: 'b', fishingRunId: null });
   });
 
   it('keeps a non-selected running instance from driving the island', () => {

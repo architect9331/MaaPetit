@@ -456,6 +456,11 @@ class AlbumVision:
         if self._ops.stopped:
             raise TaskStopped("图鉴同步已停止。")
 
+    def account_key(self) -> str | None:
+        """The account whose UID the game shows now, or None."""
+        self.check()
+        return self._ops.account_key(self._ops.observe())
+
     # ── detections ──────────────────────────────────────────────────────
     def picture(self, observation: Observation) -> Frame:
         """The uniform picture of ``observation``; every place below is on it."""

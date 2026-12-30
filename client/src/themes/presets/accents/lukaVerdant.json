@@ -1,0 +1,26 @@
+{
+  "name": "lukaVerdant",
+  "label": {
+    "zh-CN": "禾夏草地",
+    "zh-TW": "禾夏草地",
+    "en-US": "Summer Verdant",
+    "ja-JP": "禾夏の緑",
+    "ko-KR": "여름 초록",
+    "vi-VN": "Cỏ Hạ Xanh"
+  },
+  "default": "#178115",
+  "hover": "#146e12",
+  "cta": "#136a11",
+  "ctaHover": "#115d0f",
+  "secondary": "#7edd60",
+  "light": "#dfedde",
+  "lightDark": "#041503",
+  "dark": {
+    "default": "#5da75b",
+    "hover": "#78b677",
+    "cta": "#115d0f",
+    "ctaHover": "#0e500d",
+    "secondary": "#95e37d"
+  },
+  "texture": "luka"
+}

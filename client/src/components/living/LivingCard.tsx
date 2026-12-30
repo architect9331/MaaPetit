@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import type { BagShelf } from '@/utils/bagLiving';
+import { bagEntry, type BagShelf } from '@/utils/bagLiving';
 import { livingItemName, livingLabel, type LivingCatalog, type LivingItem } from '@/utils/livingCatalog';
 import { ShopSearchButton } from '../aggregator/ShopSearchButton';
 import { CollectIcon } from '../handbook/CollectIcon';
@@ -69,7 +69,7 @@ export function LivingCard({ catalog, item, checked, bag, layout, onOpen, onTogg
               {livingLabel(item.set, language)}
             </span>
           )}
-          <BagCount shelf={bag} id={id} />
+          <BagCount entry={bagEntry(bag, id)} />
         </span>
         <span className={clsx('text-caption text-text-secondary', list ? 'ml-auto' : 'line-clamp-2')} data-living-way>
           {livingWaySummary(item, language, t)}

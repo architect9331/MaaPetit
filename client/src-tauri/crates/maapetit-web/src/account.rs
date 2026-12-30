@@ -110,6 +110,7 @@ pub(super) struct BackpackScanPayload {
     #[serde(rename = "accountKey")]
     account_key: String,
     sections: serde_json::Map<String, serde_json::Value>,
+    ingredients: Option<serde_json::Value>,
 }
 
 pub(super) async fn save_backpack_scan(
@@ -124,6 +125,7 @@ pub(super) async fn save_backpack_scan(
         },
         payload.account_key,
         payload.sections,
+        payload.ingredients,
     )
     .await
     .map(Json)

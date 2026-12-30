@@ -194,7 +194,12 @@ describe('theme CTA derivation across all built-in and custom accents', () => {
     });
   });
 
-  it.each(['quece', 'petit', 'starlight', 'sakura', 'terracotta', 'violet', 'twilight', 'crimson'])(
+  it.each([
+    'quece', 'petit', 'starlight', 'sakura', 'terracotta', 'violet', 'twilight', 'crimson',
+    // 露卡果实系列同样要有可读的前景色。
+    'lukaSpring', 'lukaAmber', 'lukaGold', 'lukaVerdant',
+    'lukaPine', 'lukaSky', 'lukaAzure', 'lukaBlossom',
+  ])(
     'resolves valid foreground text for %s in both light and dark modes',
     (name) => {
       const accent = readAccent(name);

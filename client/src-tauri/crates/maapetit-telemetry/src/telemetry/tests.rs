@@ -356,3 +356,14 @@ fn on_run_failed_forces_failure_status_and_clears_pending_metas() {
     }
     assert_eq!(tx_count, 3, "expected three failed transactions");
 }
+
+#[test]
+fn an_event_says_how_many_screenshots_were_left_out() {
+    let FailureAttachmentOutcome::Omitted { status, detail, .. } =
+        attachment_error_outcome(ImageBundleError::NotMaskable { skipped: 2 })
+    else {
+        panic!("nothing may be attached");
+    };
+    assert_eq!(status, "not_maskable");
+    assert!(detail.contains("(2 left out)"), "{detail}");
+}

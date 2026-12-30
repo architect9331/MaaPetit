@@ -14,7 +14,12 @@ use std::{
 
 pub(crate) static REVISION: AtomicU64 = AtomicU64::new(0);
 
-fn read(scene: &str, run: Option<&str>, server: Option<&str>) -> Result<Value, String> {
+fn read(
+    scene: &str,
+    run: Option<&str>,
+    task: Option<u64>,
+    server: Option<&str>,
+) -> Result<Value, String> {
     let day = maapetit_game_time::game_day(Utc::now(), server);
     if scene == "beachcombing" {
         let keys = maapetit_account::island_harvest_keys()?;
@@ -26,7 +31,7 @@ fn read(scene: &str, run: Option<&str>, server: Option<&str>) -> Result<Value, S
             let Some(id) = run else {
                 return Ok(doc);
             };
-            if data::owned(&doc["stats"]["kinds"]["shore"]["days"][&day], id)
+            if data::owned_task(&doc["stats"]["kinds"]["shore"]["days"][&day], id, task)
                 .is_some_and(|row| single || row["meta"]["maa_run_id"] == id)
             {
                 return Ok(doc);
@@ -48,7 +53,7 @@ fn read(scene: &str, run: Option<&str>, server: Option<&str>) -> Result<Value, S
         let Some(id) = run else {
             return Ok(doc);
         };
-        if data::owned(&doc["stats"]["days"][&day], id)
+        if data::owned_task(&doc["stats"]["days"][&day], id, task)
             .is_some_and(|row| single || row["meta"]["maa_run_id"] == id)
         {
             return Ok(doc);
@@ -71,6 +76,8 @@ pub(in crate::commands::overlay) struct Feed {
     epoch: u64,
     scene: String,
     run: Option<String>,
+    task: Option<u64>,
+    day: String,
     active: bool,
     config: Option<Arc<Value>>,
     selection: Option<Selection>,
@@ -100,6 +107,13 @@ impl Feed {
     pub fn telemetry(&self) -> Option<&Value> {
         self.telemetry.as_ref()
     }
+    fn settling(&self, o: &FishingOverlayOptions, same_source: bool) -> bool {
+        same_source
+            && !o.fishing_active
+            && o.fishing_run_id.is_none()
+            && self.run.is_some()
+            && (self.active || self.retry.is_some() || self.pending.is_some())
+    }
     pub fn update(
         &mut self,
         o: &FishingOverlayOptions,
@@ -109,43 +123,41 @@ impl Feed {
     ) -> Option<&Value> {
         let now = Instant::now();
         let scene = config["scene"].as_str().unwrap_or("fish");
-        let run = o
-            .fishing_run_id
-            .as_deref()
-            .or_else(|| {
-                (!o.fishing_active && self.scene == scene)
-                    .then_some(self.run.as_deref())
-                    .flatten()
+        let day = maapetit_game_time::game_day(Utc::now(), o.game_server.as_deref());
+        let same_source = self.scene == scene
+            && self.day == day
+            && self.config.as_ref().is_some_and(|c| {
+                c["gameServer"].as_str() == o.game_server.as_deref()
+                    && c["ownerInstance"] == config["ownerInstance"]
             });
-        let changed = self.scene != scene
-            || self.run.as_deref() != run
-            || self.active != o.fishing_active
-            || self.config.is_none()
-            || self.config.as_ref().and_then(|c| c["gameServer"].as_str()) != o.game_server.as_deref();
+        // Keep the just-finished owner only until the final delayed read has returned.
+        let settling = self.settling(o, same_source);
+        let (run, task) = if settling {
+            (self.run.as_deref(), self.task)
+        } else {
+            (o.fishing_run_id.as_deref(), config["ownerTask"].as_u64())
+        };
+        let same_owner = same_source && self.run.as_deref() == run && self.task == task;
+        let changed = !same_owner || self.active != o.fishing_active;
         if changed {
-            let settle = self.scene == scene && self.active && !o.fishing_active;
             let owner = run.map(str::to_owned);
-            // Keep the previous rendered frame across idle <-> active run transitions
-            // so starting a task does not tear down the visible native popup while
-            // the async ledger read catches up.
-            let retained = if self.scene == scene {
-                self.frame.take()
-            } else {
-                None
-            };
+            let retained = if same_owner { self.frame.take() } else { None };
             self.clear();
             self.scene = scene.to_owned();
             self.frame = retained;
             self.run = owner;
+            self.task = task;
+            self.day = day;
             self.active = o.fishing_active;
             self.sequence = super::super::debug::latest_island_state(None).0;
-            if settle {
+            if settling {
                 self.retry = Some(now + Duration::from_millis(750))
             }
         }
         if changed || config_changed {
             let mut snapshot = config.clone();
             snapshot["gameServer"] = serde_json::json!(o.game_server);
+            snapshot["ownerTask"] = serde_json::json!(self.task);
             if changed || self.config.as_deref() != Some(&snapshot) {
                 self.epoch = self.epoch.wrapping_add(1);
                 self.config = Some(Arc::new(snapshot));
@@ -156,7 +168,12 @@ impl Feed {
         if seq != self.sequence {
             self.sequence = seq;
             if self.active {
-                self.telemetry = packet;
+                if packet
+                    .as_ref()
+                    .is_none_or(|p| matches_owner(p, config["ownerInstance"].as_str(), self.task))
+                {
+                    self.telemetry = packet;
+                }
             } else {
                 self.telemetry = None;
             }
@@ -206,8 +223,12 @@ impl Feed {
             let (tx, rx) = mpsc::sync_channel(1);
 
             tauri::async_runtime::spawn_blocking(move || {
-                let doc = if refresh {
-                    read(&scene, run.as_deref(), c["gameServer"].as_str()).map(Arc::new).ok()
+                let doc = if active && run.is_none() {
+                    Some(Arc::new(Value::Null))
+                } else if refresh {
+                    read(&scene, run.as_deref(), task, c["gameServer"].as_str())
+                        .map(Arc::new)
+                        .ok()
                 } else {
                     None
                 };
@@ -215,7 +236,14 @@ impl Feed {
                 let ledger = doc.or(prev).unwrap_or_default();
                 let frame = (!unchanged).then(|| {
                     if scene == "beachcombing" {
-                        data::project_beachcombing(&ledger, &c, sel, run.as_deref(), active, Utc::now())
+                        data::project_beachcombing(
+                            &ledger,
+                            &c,
+                            sel,
+                            run.as_deref(),
+                            active,
+                            Utc::now(),
+                        )
                     } else {
                         data::project(&ledger, &c, sel, run.as_deref(), active, Utc::now())
                     }
@@ -238,5 +266,76 @@ impl Feed {
             }
         }
         self.frame.as_ref()
+    }
+}
+
+fn matches_owner(packet: &Value, instance: Option<&str>, task: Option<u64>) -> bool {
+    !matches!((instance, packet["instance"].as_str()), (Some(a), Some(b)) if a != b)
+        && !matches!((task, packet["task_id"].as_u64()), (Some(a), Some(b)) if a != b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn changing_owners_discards_the_old_frame_even_with_a_read_in_flight() {
+        for (run, instance, task) in [("b", "first", 1), ("a", "second", 1), ("a", "first", 2)] {
+            let (_tx, rx) = mpsc::sync_channel(1);
+            let mut feed = Feed {
+                scene: "fish".into(),
+                run: Some("a".into()),
+                task: Some(1),
+                day: maapetit_game_time::game_day(Utc::now(), None),
+                active: true,
+                config: Some(Arc::new(json!({"ownerInstance":"first"}))),
+                frame: Some(json!({"values":["previous session"]})),
+                pending: Some(rx),
+                ..Default::default()
+            };
+            let o = FishingOverlayOptions {
+                fishing_run_id: Some(run.into()),
+                fishing_active: true,
+                ..Default::default()
+            };
+            let c = json!({"scene":"fish", "ownerInstance":instance, "ownerTask":task});
+            assert!(feed.update(&o, Selection::default(), &c, true).is_none());
+            assert!(feed.epoch > 0 && feed.ledger.is_none());
+        }
+    }
+
+    #[test]
+    fn idle_owner_expires_after_final_read_or_source_change() {
+        let c = json!({"scene":"fish", "ownerInstance":"first"});
+        let mut feed = Feed {
+            scene: "fish".into(),
+            run: Some("ended".into()),
+            task: Some(1),
+            day: maapetit_game_time::game_day(Utc::now(), None),
+            active: true,
+            config: Some(Arc::new(c.clone())),
+            frame: Some(json!({"values":["last catch"]})),
+            ..Default::default()
+        };
+        let o = FishingOverlayOptions::default();
+        let (_tx, rx) = mpsc::sync_channel(1);
+        feed.pending = Some(rx);
+        assert!(feed.update(&o, Selection::default(), &c, true).is_some());
+        assert!(feed.retry.is_some());
+        assert_eq!(feed.run.as_deref(), Some("ended"));
+        assert!(!feed.settling(&o, false));
+        feed.retry = None;
+        assert!(feed.settling(&o, true));
+        feed.pending = None;
+        assert!(!feed.settling(&o, true));
+    }
+
+    #[test]
+    fn ignores_telemetry_from_other_instances_or_tasks() {
+        let packet = json!({"instance":"first", "task_id":3});
+        assert!(matches_owner(&packet, Some("first"), Some(3)));
+        assert!(!matches_owner(&packet, Some("second"), Some(3)));
+        assert!(!matches_owner(&packet, Some("first"), Some(4)));
     }
 }

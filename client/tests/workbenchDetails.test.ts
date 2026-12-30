@@ -3,11 +3,13 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
 import { CropWorkbenchModal, type CropWorkbenchTab } from '@/components/CropWorkbenchModal';
+import { useAlbum } from '@/services/albumService';
 import * as hostClient from '@/services/hostClient';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
 import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
 import { StarseaWorkbenchModal } from '@/components/StarseaWorkbenchModal';
+import { planAlbumSync } from '@/utils/albumProgress';
 import { islets } from '@/utils/handbookStarsea';
 import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
 import { MAX_FERTILIZER_INPUT_ITEMS } from '@/utils/cropPlanting';
@@ -294,24 +296,65 @@ describe('workbench detail navigation', () => {
     expect(holder.elements('button').filter((entry) => entry.getAttribute('data-collect-icon') !== null).length).toBeGreaterThan(1);
   });
 
-  it('shows the pending explanation on pending seedlings and the radiant formation king', async () => {
+  it('renders legal 2+1 king, empty-4th-tile radiant, and alternating-row alien formations', async () => {
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose }));
-    await click(button(i18n.t('cropWorkbench.formKing')));
-    const pendingCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellPending'));
-    expect(pendingCells).toHaveLength(2);
-    expect(pendingCells.every((entry) => entry.getAttribute('data-mp-tooltip') === i18n.t('cropWorkbench.cellPendingTip'))).toBe(true);
     const tooltipCells = () => dom.document.body.elements('div').filter((entry) =>
       entry.getAttribute('data-mp-tooltip') === i18n.t('cropWorkbench.cellPendingTip'),
     );
-    expect(tooltipCells().map(text)).toEqual([i18n.t('cropWorkbench.cellPending'), i18n.t('cropWorkbench.cellPending')]);
-    const nonPendingCells = dom.document.body.elements('div').filter((entry) =>
-      ['cellGiant', 'cellAlien', 'cellEmpty'].some((key) => text(entry) === i18n.t(`cropWorkbench.${key}`)),
-    );
-    expect(nonPendingCells.length).toBeGreaterThan(0);
-    expect(nonPendingCells.every((entry) => entry.getAttribute('data-mp-tooltip') === null)).toBe(true);
+
+    await click(button(i18n.t('cropWorkbench.formKing')));
+    const pendingCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellPending'));
+    expect(pendingCells).toHaveLength(1);
+    expect(tooltipCells().map(text)).toEqual([i18n.t('cropWorkbench.cellPending')]);
+    const giantCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellGiant'));
+    const alienCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellAlien'));
+    const emptyCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellEmpty'));
+    expect(giantCells).toHaveLength(1);
+    expect(alienCells).toHaveLength(1);
+    expect(emptyCells).toHaveLength(6);
+    expect([...giantCells, ...alienCells, ...emptyCells].every((entry) => entry.getAttribute('data-mp-tooltip') === null)).toBe(true);
 
     await click(button(i18n.t('cropWorkbench.formRadiant')));
     expect(tooltipCells().map(text)).toEqual([i18n.t('cropWorkbench.cellKingShort')]);
+    const radiantEmpty = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellEmpty'));
+    expect(radiantEmpty).toHaveLength(1);
+    const radiantGrid = radiantEmpty[0].parentNode as WorkbenchElement;
+    const radiantTexts = radiantGrid.elements('div').map(text);
+    expect(radiantTexts).toHaveLength(9);
+    expect(radiantTexts[4]).toBe(i18n.t('cropWorkbench.cellKingShort'));
+    expect(radiantTexts[5]).toBe(i18n.t('cropWorkbench.cellGiantShort'));
+    expect(radiantTexts[7]).toBe(i18n.t('cropWorkbench.cellAlienShort'));
+    expect(radiantTexts[8]).toBe(i18n.t('cropWorkbench.cellEmpty'));
+
+    await click(button(i18n.t('cropWorkbench.formAlien')));
+    const otherCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.otherCropShort'));
+    expect(otherCells).toHaveLength(6);
+    const alienGrid = otherCells[0].parentNode as WorkbenchElement;
+    const alienCellsText = alienGrid.elements('div').map(text);
+    expect(alienCellsText).toHaveLength(9);
+    expect(alienCellsText.slice(0, 3)).toEqual(Array(3).fill(i18n.t('cropWorkbench.otherCropShort')));
+    expect(alienCellsText.slice(6, 9)).toEqual(Array(3).fill(i18n.t('cropWorkbench.otherCropShort')));
+
+    await click(button(i18n.t('cropWorkbench.formGiant')));
+    const giantEmpty = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellEmpty'));
+    expect(giantEmpty).toHaveLength(5);
+    const giantGrid = giantEmpty[0].parentNode as WorkbenchElement;
+    const giantCellsText = giantGrid.elements('div').map(text);
+    expect(giantCellsText).toHaveLength(9);
+    expect(giantCellsText.slice(0, 4)).toEqual(Array(4).fill(i18n.t('cropWorkbench.cellEmpty')));
+    expect(giantCellsText[6]).toBe(i18n.t('cropWorkbench.cellEmpty'));
+  });
+
+  it('shows a legal 2×2 layout with an empty 4th tile in CropHandbookDetail step 2', async () => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
+    await click(button(/^小麦$/));
+    const emptySlots = dom.document.body.elements('div').filter((entry) => entry.getAttribute('data-crop-empty-slot') === 'true');
+    expect(emptySlots).toHaveLength(1);
+    expect(text(emptySlots[0])).toBe(i18n.t('cropWorkbench.cellEmpty'));
+    expect(emptySlots[0].className).toContain('rounded-lg');
+    const grid = emptySlots[0].parentNode as WorkbenchElement;
+    expect(grid.className).toContain('w-fit');
+    expect(grid.className).toContain('grid-cols-2');
   });
 
   it('folds the fruit index and level roadmap into the crop page', async () => {
@@ -512,6 +555,49 @@ describe('crop workbench navigation', () => {
     expect(onClose).not.toHaveBeenCalled();
     await render(page(true));
     expect(syncDialog()).toBeUndefined();
+  });
+
+  it('lists the marks the game does not have in the album sync dialog, as the language does', async () => {
+    setLanguage('en-US');
+    useAlbum.setState({ pendingStale: { account: null, stale: [
+      { group: 'crop', ids: [30215], names: ['Wheat'] }, { group: 'creature', ids: ['1', '2'], names: ['Carp', 'Eel'] },
+    ] } });
+    try {
+      await render(React.createElement(CropWorkbenchModal, {
+        open: true, onClose, variant: 'page', initialTab: 'handbook', jumpSeq: 0,
+      }));
+      await click(buttons().find(entry => entry.getAttribute('data-testid') === 'album-sync-trigger')!);
+      const names = dom.document.body.elements('p').find(entry => entry.getAttribute('data-album-stale-names') !== null)!;
+      expect(text(names)).toBe('Wheat, Carp, Eel');
+      expect(text(names.parentNode as WorkbenchElement)).toContain(i18n.t('album.stale', { count: 3 }));
+    } finally {
+      useAlbum.setState({ pendingStale: null });
+    }
+  });
+
+  it('asks which account the dishes go to before it asks about marks, and does not show the whole UID', async () => {
+    const dishes = planAlbumSync({ dishes: { count: 1, names: [CUISINE_RECIPES[0].name] } });
+    useAlbum.setState({
+      pendingAccount: { account: 'CN:500000001', dishes },
+      pendingStale: { account: null, stale: [{ group: 'crop', ids: [30215], names: ['小麦'] }] },
+    });
+    const box = (id: string) => dom.document.body.elements('div').find(entry => entry.getAttribute('data-testid') === id);
+    const control = (id: string) => buttons().find(entry => entry.getAttribute('data-testid') === id)!;
+    try {
+      await render(React.createElement(CropWorkbenchModal, {
+        open: true, onClose, variant: 'page', initialTab: 'handbook', jumpSeq: 0,
+      }));
+      await click(control('album-sync-trigger'));
+      expect(text(box('album-account')!)).toContain('UID 500***001');
+      expect(text(box('album-sync-dialog')!)).not.toContain('500000001');
+      expect(box('album-stale')).toBeUndefined();
+      expect(control('album-sync-start').getAttribute('disabled')).not.toBeNull();
+      await click(button(i18n.t('album.accountSkip')));
+      expect(box('album-account')).toBeUndefined();
+      expect(box('album-stale')).toBeDefined();
+    } finally {
+      useAlbum.setState({ pendingAccount: null, pendingStale: null, lines: [] });
+    }
   });
 
   it('distinguishes the Radiant pool share from the chance given a King as pity changes', async () => {
@@ -858,6 +944,22 @@ describe('cooking handbook filter by neighbor', () => {
 });
 
 describe('starsea creature references', () => {
+  it('clears the previous creature highlight when a new islet jump omits it', async () => {
+    const page = (jumpSeq: number, initialIsletId: string, initialHighlightCreatureId?: string) =>
+      render(React.createElement(StarseaWorkbenchModal, {
+        open: true, onClose, variant: 'page', jumpSeq, initialIsletId, initialHighlightCreatureId,
+      }));
+    const clear = () => buttons().find(entry => text(entry) === i18n.t('handbook.clear'));
+    await page(1, 'lakebend-luca', '41001');
+    expect(clear()).toBeDefined();
+    await page(2, 'goldenfields');
+    expect(Boolean(clear())).toBe(false);
+    await page(3, 'lakebend-luca', '41001');
+    await click(clear()!);
+    await page(3, 'lakebend-luca', '41001');
+    expect(Boolean(clear())).toBe(false);
+  });
+
   const creatureSection = () => dom.document.body.elements('section').find((section) =>
     section.elements('h3').some((heading) => text(heading) === i18n.t('handbook.isletCreatures')))!;
 
@@ -1065,6 +1167,26 @@ describe('creature album layout', () => {
     expect(body.textContent).toContain('当前季节：秋');
     expect(button('全部地区 (210)')).toBeDefined();
     expect(pagination()).toContain('1 / 6');
+  });
+
+  it('starts the new time pool at page one without resetting on each clock tick', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 28, 7, 58));
+    const tick = async (ms: number) => {
+      clock.mockReturnValue(ms);
+      await React.act(async () => { dom.document.dispatchEvent(new WorkbenchEvent('visibilitychange')); });
+    };
+    try {
+      await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
+      await click(button(/^当前时段可遇/));
+      await click(button(i18n.t('handbook.next')));
+      await tick(Date.UTC(2026, 11, 28, 7, 59));
+      expect(pagination()).toContain('2 /');
+      await tick(Date.UTC(2026, 11, 28, 8));
+      expect(text(button(/^当前时段可遇/))).toContain('夜晚');
+      expect(pagination()).toContain('1 /');
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('updates collection links on rollover without changing full set progress', async () => {

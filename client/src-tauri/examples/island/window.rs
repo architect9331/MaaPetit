@@ -71,6 +71,7 @@ impl Surface {
                 detail: format!("抛竿 {} 次", data.casts),
                 progress: 0.,
                 accent: 0x38bdf8,
+                ..Default::default()
             };
             let pixels = render(&frame)?;
             let x = (GetSystemMetrics(SM_CXSCREEN) - width as i32).max(0) / 2;

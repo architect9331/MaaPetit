@@ -109,6 +109,19 @@ def certain_account_key(root: Path | None = None) -> str | None:
     return default_account_key(root)
 
 
+def knows_other_accounts(key: str, root: Path | None = None) -> bool:
+    """Whether another account than ``key`` was seen on this computer: a folder of records or statistics
+    has a file for it, a task ran for it, or the client treats it as current. A UID that is cut short or
+    has more digits behind it is ``key`` itself, misread from the game."""
+    config = _root(root) / "config"
+    state = read_json(config / "account_state.json", default=None)
+    ran_for = state.get("accounts") if isinstance(state, dict) else None
+    names = [path.stem for path in config.glob("*/CN/*.json")]
+    names.extend(ran_for if isinstance(ran_for, dict) else ())
+    seen = {normalize_account_key(name) for name in names} | {active_account_key(root)}
+    return any(other and not (key.startswith(other) or other.startswith(key)) for other in seen)
+
+
 # Material categories that 万象收藏 covers; forage and basic materials are not in it.
 ALBUM_CATEGORIES = frozenset({"aquatic", "coastal", "crop", "flower"})
 

@@ -147,7 +147,18 @@ fn masked_frame(path: &Path) -> io::Result<RgbImage> {
     if inner.is_none() && !full.plausible() {
         return Err(invalid());
     }
-    full.cover(&mut image)?;
+    // `viewport` finds a game window on a desktop. It misses black bars around a night scene, or
+    // under another window, so every part of the picture that may be the game is covered too.
+    let areas = maapetit_telemetry::game_areas(image.width(), image.height());
+    for [left, top, right, bottom] in areas.map_err(io::Error::other)? {
+        let area = Frame {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        area.cover(&mut image)?;
+    }
     if let Some(frame) = inner {
         frame.cover(&mut image)?;
     }
@@ -173,7 +184,7 @@ impl Frame {
     fn cover(self, image: &mut RgbImage) -> io::Result<()> {
         let width = self.right - self.left;
         let height = self.bottom - self.top;
-        let [x, y, _, _] =
+        let [[x, y, _, _], phone] =
             maapetit_telemetry::uid_mask_bounds(width, height).map_err(io::Error::other)?;
         // #908 anchors to the game client. Allow 20 extra columns and four rows
         // and two outer pixels for a compressed or resampled window edge.
@@ -182,11 +193,27 @@ impl Frame {
                 .div_ceil(1280)
                 .min((height * pixels).div_ceil(720))
         };
-        for row in self.top + y.saturating_sub(pad(4))..(self.bottom + 2).min(image.height()) {
-            for col in self.left + x.saturating_sub(pad(20))..(self.right + 2).min(image.width()) {
-                image.put_pixel(col, row, Rgb([0; 3]));
+        let mut black = |left: u32, top: u32, right: u32, bottom: u32| {
+            for row in self.top + top..(self.top + bottom).min(image.height()) {
+                for col in self.left + left..(self.left + right).min(image.width()) {
+                    image.put_pixel(col, row, Rgb([0; 3]));
+                }
             }
-        }
+        };
+        black(
+            x.saturating_sub(pad(20)),
+            y.saturating_sub(pad(4)),
+            width + 2,
+            height + 2,
+        );
+        // The phone's line is not at an edge: four pixels of slack on every side.
+        let [left, top, right, bottom] = phone;
+        black(
+            left.saturating_sub(pad(4)),
+            top.saturating_sub(pad(4)),
+            right + pad(4),
+            bottom + pad(4),
+        );
         Ok(())
     }
 }
@@ -356,5 +383,115 @@ mod tests {
         assert_eq!(image.get_pixel(1300, 710), &Rgb([0; 3]));
         assert_eq!(image.get_pixel(1180, 696), &Rgb([0; 3]));
         assert_eq!(image.get_pixel(1300, 693), &Rgb([180; 3]));
+    }
+
+    /// Draws the phone in the game window `frame`, its UID line in pure red. Distances are in
+    /// 1280x720 pixels, measured on recordings of the game at 16:9, 16:10 and 21:9.
+    fn draw_phone(image: &mut RgbImage, frame: Frame) {
+        let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+        let scale = (f64::from(width) / 1280.0).min(f64::from(height) / 720.0);
+        let mut fill = |left: f64, top: f64, right: f64, bottom: f64, color: [u8; 3]| {
+            let y = |v: f64| f64::from(frame.top) + f64::from(height) / 2.0 + v * scale;
+            let x = |v: f64| f64::from(frame.left) + v * scale;
+            for row in y(top).floor() as u32..y(bottom).ceil() as u32 {
+                for col in x(left).floor() as u32..x(right).ceil() as u32 {
+                    image.put_pixel(col, row, Rgb(color));
+                }
+            }
+        };
+        fill(96.0, -303.0, 502.0, 303.0, [236, 234, 212]);
+        fill(147.0, -209.5, 253.0, -194.5, [255, 0, 0]);
+    }
+
+    /// Draws the UID in the corner of the game window `frame`, in pure red.
+    fn draw_corner(image: &mut RgbImage, frame: Frame) {
+        let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+        let scale = (f64::from(width) / 1280.0).min(f64::from(height) / 720.0);
+        let from = |edge: u32, distance: f64| (f64::from(edge) - distance * scale) as u32;
+        for y in from(frame.bottom, 13.0)..from(frame.bottom, 4.0) {
+            for x in from(frame.right, 133.0)..from(frame.right, 36.0) {
+                image.put_pixel(x, y, Rgb([255, 0, 0]));
+            }
+        }
+    }
+
+    fn reddish(image: &RgbImage) -> usize {
+        image
+            .pixels()
+            .filter(|pixel| pixel[0] > pixel[1].saturating_add(40))
+            .count()
+    }
+
+    #[test]
+    fn exported_picture_shows_no_uid_with_the_phone_open() {
+        let dir = std::env::temp_dir().join(format!("masked-phone-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let _cleanup = super::super::TempExportDir(dir.clone());
+        for (width, height) in [(1280, 720), (2560, 1600), (2560, 1080)] {
+            let mut image = RgbImage::from_pixel(width, height, Rgb([70, 140, 90]));
+            draw_phone(
+                &mut image,
+                Frame {
+                    left: 0,
+                    top: 0,
+                    right: width,
+                    bottom: height,
+                },
+            );
+            assert!(reddish(&image) > 0);
+            let path = dir.join(format!("{width}x{height}.png"));
+            image.save(&path).unwrap();
+            let masked = masked_frame(&path).unwrap();
+            assert_eq!(reddish(&masked), 0, "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn exported_picture_shows_no_uid_when_bars_around_the_game_go_unnoticed() {
+        let dir = std::env::temp_dir().join(format!("masked-bars-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let _cleanup = super::super::TempExportDir(dir.clone());
+        // Bars above and below, then at the sides.
+        for (width, height, [left, top, right, bottom]) in [
+            (1152, 720, [0, 36, 1152, 684]),
+            (1720, 720, [220, 0, 1500, 720]),
+        ] {
+            let frame = Frame {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            // A night scene, as dark as the bars.
+            let mut image = RgbImage::from_pixel(width, height, Rgb([14, 16, 15]));
+            draw_phone(&mut image, frame);
+            draw_corner(&mut image, frame);
+            assert!(reddish(&image) > 0);
+            let path = dir.join(format!("{width}x{height}.png"));
+            image.save(&path).unwrap();
+            let masked = masked_frame(&path).unwrap();
+            assert_eq!(reddish(&masked), 0, "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn game_window_on_a_desktop_covers_its_own_phone_line_only() {
+        let desktop = Rgb([180; 3]);
+        let mut image = RgbImage::from_pixel(1920, 1080, desktop);
+        let frame = Frame {
+            left: 400,
+            top: 200,
+            right: 1680,
+            bottom: 920,
+        };
+        draw_phone(&mut image, frame);
+        frame.cover(&mut image).unwrap();
+        assert_eq!(reddish(&image), 0);
+        // Where the line would be if the picture were all game.
+        assert_eq!(image.get_pixel(300, 240), &desktop);
+        // The rest of the phone stays: the name above the line, the icons beside and below it.
+        for (x, y) in [(530, 335), (700, 370), (530, 420)] {
+            assert_eq!(image.get_pixel(x, y), &Rgb([236, 234, 212]), "{x},{y}");
+        }
     }
 }

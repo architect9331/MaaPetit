@@ -198,7 +198,7 @@ def _draw_input(image, marks):
 def render(frame, step, elapsed, marks):
     # Normalize first so the UID mask also covers letterboxed and pillarboxed frames.
     viewport, raw = parse_game_frame(frame)
-    image, _ = diagnostic_image(viewport.normalize(raw))
+    image, _ = diagnostic_image(viewport.normalize(raw), capture_size=viewport.frame_size)
     kinds = {kind for kind, _ in marks.get("labels", [])}
     stage = _draw_guidance(image, marks)
     _draw_boxes(image, marks)
