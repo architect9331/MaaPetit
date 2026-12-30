@@ -24,7 +24,7 @@ export function buildAggregatorIconUrl(base: string, label: string, path: string
 const paths: Readonly<Record<string, string>> = iconPaths;
 const genericNames = new Set(['种子', '家具', '服饰', '物品', '围栏', '连衣裙', '连体裤', '材料', '菜品', '菜谱', '秘方', '图纸', '商品', '食物']);
 const aliases: Readonly<Record<string, string>> = {
-  '雏菊': '黄雏菊', '月季': '粉月季', '百合': '白百合', '帝王花': '红帝王花', '向日葵': '黄向日葵', '朱顶红': '红朱顶红',
+  '雏菊': '黄雏菊', '月季': '粉月季', '百合': '白百合', '帝王花': '红帝王花', '向日葵': '黄向日葵', '朱顶红': '红朱顶红', '矮牵牛': '白矮牵牛',
 };
 /** Explicit representative icon mappings for structured non-aggregator UI surfaces (no substring fallback). */
 export const STRUCTURED_ITEM_ALIASES: Readonly<Record<string, string>> = {
@@ -50,7 +50,7 @@ const normalize = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g
 const socialOnly = (name: string) => /^(?:互刷|互赞|互访|交友|求好友|加好友|求赞|帮刷|求帮刷|蹲好友)/.test(name);
 function exact(name: string): AggregatorItemIcon | undefined {
   if (!name || genericNames.has(name) || socialOnly(name)) return;
-  const label = Object.prototype.hasOwnProperty.call(paths, name) ? name : Object.prototype.hasOwnProperty.call(aliases, name) ? aliases[name] : name.replace(/色(?=雏菊|月季|百合|帝王花|向日葵|朱顶红)/g, '');
+  const label = Object.prototype.hasOwnProperty.call(paths, name) ? name : Object.prototype.hasOwnProperty.call(aliases, name) ? aliases[name] : name.replace(/色(?=雏菊|月季|百合|帝王花|向日葵|朱顶红|矮牵牛)/g, '');
   const path = Object.prototype.hasOwnProperty.call(paths, label) ? paths[label] : '';
   return WIKI_ICON_PATH.test(path) ? { label, url: buildAggregatorIconUrl(typeof window === 'undefined' ? '/api' : getApiBase(), label, path), fallbackUrl: WIKI_ICON_BASE + path } : undefined;
 }

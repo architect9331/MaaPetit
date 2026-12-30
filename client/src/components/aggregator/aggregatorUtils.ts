@@ -119,6 +119,7 @@ export const FEATURED_FLOWER_TYPES = [
   '向日葵',
   '帝王花',
   '朱顶红',
+  '矮牵牛',
 ] as const;
 
 export const DEFAULT_VEGETABLE_CROPS: readonly string[] = Object.keys(CROP_PRICE_RANGES);
