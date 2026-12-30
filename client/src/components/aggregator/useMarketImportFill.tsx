@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { toast } from 'sonner';
 import type { TFunction } from 'i18next';
-import { normalizeStarCode } from '@/services/aggregatorService';
-import { mergeShopNames, type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
+import { normalizeStarCode, splitShopItemNames } from '@/services/aggregatorService';
+import { mergeShopNames, MARKET_IMPORT_MAX_NAME_LENGTH, type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
 import { isValidStarCode } from '@/market/listingRules';
 import { marketSource } from '@/types/config';
 import { useAppStore } from '@/stores/appStore';
@@ -25,7 +25,11 @@ export type KeyedVegetableRow = VegetableRowInput & { rowId: string };
 export function planShopFill(existingRaw: string, incoming: readonly string[]): {
   next: string; added: number; duplicates: number; dropped: number; capacityFull: boolean;
 } {
-  const res = mergeShopNames(existingRaw, incoming);
+  // Count capacity by what publish validation would actually accept: split on
+  // the publish separators (an entry like "A,B" is two candidates) and apply
+  // the 15-character name rule before any capacity math.
+  const candidates = splitShopItemNames(incoming.join('\n')).filter(n => Array.from(n).length <= MARKET_IMPORT_MAX_NAME_LENGTH);
+  const res = mergeShopNames(existingRaw, candidates);
   const lines = res.next.split('\n');
   const beforeCount = lines.length - res.added;
   if (beforeCount >= 50) return { next: existingRaw, added: 0, duplicates: res.duplicates, dropped: 0, capacityFull: true };

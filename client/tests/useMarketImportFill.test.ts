@@ -79,6 +79,22 @@ describe('planShopFill 容量截断', () => {
     expect(p.added).toBe(1);
     expect(p.dropped).toBe(1);
   });
+  it('E5: 49 件 + 候选「A,B」按发布拆分口径 → 只收 A、dropped=1', () => {
+    const existing = Array.from({ length: 49 }, (_, i) => `旧物${i}`).join('\n');
+    const p = planShopFill(existing, ['A,B']);
+    expect(p.added).toBe(1);
+    expect(p.dropped).toBe(1);
+    const lines = p.next.split('\n');
+    expect(lines).toHaveLength(50);
+    expect(lines[49]).toBe('A');
+    expect(lines).not.toContain('B');
+  });
+  it('E5: 拆分后超 15 字的候选不占容量', () => {
+    const p = planShopFill('旧物0', ['一二三四五六七八九十一二三四五六,正常物']);
+    expect(p.added).toBe(1);
+    expect(p.dropped).toBe(0);
+    expect(p.next).toBe('旧物0\n正常物');
+  });
   it('满 50 + 3 → added=0、capacityFull，且草稿原样不裁', () => {
     const existing = Array.from({ length: 50 }, (_, i) => `旧物${i}`).join('\n');
     const p = planShopFill(existing, ['新物A', '新物B', '新物C']);
