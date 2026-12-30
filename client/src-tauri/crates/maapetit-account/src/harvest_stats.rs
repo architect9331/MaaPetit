@@ -68,7 +68,7 @@ fn normalize_doc(mut doc: Value, key: &str) -> Value {
 }
 
 fn read_stats_file(path: &Path, key: &str) -> Result<Value, String> {
-    let Some(doc) = read_json(path)? else {
+    let Some(doc) = read_json(path).map_err(|error| Harvest.unread(error))? else {
         return Ok(empty_stats(key));
     };
     Ok(normalize_doc(doc, key))
@@ -120,7 +120,7 @@ pub fn island_harvest_session(
     id: &str,
 ) -> Result<Option<(String, Value)>, String> {
     let root = get_app_data_dir()?;
-    Ok(island_session_in(&root, preferred, scene, day, run, id))
+    island_session_in(&root, preferred, scene, day, run, id)
 }
 
 fn island_session_in(
@@ -130,27 +130,31 @@ fn island_session_in(
     day: &str,
     run: &str,
     id: &str,
-) -> Option<(String, Value)> {
-    let locate = |key: &str| {
-        let path = Harvest.path(root, key).ok()?;
-        let doc = read_stats_file(&path, key).ok()?;
-        let row = doc["kinds"][scene]["days"][day]["sessions"]
-            .as_array()?
-            .iter()
+) -> Result<Option<(String, Value)>, String> {
+    let locate = |key: &str| -> Result<_, String> {
+        let doc = read_stats_file(&Harvest.path(root, key)?, key)?;
+        Ok(doc["kinds"][scene]["days"][day]["sessions"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .rev()
-            .find(|row| row["meta"]["maa_run_id"] == run && row["session_id"] == id)?;
-        Some((key.to_owned(), row.clone()))
+            .find(|row| row["meta"]["maa_run_id"] == run && row["session_id"] == id)
+            .map(|row| (key.to_owned(), row.clone())))
     };
     if !multi_account_stats_enabled_in(root) {
         return locate("default");
     }
-    preferred.and_then(locate).or_else(|| {
-        Harvest
-            .keys(root)
-            .into_iter()
-            .filter(|key| Some(key.as_str()) != preferred)
-            .find_map(|key| locate(&key))
-    })
+    // A broken ledger must not hide a match in another account, or masquerade as deletion.
+    let mut failure = None;
+    let others = std::iter::once_with(|| Harvest.keys(root)).flatten();
+    for key in preferred.map(str::to_owned).into_iter().chain(others.filter(|k| Some(k.as_str()) != preferred)) {
+        match locate(&key) {
+            Ok(Some(row)) => return Ok(Some(row)),
+            Ok(None) => {}
+            Err(error) => failure = Some(error),
+        }
+    }
+    failure.map_or(Ok(None), Err)
 }
 
 pub fn build_harvest_stats_response(account_key: Option<String>) -> Result<Value, String> {
@@ -316,8 +320,8 @@ mod tests {
             std::fs::write(Harvest.path(&root, key).unwrap(), body).unwrap();
         }
         let lookup = |key| island_session_in(&root, Some(key), "shore", "today", "run", "id");
-        assert_eq!(lookup("CN:11"), Some(("CN:33".into(), target.clone())));
-        assert_eq!(lookup("CN:33"), Some(("CN:33".into(), target)));
+        assert_eq!(lookup("CN:11").unwrap(), Some(("CN:33".into(), target.clone())));
+        assert_eq!(lookup("CN:33").unwrap(), Some(("CN:33".into(), target)));
         assert_eq!(
             std::fs::read_to_string(Harvest.path(&root, "CN:33").unwrap()).unwrap(),
             original
@@ -327,7 +331,12 @@ mod tests {
             r#"{"settings":{"multiAccountStats":false}}"#,
         )
         .unwrap();
-        assert_eq!(lookup("CN:33"), None);
+        assert_eq!(lookup("CN:33").unwrap(), None);
+        let path = Harvest.path(&root, "default").unwrap();
+        std::fs::write(&path, "{").unwrap();
+        assert!(lookup("CN:33").is_err());
+        std::fs::write(&path, doc("default", vec![row("run", "id")])).unwrap();
+        assert_eq!(lookup("CN:33").unwrap().unwrap().0, "default");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

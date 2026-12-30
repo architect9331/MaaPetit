@@ -1,11 +1,4 @@
 {
-  "MaaPetit_AlbumSync": {
-    "recognition": "DirectHit",
-    "action": "Custom",
-    "custom_action": "maapetit.album_sync",
-    "custom_action_param": {},
-    "timeout": 1200000
-  },
   "MaaPetit_Daily_Action": {
     "recognition": "DirectHit",
     "action": "DoNothing"
@@ -44,34 +37,6 @@
       "template": "empty.png",
       "threshold": 0.8
     },
-    "action": "DoNothing"
-  },
-  "MaaPetit_MainDetected": {
-    "recognition": "OCR",
-    "expected": [
-      "手机",
-      "手機",
-      "背包",
-      "地图",
-      "地圖",
-      "络米足迹",
-      "絡米足跡",
-      "活动中心",
-      "活動中心",
-      "星订单",
-      "星訂單",
-      "小街角",
-      "备忘录",
-      "備忘錄",
-      "相机",
-      "相機"
-    ],
-    "roi": [
-      0,
-      0,
-      1280,
-      720
-    ],
     "action": "DoNothing"
   },
   "MaaPetit_RewardLayer": {
@@ -360,26 +325,42 @@
     "recognition": "DirectHit",
     "action": "Custom",
     "custom_action": "maapetit.next.album_scan",
-    "custom_action_param": {},
+    "custom_action_param": { "session": "" },
     "timeout": 2400000
   },
   "MaaPetit_BagScanNext": {
     "recognition": "DirectHit",
     "action": "Custom",
     "custom_action": "maapetit.next.bag_scan",
-    "custom_action_param": {},
+    "custom_action_param": { "session": "" },
     "timeout": 900000
+  },
+  "MaaPetit_NeighborScan": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.neighbor_scan",
+    "custom_action_param": { "session": "" },
+    "timeout": 600000
+  },
+  "MaaPetit_CraftQueue": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.craft_queue",
+    "custom_action_param": { "session": "" },
+    "timeout": 7200000
   },
   "MaaPetit_CookingInventoryScanNext": {
     "recognition": "DirectHit",
     "action": "Custom",
     "custom_action": "maapetit.next.cooking_inventory_scan",
+    "custom_action_param": { "session": "" },
     "timeout": 900000
   },
   "MaaPetit_CookingRecipeScanNext": {
     "recognition": "DirectHit",
     "action": "Custom",
     "custom_action": "maapetit.next.cooking_recipe_scan",
+    "custom_action_param": { "session": "" },
     "timeout": 1200000
   },
   "MaaPetit_AutoCook": {
@@ -500,7 +481,8 @@
     "action": "Custom",
     "custom_action": "maapetit.minimap_goto",
     "custom_action_param": {
-      "standby_sec": 25.0
+      "standby_sec": 25.0,
+      "use_game_cache": true
     },
     "timeout": 900000
   },

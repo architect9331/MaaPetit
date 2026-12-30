@@ -1,7 +1,7 @@
 import { act, createElement, Fragment, useState } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ActionItem } from '@/components/ActionItem';
+import { ActionItem } from '@/features/tasks/ActionItem';
 import { useAppStore } from '@/stores/appStore';
 import type { ActionConfig } from '@/types/interface';
 import { makeWorkbenchDom, WorkbenchElement, WorkbenchEvent } from './stubs/workbenchDom';

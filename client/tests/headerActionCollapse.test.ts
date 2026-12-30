@@ -7,12 +7,12 @@ import { describe, expect, it } from 'vitest';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const css = read('../src/maapetit.css');
 const button = read('../src/components/ui/Button.tsx');
-const toolbar = read('../src/components/toolbar/StartStopButton.tsx');
-const workspace = read('../src/components/shell/DesktopMainWorkspace.tsx');
-const aggregator = read('../src/components/AggregatorPage.tsx');
-const stats = read('../src/components/TaskStatsPage.tsx');
-const albumHeader = read('../src/components/photoAlbum/PhotoAlbumHeader.tsx');
-const assist = read('../src/components/ResidentAssistModal.tsx');
+const toolbar = read('../src/features/tasks/toolbar/StartStopButton.tsx');
+const workspace = read('../src/features/tasks/TasksPage.tsx');
+const aggregator = read('../src/features/aggregator/AggregatorPage.tsx');
+const stats = read('../src/features/statistics/TaskStatsPage.tsx');
+const albumHeader = read('../src/features/photo-album/PhotoAlbumHeader.tsx');
+const assist = read('../src/features/assist/ResidentAssistModal.tsx');
 
 describe('shared header action contract', () => {
   it('keeps the compact label visually hidden while preserving its accessible name', () => {
@@ -68,7 +68,7 @@ describe('shared header action contract', () => {
 
   it('uses shared Button and menu primitives instead of page-specific header buttons', () => {
     expect(workspace).toContain('ariaLabel={t(\'redesign.nav.newInstance\')}');
-    expect(aggregator).toContain("import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu'");
+    expect(aggregator).toContain("import { ActionMenu, type ActionMenuItem } from '@/components/ui/ActionMenu'");
     expect(aggregator).toContain('items={accountMenuItems}');
     expect(aggregator).toContain('className="aggregator-primary"');
     expect(albumHeader).toContain('items={sourceMenuItems}');

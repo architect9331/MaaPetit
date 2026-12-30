@@ -2,8 +2,8 @@
 
 Registration-free helper module safe to import from task actions. Uploads strictly
 require user opt-in (`PI_MAAPETIT_COASTAL_SAMPLES=1`), release build (`PI_MAAPETIT_DEV_MODE!=1`),
-and a valid HTTPS collector URL (`PI_MAAPETIT_COASTAL_UPLOAD_URL`). Bottom-right UID is
-always masked via `diagnostics.diagnostic_image(frame, full_frame=True)` before encoding.
+and a valid HTTPS collector URL (`PI_MAAPETIT_COASTAL_UPLOAD_URL`). The UID is always
+masked via `diagnostics.diagnostic_image(frame, full_frame=True)` before encoding.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ import numpy as np
 from maapetit.agent.daily_quota import DailyQuotaStore
 from maapetit.agent.diagnostics import diagnostic_image
 from maapetit.agent.img_types import Frame
+from maapetit.agent.task_control import active_session
 from maapetit.paths import app_root
 
 if TYPE_CHECKING:
@@ -520,10 +521,11 @@ def _upload_masked_frame(
     client_id: str,
     meta: Mapping[str, Any] | None = None,
     env_cache: Mapping[str, Any] | None = None,
+    capture_size: tuple[int, int] | None = None,
 ) -> None:
     try:
-        masked, masked_box = diagnostic_image(frame, full_frame=True)
-        if masked is None or masked.size == 0 or not masked_box:
+        masked, masked_boxes = diagnostic_image(frame, full_frame=True, capture_size=capture_size)
+        if masked is None or masked.size == 0 or not masked_boxes:
             return
         ok, buf = cv2.imencode(".jpg", masked, [int(cv2.IMWRITE_JPEG_QUALITY), JPEG_QUALITY])
         if not ok:
@@ -694,9 +696,11 @@ class CoastalSampleCollector:
                 env_copy["hdr"] = mon_hdr
             if tonemap is not None:
                 env_copy["hdr_tonemap"] = tonemap
+        session = active_session()
         thread = threading.Thread(
             target=_upload_masked_frame,
             args=(self.url, snapshot, event, bucket, self.version, client_id, meta_copy, env_copy),
+            kwargs={"capture_size": session.capture_size if session is not None else None},
             name="maapetit-coastal-sample",
             daemon=True,
         )

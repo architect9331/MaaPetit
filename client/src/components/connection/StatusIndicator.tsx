@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Loader2, Wifi, WifiOff, CheckCircle } from 'lucide-react';
-import { getLinuxDeviceName } from '@/utils/controller';
+import { getLinuxDeviceName } from '@/services/controller';
 import type { ConnectionPanelModel } from './useConnectionPanel';
 
 export function StatusIndicator({

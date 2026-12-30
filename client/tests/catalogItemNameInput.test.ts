@@ -1,7 +1,7 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CatalogItemNameInput } from '@/components/aggregator/CatalogItemNameInput';
+import { CatalogItemNameInput } from '@/features/aggregator/CatalogItemNameInput';
 import { searchShopItemCatalog } from '@/services/aggregatorService';
 import { makeWorkbenchDom, WorkbenchElement, WorkbenchEvent } from './stubs/workbenchDom';
 

@@ -1,5 +1,8 @@
 //! Host-owned storage operations. Client paths and file exclusions are never trusted.
-use super::*;
+use super::{
+    inside::{withheld, Withheld},
+    *,
+};
 use serde_json::{json, Value};
 
 /// Only return aggregate byte counts.
@@ -64,7 +67,7 @@ pub(super) async fn directml_adapters() -> impl IntoResponse {
     maapetit_core::directml::directml_adapters()
         .await
         .map(Json)
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+        .map_err(withheld(StatusCode::SERVICE_UNAVAILABLE))
 }
 
 pub(super) async fn inference_benchmark(
@@ -98,32 +101,36 @@ pub(super) struct Draw {
 
 /// Diagnostic images are written by the framework to its own debug directory.
 pub(super) async fn draw(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Json(request): Json<Draw>,
 ) -> impl IntoResponse {
     state.maa_state.library.set_save_draw(request.enabled)
         .map(Json)
-        .map_err(|_| StatusCode::CONFLICT)
+        .map_err(withheld(StatusCode::CONFLICT))
+}
+
+fn check_failed(error: tokio::task::JoinError) -> Withheld {
+    withheld(StatusCode::INTERNAL_SERVER_ERROR)(format!("完整性校验执行失败: {error}"))
 }
 
 /// Return the latest cached integrity report, running an initial Fast check if not yet populated.
-pub(super) async fn integrity() -> Result<Json<maapetit_core::integrity::IntegrityReport>, StatusCode> {
+pub(super) async fn integrity() -> Result<Json<maapetit_core::integrity::IntegrityReport>, Withheld> {
     if let Some(report) = maapetit_core::integrity::IntegrityState::shared().cached() {
         return Ok(Json(report));
     }
     tokio::task::spawn_blocking(maapetit_core::integrity::get_or_check_fast_runtime)
         .await
         .map(Json)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        .map_err(check_failed)
 }
 
 /// Run an explicit Full integrity check and notify connected clients if the outcome changed.
 pub(super) async fn recheck_integrity(
-    State(state): State<WebState>,
-) -> Result<Json<maapetit_core::integrity::IntegrityReport>, StatusCode> {
+    State(state): State<Host>,
+) -> Result<Json<maapetit_core::integrity::IntegrityReport>, Withheld> {
     let events = state.events.clone();
     tokio::task::spawn_blocking(move || maapetit_core::integrity::run_explicit_recheck(&events))
         .await
         .map(Json)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        .map_err(check_failed)
 }

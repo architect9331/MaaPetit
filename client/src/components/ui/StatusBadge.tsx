@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import clsx from 'clsx';
+import { countText } from '@/utils/uiText';
 
 export type StatusTone =
   | 'neutral'
@@ -43,7 +44,8 @@ export function StatusBadge({
 
 export interface ProgressSummaryProps {
   label?: string;
-  current: number;
+  /** null when nobody knows */
+  current: number | null;
   total: number;
   tone?: 'accent' | 'success';
   showBar?: boolean;
@@ -62,16 +64,16 @@ export function ProgressSummary({
   className,
 }: ProgressSummaryProps) {
   const safeTotal = Math.max(1, total);
-  const pct = Math.max(0, Math.min(100, Math.round((current / safeTotal) * 100)));
+  const pct = Math.max(0, Math.min(100, Math.round(((current ?? 0) / safeTotal) * 100)));
   return (
     <span
       className={clsx('mp-progress-summary', className)}
-      aria-label={`${label ? `${label} ` : ''}${current}/${total}`}
+      aria-label={`${label ? `${label} ` : ''}${countText(current)}/${total}`}
       data-mp-tooltip={tooltip}
     >
       {label && <span className="mp-progress-summary-label">{label}</span>}
       <span className="mp-progress-summary-value">
-        {current}
+        {countText(current)}
         <span className="mp-progress-summary-total">/{total}</span>
       </span>
       {showBar && (

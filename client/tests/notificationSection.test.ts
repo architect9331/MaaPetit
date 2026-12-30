@@ -1,6 +1,6 @@
-import { availableChannels } from '@/components/settings/notification/channelLabels';
-import { SettingFilter } from '@/components/settings/settingFilter';
-import { useWeixinPanel } from '@/components/settings/notification/weixin/useWeixinPanel';
+import { availableChannels } from '@/features/settings/notification/channelLabels';
+import { SettingFilter } from '@/features/settings/settingFilter';
+import { useWeixinPanel } from '@/features/settings/notification/weixin/useWeixinPanel';
 import i18n, { detectSystemLanguage } from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -8,10 +8,10 @@ import { expect, it, vi } from 'vitest';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { inspectChannel } from '@/notifications/channel';
 import { reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
-import { NotificationSection } from '@/components/settings/NotificationSection';
-import { WebhookAccess } from '@/components/settings/notification/WebhookAccess';
-import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
-import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
+import { NotificationSection } from '@/features/settings/NotificationSection';
+import { WebhookAccess } from '@/features/settings/notification/WebhookAccess';
+import { DeliveryReceipt, NotificationHistory } from '@/features/settings/notification/DeliveryReceipt';
+import { QqMarkdownPreview } from '@/features/settings/notification/QqMarkdownPreview';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
 const settings = vi.hoisted(() => ({
@@ -104,7 +104,7 @@ vi.mock('@/stores/appStore', async () => {
   };
 });
 
-vi.mock('@/components/settings/notification/useNotificationHistory', () => ({
+vi.mock('@/features/settings/notification/useNotificationHistory', () => ({
   useNotificationHistory: () => ({ status: 'legacy' }),
 }));
 

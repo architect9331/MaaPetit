@@ -97,7 +97,7 @@ impl Resident {
         let Some(at) = v["at"].as_i64() else { return };
         if at <= self.at
             || at > now + 5_000_000
-            || now - at >= 30_000_000
+            || at <= now - 30_000_000
             || v.get("runId").is_some_and(|id| *id != self.run)
             || v.get("dayKey").is_some_and(|d| *d != self.day)
         {
@@ -163,7 +163,10 @@ impl Resident {
             let (Some(rev), Some(id)) = (rev.as_u64(), v["sessionId"].as_str()) else {
                 return;
             };
-            if rev == 0 || id.is_empty() || id.len() > 160 || rev < self.previous(id) {
+            let previous = self.previous(id);
+            let current = self.target.as_ref().is_some_and(|t| t.id == id && t.scene == scene);
+            if rev == 0 || id.is_empty() || id.len() > 160 || rev < previous
+                || (rev == previous && !current) {
                 return;
             }
             self.remember(id, rev);
@@ -246,6 +249,7 @@ impl Resident {
             return;
         }
         if row.is_null() {
+            self.remember(&t.id, t.revision);
             self.reset();
             return;
         }
@@ -734,6 +738,19 @@ mod tests {
         assert!(r.account.is_none());
         assert!(r.current.is_null());
     }
+    #[test]
+    fn cleared_revision_cannot_be_replayed_but_a_new_catch_is_accepted() {
+        let mut r = fixture();
+        r.packet(packet(NOW, 3), NOW);
+        r.accept(r.target.clone().unwrap(), Value::Null);
+        r.packet(packet(NOW + 1, 3), NOW + 1);
+        assert!(r.current.is_null());
+        r.packet(packet(NOW + 2, 4), NOW + 2);
+        assert_eq!(r.current["catches"], 4);
+        r.packet(packet(NOW + 3, 4), NOW + 3);
+        assert_eq!(r.at, NOW + 3);
+    }
+
     #[test]
     fn recovery_cannot_steal_new_scene_or_revive_idle() {
         let mut r = fixture();

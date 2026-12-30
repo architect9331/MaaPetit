@@ -5,7 +5,7 @@
  */
 
 import { isTauri } from '@/utils/paths';
-import { apiDelete, apiGet, apiPost } from '@/utils/backendApi';
+import { apiDelete, apiGet, apiPost } from '@/utils/hostClient';
 
 type InvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
@@ -41,31 +41,17 @@ export interface LogEntryDto {
 
 /** 将一条运行日志推送到后端缓冲区（fire-and-forget） */
 export function pushLogToBackend(instanceId: string, entry: LogEntryDto, taskId?: number) {
-  getInvoke().then((inv) => {
-    if (inv) {
-      inv('push_log', { instanceId, entry, taskId }).catch(() => {});
-    } else {
-      apiPost(`/logs/${instanceId}`, entry).catch(() => {});
-    }
-  });
+  if (!isTauri()) apiPost(`/logs/${instanceId}`, entry).catch(() => {});
+  else getInvoke().then((inv) => inv?.('push_log', { instanceId, entry, taskId }).catch(() => {}));
 }
 
 /** 获取后端缓冲区中所有实例的运行日志 */
 export async function getAllLogsFromBackend(): Promise<Record<string, LogEntryDto[]>> {
-  const inv = await getInvoke();
-  if (inv) {
-    return (await inv('get_all_logs')) as Record<string, LogEntryDto[]>;
-  }
   return apiGet<Record<string, LogEntryDto[]>>('/logs');
 }
 
 /** 清空后端缓冲区中指定实例的运行日志（fire-and-forget） */
 export function clearLogsOnBackend(instanceId: string) {
-  getInvoke().then((inv) => {
-    if (inv) {
-      inv('clear_instance_logs', { instanceId }).catch(() => {});
-    } else {
-      apiDelete(`/logs/${instanceId}`).catch(() => {});
-    }
-  });
+  if (!isTauri()) apiDelete(`/logs/${instanceId}`).catch(() => {});
+  else getInvoke().then((inv) => inv?.('clear_instance_logs', { instanceId }).catch(() => {}));
 }

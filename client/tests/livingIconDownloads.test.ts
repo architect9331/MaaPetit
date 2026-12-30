@@ -3,10 +3,8 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
-const host = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn(), invoke: vi.fn(), toastError: vi.fn(), tauri: false }));
+const host = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn(), toastError: vi.fn() }));
 vi.mock('@/utils/backendApi', () => ({ apiGet: host.apiGet, apiPost: host.apiPost }));
-vi.mock('@/utils/paths', () => ({ isTauri: () => host.tauri }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke }));
 vi.mock('sonner', () => ({ toast: { error: host.toastError } }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -15,17 +13,16 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-import { LivingIconDownloads } from '@/components/living/LivingIconDownloads';
+import { LivingIconDownloads } from '@/components/items/LivingIconDownloads';
 import { downloadLivingIcons, fetchLivingIcons, stopLivingIcons, type LivingIcons } from '@/services/livingIconService';
 
-const NONE: LivingIcons = { pack: 'missing', packBytes: 2_530_937, saved: 12, total: 1823, downloading: null, failed: null };
+const NONE: LivingIcons = { pack: 'missing', packBytes: 3_801_000, saved: 12, total: 2659, downloading: null, failed: null };
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;
 
 beforeEach(async () => {
   vi.clearAllMocks();
   vi.useFakeTimers();
-  host.tauri = false;
   host.apiPost.mockResolvedValue(undefined);
   dom = makeWorkbenchDom();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -54,7 +51,7 @@ describe('the icons of the backpack scan', () => {
     await show(NONE);
     expect(text()).toContain('bag.icons.missing');
     expect(buttons().map((element) => element.textContent)).toEqual([
-      'bag.icons.fromRepository(size=2.5)', 'bag.icons.fromWiki(size=81)']);
+      'bag.icons.fromRepository(size=3.8)', 'bag.icons.fromWiki(size=120)']);
 
     host.apiGet.mockResolvedValue({ ...NONE, downloading: 'wiki', saved: 40 });
     await press('fromWiki');
@@ -126,14 +123,13 @@ describe('the icons of the backpack scan', () => {
     expect(text()).not.toContain('bag.icons.failed');
   });
 
-  it('offers a newer pack, and nothing when the pack is the current one', async () => {
+  it('offers a newer pack, and stays away when the icons were here from the start', async () => {
     await show({ ...NONE, pack: 'outdated' });
     expect(text()).toContain('bag.icons.outdated');
     expect(buttons()).toHaveLength(2);
     await React.act(async () => root.render(null));
     await show({ ...NONE, pack: 'current' });
-    expect(text()).toContain('bag.icons.ready');
-    expect(buttons()).toEqual([]);
+    expect(text()).toBe('');
   });
 
   it('is left out when the host does not answer', async () => {
@@ -142,12 +138,12 @@ describe('the icons of the backpack scan', () => {
     expect(text()).toBe('');
   });
 
-  it('asks the desktop host directly', async () => {
-    host.tauri = true;
+  it('asks at three addresses, wherever the page is open', async () => {
+    host.apiGet.mockResolvedValue(NONE);
     await fetchLivingIcons();
     await downloadLivingIcons('repository');
     await stopLivingIcons();
-    expect(host.invoke.mock.calls).toEqual([
-      ['living_icons_status'], ['download_living_icons', { source: 'repository' }], ['stop_living_icons']]);
+    expect(host.apiGet.mock.calls).toEqual([['/living-icons']]);
+    expect(host.apiPost.mock.calls).toEqual([['/living-icons/download', { source: 'repository' }], ['/living-icons/stop']]);
   });
 });

@@ -3,17 +3,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
-from maapetit.agent.daily import exploration as exp_mod
-from maapetit.agent.game_keys import GameKeys
 from maapetit.agent.game_view import GameViewport
-from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, sprint_button_state
+from maapetit.agent.navigation.beacon_nav import sprint_button_state
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -59,59 +55,3 @@ class TestResidentAutoSprint(unittest.TestCase):
                     sprint_button_state(viewport.normalize(full), vertical_scale=viewport.vertical_scale),
                     expected,
                 )
-
-    def test_assist_only_taps_shift_during_foreground_movement(self) -> None:
-        for enabled, moving, foreground, running, dialogue, expected in (
-            (True, True, True, False, False, 1),
-            (True, True, True, (True, False, True, True), False, 0),
-            (True, True, True, (True, False, False, True), False, 0),
-            (True, True, True, (True, False, False, False), False, 1),
-            (False, True, True, False, False, 0),
-            (True, False, True, False, False, 0),
-            (True, True, False, False, False, 0),
-            (True, True, True, True, False, 0),
-            (True, True, True, False, True, 0),
-        ):
-            with self.subTest(enabled=enabled, moving=moving, foreground=foreground, running=running, dialogue=dialogue):
-                clock = Mock()
-                current = 10.0
-                clock.monotonic.side_effect = lambda: current
-                with patch.object(exp_mod.Runtime, "__init__", return_value=None):
-                    exp = exp_mod.Exploration(None)
-                exp.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
-                exp.controller = Mock()
-                exp.controller.post_click_key.return_value.wait.return_value.succeeded = True
-                exp.game_keys = GameKeys()
-                exp.frame_viewport = None
-                exp._detector = SimpleNamespace(ready=True, detect=lambda *a, **kw: object() if dialogue else None)
-                exp._feature_enabled = lambda name, _default: enabled and name == "MaaPetit_Assist_AutoSprint"
-                exp._foreground_input = lambda: SimpleNamespace(
-                    capture_requires_foreground=False, window_alive=lambda: True, minimized=lambda: False,
-                    foreground=lambda: foreground, release=lambda: None,
-                )
-                exp._choice_mode = lambda: "first"
-                exp._choice_blacklist_config = lambda: (True, (), ())
-                exp.log = Mock()
-                states = iter(running if isinstance(running, tuple) else [running] * 8)
-                exp._capture_assist = Mock(side_effect=lambda: sprint_frame(running=next(states, True)))
-
-                def wait(seconds):
-                    nonlocal current
-                    current += seconds
-                    return current < 10.8
-
-                exp._assist_pause = wait
-                with (
-                    patch.object(exp_mod, "active_session", return_value=None),
-                    patch.object(exp_mod, "wall_time", clock),
-                    patch.object(exp_mod, "has_unmodified_key_down", return_value=moving) as key_state,
-                ):
-                    self.assertTrue(exp.run_assist())
-
-                if expected:
-                    key_state.assert_called_with((ord("W"), ord("S"), ord("A"), ord("D")))
-                    exp.controller.post_click_key.assert_called_once_with(VK_LSHIFT)
-                else:
-                    exp.controller.post_click_key.assert_not_called()
-                if not (enabled and foreground and moving):
-                    exp._capture_assist.assert_not_called()

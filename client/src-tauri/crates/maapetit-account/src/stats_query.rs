@@ -1,5 +1,5 @@
 //! Coordinate account deletion and refresh both ledger views after releasing file locks.
-use super::account_rules::account_uid;
+use super::account_rules::{account_uid, unread};
 use super::ledger::Ledger;
 use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
 use serde_json::{json, Value};
@@ -23,7 +23,7 @@ fn delete_stats_account_in(root: &Path, account_key: &str) -> Result<Value, Stri
             .open(root.join("config/account_state.lock"))
             .map_err(|_| "无法打开账号状态锁文件。")?;
         lock.lock().map_err(|_| "无法锁定账号状态文件。")?;
-        if let Some(mut state) = read_json(&state_path)? {
+        if let Some(mut state) = read_json(&state_path).map_err(|error| unread("账号状态", error))? {
             let mut changed = false;
             if let Some(obj) = state.as_object_mut() {
                 if obj

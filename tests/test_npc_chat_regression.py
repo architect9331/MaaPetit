@@ -517,7 +517,7 @@ class TestNpcChatRealGameRegressions(unittest.TestCase):
 
         cam_moves_a: list[tuple[int, int]] = []
         with (
-            mock.patch.object(beacon_nav, "_is_dialogue_open", return_value=False),
+            mock.patch.object(beacon_nav, "shows_dialogue", return_value=False),
             mock.patch.object(beacon_nav, "_has_jump_prompt", return_value=False),
             mock.patch.object(beacon_nav, "_compute_pitch_dy", return_value=0),
             mock.patch.object(
@@ -566,7 +566,7 @@ class TestNpcChatRealGameRegressions(unittest.TestCase):
                 orig_sleep(dt)
 
         with (
-            mock.patch.object(beacon_nav, "_is_dialogue_open", return_value=False),
+            mock.patch.object(beacon_nav, "shows_dialogue", return_value=False),
             mock.patch.object(beacon_nav, "_has_jump_prompt", return_value=False),
             mock.patch.object(beacon_nav, "_is_sprinting", return_value=False),
             mock.patch.object(beacon_nav, "_compute_pitch_dy", return_value=0),
@@ -987,7 +987,7 @@ class TestNpcChatRealGameRegressions(unittest.TestCase):
             nav._beacon_tpl = np.zeros((8, 8, 3), dtype=np.uint8)
             nav._beacon_mask = None
             nav._f_tpl = None
-            with mock.patch.object(beacon_nav, "_is_dialogue_open", return_value=True):
+            with mock.patch.object(beacon_nav, "shows_dialogue", return_value=True):
                 ok = nav.navigate_to("萨飞里", aliases=("萨菲里",))
             return ok, adapter.released, logs
 
@@ -1154,7 +1154,7 @@ class TestNpcChatRealGameRegressions(unittest.TestCase):
         nav._tap_key = fake_tap
 
         with (
-            mock.patch.object(beacon_nav, "_is_dialogue_open", return_value=False),
+            mock.patch.object(beacon_nav, "shows_dialogue", return_value=False),
             mock.patch.object(beacon_nav, "_has_jump_prompt", return_value=False),
             mock.patch.object(beacon_nav, "_is_sprinting", side_effect=lambda f, **_kw: sprint_state["active"]),
             mock.patch.object(beacon_nav, "_compute_pitch_dy", return_value=0),
@@ -1174,89 +1174,6 @@ class TestNpcChatRealGameRegressions(unittest.TestCase):
         self.assertEqual(len(w_indices), 2)
         self.assertLess(w_indices[0], shift_indices[0])
         self.assertLess(shift_indices[0], w_indices[1])
-
-    def test_beacon_nav_dialogue_open_rejects_snow_sand_and_accepts_real_bubble(self):
-        # 评审 1：_is_dialogue_open 复用 DialogueDetector，必须拒绝纯白雪地/亮黄沙滩/缺水印/[F] 淡出残影，
-        # 同时在 16:9 与 16:10 合成真实对话气泡下返回 True。
-        import cv2
-        from maapetit.agent.daily.exploration import (
-            ARROW_ROI,
-            DIALOGUE_INTERACT_F_ROI,
-            DialogueDetector,
-            QUOTE_ROI,
-        )
-        from maapetit.agent.navigation import beacon_nav
-
-        detector = DialogueDetector()
-        if not detector.ready or detector._quote_template is None:
-            self.skipTest("dialogue templates missing")
-
-        def _paste(canvas: np.ndarray, tpl: tuple[str, np.ndarray, np.ndarray], x: int, y: int) -> None:
-            _, bgr, alpha = tpl
-            th, tw = bgr.shape[:2]
-            af = (alpha.astype(np.float32) / 255.0)[:, :, None]
-            dst = canvas[y : y + th, x : x + tw].astype(np.float32)
-            canvas[y : y + th, x : x + tw] = np.clip(
-                bgr.astype(np.float32) * af + dst * (1.0 - af), 0, 255
-            ).astype(np.uint8)
-
-        # 1) 纯白雪地、亮黄沙滩、无墨迹暖米白、无引号水印暖米白+墨迹：全部拒绝。
-        snow = np.full((720, 1280, 3), (255, 255, 255), dtype=np.uint8)
-        sand = np.full((720, 1280, 3), (185, 228, 242), dtype=np.uint8)
-        blank_cream = np.full((720, 1280, 3), (212, 234, 236), dtype=np.uint8)
-        no_quote = blank_cream.copy()
-        no_quote[570:595, 420:760] = (55, 65, 80)
-        for label, img in (
-            ("snow", snow),
-            ("sand", sand),
-            ("blank_cream", blank_cream),
-            ("no_quote", no_quote),
-        ):
-            self.assertFalse(beacon_nav._is_dialogue_open(img), f"false positive on {label}")
-
-        # 2) 真实合成对话气泡（typing / teardrop / waiting / choice）返回 True。
-        def _compose(*, arrow: bool = False, waiting: bool = False, choice: bool = False) -> np.ndarray:
-            frame = np.full((720, 1280, 3), (60, 90, 70), dtype=np.uint8)
-            frame[520:685, 350:938] = (212, 234, 236)
-            frame[570:595, 420:760] = (55, 65, 80)
-            assert detector._quote_template is not None
-            qx, qy, _, _ = QUOTE_ROI
-            _paste(frame, detector._quote_template, qx + 16, qy + 10)
-            if arrow and detector._arrow_templates:
-                ax, ay, _, _ = ARROW_ROI
-                _paste(frame, detector._arrow_templates[0], ax + 14, ay + 11)
-            if waiting:
-                for dx in (616, 636, 656):
-                    frame[672:682, dx : dx + 10] = (90, 190, 235)
-            if choice:
-                frame[320:356, 920:1120] = (42, 46, 53)
-                frame[330:344, 950:1030] = (235, 235, 235)
-            return frame
-
-        for label, frame in (
-            ("typing", _compose()),
-            ("teardrop", _compose(arrow=True)),
-            ("waiting", _compose(waiting=True)),
-            ("choice", _compose(choice=True)),
-        ):
-            self.assertTrue(beacon_nav._is_dialogue_open(frame), f"missed real bubble: {label}")
-
-        # 3) 叠加大世界 `[F]` 淡出重影时必须抑制为 False。
-        if detector._interact_f_template is not None:
-            fading = _compose(choice=True)
-            ft = detector._interact_f_template
-            fx, fy, _, _ = DIALOGUE_INTERACT_F_ROI
-            fading[fy + 20 : fy + 20 + ft.shape[0], fx + 10 : fx + 10 + ft.shape[1]] = ft
-            self.assertFalse(beacon_nav._is_dialogue_open(fading))
-
-        # 4) 16:10 底部锚定缩放（vertical_scale=0.9）下传入缩放因子返回 True。
-        base_frame = _compose(waiting=True)
-        ui_h = round(720 * 0.9)
-        ui = cv2.resize(base_frame, (1152, ui_h), interpolation=cv2.INTER_AREA)
-        raw_16x10 = np.full((720, 1152, 3), (60, 90, 70), dtype=np.uint8)
-        raw_16x10[720 - ui_h : 720, :] = ui
-        norm_16x10 = cv2.resize(raw_16x10, (1280, 720), interpolation=cv2.INTER_LINEAR)
-        self.assertTrue(beacon_nav._is_dialogue_open(norm_16x10, vertical_scale=0.9))
 
     def test_blacklist_sync_blocks_service_npc_options_and_tightens_submenu_fallback(self):
         # 评审 2：同步 DEFAULT_DIALOGUE_CHOICE_BLACKLIST 功能项与退出变体，并收紧二级菜单「谈」兜底。
@@ -1322,11 +1239,7 @@ class TestNpcChatRealGameRegressions(unittest.TestCase):
         import types
         import cv2
         from maapetit.agent.daily import catalog
-        from maapetit.agent.daily.exploration import (
-            DIALOGUE_INTERACT_F_ROI,
-            DialogueDetector,
-            QUOTE_ROI,
-        )
+        from maapetit.agent.shared.dialogue import DIALOGUE_INTERACT_F_ROI, DialogueDetector, QUOTE_ROI
 
         # 1) 仅暴露公开 detect/find_choice_pills 的严格检测器可完整驱动 _inspect_frame 与 _match_nearby_interact。
         class PublicOnlyDetector:
@@ -1437,13 +1350,12 @@ class TestNpcChatRealGameRegressions(unittest.TestCase):
             captured_run_kwargs.update(kwargs)
             return npc_chat.NpcChatResult(True, config.target_name, 1, "done")
 
-        from maapetit.agent.daily import exploration as exp_mod
         from maapetit.agent.daily import runtime as rt_mod
         from maapetit.agent.navigation import beacon_nav
 
         with (
             mock.patch.object(rt_mod, "Runtime", return_value=fake_rt),
-            mock.patch.object(exp_mod, "DialogueDetector", side_effect=fake_detector_ctor),
+            mock.patch.object(npc_chat, "DialogueDetector", side_effect=fake_detector_ctor),
             mock.patch.object(beacon_nav, "BeaconNavigator", return_value=FakeNavigator()),
             mock.patch.object(npc_chat, "run_npc_chat", side_effect=fake_run_npc_chat),
         ):

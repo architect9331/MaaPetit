@@ -123,7 +123,7 @@ def _extract_ocr_hits(detail: RecognitionDetail | None, *, unfiltered: bool = Fa
 
 
 def capture_original_frame(controller: Controller | None, reference: Frame) -> Frame | None:
-    """Return unscaled game content without letterbox bars, or None for normal capture."""
+    """Return unscaled game content without the bars around it, or None for normal capture."""
     if controller is None:
         return None
     session = active_session()
@@ -151,9 +151,11 @@ def capture_original_frame(controller: Controller | None, reference: Frame) -> F
 
     if raw is None or raw.shape != (height, width, 3):
         return None
-    if width * 10 == height * 16:
+    if width * 9 != height * 16:
         # Both UID masking and toast detection use coordinates relative to the game content.
-        viewport, _ = parse_game_frame(raw, DisplayProfile.FULLSCREEN)
+        viewport, _ = parse_game_frame(raw)
+        if width * 9 > height * 16:
+            return raw[:, viewport.left:viewport.left + viewport.content_size[0]]
         return raw[viewport.top:viewport.top + viewport.height]
     return raw
 
@@ -180,6 +182,7 @@ class Runtime:
     frame_viewport: GameViewport | None = None
     _viewport_generation: int | None = None
     passive_frame_poll: Callable[[Frame], bool] | None = None
+    inputs = 0  # sent so far (``_count_input``)
 
     def __init__(self, context, *, allow_background: bool = False):
         self.context = context
@@ -210,18 +213,30 @@ class Runtime:
             return session.stopped()
         return bool(self.context.tasker.stopping)
 
-    def check_stopped(self, *, fresh: bool = False) -> None:
-        """``fresh`` asks again instead of going by the answer the session keeps for a moment."""
-        session = active_session() if fresh else None
-        if session.stopped(fresh=True) if session is not None else self.stopped:
+    def check_stopped(self) -> None:
+        if self.stopped:
             raise TaskStopped("任务已停止。")
+
+    def recheck_stopped(self) -> None:
+        """`check_stopped` with the question asked anew: the session keeps an answer for a moment,
+        and that may be from just before the stop."""
+        session = active_session()
+        if session is not None:
+            session.stopped(fresh=True)  # replaces the kept answer
+        self.check_stopped()
 
     def _sync_session_background(self) -> None:
         session = active_session()
         if session is not None:
             session.set_allow_background(self.allow_background)
 
+    def _count_input(self) -> None:
+        """Before every input, and once more when one that was held is let go of: whoever keeps a picture sees by
+        ``inputs`` that the game may look different by now."""
+        self.inputs += 1
+
     def _foreground_guard(self, *, require_foreground: bool = False) -> None:
+        self._count_input()
         session = active_session()
         if session is not None:
             session.set_allow_background(self.allow_background)
@@ -298,9 +313,8 @@ class Runtime:
             frame = self.controller.cached_image if job.succeeded else None
         elapsed_ms = (_wall_time.perf_counter() - t0) * 1000.0
         if frame is None or frame.size == 0:
-            # A stop cancels the screenshot under way: that is no missing picture. The kept answer
-            # may be from just before the stop.
-            self.check_stopped(fresh=True)
+            # A stop cancels the screenshot under way: that is no missing picture.
+            self.recheck_stopped()
         if session is not None and stop_on_bad_frame:
             viewport, valid_frame = session.parse_frame(frame)
         else:
@@ -424,6 +438,7 @@ class Runtime:
                             raise RuntimeError("无法取消拖动预览，请检查游戏。")
             finally:
                 adapter.release_mouse(0)
+                self._count_input()
         self.sleep(.55)
         return commit
 
@@ -778,6 +793,7 @@ class Runtime:
         return succeeded
 
     def hold_key(self, target: str, seconds: float) -> bool:
+        self._count_input()
         self._sync_session_background()
         duration = float(seconds)
         if duration <= 0:
@@ -804,8 +820,12 @@ class Runtime:
         """Hold multiple logical actions; yield the input adapter for focus-aware waits."""
         self._sync_session_background()
         adapter = self._foreground_input()
-        with adapter.pressed_many(keys):
-            yield adapter
+        self._count_input()
+        try:
+            with adapter.pressed_many(keys):
+                yield adapter
+        finally:
+            self._count_input()
 
     def play_key_timeline(self, actions: Sequence[tuple[int, str, str]]) -> None:
         """Play a sorted sequence of ``(at_ms, 'down' | 'up', key_name)`` events."""

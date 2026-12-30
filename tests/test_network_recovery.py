@@ -9,13 +9,13 @@ from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
+import pytest
 
 from maapetit.agent.daily.runtime import OCRHit
 from maapetit.agent.daily.ui import GameUI
 from maapetit.agent import fishing_vision as fv_mod
-from maapetit.agent.game_view import GameViewport, panel_x
+from maapetit.agent.game_view import GameViewport, hud_roi, panel_x
 from maapetit.agent.network_recovery import (
-    BOTTOM_LEFT_HUD_ROI,
     NETWORK_MODAL_ROI,
     NETWORK_RECONNECT_NODE,
     NetworkFatal,
@@ -28,7 +28,6 @@ from maapetit.agent.network_recovery import (
     POPUP_DISMISS_ROI,
     RIGHT_RECONNECT_FALLBACK_XY,
     TITLE_BTN_ROI,
-    TOP_RIGHT_HUD_ROI,
     CENTER_DIALOG_ROI,
     _is_main_world_ready,
     classify_network_disconnect_hits,
@@ -37,8 +36,16 @@ from maapetit.agent.network_recovery import (
     load_network_reconnect_config,
     network_reconnect_override_from_mxu_config,
 )
+from maapetit.agent.shared.world_hud import NAMES_ROI
+
+from tests._reads import read_in_place
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _stand_ins_read_in_place(monkeypatch):
+    read_in_place(monkeypatch)
 
 _DISCONNECT_OCR: dict[tuple[int, int, int, int], list[OCRHit]] = {
     NETWORK_MODAL_ROI: [
@@ -623,7 +630,7 @@ class TestNetworkReconnectStateMachine(unittest.TestCase):
             "title_start": {TITLE_BTN_ROI: [OCRHit("开始游戏", (580, 575, 120, 30))]},
             "title_enter": {TITLE_BTN_ROI: [OCRHit("进入游戏", (580, 575, 120, 30))]},
             "monthly_card": {POPUP_DISMISS_ROI: [OCRHit("点击空白处领取奖励", (500, 620, 280, 36))]},
-            "world": {TOP_RIGHT_HUD_ROI: [OCRHit("活动中心", (950, 25, 80, 26))]},
+            "world": {NAMES_ROI: [OCRHit("活动中心", (950, 25, 80, 26))]},
         }
         rt = _make_stub_runtime(
             frames_fn=lambda: seq.pop(0) if seq else "world",
@@ -662,7 +669,7 @@ class TestNetworkReconnectStateMachine(unittest.TestCase):
         state = {"seq": []}
         ocr_map = {
             "disconnect": self._disconnect_ocr(),
-            "world": {TOP_RIGHT_HUD_ROI: [OCRHit("活动中心", (950, 25, 80, 26))]},
+            "world": {NAMES_ROI: [OCRHit("活动中心", (950, 25, 80, 26))]},
         }
         rt = _make_stub_runtime(
             frames_fn=lambda: state["seq"].pop(0) if state["seq"] else "world",
@@ -740,7 +747,7 @@ class TestNetworkReconnectStateMachine(unittest.TestCase):
             frames_fn=_slow_capture,
             ocr_map={
                 "disconnect": self._disconnect_ocr(),
-                "world": {TOP_RIGHT_HUD_ROI: [OCRHit("活动中心", (950, 25, 80, 26))]},
+                "world": {NAMES_ROI: [OCRHit("活动中心", (950, 25, 80, 26))]},
             },
             clock=clock,
             clicks=clicks,
@@ -838,14 +845,15 @@ class TestNetworkReconnectStateMachine(unittest.TestCase):
             world_tagged,
             world_tagged,
         ]
+        buttons = hud_roi(NAMES_ROI, hs)
         ocr_map = {
             "modal_219": {
                 NETWORK_MODAL_ROI: garbled_219_hits,
                 # Even if blurred HUD text were present behind the modal, visual guard blocks ready.
-                TOP_RIGHT_HUD_ROI: [OCRHit("活动中心", (1020, 25, 60, 26))],
+                buttons: [OCRHit("活动中心", (1020, 25, 60, 26))],
             },
             "world": {
-                TOP_RIGHT_HUD_ROI: [OCRHit("活动中心", (1020, 25, 60, 26))],
+                buttons: [OCRHit("活动中心", (1020, 25, 60, 26))],
             },
         }
         rt = _make_stub_runtime(
@@ -885,7 +893,7 @@ class TestNetworkReconnectStateMachine(unittest.TestCase):
         )
 
         # 2. _is_main_world_ready blocks false ready when a 21:9 modal is visible even if
-        #    blurred HUD text or Tab icon matches behind it, and passes anchor="hud" on clean frames.
+        #    blurred HUD text or Tab icon matches behind it.
         blurred_vision = SimpleNamespace(
             tool_tab_ready=True,
             rod_action_ready=False,
@@ -893,23 +901,7 @@ class TestNetworkReconnectStateMachine(unittest.TestCase):
             is_fishing_rod_equipped=lambda _fr: False,
         )
         self.assertFalse(_is_main_world_ready(rt, modal_tagged, fishing_vision=blurred_vision))
-        seen_anchors.clear()
-        ocr_map_bl = {
-            "world_bl": {BOTTOM_LEFT_HUD_ROI: [OCRHit("显示鼠标", (40, 660, 70, 24))]},
-        }
-        rt_bl = _make_stub_runtime(
-            frames_fn=lambda: _tag(world_frame, "world_bl"),
-            ocr_map=ocr_map_bl,
-            clock=clock,
-            clicks=clicks,
-            logs=logs,
-            diagnostics=diags,
-            horizontal_scale=hs,
-            ocr_anchors=seen_anchors,
-        )
-        self.assertTrue(_is_main_world_ready(rt_bl, _tag(world_frame, "world_bl")))
-        self.assertIn((TOP_RIGHT_HUD_ROI, "hud"), seen_anchors)
-        self.assertIn((BOTTOM_LEFT_HUD_ROI, "hud"), seen_anchors)
+        self.assertTrue(_is_main_world_ready(rt, world_tagged))
 
         # 3. Full NetworkReconnectGuard.check_and_recover with require_visual_hint=True on 21:9.
         seen_anchors.clear()
@@ -921,7 +913,7 @@ class TestNetworkReconnectStateMachine(unittest.TestCase):
         self.assertIsInstance(res, NetworkRecovered)
         self.assertEqual(clicks[0], (expected_click_x, RIGHT_RECONNECT_FALLBACK_XY[1], True))
         self.assertIn((NETWORK_MODAL_ROI, "panel"), seen_anchors)
-        self.assertIn((TOP_RIGHT_HUD_ROI, "hud"), seen_anchors)
+        self.assertIn((buttons, "world"), seen_anchors)
         self.assertEqual(diags, [])
 
 

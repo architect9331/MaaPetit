@@ -3,14 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  buildAggregatorIconUrl,
+  itemIconUrl,
   resolveExactItemIcon,
   STRUCTURED_ITEM_ALIASES,
   WIKI_ICON_BASE,
   WIKI_ICON_PATH,
-} from '../src/components/aggregator/aggregatorIcons';
+} from '../src/components/items/itemIcons';
 import wikiIconPaths from '../src/data/aggregatorWikiIcons.json';
-import { ItemIcon } from '../src/components/ui/ItemIcon';
+import { ItemIcon } from '../src/components/items/ItemIcon';
 import { DialogFrame } from '../src/components/ui/DialogFrame';
 import { Segmented } from '../src/components/ui/Segmented';
 import { KeycapButton } from '../src/components/ui/KeycapButton';
@@ -21,9 +21,9 @@ import {
   isTargetInsideOwnedSelectMenu,
   registerOwnedSelectMenu,
 } from '../src/components/ui/SelectDropdown';
-import { computeNextScheduleLabel } from '../src/components/Toolbar';
-import { resolveSchedulePanel } from '../src/components/toolbar/schedule';
-import { shouldAutoRenameInstanceOnPreset } from '../src/components/TaskList';
+import { computeNextScheduleLabel } from '../src/features/tasks/toolbar/schedule';
+import { resolveSchedulePanel } from '../src/features/tasks/toolbar/schedule';
+import { shouldAutoRenameInstanceOnPreset } from '../src/features/tasks/TaskList';
 import {
   clearResourceDirty,
   isResourceDirty,
@@ -52,7 +52,7 @@ describe('exact structured item icon resolution (no substring false hits)', () =
       expect(resolved, alias).toBeDefined();
       expect(resolved?.label).toBe(target);
       expect(resolved?.url).toBe(
-        buildAggregatorIconUrl('/api', target, wikiIconPaths[target as keyof typeof wikiIconPaths]),
+        itemIconUrl('/api', target, wikiIconPaths[target as keyof typeof wikiIconPaths]),
       );
       expect(resolved?.fallbackUrl.startsWith(WIKI_ICON_BASE)).toBe(true);
       expect(WIKI_ICON_PATH.test(resolved!.fallbackUrl.slice(WIKI_ICON_BASE.length))).toBe(true);
@@ -194,7 +194,12 @@ describe('theme CTA derivation across all built-in and custom accents', () => {
     });
   });
 
-  it.each(['quece', 'petit', 'starlight', 'sakura', 'terracotta', 'violet', 'twilight', 'crimson'])(
+  it.each([
+    'quece', 'petit', 'starlight', 'sakura', 'terracotta', 'violet', 'twilight', 'crimson',
+    // 露卡果实系列同样要有可读的前景色。
+    'lukaSpring', 'lukaAmber', 'lukaGold', 'lukaVerdant',
+    'lukaPine', 'lukaSky', 'lukaAzure', 'lukaBlossom',
+  ])(
     'resolves valid foreground text for %s in both light and dark modes',
     (name) => {
       const accent = readAccent(name);
@@ -236,9 +241,8 @@ describe('five-locale redesign namespace completeness', () => {
     }
   });
 
-  it('keeps workbenchSaveFailed and newly added redesign keys present across all five locales', () => {
+  it('keeps newly added redesign keys present across all five locales', () => {
     const requiredKeys = [
-      ['common', 'workbenchSaveFailed'],
       ['settings', 'groups', 'gameEnv'],
       ['settings', 'groups', 'behavior'],
       ['settings', 'groups', 'advanced'],

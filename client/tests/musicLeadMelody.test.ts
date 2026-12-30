@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { detectLeadMelody } from '@/utils/music/leadMelody';
-import { buildTilePlan } from '@/utils/music/tileMapping';
-import type { NoteEvent } from '@/utils/music/types';
+import { detectLeadMelody } from '@/features/mini-games/music/core/leadMelody';
+import { buildTilePlan } from '@/features/mini-games/music/core/tileMapping';
+import type { NoteEvent } from '@/features/mini-games/music/core/types';
 
 const SR = 16000;
 const midiToFrequency = (midi: number): number => 440 * 2 ** ((midi - 69) / 12);

@@ -10,8 +10,8 @@ import {
   findMatchingAdbDevice,
   getLinuxDiscoveryNeeds,
   isDesktopWindowControllerType,
-} from '@/utils/controller';
-import { autoReconnectAttempted } from './callbackCache';
+} from '@/services/controller';
+import { autoReconnectAttempted } from '@/services/callbackCache';
 import { isEligibleGamescopeInstance, isLinuxReady } from './connectionLogic';
 
 type Store = ReturnType<typeof useAppStore.getState>;

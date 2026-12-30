@@ -1042,6 +1042,11 @@ fn header(
     };
     let bold = DWRITE_FONT_WEIGHT_BOLD;
     let medium = DWRITE_FONT_WEIGHT_MEDIUM;
+    let assist_color = |assist: &crate::ResidentAssist| match assist.status {
+        crate::AssistStatus::Enabled => green,
+        crate::AssistStatus::Paused => amber,
+        crate::AssistStatus::Disabled => muted,
+    };
     if f.compact() {
         panel(
             rect(1., 1., 42., 42.),
@@ -1055,7 +1060,28 @@ fn header(
             color(f.accent, 1.),
             color(0, 0.),
         );
+        if let Some(assist) = &f.resident_assist {
+            panel(
+                rect(27., 27., 9., 9.),
+                4.5,
+                color(assist_color(assist), 1.),
+                color(pick(0xf7faff, 0x152236), 1.),
+            );
+        }
         return Ok(());
+    }
+    let header_height = f.drawer.as_ref().map_or(h, |drawer| drawer.top as f32);
+    if let Some(assist) = &f.resident_assist {
+        let row_top = header_height - 25.;
+        solid(rect(18., row_top + 5., 6., 6.), 3., assist_color(assist));
+        text(
+            &assist.text,
+            rect(30., row_top, 439., 16.),
+            11.,
+            medium,
+            ink,
+            false,
+        )?;
     }
     if let Some(drawer) = &f.drawer {
         draw_drawer(
@@ -1421,7 +1447,7 @@ fn header(
         line(&[(453., 48.), (457., 52.), (461., 48.)], muted);
     }
     let y = 72.;
-    let bar_h = (f.drawer.as_ref().map_or(h, |d| d.top as f32) - y - 10.).max(24.);
+    let bar_h = (header_height - f.assist_height() as f32 - y - 10.).max(24.);
     let has_prog = f.progress > 0.;
     let mid = y + bar_h * 0.5 - if has_prog { 1.8 } else { 0. };
     let status_rect = rect(15., y, 454., bar_h);
@@ -2386,7 +2412,7 @@ fn draw_species_panel(
         color(muted, 0.14),
         color(muted, 0.10),
     );
-    let total_count: u64 = sp.counts.iter().sum();
+    let total_count = sp.total_catches.max(sp.counts.iter().sum());
     if total_count > 0 {
         let seg_grads = [
             (fuchsia, fuchsia_hi),
@@ -2671,7 +2697,7 @@ fn draw_species_rarity_rates(
     } else {
         sp.counts[2]
     };
-    let radiant_n = sp.counts[0];
+    let radiant_n = sp.radiant_total.max(sp.counts[0]);
     let pct_str = |n: u64| -> String {
         if total_count > 0 {
             format!("{:.1}%", ((n as f64 / total_count as f64) * 100.).min(100.))

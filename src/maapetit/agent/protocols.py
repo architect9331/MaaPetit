@@ -14,7 +14,7 @@ from maapetit.agent.img_types import Frame
 
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
-    from maapetit.agent.daily.exploration import DialogueHit
+    from maapetit.agent.shared.dialogue import DialogueHit
     from maapetit.agent.daily.runtime import OCRHit
     from maapetit.agent.fishing_vision import BiteHit
     from maapetit.agent.stamina.vision import FoodStatus

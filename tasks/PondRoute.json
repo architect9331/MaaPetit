@@ -18,6 +18,7 @@
         "SixFishing_Eat",
         "SixFishing_TravelFood",
         "SixFishing_TargetQuality",
+        "SixFishing_AutoRadiantScreenshot",
         "SixFishing_Strategy",
         "SixFishing_FastBite",
         "SixFishing_RecordHarvest",
@@ -198,6 +199,92 @@
             "MaaPetit_SixFishing": {
               "custom_action_param": {
                 "target_quality": "gold_only"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_AutoRadiantScreenshot": {
+      "type": "switch",
+      "advanced": true,
+      "label": "$option.CoastalFishing_AutoRadiantScreenshot.label",
+      "description": "$option.CoastalFishing_AutoRadiantScreenshot.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "option": [
+            "SixFishing_RadiantScreenshotDir",
+            "SixFishing_RadiantScreenshotMaskUid"
+          ],
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "auto_radiant_screenshot": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "auto_radiant_screenshot": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_RadiantScreenshotDir": {
+      "type": "input",
+      "label": "$option.CoastalFishing_RadiantScreenshotDir.label",
+      "description": "$option.CoastalFishing_RadiantScreenshotDir.description",
+      "inputs": [
+        {
+          "name": "directory",
+          "default": "",
+          "placeholder": "screenshots/fishing",
+          "input_type": "directory",
+          "pipeline_type": "string"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_SixFishing": {
+          "custom_action_param": {
+            "radiant_screenshot_dir": "{directory}"
+          }
+        }
+      }
+    },
+    "SixFishing_RadiantScreenshotMaskUid": {
+      "type": "switch",
+      "label": "$option.CoastalFishing_RadiantScreenshotMaskUid.label",
+      "description": "$option.CoastalFishing_RadiantScreenshotMaskUid.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "radiant_screenshot_mask_uid": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "radiant_screenshot_mask_uid": false
               }
             }
           }

@@ -5,12 +5,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from maapetit.agent.file_io import process_file_lock, read_json, write_json
+from maapetit.agent.file_io import locked_store, read_json, save_stored
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.paths import app_root
 
 ROOT = app_root()
 STATE_PATH = data_directory(ROOT) / "config" / "account_state.json"
+LABEL = "账号状态"
 
 
 def account_state_path(root: Path | None = None) -> Path:
@@ -20,9 +21,9 @@ def account_state_path(root: Path | None = None) -> Path:
 
 
 @contextmanager
-def account_state_lock(root: Path | None = None) -> Generator[None, None, None]:
-    """Cross-process lock guarding read-modify-write updates to account_state.json."""
-    with process_file_lock(account_state_path(root).with_suffix(".lock")):
+def account_state_lock(root: Path | None = None, *, label: str = LABEL) -> Generator[None, None, None]:
+    """Cross-process lock guarding read-modify-write updates to account_state.json. ``label``: what is changed behind it, when that is something else."""
+    with locked_store(account_state_path(root).with_suffix(".lock"), label):
         yield
 
 
@@ -33,6 +34,4 @@ def load_account_state(root: Path | None = None) -> dict[str, Any]:
 
 
 def save_account_state(state: dict[str, Any], root: Path | None = None) -> None:
-    path = account_state_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(path, state)
+    save_stored(account_state_path(root), LABEL, state)

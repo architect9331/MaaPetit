@@ -8,7 +8,6 @@ import re
 import unittest
 from collections import deque
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import patch
 
@@ -2328,41 +2327,6 @@ class TestRhythmSessionVisionChart(unittest.TestCase):
         self.assertIsNone(report.event(outcome=res.outcome, rounds=res.rounds, notes_played=res.notes_played,
                                        avg_bar_sec=res.avg_bar_sec, duration_s=60.0))
         self.assertEqual(report.chart_end_round, len(c.rounds))
-
-
-class TestAssistRhythmAudioCleanup(unittest.TestCase):
-    def test_the_assist_releases_the_keys_when_stopping_the_audio_fails(self) -> None:
-        from maapetit.agent.daily import exploration as exp_mod
-        from maapetit.agent.game_keys import GameKeys
-
-        clock = mock.Mock()
-        clock.monotonic.return_value = 10.0
-        with patch.object(exp_mod.Runtime, "__init__", return_value=None):
-            exp = exp_mod.Exploration(None)
-        exp.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
-        exp.controller = mock.Mock()
-        exp.game_keys = GameKeys()
-        exp.frame_viewport = None
-        exp._feature_enabled = lambda name, _default: name in (
-            "MaaPetit_Assist_Rhythm", "MaaPetit_Assist_Rhythm_Audio")
-        released: list[bool] = []
-        exp._foreground_input = lambda: SimpleNamespace(
-            capture_requires_foreground=False, window_alive=lambda: True, minimized=lambda: False,
-            foreground=lambda: True, release=lambda: released.append(True),
-        )
-        exp._choice_mode = lambda: "first"
-        exp._choice_blacklist_config = lambda: (True, (), ())
-        exp.log = mock.Mock()
-        exp._capture_assist = mock.Mock(return_value=None)
-        exp._assist_pause = lambda _seconds: False
-        exp._open_rhythm_song_card = lambda _charts: None
-        audio = mock.Mock()
-        audio.stop.side_effect = RuntimeError("capture gone")
-        exp._open_rhythm_audio = lambda: audio
-        with patch.object(exp_mod, "active_session", return_value=None), patch.object(exp_mod, "wall_time", clock):
-            self.assertTrue(exp.run_assist())
-        audio.stop.assert_called_once_with()
-        self.assertEqual(released, [True])
 
 
 if __name__ == "__main__":

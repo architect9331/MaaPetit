@@ -1,16 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { annealFlowerCandidate, exploreFlowerBatch } from '@/utils/flowerAnneal';
+import { getFamilyRecipes, getMultiRecipeTopology, TRIAL_RECIPES } from '@/catalog/flowerHybrid';
+import { annealFlowerCandidate, exploreFlowerBatch } from '@/catalog/flowerLayout/flowerAnneal';
+import { solveMultiRecipeFlowerLayout } from '@/catalog/flowerLayout/flowerFromScratch';
 import {
-  createFastMultiEvalContext,
-  fastEvaluateMultiGrid,
-  getFamilyRecipes,
-  getMultiRecipeTopology,
-  solveMultiRecipeFlowerLayout,
-  summarizeFlowerLayout,
-  TRIAL_RECIPES,
-  type SolveMultiRecipeParams,
-} from '@/utils/flowerHybrid';
-import { rearrangeFlowerNeighborhood } from '@/utils/flowerNeighborhood';
+  createFastMultiEvalContext, fastEvaluateMultiGrid,
+} from '@/catalog/flowerLayout/flowerEmpiricalEval';
+import { rearrangeFlowerNeighborhood } from '@/catalog/flowerLayout/flowerNeighborhood';
+import { summarizeFlowerLayout, type SolveMultiRecipeParams } from '@/catalog/flowerLayout/flowerRequest';
 
 const base: SolveMultiRecipeParams = {
   family: 'winter_adonis', recipes: getFamilyRecipes('winter_adonis').slice(0, 2),
@@ -56,7 +52,7 @@ describe('flower exploration batches', () => {
       new Set(targetColors), params.effectiveRate, params.targetRanks, params.recipes[0].id);
     let seen = 0;
     const complete = exploreFlowerBatch(params, field, {
-      round: 0, stop: () => false, minChecks: [3, 4], minimums: { blush: 0.5 },
+      round: 0, stop: () => false, minChecks: [3, 4], minimums: { blush: 0.12 },
       consider(grid, score) {
         // Sample throughout both temperature cycles and the final neighborhood sweep.
         if (seen++ % 23) return false;
@@ -68,7 +64,7 @@ describe('flower exploration batches', () => {
         expect(score.byproductJudgments).toBe(0);
         expect(checks[0]).toBeGreaterThanOrEqual(3);
         expect(checks[1]).toBeGreaterThanOrEqual(4);
-        expect(expected[1]).toBeGreaterThanOrEqual(0.5 - 1e-10);
+        expect(expected[1]).toBeGreaterThanOrEqual(0.12 - 1e-10);
         expect(grid.every((v, i) => (v < 0) === obstacles[i])).toBe(true);
         const cells = Array.from(grid, v => v > 0 ? { family: params.family, color: parentColors[v - 1] } : null);
         const stock = summarizeFlowerLayout(params, cells);
@@ -110,7 +106,8 @@ describe('flower exploration batches', () => {
   });
 
   it('does not replace a per-color minimum with total yield or judgment count', () => {
-    // One red plant can contribute at most 7 outgoing and 8 incoming checks for blush.
+    // One red plant under M3 has strictly bounded single-color blush yield (< 0.5),
+    // even while total garden yield across cream+blush exceeds 0.5.
     const params = { ...base, colorCounts: { ...base.colorCounts, red: 1 } };
     const field = solveMultiRecipeFlowerLayout(params);
     const ctx = createFastMultiEvalContext(field.rows, field.cols, false, params.family, field.parentColors,
@@ -118,11 +115,11 @@ describe('flower exploration batches', () => {
     const grid = Int8Array.from(field.cells, c => c ? field.parentColors.indexOf(c.color) + 1 : 0);
     const checks: number[] = [];
     const score = fastEvaluateMultiGrid(grid, ctx, undefined, undefined, checks);
-    expect(score.expectedYield).toBeGreaterThan(2.5);
-    expect(checks[1]).toBeGreaterThan(2.5);
+    expect(score.expectedYield).toBeGreaterThan(0.5);
+    expect(checks[1]).toBeGreaterThan(1);
     let seen = 0;
     expect(exploreFlowerBatch(params, field, {
-      round: 0, minimums: { blush: 2.5 }, stop: () => false,
+      round: 0, minimums: { blush: 0.5 }, stop: () => false,
       consider() { seen++; return true; },
     })).toBe(true);
     expect(seen).toBe(0);

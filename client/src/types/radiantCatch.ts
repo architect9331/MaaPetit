@@ -8,6 +8,7 @@ export interface RadiantCatchAgentEvent {
   instance_id: string;
   data: {
     mode: RadiantCatchMode;
+    route?: 'six_ponds';
     fish_name: string | null;
     cast_index: number | null;
   };

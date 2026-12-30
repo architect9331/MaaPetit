@@ -1,5 +1,5 @@
 """Cooking exploration: recipe result."""
-from .cooking_text import CookingText
+from maapetit.agent.cooking.text import CookingText
 from .action.recipe_hint import JA_DISPLAY_NAMES, JA_RECIPE_OCR_ALIASES, recipe_key
 
 

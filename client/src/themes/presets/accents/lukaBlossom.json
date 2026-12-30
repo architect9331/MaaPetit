@@ -1,0 +1,26 @@
+{
+  "name": "lukaBlossom",
+  "label": {
+    "zh-CN": "樱盐沙滩",
+    "zh-TW": "櫻鹽沙灘",
+    "en-US": "Sakura Salt",
+    "ja-JP": "桜塩の浜",
+    "ko-KR": "벚꽃 소금",
+    "vi-VN": "Muối Anh Đào"
+  },
+  "default": "#b26f9b",
+  "hover": "#975e84",
+  "cta": "#754966",
+  "ctaHover": "#643e57",
+  "secondary": "#f2a4bd",
+  "light": "#f4ebf1",
+  "lightDark": "#1c1219",
+  "dark": {
+    "default": "#c99ab9",
+    "hover": "#d2abc5",
+    "cta": "#805070",
+    "ctaHover": "#6e4560",
+    "secondary": "#f4b4c9"
+  },
+  "texture": "luka"
+}

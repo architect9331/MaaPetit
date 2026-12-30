@@ -1,7 +1,7 @@
 //! Outbound-only Telegram Bot API. The token belongs in the fixed HTTPS path,
 //! never in diagnostics. See https://core.telegram.org/bots/api#sendmessage.
 use super::submission::{
-    delivery_client, read_bounded, request_deadline, send_request, BoundedReadError, Deadline,
+    shared_fixed_client, read_bounded, request_deadline, send_request, BoundedReadError, Deadline,
     Failure, Progress,
 };
 use super::{DeliveryCode, DeliveryPhase, NotificationOperation};
@@ -91,7 +91,7 @@ impl Telegram {
         end: Deadline,
         progress: &Progress,
     ) -> Result<(), Failure> {
-        let client = delivery_client(reqwest::Client::builder(), OPERATION)?;
+        let client = shared_fixed_client(OPERATION)?;
         let url = format!("{api}/bot{}/sendMessage", self.token);
         let parts = split_text(text);
         if parts.is_empty() {

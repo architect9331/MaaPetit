@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n, { uiLanguage } from '@/i18n';
-import { creatures, localizedCreatureName } from '@/utils/handbookCreatures';
+import { creatures, localizedCreatureName } from '@/catalog/handbookCreatures';
 import { FISH_TRAD_TO_SIMP, OCR_FISH_ALIASES } from '@/utils/fishRarity';
-import { MATERIAL_PRICES } from '@/utils/materialPrices';
+import { MATERIAL_PRICES } from '@/catalog/materialPrices';
 import { lookupHarvestPriceInfo } from '@/utils/harvestStats';
 import { lookupFishHandbookPrice } from '@/utils/fishingOverlayStats';
 import { loadFishingProfitSettings, getEffectiveSoupMultiplier, lookupFishPriceInfo,
@@ -46,8 +46,8 @@ export function islandResources(lang: ReturnType<typeof uiLanguage>) {
   const prices = Object.fromEntries([...MATERIAL_PRICES.filter(e => e.category === 'aquatic').map(e => e.name),
     '黄金突额隆头鱼', '云果的草鱼'].flatMap(name => {
     const info = lookupFishPriceInfo(name);
-    return info ? [[name, { name: localizedCreatureName(name, lang) || name,
-      prices: info.sellPrices, rarity: info.rarity, soup: info.soupEligible, book: lookupFishHandbookPrice(name) }]] : [];
+    return info ? [[name, { name: localizedCreatureName(info.canonicalName, lang) || info.canonicalName,
+      prices: info.sellPrices, rarity: info.rarity, soup: info.soupEligible, book: lookupFishHandbookPrice(info.canonicalName) }]] : [];
   }));
   const shorePrices = Object.fromEntries(
     MATERIAL_PRICES.filter(e => e.category === 'coastal').flatMap(e => {
@@ -72,6 +72,7 @@ export function useIslandResources(
   theme: string,
   appTheme: string,
   scene: 'fish' | 'beachcombing' = 'fish',
+  residentAssistStatus: 'enabled' | 'disabled' | 'paused' | 'pausedByTask' = 'disabled',
 ) {
   const { t, i18n } = useTranslation();
   const [revision, refresh] = useState(0);
@@ -95,19 +96,23 @@ export function useIslandResources(
     if (!resources) return null;
     const resolved = ['light', 'dark', 'aurora'].includes(theme) ? theme :
       appTheme === 'light' || (appTheme !== 'dark' && window.matchMedia?.('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+    const residentAssist = {
+      status: residentAssistStatus === 'pausedByTask' ? 'paused' : residentAssistStatus,
+      text: t(`fishingOverlay.residentAssistStatus.${residentAssistStatus}`),
+    };
     const base = { more: t('common.more'), width: 484, height: 115, theme: resolved, opacity: 0.94, today: false,
       locked: false, show_dot: false, danger: false, version: '', delta: '', progress: 0, detail: '',
-      labels: ['', '', '', ''], values: ['', '', '', ''] };
+      labels: ['', '', '', ''], values: ['', '', '', ''], residentAssist };
     const attempt = t('harvestIsland.attempt');
     const harvestBase = { ...base, status: '', attempt, waiting: t('settings.islandWaiting'), accent: 0,
       metricLabels: [t('harvestIsland.session'), t('harvestIsland.species'),
         t('stats.harvest.rarity.purple'), t('stats.harvest.rarity.gold'), t('stats.harvest.rarity.radiant')] };
     const settings = loadFishingProfitSettings();
     const { p1, p2, p3 } = normalizeStarWeights(settings.starWeights);
-    return { ...resources, harvestBase, attempt,
+    return { ...resources, harvestBase, attempt, residentAssist,
       insect: t('stats.harvest.kinds.insect.shortLabel'), shore: t('stats.harvest.kinds.shore.shortLabel'),
       newCount: t('stats.harvest.common.newCount', { n: '{{n}}' }), scene, theme: resolved, more: t('common.more'),
       weights: [p1, p2, p3], multiplier: getEffectiveSoupMultiplier(settings),
       sellRadiant: settings.radiantPolicy === 'sell_star3', all: settings.soupScope === 'all_eligible' };
-  }, [resources, revision, theme, appTheme, scene, t]);
+  }, [resources, revision, theme, appTheme, scene, residentAssistStatus, t]);
 }

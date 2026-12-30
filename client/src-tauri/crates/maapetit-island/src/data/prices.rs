@@ -102,22 +102,29 @@ pub(super) fn history(doc: &Value, c: &Value) -> f64 {
 }
 pub(super) fn history_shore(doc: &Value, c: &Value) -> f64 {
     items_in(doc, "species")
-        .map(|(name, q)| {
-            let item = lookup_shore(c, name);
-            let unit: f64 = (0..3)
-                .map(|i: usize| {
-                    item["prices"][i].as_f64().unwrap_or_default()
-                        * c["weights"][i].as_f64().unwrap_or_default()
-                })
-                .sum();
-            let base = if unit > 0. {
-                unit
-            } else {
-                n(item, "book")
-            };
-            (base * q.as_f64().unwrap_or_default()).round()
+        .filter_map(|(name, q)| {
+            let qty = q.as_u64()?;
+            let radiant = qty.min(doc["radiant_species"][name].as_u64().unwrap_or_default());
+            shore_value(lookup_shore(c, name), c, qty, radiant).2
         })
         .sum()
+}
+
+fn shore_value(item: &Value, c: &Value, qty: u64, radiant: u64) -> (f64, Option<f64>, Option<f64>) {
+    let regular = qty - radiant;
+    let sell = if c["sellRadiant"] == true { radiant } else { 0 };
+    let weighted: f64 = (0..3)
+        .map(|i: usize| {
+            item["prices"][i].as_f64().unwrap_or_default()
+                * c["weights"][i].as_f64().unwrap_or_default()
+        })
+        .sum();
+    let book = n(item, "book");
+    let unit = if weighted > 0. { weighted } else { book };
+    let max_price = item["prices"][2].as_f64().or_else(|| (book > 0.).then_some(book));
+    let total = max_price.filter(|_| regular + sell > 0)
+        .map(|price| regular as f64 * unit + sell as f64 * price);
+    (unit, max_price, total)
 }
 pub(super) fn rarity_counts(doc: &Value, day: &Value, c: &Value, beach: bool) -> (f64, f64) {
     let (field, rarity_field) = if beach {
@@ -148,7 +155,7 @@ pub(super) fn rarity_counts(doc: &Value, day: &Value, c: &Value, beach: bool) ->
             _ => {}
         }
     }
-    (gold, purple)
+    (gold.max(n(doc, "gold_rarity_catches")), purple.max(n(doc, "purple_catches")))
 }
 #[cfg(test)]
 pub(super) fn estimate(doc: &Value, day: &Value, c: &Value) -> (String, Vec<String>) {
@@ -350,28 +357,11 @@ pub(super) fn estimate_shore_panel(doc: &Value, day: &Value, c: &Value) -> Speci
             _ => ("normal", 2),
         };
         let radiant = qty.min(doc["radiant_species"][name].as_u64().unwrap_or_default());
-        let regular = qty - radiant;
-        let sell = if c["sellRadiant"] == true { radiant } else { 0 };
-        let raw_unit = (0..3)
-            .map(|i: usize| {
-                item["prices"][i].as_f64().unwrap_or_default()
-                    * c["weights"][i].as_f64().unwrap_or_default()
-            })
-            .sum::<f64>();
-        let book = n(item, "book");
-        let unit = if raw_unit > 0. { raw_unit } else { book };
-        let max_price = item["prices"][2]
-            .as_f64()
-            .or_else(|| (book > 0.).then_some(book));
-        let total = max_price.and_then(|max| {
-            if regular + sell == 0 {
-                return None;
-            }
+        let (unit, max_price, total) = shore_value(item, c, qty, radiant);
+        if let Some(value) = total {
             priced = true;
-            let value = regular as f64 * unit + sell as f64 * max;
             sum += value;
-            Some(value)
-        });
+        }
         let display = item["name"]
             .as_str()
             .or(c["names"][name].as_str())
