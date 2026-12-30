@@ -82,7 +82,7 @@ pub fn apply(f: &mut Capsule, t: &Value, w: &Value) {
             if code.is_empty() {
                 code = s(t, "outcome")
             }
-            let caught = code == "caught";
+            let caught = matches!(code, "caught" | "new_catch");
             let text = l("liveOutcomeRed")
                 .replace("{{outcome}}", &outcome(code))
                 .replace("{{red}}", &count("redPauses", &r["red_pauses"]));

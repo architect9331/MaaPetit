@@ -13,7 +13,7 @@ import { loggers } from '@/utils/logger';
 
 const POLL_MS = 1000;
 /** 原图逐张下载，总大小事先不知道，这是 2026-12 的大小 */
-const WIKI_MEGABYTES = 81;
+const WIKI_MEGABYTES = 120;
 
 /** 扫描窗口里的「图标」一栏：缺图标时给两个下载来源，下载时显示进度 */
 export function LivingIconDownloads() {

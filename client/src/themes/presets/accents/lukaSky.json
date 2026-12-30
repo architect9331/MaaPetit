@@ -1,0 +1,26 @@
+{
+  "name": "lukaSky",
+  "label": {
+    "zh-CN": "眠角落云",
+    "zh-TW": "眠角落雲",
+    "en-US": "Drowsy Cloud",
+    "ja-JP": "眠りの雲",
+    "ko-KR": "졸린 구름",
+    "vi-VN": "Mây Ngủ"
+  },
+  "default": "#5fa8bd",
+  "hover": "#518fa1",
+  "cta": "#3f6f7d",
+  "ctaHover": "#355e6a",
+  "secondary": "#a3edfe",
+  "light": "#e9f3f6",
+  "lightDark": "#0f1b1e",
+  "dark": {
+    "default": "#8fc2d1",
+    "hover": "#a2cdd9",
+    "cta": "#447988",
+    "ctaHover": "#3b6875",
+    "secondary": "#b4f0fe"
+  },
+  "texture": "luka"
+}

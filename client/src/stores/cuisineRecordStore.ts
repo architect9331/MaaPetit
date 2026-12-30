@@ -303,28 +303,56 @@ function followedAccount(): string | null {
   return view && chosenKey === null && viewFollowsGame ? view.selected_key : null;
 }
 
+/** 「同步万象收藏」打开的是哪个账号的记录；读不到时为 null */
+let albumAccount: string | null = null;
+
+/** 打开着的那份记录；读不到、或工作台又切到别的账号时为 null */
+function albumView(): CuisineRecordView | null {
+  const { view } = useCuisineRecordStore.getState();
+  return view?.selected_key === albumAccount ? view : null;
+}
+
+// 排好序，服务端重排顺序不会被当成别处改过
+const dishesOf = ({ record }: CuisineRecordView): string | null =>
+  record.collected_recipes ? JSON.stringify([...record.collected_recipes.items].sort()) : null;
+
 /**
- * 「同步万象收藏」读写菜品收集的接口。万象收藏读的是游戏里当前账号的图鉴，所以同步前让
- * 料理记录 store 回到跟随游戏账号（食材收集也写进这个账号），两个工作台看到的是同一份。
+ * 「同步万象收藏」读写菜品收集的接口。读到的菜属于扫描时登录的账号，所以同步前让料理记录 store
+ * 打开那个账号（食材收集也写进它），两个工作台看到的是同一份。
  * 值是菜谱 id 数组的 JSON，写入时换成增量修改，等写盘完成；写盘失败时抛错。
  */
 export const cuisineDishProgressStorage: DishProgressStorage = {
-  prepare: async () => {
-    if (useCuisineRecordStore.getState().chosenKey !== null) useCuisineRecordStore.setState({ chosenKey: null });
-    await useCuisineRecordStore.getState().load();
-    return followedAccount();
+  marks: async () => {
+    const current = await fetchCuisineRecord(null);
+    const others = current.accounts.map(({ key }) => key).filter((key) => key !== current.selected_key);
+    const views = await Promise.all(others.map((key) => fetchCuisineRecord(key)));
+    return new Map([current, ...views].map((view) => [view.selected_key, dishesOf(view)]));
+  },
+  knows: async (account) => {
+    const current = await fetchCuisineRecord(null).catch(() => null);
+    return current?.accounts.some(({ key }) => key === account) ?? false;
+  },
+  prepare: async (account) => {
+    const { getState, setState } = useCuisineRecordStore;
+    // 不选账号时打开的就是它：继续跟随游戏，不算手动选的
+    const followed = account && (await fetchCuisineRecord(null).catch(() => null))?.selected_key;
+    setState({ chosenKey: account === followed ? null : account });
+    // 别处同时也在加载时，先返回的那次不算数，再读一次
+    do await getState().load(); while (getState().loading);
+    if (account === null) albumAccount = followedAccount();
+    else albumAccount = getState().view?.selected_key === account ? account : null;
+    return albumAccount;
   },
   getItem: () => {
-    // 排好序，服务端重排顺序不会被当成别处改过
-    const items = useCuisineRecordStore.getState().view?.record.collected_recipes?.items;
-    return items ? JSON.stringify([...items].sort()) : null;
+    const view = albumView();
+    return view && dishesOf(view);
   },
   setItem: async (_key, value) => {
-    const { view, saveRecipesCollected } = useCuisineRecordStore.getState();
-    // 只写进跟随游戏账号加载的记录：没加载好、或对齐后又手动切了账号时不写，免得和食材收集写进两个账号
-    if (!view || followedAccount() === null) throw new Error(i18n.t('album.dishRecordUnavailable'));
+    const view = albumView();
+    // 只写进打开的那份记录：没加载好、或打开后又手动切了账号时不写，免得和食材收集写进两个账号
+    if (!view) throw new Error(i18n.t('album.dishRecordUnavailable'));
     const parsed: unknown = JSON.parse(value);
     const next = Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
-    await saveRecipesCollected(collectedRecipeChanges(view.record.collected_recipes?.items ?? [], next));
+    await useCuisineRecordStore.getState().saveRecipesCollected(collectedRecipeChanges(view.record.collected_recipes?.items ?? [], next));
   },
 };

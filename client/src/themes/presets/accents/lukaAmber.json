@@ -1,0 +1,26 @@
+{
+  "name": "lukaAmber",
+  "label": {
+    "zh-CN": "萤泽石崖",
+    "zh-TW": "螢澤石崖",
+    "en-US": "Amber Cliff",
+    "ja-JP": "蛍沢の崖",
+    "ko-KR": "호롱 절벽",
+    "vi-VN": "Vách Hổ Phách"
+  },
+  "default": "#b08c74",
+  "hover": "#967763",
+  "cta": "#745c4d",
+  "ctaHover": "#634e41",
+  "secondary": "#f4e6c0",
+  "light": "#f4efec",
+  "lightDark": "#1c1613",
+  "dark": {
+    "default": "#c8ae9e",
+    "hover": "#d1bcae",
+    "cta": "#7f6554",
+    "ctaHover": "#6d5748",
+    "secondary": "#f6eacb"
+  },
+  "texture": "luka"
+}

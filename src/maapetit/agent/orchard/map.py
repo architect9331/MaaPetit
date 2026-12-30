@@ -16,7 +16,6 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
-from .. import diagnostics
 from ..img_types import Frame
 from . import OrchardError, Point, Tree, aligned, mask_map_ui, nameplates, project, register
 
@@ -69,7 +68,8 @@ def local_canopy_fit(base: Frame, live: Frame, mark: Point, mat: Frame) -> Point
 
 
 def sanitized(frame: Frame) -> Frame:
-    result, _ = diagnostics.diagnostic_image(frame, full_frame=True)
+    """去掉名牌和固定界面的地图。右下角的 UID 在 `mask_map_ui` 裁掉的下沿里。"""
+    result = frame.copy()
     for x, y, w, h in nameplates(frame):
         center = x + w // 2
         radius = max(80, w // 2 + 10)
