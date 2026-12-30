@@ -119,35 +119,42 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
     } finally { release(); }
   }, [channel, t, onNames, onRows, release]);
 
+  const liveRef = useRef({ disabled, t, claim, release, handleFile });
+  liveRef.current = { disabled, t, claim, release, handleFile };
+
   useEffect(() => {
     if (!desktop) return;
     let disposed = false;
     let unlistenDragDrop: (() => void) | undefined;
+    // Handlers read the latest callbacks/props through a ref so unrelated parent
+    // re-renders (typing, generation bumps) never resubscribe and silently
+    // cancel an in-flight recognition; the listener only dies with the mount.
+    const live = liveRef;
     const paste = (e: ClipboardEvent) => {
-      if (disposed || e.defaultPrevented || disabled) return;
+      if (disposed || e.defaultPrevented || live.current.disabled) return;
       const file = Array.from(e.clipboardData?.files ?? []).find(f => /image\/(png|jpeg)/.test(f.type));
       if (!file) return;
       e.preventDefault();
-      const gen = claim();
-      if (gen >= 0) void handleFile(file, gen);
+      const gen = live.current.claim();
+      if (gen >= 0) void live.current.handleFile(file, gen);
     };
     document.addEventListener('paste', paste);
     // Native drops report physical pixels; never accept paths from the DOM (mirrors useDesignFiles).
     void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
       getCurrentWebview().onDragDropEvent(({ payload }) => {
-        if (disposed || disabled || payload.type !== 'drop' || !payload.paths[0]) return;
+        if (disposed || live.current.disabled || payload.type !== 'drop' || !payload.paths[0]) return;
         const el = document.elementFromPoint(payload.position.x / window.devicePixelRatio, payload.position.y / window.devicePixelRatio);
         if (!isMarketDropTarget(el, channel)) return;
-        const gen = claim();
+        const gen = live.current.claim();
         if (gen < 0) return;
         const path = payload.paths[0];
         void import('@/utils/tileArtDesktop').then(({ readDrop }) => readDrop(path, 'image'))
-          .then(file => { if (disposed) return; void handleFile(file, gen); })
+          .then(file => { if (disposed) return; void live.current.handleFile(file, gen); })
           .catch(err => {
             if (disposed) return;
-            release();
+            live.current.release();
             if (isStaleRequest(gen, generationRef.current)) return;
-            toast.error(t(err instanceof Error && err.message === 'size'
+            toast.error(live.current.t(err instanceof Error && err.message === 'size'
               ? 'aggregator.marketImage.tooLarge'
               : 'aggregator.marketImage.unsupportedType'));
           });
@@ -158,7 +165,7 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
       document.removeEventListener('paste', paste);
       unlistenDragDrop?.();
     };
-  }, [desktop, disabled, channel, claim, release, handleFile, t]);
+  }, [desktop, channel]);
 
   if (!desktop) return null;
   return (
