@@ -78,6 +78,8 @@ export function useFertilizerInputs() {
 
 const MIN_DEADLINE_TIER_MINUTES = 160; // 2 小时 40 分（10 袋档）
 const MAX_DEADLINE_TIER_MINUTES = 1200; // 20 小时（75 袋档）
+const isDeadlineTier = (tier: { bags: number; minutes: number }) =>
+  tier.bags >= 10 && tier.minutes >= MIN_DEADLINE_TIER_MINUTES && tier.minutes <= MAX_DEADLINE_TIER_MINUTES;
 
 function useNow(intervalMs = 30000) {
   const [now, setNow] = useState(() => new Date());
@@ -191,7 +193,7 @@ export function FertilizerPanel({ inputs, plantingLevel, onLevelChange, onClose,
                 className="min-w-[180px]"
                 triggerClassName="!h-8 !rounded-lg !border-border !bg-bg-secondary !px-2.5 !text-xs !font-semibold !text-text-primary tabular-nums"
                 options={fertilizerTiers
-                  .filter((tr) => tr.minutes >= MIN_DEADLINE_TIER_MINUTES && tr.minutes <= MAX_DEADLINE_TIER_MINUTES)
+                  .filter(isDeadlineTier)
                   .map((tr) => ({
                     value: String(tr.bags),
                     label: t('cropWorkbench.tierOption', {
@@ -241,8 +243,7 @@ function DeadlinePlanner({ plantingLevel, now, deadline, onDeadlineChange, curre
 }) {
   const { t } = useFertilizerLabels();
   const tiers = useMemo(
-    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline)
-      .filter((tier) => tier.minutes >= MIN_DEADLINE_TIER_MINUTES && tier.minutes <= MAX_DEADLINE_TIER_MINUTES),
+    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline).filter(isDeadlineTier),
     [plantingLevel, now, deadline],
   );
   const available = minutesUntilDeadline(now, deadline);
@@ -344,8 +345,7 @@ function FertilizerWizard({ plantingLevel, onLevelChange, targetFertilizer, onTa
   const [selectedComboId, setSelectedComboId] = useState<string | null>(null);
 
   const tiers = useMemo(
-    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline)
-      .filter((tier) => tier.minutes >= MIN_DEADLINE_TIER_MINUTES && tier.minutes <= MAX_DEADLINE_TIER_MINUTES),
+    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline).filter(isDeadlineTier),
     [plantingLevel, now, deadline],
   );
   const fittingTiers = tiers.filter((tier) => tier.status.fits);
