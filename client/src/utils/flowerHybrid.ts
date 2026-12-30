@@ -555,6 +555,10 @@ const RAW_RECIPES: ReadonlyArray<[FlowerFamilyId, FlowerColorId, FlowerColorId, 
   ['winter_adonis', 'red', 'white', 'blush'],
   ['winter_adonis', 'white', 'cream', 'sky_blue'],
   ['winter_adonis', 'white', 'sky_blue', 'frostwhite'],
+
+  ['petunia', 'white', 'red', 'morning_glory'],
+  ['petunia', 'purple', 'purple', 'light_purple'],
+  ['petunia', 'morning_glory', 'light_purple', 'light_blue'],
 ];
 
 export const FLOWER_RECIPES: readonly FlowerRecipe[] = RAW_RECIPES.map(
@@ -627,7 +631,7 @@ const FLOWER_COLOR_TIERS: Partial<Record<FlowerFamilyId, ReadonlyArray<{ color: 
     { color: 'purple', generation: 0 },
     { color: 'light_purple', generation: 1 },
     { color: 'morning_glory', generation: 1 },
-    { color: 'light_blue', generation: 1 },
+    { color: 'light_blue', generation: 2 },
   ],
 };
 
@@ -725,7 +729,6 @@ export function getFlowerQualityIndex(
   family: FlowerFamilyId,
   color: FlowerColorId,
 ): 0 | 1 | 2 | 3 {
-  if (family === 'petunia' && color === 'light_blue') return 2;
   let famMap = qualityIndexCache.get(family);
   if (!famMap) {
     famMap = new Map();

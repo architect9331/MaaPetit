@@ -98,15 +98,19 @@ describe('handbook catalog integration', () => {
     expect(recipeUsesItem(tea, 'nonexistent')).toBe(false);
   });
 
-  it('adds six petunia colors without inventing breeding formulas', () => {
+  it('adds six petunia colors with the three in-game breeding formulas', () => {
     expect(FLOWER_FAMILIES).toHaveLength(14);
     expect(FLOWER_FAMILIES.flatMap(({ id }) => getFamilyColorTiers(id))).toHaveLength(93);
     expect(getFamilyColorTiers('petunia')).toEqual([
       { color: 'white', generation: 0 }, { color: 'red', generation: 0 }, { color: 'purple', generation: 0 },
-      { color: 'light_purple', generation: 1 }, { color: 'morning_glory', generation: 1 }, { color: 'light_blue', generation: 1 },
+      { color: 'light_purple', generation: 1 }, { color: 'morning_glory', generation: 1 }, { color: 'light_blue', generation: 2 },
     ]);
-    expect(getFamilyRecipes('petunia')).toEqual([]);
-    expect(FLOWER_RECIPES.every((recipe) => recipe.family !== 'petunia')).toBe(true);
+    expect(getFamilyRecipes('petunia').map((r) => [r.parentA, r.parentB, r.result])).toEqual([
+      ['white', 'red', 'morning_glory'],
+      ['purple', 'purple', 'light_purple'],
+      ['morning_glory', 'light_purple', 'light_blue'],
+    ]);
+    expect(FLOWER_RECIPES.filter((recipe) => recipe.family === 'petunia')).toHaveLength(3);
   });
 
   it('matches direct and category-based recipe slots to crop fruits and returns real recipe IDs', () => {
