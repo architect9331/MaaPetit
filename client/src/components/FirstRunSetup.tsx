@@ -15,7 +15,11 @@ import {
 import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
+import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
+import { markdownToHtml } from '@/services/contentResolver';
+import { isTauri, loggers } from '@/utils';
+import './WelcomeDialog.css';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { getInterfaceLangKey } from '@/i18n';
 import { maaService } from '@/services/maaService';
@@ -93,6 +97,13 @@ export function FirstRunSetup() {
     [projectInterface],
   );
   const langKey = getInterfaceLangKey(language);
+  const welcomeNoticeHtml = useMemo(() => {
+    const raw = projectInterface?.welcome
+      ? resolveI18nText(projectInterface.welcome, langKey)
+      : '';
+    if (!raw || raw === 'interface.welcome') return '';
+    return markdownToHtml(raw);
+  }, [projectInterface?.welcome, resolveI18nText, langKey]);
 
   const steps: WizardStep[] = useMemo(() => {
     if (!newUser) return ['notice'];
@@ -451,37 +462,65 @@ export function FirstRunSetup() {
                   />
                 </div>
 
-                <div className="rounded-lg border border-border bg-bg-secondary px-4 py-3 flex flex-col gap-1.5 text-body leading-[19px] text-text-secondary">
-                  <div className="text-reading font-semibold text-text-primary flex items-center gap-1.5">
-                    <span className="text-warning text-sm leading-none">✦</span>
-                    <span>
-                      {t('firstRun.freeNoticeTitle')} · {t('firstRun.stepNotice')}
-                    </span>
-                  </div>
-                  <p>1. {t('firstRun.freeNoticeBody')}</p>
-                  <p>
-                    2. {t('firstRun.freeNoticeMirrorNote')} {t('firstRun.disclaimerBody')}
-                    <strong className="font-medium text-text-primary">
-                      {t('firstRun.disclaimerRisk')}
-                    </strong>
-                  </p>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={openRepo}
-                      className="inline-flex items-center gap-1 text-accent font-semibold hover:underline"
+                {welcomeNoticeHtml ? (
+                  <div className="mp-first-run-notice rounded-lg border border-border bg-bg-secondary flex flex-col overflow-hidden">
+                    <FloatingScroll
+                      frameClassName="max-h-[220px]"
+                      className="px-4 py-3"
                     >
-                      <span>{t('firstRun.githubRepo', 'GitHub 官方仓库')}</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="text-text-secondary font-medium tabular-nums">
-                      {t(
-                        'firstRun.qqGroup',
-                        '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
-                      )}
-                    </span>
+                      <div
+                        className="max-w-none mp-welcome-prose"
+                        onClick={(event) => {
+                          if (!isTauri()) return;
+                          const target = event.target as HTMLElement | null;
+                          const anchor = target?.closest('a');
+                          const href = anchor?.getAttribute('href');
+                          if (href && /^https?:\/\//i.test(href)) {
+                            event.preventDefault();
+                            void import('@tauri-apps/plugin-opener')
+                              .then(({ openUrl }) => openUrl(href))
+                              .catch((err) => {
+                                loggers.ui.error('打开首次启动引导链接失败:', err);
+                              });
+                          }
+                        }}
+                        dangerouslySetInnerHTML={{ __html: welcomeNoticeHtml }}
+                      />
+                    </FloatingScroll>
                   </div>
-                </div>
+                ) : (
+                  <div className="rounded-lg border border-border bg-bg-secondary px-4 py-3 flex flex-col gap-1.5 text-body leading-[19px] text-text-secondary">
+                    <div className="text-reading font-semibold text-text-primary flex items-center gap-1.5">
+                      <span className="text-warning text-sm leading-none">✦</span>
+                      <span>
+                        {t('firstRun.freeNoticeTitle')} · {t('firstRun.stepNotice')}
+                      </span>
+                    </div>
+                    <p>1. {t('firstRun.freeNoticeBody')}</p>
+                    <p>
+                      2. {t('firstRun.freeNoticeMirrorNote')} {t('firstRun.disclaimerBody')}
+                      <strong className="font-medium text-text-primary">
+                        {t('firstRun.disclaimerRisk')}
+                      </strong>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={openRepo}
+                        className="inline-flex items-center gap-1 text-accent font-semibold hover:underline"
+                      >
+                        <span>{t('firstRun.githubRepo', 'GitHub 官方仓库')}</span>
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-text-secondary font-medium tabular-nums">
+                        {t(
+                          'firstRun.qqGroup',
+                          '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </>
             )}
 

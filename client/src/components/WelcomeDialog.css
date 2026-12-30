@@ -2,11 +2,12 @@
   max-height: min(400px, calc(100vh - var(--mp-titlebar-height, 0px) - 32px));
 }
 
-.mp-welcome-dialog .mp-scroll-thumb:not(.scrolling):not(:hover):not(:active) {
+.mp-welcome-dialog .mp-scroll-thumb:not(.scrolling):not(:hover):not(:active),
+.mp-first-run-notice .mp-scroll-thumb:not(.scrolling):not(:hover):not(:active) {
   opacity: 0.32;
 }
 
-.mp-welcome-dialog .mp-welcome-prose h2 {
+.mp-welcome-prose h2 {
   font-size: var(--text-heading);
   line-height: 22px;
   font-weight: 700;
@@ -14,44 +15,44 @@
   color: var(--color-text-primary);
 }
 
-.mp-welcome-dialog .mp-welcome-prose blockquote.mp-callout-note {
+.mp-welcome-prose blockquote.mp-callout-note {
   border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-border)) !important;
   background: var(--mp-accent-soft) !important;
 }
 
-.mp-welcome-dialog .mp-welcome-prose blockquote.mp-callout-caution {
+.mp-welcome-prose blockquote.mp-callout-caution {
   border-color: var(--color-error-border) !important;
   background: var(--color-error-bg) !important;
 }
 
-.mp-welcome-dialog .mp-welcome-prose blockquote .mp-callout-title {
+.mp-welcome-prose blockquote .mp-callout-title {
   font-weight: 700;
   margin: 0 0 6px;
 }
 
-.mp-welcome-dialog .mp-welcome-prose blockquote.mp-callout-note .mp-callout-title {
+.mp-welcome-prose blockquote.mp-callout-note .mp-callout-title {
   color: var(--color-accent-text);
 }
 
-.mp-welcome-dialog .mp-welcome-prose blockquote.mp-callout-caution .mp-callout-title {
+.mp-welcome-prose blockquote.mp-callout-caution .mp-callout-title {
   color: var(--color-error-text);
 }
 
-.mp-welcome-dialog .mp-welcome-prose blockquote.mp-callout p + p {
+.mp-welcome-prose blockquote.mp-callout p + p {
   margin-top: 8px;
   font-size: var(--text-reading);
   color: var(--color-text-primary);
 }
 
-.mp-welcome-dialog .mp-welcome-prose blockquote.mp-callout .mp-callout-title + p {
+.mp-welcome-prose blockquote.mp-callout .mp-callout-title + p {
   margin-top: 0;
 }
 
-.mp-welcome-dialog .mp-welcome-prose ul {
+.mp-welcome-prose ul {
   list-style-position: outside !important;
 }
 
-.mp-welcome-dialog .mp-welcome-prose ol {
+.mp-welcome-prose ol {
   margin: 12px 0;
   padding-left: 20px;
   list-style-position: outside !important;
@@ -61,11 +62,11 @@
   color: var(--color-text-primary);
 }
 
-.mp-welcome-dialog .mp-welcome-prose li > p {
+.mp-welcome-prose li > p {
   margin: 0;
 }
 
-.mp-welcome-dialog .mp-welcome-prose a {
+.mp-welcome-prose a {
   font-family: inherit;
   font-size: inherit;
 }
