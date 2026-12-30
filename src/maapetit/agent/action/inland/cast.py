@@ -398,6 +398,8 @@ def _fish_confirmed_target(
                 detect_radiant=True,
                 screenshot_dir=screenshot_dir,
                 mask_screenshot_uid=mask_screenshot_uid,
+                # The six-pond route cannot guarantee a closed phone on a fresh capture.
+                mask_phone_uid=radiant_route == "six_ponds",
                 detect_reticle=(
                     (lambda img: detect_runtime_reticle(coastal_vision, runtime, img))
                     if coastal_vision.reticle_ready

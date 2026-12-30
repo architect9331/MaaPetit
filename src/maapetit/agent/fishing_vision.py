@@ -1015,7 +1015,8 @@ def radiant_screenshot_dir(value: object) -> Path:
 
 
 def _save_radiant_screenshot(
-    runtime: _CatchOcrRuntime, frame: Frame | None, directory: Path, *, mask_uid: bool = True, toast: bool = False,
+    runtime: _CatchOcrRuntime, frame: Frame | None, directory: Path, *,
+    mask_uid: bool = True, mask_phone_uid: bool = False, toast: bool = False,
 ) -> None:
     """Prefer the original game resolution while preserving the matching OCR frame as a fallback."""
     if not isinstance(frame, np.ndarray) or not frame.size:
@@ -1034,7 +1035,7 @@ def _save_radiant_screenshot(
     try:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = directory / f"{stamp}-{uuid4().hex[:8]}.png"
-        save_image(path, frame, full_frame=mask_uid, phone_closed=True)
+        save_image(path, frame, full_frame=mask_uid, phone_closed=not mask_phone_uid)
     except Exception as exc:
         runtime.log(f"焕彩截图保存失败，继续钓鱼（{type(exc).__name__}）。")
     else:
@@ -1049,6 +1050,7 @@ def recognize_catch_info(
     live_fallback: bool = True,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
+    mask_phone_uid: bool = False,
 ) -> CatchOcrResult:
     """Recognize catch text, optionally saving the first frame with a radiant marker."""
     is_radiant = False
@@ -1061,7 +1063,10 @@ def recognize_catch_info(
         if info.is_radiant and not is_radiant:
             is_radiant = True
             if screenshot_dir is not None:
-                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid, toast=toast)
+                _save_radiant_screenshot(
+                    runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid,
+                    mask_phone_uid=mask_phone_uid, toast=toast,
+                )
 
     dialogue_info = _read_catch_dialogue(runtime, dialogue_frame) if dialogue_frame is not None else CatchOcrResult()
     best_name = dialogue_info.name
@@ -1228,6 +1233,7 @@ def finish_catch_dialogue(
     detect_radiant: bool = False,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
+    mask_phone_uid: bool = False,
 ) -> CatchOcrResult:
     """Read every catch page before dismissing it and return a single catch result without mutating external counters."""
     frame = dialogue_frame if dialogue_frame is not None else runtime.capture()
@@ -1248,7 +1254,9 @@ def finish_catch_dialogue(
         if info.is_radiant and not radiant:
             radiant = True
             if screenshot_dir is not None:
-                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid)
+                _save_radiant_screenshot(
+                    runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid, mask_phone_uid=mask_phone_uid,
+                )
 
         runtime.press_key("skip", post_delay=0.45)
         if runtime.stopped:
@@ -1273,6 +1281,7 @@ def finish_catch_dialogue(
             live_fallback=(needs_name and name is None),
             screenshot_dir=None if radiant else screenshot_dir,
             mask_screenshot_uid=mask_screenshot_uid,
+            mask_phone_uid=mask_phone_uid,
         )
         name = _pick_better_catch_name(name, fallback.name)
         radiant |= fallback.is_radiant

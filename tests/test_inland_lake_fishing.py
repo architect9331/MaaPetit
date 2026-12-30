@@ -1844,6 +1844,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIsNone(calls[0]["screenshot_dir"])
         self.assertTrue(calls[0]["mask_screenshot_uid"])
+        self.assertFalse(calls[0]["mask_phone_uid"])
 
         # 2. Enabled with blank path: resolves to default radiant screenshot dir.
         calls, _ = _run_case({"auto_radiant_screenshot": True, "radiant_screenshot_dir": "  "})
