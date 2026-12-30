@@ -772,6 +772,7 @@ export default {
       "no_data": "Không nhận dạng được dữ liệu có thể nhập từ ảnh",
       "expired": "Ảnh chia sẻ đã hết hạn; hãy tạo ảnh chia sẻ mới trên trang Chợ Star Friends",
       "truncated": "Vượt giới hạn 50 món; đã cắt ngắn",
+      "uid_invalid": "UID nhận dạng không phải 9 chữ số; đã để trống — hãy kiểm tra",
       "copiedShop": "Đã nhập {{count}} món đồ cửa hàng",
       "copiedVegetable": "Đã nhập {{count}} giá rau củ",
       "duplicates": "Đã bỏ qua {{count}} mục trùng lặp",

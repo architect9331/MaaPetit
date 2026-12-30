@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planShopFill, planVegetableFill, type KeyedVegetableRow } from '@/components/aggregator/useMarketImportFill';
+import { buildVegetableOwner, planShopFill, planVegetableFill, type KeyedVegetableRow } from '@/components/aggregator/useMarketImportFill';
 import { isStaleRequest } from '@/services/marketImageParse';
 import type { AggregatorIdentity } from '@/market/contract';
 
@@ -93,6 +93,21 @@ describe('planShopFill 容量截断', () => {
     expect(p.next).toBe(existing);
     expect(p.capacityFull).toBe(true);
     expect(p.added).toBe(0);
+  });
+});
+
+describe('E3 身份整体处理', () => {
+  it('星空码有效：三字段全取 payload 值（缺的留空，不混入既有行/存档）', () => {
+    const owner = buildVegetableOwner({ starCode: 'ab12cd34', nickname: '', uid: '' });
+    expect(owner).toEqual({ starCode: 'AB12CD34', authorName: '', gameUid: '' });
+  });
+  it('星空码无效 → 全空，禁止跨玩家混拼', () => {
+    const owner = buildVegetableOwner({ starCode: '不是码', nickname: '张三', uid: '123456789' });
+    expect(owner).toEqual({ starCode: '', authorName: '', gameUid: '' });
+  });
+  it('完整身份原样带出（昵称截 15 字）', () => {
+    const owner = buildVegetableOwner({ starCode: 'AB12CD34', nickname: '一二三四五六七八九十一二三四五六', uid: '100000001' });
+    expect(owner).toEqual({ starCode: 'AB12CD34', authorName: '一二三四五六七八九十一二三四五', gameUid: '100000001' });
   });
 });
 

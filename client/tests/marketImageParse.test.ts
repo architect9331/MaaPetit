@@ -119,6 +119,7 @@ describe('parseMarketImage: 异常输入', () => {
   it('缺 score 或畸形字段的框按无效丢弃（类型误传防御）', () => {
     const broken = [
       { text: '今日菜市', x: 350, y: 480, w: 271, h: 86, score: 0.9 },
+      { text: 'uid:100000001', x: 357, y: 308, w: 390, h: 50, score: 0.98 },
       { text: '2026-12-28 20:00:00前', x: 352, y: 581, w: 491, h: 50, score: 0.99 },
       { text: '水稻', x: 389, y: 803, w: 146, h: 86, score: 0.999 },
       { text: '12', x: NaN, y: 810, w: 50, h: 40, score: 0.99 },
@@ -131,7 +132,10 @@ describe('parseMarketImage: 异常输入', () => {
     expect(r.issues.map(i => i.code)).toContain('no_data');
   });
   it('超过 50 件走内核截断并提示（非致命，与菜价通道一致）', () => {
-    const boxes: OcrBoxDto[] = [{ text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.999 }];
+    const boxes: OcrBoxDto[] = [
+      { text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.999 },
+      { text: 'uid:100000001', x: 357, y: 308, w: 390, h: 50, score: 0.98 },
+    ];
     for (let i = 0; i < 60; i++) {
       boxes.push({ text: `商品${i}号名称`, x: 375 + (i % 2) * 600, y: 800 + i * 220, w: 281, h: 55, score: 0.99 });
     }
@@ -161,6 +165,66 @@ describe('D3 昵称空间约束', () => {
     const r = parseMarketImage(stripped, slotDtos(vegSlots), 'vegetable_price', veg.shape[1]);
     expect(r.payload?.identity.nickname).toBe('');
     expect(r.payload?.vegetables.items.map(i => `${i.crop}:${i.price}`)).toEqual(['水稻:9', '茄子:38', '菠萝:16']);
+  });
+});
+
+describe('E2 UID 严格 9 位', () => {
+  const withUid = (uid: string) => vegBoxes.map(b => b.text.startsWith('uid') ? { ...b, text: `uid:${uid}` } : b);
+  it('9 位通过', () => {
+    const r = parseMarketImage(withUid('123456789'), slotDtos(vegSlots), 'vegetable_price', veg.shape[1], NOW);
+    expect(r.payload?.identity.uid).toBe('123456789');
+    expect(r.issues.map(i => i.code)).not.toContain('uid_invalid');
+  });
+  it('8 位不回填且提示 uid_invalid（非致命）', () => {
+    const r = parseMarketImage(withUid('12345678'), slotDtos(vegSlots), 'vegetable_price', veg.shape[1], NOW);
+    expect(r.payload?.identity.uid).toBe('');
+    expect(r.issues.map(i => i.code)).toContain('uid_invalid');
+    expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
+  });
+  it('10 位不回填不截断，payload 数据仍在', () => {
+    const r = parseMarketImage(withUid('1234567890'), slotDtos(vegSlots), 'vegetable_price', veg.shape[1], NOW);
+    expect(r.payload?.identity.uid).toBe('');
+    expect(r.payload?.vegetables.items).toHaveLength(3);
+    expect(r.issues.map(i => i.code)).toContain('uid_invalid');
+  });
+});
+
+describe('E4 结构门禁与身份文本隔离', () => {
+  it('仅标题误中的普通截图 → not_market_image', () => {
+    const shot: OcrBoxDto[] = [
+      { text: '格连商店', x: 100, y: 80, w: 280, h: 60, score: 0.99 },
+      { text: '随便商品甲', x: 375, y: 900, w: 200, h: 55, score: 0.99 },
+      { text: '随便商品乙', x: 984, y: 920, w: 200, h: 55, score: 0.99 },
+    ];
+    const r = parseMarketImage(shot, [], 'shop', 1500);
+    expect(r.payload).toBeNull();
+    expect(r.issues.map(i => i.code)).toContain('not_market_image');
+  });
+  it('有锚点但双列带内 CJK 槽不足 3 个 → not_market_image', () => {
+    const shot: OcrBoxDto[] = [
+      { text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.99 },
+      { text: 'uid:100000001', x: 357, y: 308, w: 390, h: 50, score: 0.98 },
+      { text: '随便商品甲', x: 375, y: 900, w: 200, h: 55, score: 0.99 },
+      { text: '随便商品乙', x: 984, y: 920, w: 200, h: 55, score: 0.99 },
+    ];
+    const r = parseMarketImage(shot, [], 'shop', 1500);
+    expect(r.issues.map(i => i.code)).toContain('not_market_image');
+  });
+  it('身份文本变体不进商品候选（防误入目录查询）', () => {
+    const variant: OcrBoxDto[] = [...shopBoxes,
+      { text: '星空码易混名', x: 375, y: 1150, w: 200, h: 55, score: 0.99 },
+      { text: 'UID100000001', x: 984, y: 1160, w: 200, h: 55, score: 0.99 },
+      { text: '2027-01-01 00:00:00前', x: 375, y: 1250, w: 400, h: 55, score: 0.99 },
+    ];
+    const r = parseMarketImage(variant, slotDtos(shopSlots), 'shop', shop.shape[1], NOW);
+    const ns = r.payload?.shop.items.map(i => i.name) ?? [];
+    expect(ns.some(n => n.includes('星空码') || /uid/i.test(n) || n.includes('前'))).toBe(false);
+    expect(ns).toHaveLength(26);
+  });
+  it('菜价作物名零命中 → not_market_image（而非 no_data）', () => {
+    const noCrops = vegBoxes.filter(b => !['水稻', '茄子', '菠萝'].includes(b.text));
+    const r = parseMarketImage(noCrops, [], 'vegetable_price', veg.shape[1], NOW);
+    expect(r.issues.map(i => i.code)).toContain('not_market_image');
   });
 });
 

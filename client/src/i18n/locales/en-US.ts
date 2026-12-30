@@ -896,6 +896,7 @@ export default {
       "no_data": "No importable data recognized in the picture",
       "expired": "The share picture has expired; generate a fresh one on the Star Friends Market page",
       "truncated": "Over the 50-item limit; truncated",
+      "uid_invalid": "Recognized UID is not a 9-digit number; left blank — please verify",
       "copiedShop": "Imported {{count}} shop items",
       "copiedVegetable": "Imported {{count}} vegetable prices",
       "duplicates": "{{count}} duplicates skipped",

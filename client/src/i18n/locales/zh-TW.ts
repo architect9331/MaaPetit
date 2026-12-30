@@ -896,6 +896,7 @@ export default {
       "no_data": "圖中未辨識到可匯入資料",
       "expired": "分享圖已過期，請在好星友市集重新產生最新分享圖",
       "truncated": "超過 50 件上限，已截斷",
+      "uid_invalid": "辨識到的 UID 不是 9 位數字，已留空，請核對",
       "copiedShop": "已匯入 {{count}} 件商品",
       "copiedVegetable": "已匯入 {{count}} 條菜價",
       "duplicates": "{{count}} 件重複已略過",

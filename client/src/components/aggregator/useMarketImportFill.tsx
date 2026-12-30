@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import type { TFunction } from 'i18next';
 import { normalizeStarCode } from '@/services/aggregatorService';
 import { mergeShopNames, type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
+import { isValidStarCode } from '@/market/listingRules';
 import { marketSource } from '@/types/config';
 import { useAppStore } from '@/stores/appStore';
 import { isTauri } from '@/utils/paths';
@@ -35,6 +36,21 @@ export function planShopFill(existingRaw: string, incoming: readonly string[]): 
     duplicates: res.duplicates,
     dropped: res.added - added,
     capacityFull: false,
+  };
+}
+
+/**
+ * Treat the recognized identity as one unit: with a valid star code take all
+ * three payload fields as-is (missing ones stay empty); otherwise contribute
+ * nothing. Never splice nickname/uid from a different player's fallbacks.
+ */
+export function buildVegetableOwner(identity: MarketImportIdentity): { starCode: string; authorName: string; gameUid: string } {
+  const starCode = normalizeStarCode(identity.starCode);
+  if (!isValidStarCode(starCode)) return { starCode: '', authorName: '', gameUid: '' };
+  return {
+    starCode,
+    authorName: Array.from(identity.nickname.trim()).slice(0, 15).join(''),
+    gameUid: identity.uid.trim(),
   };
 }
 
@@ -99,13 +115,11 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
     // synchronously so a capacityFull is shown even when state does not change.
     const plan = planVegetableFill(vegetablesRef.current, rows, starterIdentity);
     if (plan.added === 0) { toast.warning(t('aggregator.marketImage.capacityFullVeg')); return; }
-    const starCode = normalizeStarCode(identity.starCode);
-    const authorName = Array.from(identity.nickname.trim()).slice(0, 15).join('');
-    const gameUid = identity.uid.trim();
+    const owner = buildVegetableOwner(identity);
     const filled = plan.filled.map(r => withRowId({
-      starCode: starCode || plan.base[0]?.starCode || starterIdentity.starCode || '',
-      authorName: authorName || plan.base[0]?.authorName || starterIdentity.authorName || '',
-      gameUid: gameUid || plan.base[0]?.gameUid || starterIdentity.authorUid || '',
+      starCode: owner.starCode,
+      authorName: owner.authorName,
+      gameUid: owner.gameUid,
       cropName: r.cropName,
       price: r.price,
       note: '',

@@ -93,6 +93,7 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
         }
         return;
       }
+      if (result.issues.some(i => i.code === 'uid_invalid')) toast.warning(t('aggregator.marketImage.uid_invalid'));
       if (result.issues.some(i => i.code === 'truncated')) toast.warning(t('aggregator.marketImage.truncated'));
       if (stale()) return;
       const id = result.payload.identity;

@@ -14,6 +14,8 @@ import {
   type MarketImportPayload,
 } from './marketImport';
 import { CROP_PRICE_RANGES, isValidStarCode, normalizeStarCode } from '@/market/listingRules';
+// isValidGameUid is the publish-side single source for UID shape (exactly 9 digits).
+import { isValidGameUid } from '@/services/aggregatorService';
 
 export interface OcrBoxDto {
   text: string;
@@ -25,7 +27,7 @@ export interface OcrBoxDto {
 }
 export type MarketImageChannel = 'shop' | 'vegetable_price';
 export type MarketImageIssueCode =
-  | 'not_market_image' | 'type_mismatch' | 'no_data' | 'expired'
+  | 'not_market_image' | 'type_mismatch' | 'no_data' | 'expired' | 'uid_invalid'
   | 'invalid_json' | 'too_large' | 'unsupported_source' | 'unsupported_version'
   | 'unsupported_region' | 'empty_data' | 'truncated';
 export interface MarketImageIssue { code: MarketImageIssueCode; detail?: string }
@@ -42,11 +44,14 @@ const TITLES: Record<MarketImageChannel, string> = {
 // '空码' is intentionally absent: it would also match the 星空码 label box.
 const NOISE_WORDS = ['二维码', '扫码', '前往游戏', '拜访我家', '好星友市集', '布谷地'];
 const DEADLINE_RE = /(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})前/;
-const UID_RE = /^uid:\s*(\d{6,12})$/i;
+const UID_RE = /^uid:\s*(\d+)$/i;
 const STAR_RE = /^星空码:\s*([A-Z0-9]{8})$/i;
+// Identity-shaped texts that must never be mistaken for body item/crop boxes.
+const isIdentityLabel = (text: string): boolean =>
+  UID_RE.test(text) || STAR_RE.test(text) || DEADLINE_RE.test(text) || text.includes('星空码') || /uid/i.test(text);
 
 // Anything below this severity set still yields a payload.
-const HINT_CODES: ReadonlySet<MarketImageIssueCode> = new Set(['truncated']);
+const HINT_CODES: ReadonlySet<MarketImageIssueCode> = new Set(['truncated', 'uid_invalid']);
 export const isFatalMarketImageIssue = (code: MarketImageIssueCode): boolean => !HINT_CODES.has(code);
 
 /**
@@ -91,10 +96,12 @@ export interface MarketImageHeader {
   title: string | null;
   nickname: string;
   uid: string;
+  uidInvalid: boolean;
   starCode: string;
   deadlineMs: number;
   deadlineBoxBottom: number;
   headerBottom: number;
+  anchorCount: number;
   headerBoxes: Set<OcrBoxDto>;
 }
 
@@ -130,14 +137,17 @@ export function parseMarketHeader(boxes: OcrBoxDto[]): MarketImageHeader {
   }
   const deadlineMatch = deadlineBox ? deadlineBox.text.match(DEADLINE_RE) : null;
   const deadlineMs = deadlineMatch ? Date.parse(`${deadlineMatch[1].replace(' ', 'T')}+08:00`) : 0;
+  const uidDigits = uidBox ? uidBox.text.match(UID_RE)?.[1] ?? '' : '';
   return {
     title: titleBox ? (titleBox.text.includes(TITLES.shop) ? TITLES.shop : TITLES.vegetable_price) : null,
     nickname,
-    uid: uidBox ? (uidBox.text.match(UID_RE)?.[1] ?? '') : '',
+    uid: uidDigits && isValidGameUid(uidDigits) ? uidDigits : '',
+    uidInvalid: uidDigits !== '' && !isValidGameUid(uidDigits),
     starCode: starBox ? normalizeStarCode(starBox.text.match(STAR_RE)?.[1] ?? '') : '',
     deadlineMs: Number.isFinite(deadlineMs) ? deadlineMs : 0,
     deadlineBoxBottom: deadlineBox ? deadlineBox.y + deadlineBox.h : 0,
     headerBottom: [titleBox, uidBox, starBox, deadlineBox, nicknameBox].reduce((acc, b) => Math.max(acc, b ? b.y + b.h : 0), 0),
+    anchorCount: [uidBox, starBox, deadlineBox].filter(Boolean).length,
     headerBoxes: new Set([titleBox, uidBox, starBox, deadlineBox, nicknameBox].filter((b): b is OcrBoxDto => !!b)),
   };
 }
@@ -149,7 +159,7 @@ export function parseMarketHeader(boxes: OcrBoxDto[]): MarketImageHeader {
  */
 function bodyBoxes(boxes: OcrBoxDto[], header: MarketImageHeader): OcrBoxDto[] {
   const top = Math.max(header.deadlineBoxBottom, header.headerBottom);
-  return boxes.filter(b => b.y >= top && !header.headerBoxes.has(b));
+  return boxes.filter(b => b.y >= top && !header.headerBoxes.has(b) && !isIdentityLabel(b.text));
 }
 
 export interface GridSlot { boxes: OcrBoxDto[]; name: string }
@@ -277,14 +287,22 @@ export function parseMarketImage(
   const issues: MarketImageIssue[] = [];
   if (!header.title) return { payload: null, issues: [{ code: 'not_market_image' }] };
   if (header.title !== TITLES[channel]) return { payload: null, issues: [{ code: 'type_mismatch' }] };
+  // Structural gate: a title line alone is not enough — an official share
+  // picture must also carry at least one identity/deadline anchor.
+  if (header.anchorCount === 0) return { payload: null, issues: [{ code: 'not_market_image' }] };
   const body = bodyBoxes(boxes, header);
 
   let names: string[] = [];
   let rows: { crop: string; price: number }[] = [];
   if (channel === 'shop') {
-    names = groupShopSlots(body, width).map(s => s.name).filter(Boolean);
+    const slotsGrouped = groupShopSlots(body, width);
+    const hanSlots = slotsGrouped.filter(s => /\p{Script=Han}/u.test(s.name)).length;
+    if (hanSlots < 3) return { payload: null, issues: [{ code: 'not_market_image' }] };
+    names = slotsGrouped.map(s => s.name).filter(Boolean);
   } else {
-    rows = parseVegRows(body)
+    const vegRows = parseVegRows(body);
+    if (vegRows.length === 0) return { payload: null, issues: [{ code: 'not_market_image' }] };
+    rows = vegRows
       .filter(r => r.price !== null && r.price > 0)
       .map(r => ({ crop: r.crop, price: r.price as number }));
   }
@@ -315,5 +333,6 @@ export function parseMarketImage(
   if (header.deadlineMs > 0 && header.deadlineMs < now) {
     return { payload: null, issues: [...issues, ...validated.issues, { code: 'expired' }] };
   }
+  if (header.uidInvalid) issues.push({ code: 'uid_invalid' });
   return { payload: validated.payload, issues: [...issues, ...validated.issues] };
 }
