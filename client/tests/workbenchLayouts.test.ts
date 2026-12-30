@@ -225,14 +225,16 @@ describe('handbook layout navigation', () => {
     if (name === 'cooking') expect(rows).toHaveLength(CUISINE_RECIPES.length);
   });
 
-  it('distinguishes a hybrid without a known formula from a base parent', async () => {
+  it('distinguishes a known petunia hybrid formula from a base parent', async () => {
     await act(async () => root.render(createElement(FlowerWorkbenchModal, {
       ...props, initialTarget: { family: 'petunia', color: 'light_purple' },
     })));
     await switchTo('list');
     const key = 'data-flower-l2-footer';
-    const footer = matches(key).find(el => el.getAttribute(key) === 'light_purple');
-    expect(footer?.textContent).toContain(i18n.t('handbook.pendingFormula'));
-    expect(footer?.textContent).not.toContain(i18n.t('flowerWorkbench.baseParent'));
+    const hybrid = matches(key).find(el => el.getAttribute(key) === 'light_purple');
+    expect(hybrid?.textContent).not.toContain(i18n.t('handbook.pendingFormula'));
+    expect(hybrid?.textContent).toContain('紫矮牵牛');
+    const base = matches(key).find(el => el.getAttribute(key) === 'white');
+    expect(base?.textContent).toContain(i18n.t('flowerWorkbench.baseParent'));
   });
 });
