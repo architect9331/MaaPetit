@@ -453,6 +453,8 @@
   "option.AssistPickupWhitelist.input.keywords.label": "Trigger keywords",
   "option.AssistDialogue.label": "Auto-Dialogue",
   "option.AssistDialogue.description": "Automatically presses the advance key to speed up and progress dialogue bubbles, handling choices per your settings.",
+  "option.AssistPlanetGift.label": "Auto gift",
+  "option.AssistPlanetGift.description": "Send a friendship surprise box at the gift stand. Resume detection 5 seconds after clicking Send.",
   "option.AssistPickup.label": "Auto-Pickup",
   "option.AssistPickup.description": "Automatically presses Interact when enabled [F] prompts (such as Pick up or Harvest) appear for drops, weeds, shells, or crops without triggering NPC dialogue or furniture.",
   "option.AssistFishing.label": "Auto-Reel Fishing",

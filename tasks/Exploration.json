@@ -265,6 +265,36 @@
         }
       ]
     },
+    "AssistPlanetGift": {
+      "type": "switch",
+      "label": "$option.AssistPlanetGift.label",
+      "description": "$option.AssistPlanetGift.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_Assist_PlanetGift": {
+              "custom_action_param": {
+                "value": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_Assist_PlanetGift": {
+              "custom_action_param": {
+                "value": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "AssistPickup": {
       "type": "switch",
       "label": "$option.AssistPickup.label",

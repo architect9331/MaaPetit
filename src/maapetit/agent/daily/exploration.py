@@ -840,6 +840,14 @@ class Exploration(Runtime):
 
     def run_assist(self) -> bool:
         dialogue_on = self._feature_enabled("MaaPetit_Assist_Dialogue", True)
+        gift = None
+        if self._feature_enabled("MaaPetit_Assist_PlanetGift", False):
+            from .planet_gift import PlanetGift
+
+            try:
+                gift = PlanetGift(self.log)
+            except FileNotFoundError:
+                self.log("缺少自动赠礼识别模板，已跳过自动赠礼。")
         pickup_on = self._feature_enabled("MaaPetit_Assist_Pickup", False)
         fishing_on = self._feature_enabled("MaaPetit_Assist_Fishing", False)
         auto_eat_on = self._feature_enabled("MaaPetit_Assist_AutoEat", False)
@@ -857,6 +865,7 @@ class Exploration(Runtime):
         fertilizer_on = self._feature_enabled("MaaPetit_Assist_FertilizerReminder", False)
         if not any((
             dialogue_on,
+            gift is not None,
             pickup_on,
             fishing_on,
             auto_eat_on,
@@ -1012,6 +1021,7 @@ class Exploration(Runtime):
         )
         if not any((
             dialogue_on,
+            gift is not None,
             pickup_on,
             fishing_on,
             auto_eat_on,
@@ -1058,6 +1068,8 @@ class Exploration(Runtime):
                         preview += "…"
                     choice_notes.append(f"自定义排除：{preview}")
             enabled_desc.append(f"自动对话（推进键 {key_hint}，{'，'.join(choice_notes)}）")
+        if gift is not None:
+            enabled_desc.append("自动赠礼（友情惊喜礼盒）")
         if pickup_on:
             filter_notes: list[str] = [self.PICKUP_MODE_LABELS.get(pickup_mode, pickup_mode)]
             if self._pickup.exact_labels:
@@ -1115,6 +1127,8 @@ class Exploration(Runtime):
         if dialogue_on:
             intervals["dialogue"] = self.FOREGROUND_INTERVAL
             cooldowns["dialogue"] = self.TEARDROP_COOLDOWN
+        if gift is not None:
+            intervals["planet_gift"] = 0.25
         if pickup_on:
             intervals["pickup"] = self.PICKUP_INTERVAL
             cooldowns["pickup"] = self.PICKUP_COOLDOWN
@@ -1323,6 +1337,11 @@ class Exploration(Runtime):
                     schedule.intervals["harvest_stats"] = self.HARVEST_STATS_INTERVAL if foreground else 1.00
 
                 due = schedule.due(now, coalesce_window=self.COALESCE_WINDOW)
+                if gift is not None and "planet_gift" in due and (
+                    not foreground or now < gift.until
+                ):
+                    due.remove("planet_gift")
+                    schedule.next_check["planet_gift"] = gift.until if foreground else max(gift.until, now + 1.0)
                 if "auto_sprint" in due and (not foreground or not has_unmodified_key_down(sprint_movement_keys)):
                     walking_frames = 0
                     schedule.checked("auto_sprint", now)
@@ -1364,6 +1383,17 @@ class Exploration(Runtime):
                     # it is due at all), so clear the missing-prompt streak here regardless of
                     # which features happen to be due.
                     _reset_jump_prompt_missing_streak()
+                if gift is not None and "planet_gift" in due:
+                    schedule.checked("planet_gift", wall_time.monotonic())
+                    if frame is not None and foreground and adapter.foreground() and not self.stopped:
+                        acted = gift.step(
+                            frame, self.capture_vertical_scale,
+                            interact=lambda: not self.stopped and self._trigger_pickup(adapter, adapter.foreground()),
+                            click=lambda x, y: self._assist_click(adapter, x, y, post_delay=0),
+                        )
+                        schedule.next_check["planet_gift"] = max(schedule.next_check["planet_gift"], gift.until)
+                        if acted:
+                            continue
                 dialogue_active_now = False
                 frame_cache = _AssistFrameCache()
 

@@ -439,6 +439,8 @@
   "option.AssistPickupWhitelist.input.keywords.label": "觸發詞",
   "option.AssistDialogue.label": "自動對話",
   "option.AssistDialogue.description": "偵測到對白氣泡時自動按推進鍵加速顯示並推進，遇到對話選項依設定處理。",
+  "option.AssistPlanetGift.label": "自動贈禮",
+  "option.AssistPlanetGift.description": "靠近贈禮台時自動贈送友情驚喜禮盒。點擊贈送後暫停辨識 5 秒。",
   "option.AssistPickup.label": "自動拾取",
   "option.AssistPickup.description": "跑圖經過掉落物、雜草、貝殼或成熟作物出現已啟用的「[F] 拾取／採摘」提示時自動按互動鍵，絕不誤觸 NPC 對話或家具。",
   "option.AssistFishing.label": "自動提竿",

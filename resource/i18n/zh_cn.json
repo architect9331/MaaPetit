@@ -453,6 +453,8 @@
   "option.AssistPickupWhitelist.input.keywords.label": "触发词",
   "option.AssistDialogue.label": "自动对话",
   "option.AssistDialogue.description": "检测到对白气泡时自动按推进键加速显现并推进，遇到对话选项按设置处理。",
+  "option.AssistPlanetGift.label": "自动赠礼",
+  "option.AssistPlanetGift.description": "靠近赠礼台时自动赠送友情惊喜礼盒。点击赠送后暂停识别 5 秒。",
   "option.AssistPickup.label": "自动拾取",
   "option.AssistPickup.description": "跑图经过掉落物、杂草、贝壳或成熟作物弹出已启用的「[F] 拾取 / 采摘」等提示时自动按交互键，绝不误触 NPC 对话或家具。",
   "option.AssistFishing.label": "自动提竿",

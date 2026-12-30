@@ -2665,6 +2665,11 @@ export default {
         shortLabel: 'Ăn',
         hint: 'Nhấn Z khi Sức Mạnh về 0 và ô nhanh có trang bị đồ ăn; bỏ qua ô trống',
       },
+      AssistPlanetGift: {
+        label: 'Tự động tặng quà',
+        shortLabel: 'Tặng quà',
+        hint: 'Tự động tặng hộp quà bất ngờ tình bạn ở quầy quà. Tiếp tục nhận diện 5 giây sau khi nhấn tặng.',
+      },
       AssistAutoJump: {
         label: 'Tự động nhảy',
         shortLabel: 'Nhảy',

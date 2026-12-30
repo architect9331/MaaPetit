@@ -453,6 +453,8 @@
   "option.AssistPickupWhitelist.input.keywords.label": "Từ khóa kích hoạt",
   "option.AssistDialogue.label": "Tự động hội thoại",
   "option.AssistDialogue.description": "Tự động nhấn phím tiếp tục để tăng tốc và đẩy các bong bóng hội thoại, xử lý lựa chọn theo cài đặt của bạn.",
+  "option.AssistPlanetGift.label": "Tự động tặng quà",
+  "option.AssistPlanetGift.description": "Tự động tặng hộp quà bất ngờ tình bạn ở quầy quà. Tiếp tục nhận diện 5 giây sau khi nhấn tặng.",
   "option.AssistPickup.label": "Tự động nhặt",
   "option.AssistPickup.description": "Tự động nhấn Tương tác khi các lời nhắc [F] đã bật (như Nhặt hoặc Thu hoạch) xuất hiện với đồ rơi, cỏ dại, vỏ sò hoặc cây trồng mà không kích hoạt hội thoại NPC hay đồ nội thất.",
   "option.AssistFishing.label": "Tự động kéo cần câu cá",
