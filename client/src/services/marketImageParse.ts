@@ -105,12 +105,27 @@ export function parseMarketHeader(boxes: OcrBoxDto[]): MarketImageHeader {
   const header = boxes.filter(b => !deadlineBox || b.y <= deadlineBox.y + deadlineBox.h);
   const uidBox = header.find(b => UID_RE.test(b.text));
   const starBox = header.find(b => STAR_RE.test(b.text));
+  // Nickname candidates are spatially confined to the identity block above the
+  // uid/star lines; otherwise a tall body box (e.g. 水稻) is misread as the
+  // nickname when the deadline line is missing, and its bottom pushes bodyTop.
+  const idBoxes = [uidBox, starBox].filter((b): b is OcrBoxDto => !!b);
+  const idTop = idBoxes.length ? Math.min(...idBoxes.map(b => b.y)) : 0;
+  const idLeft = idBoxes.length ? Math.min(...idBoxes.map(b => b.x)) : 0;
+  const idRight = idBoxes.length ? Math.max(...idBoxes.map(b => b.x + b.w)) : 0;
+  const titleBottom = titleBox ? titleBox.y + titleBox.h : 0;
   let nickname = '';
   let nicknameBox: OcrBoxDto | null = null;
   let bestH = 0;
   for (const b of header) {
     if (b === titleBox || b === uidBox || b === starBox || b === deadlineBox) continue;
     if (!/\p{Script=Han}/u.test(b.text)) continue;
+    if (idBoxes.length) {
+      if (b.y >= idTop) continue;
+      const cx = b.x + b.w / 2;
+      if (Math.abs(cx - (idLeft + idRight) / 2) > (idRight - idLeft) * 0.75) continue;
+    } else if (!titleBox || b.y > titleBottom + titleBox.h * 2) {
+      continue;
+    }
     if (b.h > bestH) { bestH = b.h; nickname = b.text; nicknameBox = b; }
   }
   const deadlineMatch = deadlineBox ? deadlineBox.text.match(DEADLINE_RE) : null;

@@ -94,6 +94,11 @@ describe('parseMarketImage: 格连商店', () => {
     expect(ns.some(n => n.includes('格连商店') || n.includes('星空码') || n.includes('示例昵称') || /^uid/.test(n))).toBe(false);
     expect(computeSlotRois(noDeadline, 'shop', shop.shape[1])).toHaveLength(26);
   });
+  it('D3 商店删截止框后昵称仍取身份区大字', () => {
+    const noDeadline = shopBoxes.filter(b => !/前$/.test(b.text));
+    const rr = parseMarketImage(noDeadline, [], 'shop', shop.shape[1]);
+    expect(rr.payload?.identity.nickname).toBe('示例昵称');
+  });
 });
 
 describe('parseMarketImage: 异常输入', () => {
@@ -138,6 +143,21 @@ describe('parseMarketImage: 异常输入', () => {
     expect(r.payload).not.toBeNull();
     expect(r.issues.map(i => i.code)).toContain('expired_hint');
     expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
+  });
+});
+
+describe('D3 昵称空间约束', () => {
+  it('删截止框：水稻不被误判为昵称、首行不被吞', () => {
+    const noDeadline = vegBoxes.filter(b => !/前$/.test(b.text));
+    const r = parseMarketImage(noDeadline, slotDtos(vegSlots), 'vegetable_price', veg.shape[1]);
+    expect(r.payload?.identity.nickname).toBe('示例昵称');
+    expect(r.payload?.vegetables.items.map(i => i.crop)).toEqual(['水稻', '茄子', '菠萝']);
+  });
+  it('删截止框+昵称框：昵称为空且三行完整', () => {
+    const stripped = vegBoxes.filter(b => !/前$/.test(b.text) && b.text !== '示例昵称');
+    const r = parseMarketImage(stripped, slotDtos(vegSlots), 'vegetable_price', veg.shape[1]);
+    expect(r.payload?.identity.nickname).toBe('');
+    expect(r.payload?.vegetables.items.map(i => `${i.crop}:${i.price}`)).toEqual(['水稻:9', '茄子:38', '菠萝:16']);
   });
 });
 
