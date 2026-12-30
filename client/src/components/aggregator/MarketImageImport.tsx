@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ImagePlus } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import { parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget, shouldRunRefinement, type OcrBoxDto } from '@/services/marketImageParse';
+import { parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget, shouldRunRefinement, isStaleRequest, type OcrBoxDto } from '@/services/marketImageParse';
 import { openExternalUrl } from './aggregatorUtils';
 import { buttonClass } from './AggregatorDialog';
 import { isTauri } from '@/utils/paths';
@@ -30,9 +30,11 @@ interface MarketImageOcrResponse {
   slots: OcrBoxDto[][];
 }
 
-export function MarketImageImport({ channel, disabled, onNames, onRows }: {
+export function MarketImageImport({ channel, disabled, generation, onBusyChange, onNames, onRows }: {
   channel: 'shop' | 'vegetable_price';
   disabled?: boolean;
+  generation: number;
+  onBusyChange?: (busy: boolean) => void;
   onNames?: (names: string[], identity: MarketImportIdentity) => void;
   onRows?: (rows: MarketImportVegRow[], identity: MarketImportIdentity) => void;
 }) {
@@ -40,7 +42,14 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
   const [busy, setBusy] = useState(false);
   const lockRef = useRef(false);
   const disposedRef = useRef(false);
-  useEffect(() => () => { disposedRef.current = true; }, []);
+  const generationRef = useRef(generation);
+  useEffect(() => { generationRef.current = generation; }, [generation]);
+  // StrictMode remounts must not leave the component permanently disposed.
+  useEffect(() => {
+    disposedRef.current = false;
+    return () => { disposedRef.current = true; };
+  }, []);
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   // Desktop only: the LAN web client has no route for this import, and native
   // drop events require the Tauri webview.
   const desktop = isTauri();
@@ -50,15 +59,18 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
     if (!/image\/(png|jpeg)/.test(file.type)) { toast.error(t('aggregator.marketImage.unsupportedType')); return; }
     if (file.size > 16 * 1024 * 1024) { toast.error(t('aggregator.marketImage.tooLarge')); return; }
     lockRef.current = true; setBusy(true);
+    const gen = generationRef.current;
+    const stale = () => disposedRef.current || isStaleRequest(gen, generationRef.current);
     try {
       const b64 = toBase64(await file.arrayBuffer());
+      if (stale()) return;
       const full = await invoke<MarketImageOcrResponse>('aggregator_market_image_ocr', { imageB64: b64, rois: null });
-      if (disposedRef.current) return;
+      if (stale()) return;
       let result = parseMarketImage(full.boxes, [], channel, full.width);
       const rois = computeSlotRois(full.boxes, channel, full.width);
       if (rois.length && shouldRunRefinement(result.issues)) {
         const refined = await invoke<MarketImageOcrResponse>('aggregator_market_image_ocr', { imageB64: b64, rois });
-        if (disposedRef.current) return;
+        if (stale()) return;
         result = parseMarketImage(full.boxes, refined.slots, channel, full.width);
       }
       const fatal = result.issues.find(i => isFatalMarketImageIssue(i.code));
@@ -72,7 +84,7 @@ export function MarketImageImport({ channel, disabled, onNames, onRows }: {
       }
       if (result.issues.some(i => i.code === 'expired_hint')) toast.warning(t('aggregator.marketImage.expired'));
       if (result.issues.some(i => i.code === 'truncated')) toast.warning(t('aggregator.marketImage.truncated'));
-      if (disposedRef.current) return;
+      if (stale()) return;
       const id = result.payload.identity;
       // Single validation source: names/rows pass the same kernel helpers the
       // publish flow uses; rejected entries never reach the form.

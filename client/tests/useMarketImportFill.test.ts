@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planShopFill, planVegetableFill, type KeyedVegetableRow } from '@/components/aggregator/useMarketImportFill';
+import { isStaleRequest } from '@/services/marketImageParse';
 import type { AggregatorIdentity } from '@/market/contract';
 
 const starter: AggregatorIdentity = { starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001' };
@@ -85,5 +86,17 @@ describe('planShopFill 容量截断', () => {
     expect(p.capacityFull).toBe(true);
     expect(namesOf(p.next)).toHaveLength(50);
     expect(p.dropped).toBe(3);
+  });
+});
+
+describe('D1 表单代次失效', () => {
+  it('代次前进 → 在途识别判 stale；未变则有效', () => {
+    expect(isStaleRequest(3, 4)).toBe(true);
+    expect(isStaleRequest(3, 3)).toBe(false);
+    // resetDraft/publish/close 三处 bump 后捕获 gen=旧值 的回调全部作废
+    let gen = 0;
+    const captured = gen;
+    gen += 1; // resetDraft
+    expect(isStaleRequest(captured, gen)).toBe(true);
   });
 });

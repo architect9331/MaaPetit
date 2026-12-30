@@ -57,6 +57,9 @@ export const isFatalMarketImageIssue = (code: MarketImageIssueCode): boolean => 
 export const shouldRunRefinement = (issues: readonly MarketImageIssue[]): boolean =>
   !issues.some(i => i.code === 'not_market_image' || i.code === 'type_mismatch');
 
+/** True when the form was reset/closed/published while a recognition was in flight. */
+export const isStaleRequest = (startGen: number, currentGen: number): boolean => startGen !== currentGen;
+
 const norm = (raw: string): string =>
   raw.replace(/：/g, ':').replace(/[•･・]/g, '·').trim();
 
