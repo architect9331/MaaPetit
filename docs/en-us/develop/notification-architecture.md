@@ -24,7 +24,7 @@ Bot command → Reply to the originating private chat
 | Fishing progress | `fishing_coastal`, `fishing_inland_lake`, `fishing_bazaar_bridge` and `six_fishing` opt in separately. The default interval is 30 minutes, with a range of 1 to 9999 minutes | `fishingProgress` |
 | Auto tree chopping progress | `TreeChopping_IntervalNotify` is off by default for each `tree_chopping` task. `TreeChopping_IntervalMinutes` defaults to 30 minutes and accepts 1 to 9999 | `treeChoppingProgress` |
 | Radiant catch | `sendOnRadiantCatch` defaults to on. The host accepts `fishing.radiant_catch` events in `coastal` and `inland_lake` modes | `radiantCatch` |
-| No catch | `SharedFishing_NoCatchNotify` defaults to off for each of the three tasks. Check after five minutes without a catch. Pauses do not count and recovery defers the check | `fishingNoCatch` |
+| No catch | `SharedFishing_NoCatchNotify` defaults to off separately for Coastal Patrol, Pond, Six-Pond Fishing and Galactic Bazaar Bridge. Route tests and calibration never send alerts. Check after five minutes without a catch. Pauses do not count and recovery defers the check | `fishingNoCatch` |
 | Shopping and vegetable prices | The running desktop client checks subscriptions and submits a reminder to the host | `shopping`, `vegetablePrice` |
 | StarDash | The Windows desktop checks the hour when resident assist and `AssistStarOrder` are enabled. External delivery also requires the master switch and an eligible recipient | `starOrder` |
 | Fertilizer ready | Resident Assist reports `fertilizer.started` after a mouse click and panel closure. The host checks `AssistFertilizerReminder` and automatic delivery permissions at the deadline | `fertilizerReady` |

@@ -24,7 +24,7 @@ Bot 指令 → 回复发起私聊的会话
 | 钓鱼进度 | `fishing_coastal`、`fishing_inland_lake`、`fishing_bazaar_bridge`、`six_fishing` 分别配置，默认关闭。开启后缺省为 30 分钟，范围为 1 至 9999 分钟 | `fishingProgress` |
 | 自动砍树进度 | `tree_chopping` 的 `TreeChopping_IntervalNotify` 默认关闭。`TreeChopping_IntervalMinutes` 默认 30 分钟，可设 1 至 9999 分钟 | `treeChoppingProgress` |
 | 渔获特殊通知 | `sendOnRadiantCatch` 默认开启。接收 `coastal` 和 `inland_lake` 的 `fishing.radiant_catch` 事件 | `radiantCatch` |
-| 连续无渔获提醒 | 三种钓鱼任务分别读取 `SharedFishing_NoCatchNotify`，默认关闭。连续 5 分钟没有渔获时检查，暂停时间不计，自动恢复期间暂缓 | `fishingNoCatch` |
+| 连续无渔获提醒 | 海岸巡逻、鱼塘、双排六池和星空街市绕桥各自读取 `SharedFishing_NoCatchNotify`，默认关闭。仅寻路和校准不提醒。连续 5 分钟没有渔获时检查，暂停时间不计，自动恢复期间暂缓 | `fishingNoCatch` |
 | 购物和菜价 | 运行中的桌面客户端检查订阅，向宿主提交本次提醒 | `shopping`、`vegetablePrice` |
 | 星订单 | Windows 桌面端开启常驻辅助和 `AssistStarOrder` 后按整点检查。外发还要求自动通知开启且存在可用目标 | `starOrder` |
 | 配肥完成 | 常驻辅助确认鼠标点击及关页后上报 `fertilizer.started`。宿主按截止时间检查 `AssistFertilizerReminder` 和自动通知授权 | `fertilizerReady` |
