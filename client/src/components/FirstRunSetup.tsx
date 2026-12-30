@@ -18,6 +18,7 @@ import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
 import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { markdownToHtml } from '@/services/contentResolver';
+import { lookupInterfaceI18n } from '@/stores/app/interfaceI18n';
 import { isTauri, loggers } from '@/utils';
 import './WelcomeDialog.css';
 import { GAME_ICONS } from '@/assets/gameIcons';
@@ -84,6 +85,7 @@ export function FirstRunSetup() {
   const newUser = useAppStore((state) => !state.onboardingCompleted);
   const setSetupVersion = useAppStore((state) => state.setSetupVersion);
   const projectInterface = useAppStore((state) => state.projectInterface);
+  const interfaceTranslations = useAppStore((state) => state.interfaceTranslations);
   const language = useAppStore((state) => state.language);
   const resolveI18nText = useAppStore((state) => state.resolveI18nText);
   const cachedWin32Windows = useAppStore((state) => state.cachedWin32Windows) ?? EMPTY_WINDOWS;
@@ -97,13 +99,14 @@ export function FirstRunSetup() {
     [projectInterface],
   );
   const langKey = getInterfaceLangKey(language);
+  const welcome = projectInterface?.welcome;
   const welcomeNoticeHtml = useMemo(() => {
-    const raw = projectInterface?.welcome
-      ? resolveI18nText(projectInterface.welcome, langKey)
-      : '';
-    if (!raw || raw === 'interface.welcome') return '';
+    if (!welcome) return '';
+    const key = welcome.startsWith('$') ? welcome.slice(1) : '';
+    const raw = lookupInterfaceI18n(welcome, langKey, interfaceTranslations);
+    if (!raw || (key && raw === key)) return '';
     return markdownToHtml(raw);
-  }, [projectInterface?.welcome, resolveI18nText, langKey]);
+  }, [welcome, langKey, interfaceTranslations]);
 
   const steps: WizardStep[] = useMemo(() => {
     if (!newUser) return ['notice'];
@@ -463,9 +466,9 @@ export function FirstRunSetup() {
                 </div>
 
                 {welcomeNoticeHtml ? (
-                  <div className="mp-first-run-notice rounded-lg border border-border bg-bg-secondary flex flex-col overflow-hidden">
+                  <div className="mp-first-run-notice shrink-0 rounded-lg border border-border bg-bg-secondary flex flex-col overflow-hidden">
                     <FloatingScroll
-                      frameClassName="max-h-[220px]"
+                      frameClassName="max-h-[min(220px,38vh)]"
                       className="px-4 py-3"
                     >
                       <div
