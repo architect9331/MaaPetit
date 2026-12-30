@@ -33,6 +33,7 @@ Read the first two pages once during initial setup, then jump straight to the fe
 | [Coastal Patrol Auto-Beachcombing](features/beachcombing.md) | Choose a patrol direction, catch shrimp, crabs, sea urchins, shells and lobsters, and check catches and stop reasons |
 | [Auto-Cooking](features/cooking.md) | Continuous stovetop cooking with configurable ingredient quality ranges and confirmation handling |
 | [Auto Tree Chopping](features/tree-chopping.md) | Chops trees along a white-line route; route layout and options |
+| [Repeat Rhythm Challenge](features/rhythm-challenge.md) | Sign up, play and collect results at the Galactic Bazaar for a set number of challenges. |
 | [Resident Assist (11 Items)](features/resident-assist.md) | Background helpers for manual play, global hotkeys, Neighbor menu protection, and 3-toggle pickup filters |
 | [Planning Workbenches](features/workbenches.md) | 17 crops & N-P-K compost calculator, 13 flower families & layout solver, and 165 cooking recipes & pantry matcher |
 | [Notifications and Troubleshooting](notifications.md) | Channels, task alerts and delivery history |

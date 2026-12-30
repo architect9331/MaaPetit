@@ -84,5 +84,6 @@ Add these from **Add Task -> Game Control** and reorder them freely for unattend
 - [Pond Auto-Fishing](pond-fishing.md): Pondside white-line patrol track layout, closed-loop best practices, options, and troubleshooting.
 - [Auto-Cooking](cooking.md): Batch stovetop cooking with configurable ingredient quality ranges and confirmation handling.
 - [Auto Tree Chopping](tree-chopping.md): Chops trees along a white-line route; route layout and options.
+- [Repeat Rhythm Challenge](rhythm-challenge.md) Sign up, play and collect results at the Galactic Bazaar for a set number of challenges.
 - [Resident Assist (11 Items)](resident-assist.md): Lightweight helpers for manual exploration, global hotkeys, dialogue menu protection, and pickup filters.
 - [Planning Workbenches](workbenches.md): Offline calculators and trackers for crops & N-P-K compost, flower hybridizing, and all 165 cooking recipes.
