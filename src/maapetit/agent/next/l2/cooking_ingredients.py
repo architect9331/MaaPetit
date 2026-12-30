@@ -147,6 +147,20 @@ def minus_centers(patch, *, tray=False):
             yield x, y
 
 
+def star_mask(patch, *, detail=False):
+    """The list and the detail card share the cream star colour. On the card
+    also accept tone-mapped highlights. Shape and area are checked there."""
+    cream = color_mask(patch, (183, 238, 238), (244, 255, 255))
+    if not detail:
+        return cream
+    # A lower exposure moves all three channels together. Keep the blue deficit
+    # of a cream highlight and reject blue sky and saturated yellow decorations.
+    blue, green, red = cv2.split(patch.astype(np.int16))
+    pale = ((green >= 180) & (red >= 180) & (np.abs(green - red) <= 22)
+            & (blue >= np.minimum(green, red) - 75) & (blue <= np.minimum(green, red) + 3))
+    return cv2.bitwise_or(cream, pale.astype(np.uint8) * 255)
+
+
 def stack_stars(frame, center):
     """Read the cream stars at the upper left of a normalized inventory cell."""
     if not isinstance(frame, np.ndarray):
@@ -157,7 +171,7 @@ def stack_stars(frame, center):
         patch = frame[y+dy-2:y+dy+3, x+dx-2:x+dx+3]
         if patch.shape[:2] != (5, 5):
             return 0
-        bright = cv2.countNonZero(color_mask(patch, (183, 238, 238), (244, 255, 255)))
+        bright = cv2.countNonZero(star_mask(patch))
         if bright < 13:
             break
         stars += 1
@@ -176,13 +190,27 @@ def quantity_has_digit(frame, center):
     ink = np.count_nonzero(np.max(digits[1:11, 3:11], axis=2) < 140)
     if ink >= 5:
         return True
-    if ink:
-        return None
-    if (cv2.countNonZero(color_mask(digits, (170, 215, 215), (245, 255, 255))) >= 20
+    # The tip of a tail or a claw can leave a few dark pixels there. The thinnest number leaves
+    # more, so they mean nothing as long as the panel and the disc show clearly around them.
+    panel_seen, disc_seen = (80, 50) if ink else (20, 15)
+    if (cv2.countNonZero(color_mask(digits, (170, 215, 215), (245, 255, 255))) >= panel_seen
             and any(cv2.countNonZero(color_mask(digits, tuple(v-22 for v in c),
-                                                  tuple(v+22 for v in c))) >= 15 for c in SWATCHES)):
+                                                  tuple(v+22 for v in c))) >= disc_seen for c in SWATCHES)):
         return False
     return None
+
+
+def quantity_ink_end(frame, center):
+    """How far right of the centre the count's dark ink reaches, or None when there is none.
+
+    A single digit ends 21 or 22 px right of the centre. Two digits end at 23 or more, except
+    that a narrow final 1 can end at 22."""
+    x, y = center
+    area = frame[y+10:y+24, x+10:x+34]
+    if area.shape[:2] != (14, 24):
+        return None
+    columns = np.flatnonzero(np.count_nonzero(np.max(area, axis=2) < 140, axis=0) >= 2)
+    return int(columns[-1]) + 10 if len(columns) else None
 
 
 def category_index(text):

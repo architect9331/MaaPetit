@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 
 struct Row {
     name: String,
+    icon_key: String,
     rarity: &'static str,
     rank: u8,
     count: u64,
@@ -18,6 +19,8 @@ pub(super) struct SpeciesProjection {
     pub rows: Vec<String>,
     pub entries: Vec<Value>,
     pub counts: [u64; 4], // [radiant, gold, purple, normal]
+    pub gold_total: u64,
+    pub purple_total: u64,
     pub kinds: usize,
 }
 pub(super) fn number(v: u64, lang: &str) -> String {
@@ -31,6 +34,25 @@ pub(super) fn number(v: u64, lang: &str) -> String {
         result.push(c)
     }
     result
+}
+pub(super) fn canonical_key(c: &Value, name: &str) -> String {
+    let key = name.trim();
+    if key.is_empty() {
+        return String::new();
+    }
+    let normalized: String = key
+        .chars()
+        .map(|ch| {
+            c["variants"][ch.to_string()]
+                .as_str()
+                .and_then(|v| v.chars().next())
+                .unwrap_or(ch)
+        })
+        .collect();
+    c["aliases"][&normalized]
+        .as_str()
+        .unwrap_or(&normalized)
+        .to_owned()
 }
 pub(super) fn lookup<'a>(c: &'a Value, name: &str) -> &'a Value {
     let key = name.trim();
@@ -80,22 +102,60 @@ pub(super) fn history(doc: &Value, c: &Value) -> f64 {
 }
 pub(super) fn history_shore(doc: &Value, c: &Value) -> f64 {
     items_in(doc, "species")
-        .map(|(name, q)| {
-            let item = lookup_shore(c, name);
-            let unit: f64 = (0..3)
-                .map(|i: usize| {
-                    item["prices"][i].as_f64().unwrap_or_default()
-                        * c["weights"][i].as_f64().unwrap_or_default()
-                })
-                .sum();
-            let base = if unit > 0. {
-                unit
-            } else {
-                n(item, "book")
-            };
-            (base * q.as_f64().unwrap_or_default()).round()
+        .filter_map(|(name, q)| {
+            let qty = q.as_u64()?;
+            let radiant = qty.min(doc["radiant_species"][name].as_u64().unwrap_or_default());
+            shore_value(lookup_shore(c, name), c, qty, radiant).2
         })
         .sum()
+}
+
+fn shore_value(item: &Value, c: &Value, qty: u64, radiant: u64) -> (f64, Option<f64>, Option<f64>) {
+    let regular = qty - radiant;
+    let sell = if c["sellRadiant"] == true { radiant } else { 0 };
+    let weighted: f64 = (0..3)
+        .map(|i: usize| {
+            item["prices"][i].as_f64().unwrap_or_default()
+                * c["weights"][i].as_f64().unwrap_or_default()
+        })
+        .sum();
+    let book = n(item, "book");
+    let unit = if weighted > 0. { weighted } else { book };
+    let max_price = item["prices"][2].as_f64().or_else(|| (book > 0.).then_some(book));
+    let total = max_price.filter(|_| regular + sell > 0)
+        .map(|price| regular as f64 * unit + sell as f64 * price);
+    (unit, max_price, total)
+}
+pub(super) fn rarity_counts(doc: &Value, day: &Value, c: &Value, beach: bool) -> (f64, f64) {
+    let (field, rarity_field) = if beach {
+        ("species", "species_rarity")
+    } else {
+        ("fish", "fish_rarity")
+    };
+    let mut gold = 0.;
+    let mut purple = 0.;
+    for (name, q) in items_in(doc, field) {
+        let qty = q.as_f64().unwrap_or_default();
+        if qty <= 0. {
+            continue;
+        }
+        let item = if beach {
+            lookup_shore(c, name)
+        } else {
+            lookup(c, name)
+        };
+        match item["rarity"]
+            .as_str()
+            .or(doc[rarity_field][name].as_str())
+            .or(day[rarity_field][name].as_str())
+            .unwrap_or_default()
+        {
+            "gold" => gold += qty,
+            "purple" => purple += qty,
+            _ => {}
+        }
+    }
+    (gold.max(n(doc, "gold_rarity_catches")), purple.max(n(doc, "purple_catches")))
 }
 #[cfg(test)]
 pub(super) fn estimate(doc: &Value, day: &Value, c: &Value) -> (String, Vec<String>) {
@@ -121,6 +181,7 @@ fn split_entries(rows: &[Row], c: &Value, lang: &str) -> (Vec<Value>, [u64; 4]) 
             };
             radiant_entries.push(json!({
                 "name": r.name,
+                "icon_key": r.icon_key,
                 "rarity": r.rarity,
                 "radiant": true,
                 "count": r.radiant,
@@ -145,6 +206,7 @@ fn split_entries(rows: &[Row], c: &Value, lang: &str) -> (Vec<Value>, [u64; 4]) 
                 .unwrap_or_else(|| "—".into());
             regular_entries.push(json!({
                 "name": r.name,
+                "icon_key": r.icon_key,
                 "rarity": r.rarity,
                 "radiant": false,
                 "count": regular,
@@ -198,6 +260,7 @@ pub(super) fn estimate_fish_panel(doc: &Value, day: &Value, c: &Value) -> Specie
         };
         rows.push(Row {
             name: item["name"].as_str().unwrap_or(name).to_owned(),
+            icon_key: canonical_key(c, name),
             rarity,
             rank,
             count: qty,
@@ -235,6 +298,16 @@ pub(super) fn estimate_fish_panel(doc: &Value, day: &Value, c: &Value) -> Specie
             })
     });
     let kinds = rows.len();
+    let gold_total: u64 = rows
+        .iter()
+        .filter(|r| r.rarity == "gold")
+        .map(|r| r.count)
+        .sum();
+    let purple_total: u64 = rows
+        .iter()
+        .filter(|r| r.rarity == "purple")
+        .map(|r| r.count)
+        .sum();
     let (entries, counts) = split_entries(&rows, c, lang);
     let legacy_rows = rows
         .into_iter()
@@ -259,6 +332,8 @@ pub(super) fn estimate_fish_panel(doc: &Value, day: &Value, c: &Value) -> Specie
         rows: legacy_rows,
         entries,
         counts,
+        gold_total,
+        purple_total,
         kinds,
     }
 }
@@ -282,28 +357,11 @@ pub(super) fn estimate_shore_panel(doc: &Value, day: &Value, c: &Value) -> Speci
             _ => ("normal", 2),
         };
         let radiant = qty.min(doc["radiant_species"][name].as_u64().unwrap_or_default());
-        let regular = qty - radiant;
-        let sell = if c["sellRadiant"] == true { radiant } else { 0 };
-        let raw_unit = (0..3)
-            .map(|i: usize| {
-                item["prices"][i].as_f64().unwrap_or_default()
-                    * c["weights"][i].as_f64().unwrap_or_default()
-            })
-            .sum::<f64>();
-        let book = n(item, "book");
-        let unit = if raw_unit > 0. { raw_unit } else { book };
-        let max_price = item["prices"][2]
-            .as_f64()
-            .or_else(|| (book > 0.).then_some(book));
-        let total = max_price.and_then(|max| {
-            if regular + sell == 0 {
-                return None;
-            }
+        let (unit, max_price, total) = shore_value(item, c, qty, radiant);
+        if let Some(value) = total {
             priced = true;
-            let value = regular as f64 * unit + sell as f64 * max;
             sum += value;
-            Some(value)
-        });
+        }
         let display = item["name"]
             .as_str()
             .or(c["names"][name].as_str())
@@ -311,6 +369,7 @@ pub(super) fn estimate_shore_panel(doc: &Value, day: &Value, c: &Value) -> Speci
             .to_owned();
         rows.push(Row {
             name: display,
+            icon_key: canonical_key(c, name),
             rarity,
             rank,
             count: qty,
@@ -332,6 +391,16 @@ pub(super) fn estimate_shore_panel(doc: &Value, day: &Value, c: &Value) -> Speci
             })
     });
     let kinds = rows.len();
+    let gold_total: u64 = rows
+        .iter()
+        .filter(|r| r.rarity == "gold")
+        .map(|r| r.count)
+        .sum();
+    let purple_total: u64 = rows
+        .iter()
+        .filter(|r| r.rarity == "purple")
+        .map(|r| r.count)
+        .sum();
     let (entries, counts) = split_entries(&rows, c, lang);
     let legacy_rows = rows
         .into_iter()
@@ -356,6 +425,8 @@ pub(super) fn estimate_shore_panel(doc: &Value, day: &Value, c: &Value) -> Speci
         rows: legacy_rows,
         entries,
         counts,
+        gold_total,
+        purple_total,
         kinds,
     }
 }

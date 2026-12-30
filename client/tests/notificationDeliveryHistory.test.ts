@@ -82,6 +82,44 @@ it('does not keep arbitrary IPC fields in segment evidence', () => {
   expect(receiptFor(target, reply)).toEqual(target);
 });
 
+it.each([
+  { label: 'missing phase', patch: { phase: undefined } },
+  { label: 'missing acceptedSegments', patch: { acceptedSegments: undefined } },
+  { label: 'missing totalSegments', patch: { totalSegments: undefined } },
+  { label: 'missing safeErrorCode', patch: { safeErrorCode: undefined } },
+  { label: 'missing currentSegment', patch: { currentSegment: undefined } },
+  { label: 'invalid phase', patch: { phase: 'bogus' } },
+  { label: 'numeric phase', patch: { phase: 123 } },
+  { label: 'negative acceptedSegments', patch: { acceptedSegments: -1 } },
+  { label: 'float acceptedSegments', patch: { acceptedSegments: 1.5 } },
+  { label: 'NaN totalSegments', patch: { totalSegments: Number.NaN } },
+  { label: 'acceptedSegments exceeding totalSegments', patch: { acceptedSegments: 3, totalSegments: 2 } },
+  { label: 'non-object currentSegment', patch: { currentSegment: 'bad' } },
+  { label: 'array currentSegment', patch: { currentSegment: [] } },
+  { label: 'zero segment index', patch: { currentSegment: { index: 0, state: 'accepted' } } },
+  { label: 'segment index exceeding totalSegments', patch: { totalSegments: 1, currentSegment: { index: 2, state: 'accepted' } } },
+  { label: 'unknown segment state', patch: { currentSegment: { index: 1, state: 'bogus' } } },
+  { label: 'free-form Chinese safeErrorCode', patch: { status: 'failed', safeErrorCode: '投递失败：原始错误' } },
+  { label: 'unknown safeErrorCode', patch: { status: 'failed', safeErrorCode: 'unknown_future_code' } },
+  { label: 'non-string safeErrorCode', patch: { status: 'failed', safeErrorCode: 500 } },
+])('downgrades malformed evidence to unknown ($label)', ({ patch }) => {
+  const target = accepted('q');
+  const malformed = { ...target, ...patch } as unknown as ChannelDeliveryResult;
+  const receipt = receiptFor(target, malformed);
+  expect(receipt).toEqual({
+    id: 'q',
+    type: 'qqBot',
+    success: false,
+    error: null,
+    status: 'unknown',
+    phase: null,
+    acceptedSegments: 0,
+    totalSegments: null,
+    currentSegment: { index: null, state: 'unknown' },
+    safeErrorCode: null,
+  });
+});
+
 it.each(['botToken', 'chatId', 'messageThreadId'])('discards a late Telegram result after editing %s and reverting', field => {
   const tg = { id: 'tg', type: 'telegram' as const, enabled: false, botToken: 'token', chatId: '-1', messageThreadId: '12' };
   const settings = (target: typeof tg) => ({
@@ -94,6 +132,31 @@ it.each(['botToken', 'chatId', 'messageThreadId'])('discards a late Telegram res
   const original = settings(tg);
   const changed = settings({ ...tg, [field]: '123' });
   const result = { ...accepted(tg.id), type: tg.type };
+  const started = beginDelivery(initial, [result], 'test', 0);
+  const edited = reconcileTests(started, original, changed);
+  const reverted = reconcileTests(edited, changed, original);
+  expect(finishDelivery(reverted, 1, [result], 'test', 10).manual.size).toBe(0);
+});
+
+it.each([
+  ['deviceKey', 'ReplacedBarkDeviceKey22'],
+  ['group', 'OtherGroup'],
+  ['level', 'passive'],
+] as const)('discards a late Bark result after editing %s and reverting', (field, nextValue) => {
+  const bark = {
+    id: 'bk', type: 'bark' as const, enabled: false,
+    deviceKey: 'SyntheticBarkDeviceKey22', group: 'MaaPetit', level: 'timeSensitive' as const,
+  };
+  const settings = (target: typeof bark) => ({
+    externalNotification: {
+      delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
+      configs: [target],
+    },
+    lockedSecrets: [],
+  });
+  const original = settings(bark);
+  const changed = settings({ ...bark, [field]: nextValue });
+  const result = { ...accepted(bark.id), type: bark.type };
   const started = beginDelivery(initial, [result], 'test', 0);
   const edited = reconcileTests(started, original, changed);
   const reverted = reconcileTests(edited, changed, original);

@@ -1,3 +1,4 @@
+import { toServerDate, type GameServer } from '@/types/config';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
@@ -13,23 +14,24 @@ import {
   type HarvestSessionEntry,
 } from '@/utils/harvestStats';
 
-function formatClock(iso?: string | null): string {
+function formatClock(server: GameServer | undefined, iso?: string | null): string {
   if (!iso) return '';
-  const d = new Date(iso);
+  const d = toServerDate(Date.parse(iso), server);
   if (Number.isNaN(d.getTime())) return iso.slice(11, 16) || iso;
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 }
 
-function formatSessionClockRange(sess: HarvestSessionEntry): string {
-  const startText = formatClock(sess.started_at);
+function formatSessionClockRange(sess: HarvestSessionEntry, server?: GameServer): string {
+  const startText = formatClock(server, sess.started_at);
   const endIso = sess.ended_at || (sess.status !== 'running' ? sess.updated_at : null);
   if (endIso) {
-    return `${startText} — ${formatClock(endIso)}`;
+    return `${startText} — ${formatClock(server, endIso)}`;
   }
   return sess.status === 'running' ? i18n.t('stats.harvest.sessions.clockRunning', { start: startText }) : startText;
 }
 
 export interface HarvestSessionListProps {
+  server?: GameServer;
   kind: HarvestKind;
   meta: HarvestKindMeta;
   sessions: HarvestSessionEntry[];
@@ -37,6 +39,7 @@ export interface HarvestSessionListProps {
 }
 
 export function HarvestSessionList({
+  server,
   kind,
   meta,
   sessions,
@@ -78,7 +81,7 @@ export function HarvestSessionList({
                   <span className={clsx('mp-pill', statusClass)}>{statusLabel}</span>
                   <span className="inline-flex items-center gap-1 font-mono text-text-muted tabular-nums">
                     <Clock className="h-3 w-3" />
-                    {formatSessionClockRange(sess)}
+                    {formatSessionClockRange(sess, server)}
                   </span>
                   <span className="text-text-muted tabular-nums">
                     {t('stats.harvest.sessions.elapsed', { duration: formatDuration(sess.duration_secs) })}

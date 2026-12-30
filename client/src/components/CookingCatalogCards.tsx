@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
+import { uiLanguage } from '@/i18n';
 import type { TFunction } from 'i18next';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
@@ -16,6 +17,9 @@ import {
   type CuisineRecipe,
   type IngredientSlot,
 } from '@/utils/cuisineRecipes';
+import { cookingMaterialName } from '@/utils/cookingMaterialName';
+import { cookingProfit, recipeValue, staminaPerCoin, type RecipeValue } from '@/utils/recipeValue';
+import { signed } from '@/utils/signed';
 
 const APPLIANCE_ICON_MAP: Partial<Record<CookingApplianceId, string>> = {
   pot: GAME_ICONS.appliancePot,
@@ -172,6 +176,47 @@ function StaminaReadout({
   );
 }
 
+const NAMES_IN_HINT = 4;
+
+/** 每格用的是哪种食材、多少钱，和做好卖多少 */
+function valueHint({ sale, slots }: RecipeValue, language: string, t: TFunction): string {
+  const detail = slots.map(({ slot, price, materials }) => {
+    const names = materials.slice(0, NAMES_IN_HINT).map(({ id, name }) => cookingMaterialName(id, name, language)).join(' / ');
+    const more = materials.length > NAMES_IN_HINT ? ` ${t('cookingWorkbench.valueHintMore', { count: materials.length })}` : '';
+    return `${getSlotLabel(slot)} · ${price} · ${names}${more}`;
+  }).join('\n');
+  return t('cookingWorkbench.valueHint', { detail, sale });
+}
+
+/** 材料价、性价比（力气/碎钱）和做好卖掉的收益；没有固定食材的菜不显示 */
+function ValueReadout({ recipe, onOpen, className }: { recipe: CuisineRecipe; onOpen: () => void; className?: string }) {
+  const { t, i18n } = useTranslation();
+  const value = recipeValue(recipe);
+  const profit = cookingProfit(recipe);
+  if (!value || profit === null) return null;
+  const efficiency = staminaPerCoin(recipe);
+  const parts: [string, string][] = [
+    [t('cookingWorkbench.valueCost'), String(value.cost)],
+    ...(efficiency === null ? [] : [[t('cookingWorkbench.valueEfficiency'), efficiency.toFixed(2)] as [string, string]]),
+    [t('cookingWorkbench.valueProfit'), signed(profit)],
+  ];
+  return (
+    <div
+      data-cooking-value={recipe.id}
+      data-mp-tooltip={valueHint(value, uiLanguage(i18n.resolvedLanguage ?? i18n.language), t)}
+      onClick={onOpen}
+      className={clsx('relative z-10 flex cursor-pointer flex-wrap gap-x-3 gap-y-0.5 text-caption text-text-secondary tabular-nums', className)}
+    >
+      {parts.map(([label, text]) => (
+        <span key={label} className="inline-flex items-baseline gap-1 whitespace-nowrap">
+          {label}
+          <strong className="font-semibold text-text-primary">{text}</strong>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 interface CatalogCardProps {
   recipe: CuisineRecipe;
   onOpen: () => void;
@@ -255,6 +300,7 @@ export function CookingCatalogGridCard({
         </div>
       </div>
 
+      <ValueReadout recipe={recipe} onOpen={onOpen} className="mt-auto justify-between border-t border-border/60 pt-2" />
     </article>
   );
 }
@@ -319,7 +365,7 @@ function CookingCatalogListRow({
         <StaticIngredientChips recipe={recipe} onOpen={onOpen} />
       </div>
 
-      {/* 4–5. 力气 / Buff（L1 下 display:contents 直入网格，L2 组成底栏，手机单独一行） */}
+      {/* 4–6. 力气 / Buff / 材料价与收益（L1 下 display:contents 直入网格，L2 组成底栏，手机各占一行） */}
       <div className="mp-cook-row-bottom">
         <div className="mp-cook-row-benefit">
           <div className="mp-cook-row-stamina">
@@ -329,6 +375,7 @@ function CookingCatalogListRow({
             <CatalogBuffBadge recipe={recipe} />
           </div>
         </div>
+        <ValueReadout recipe={recipe} onOpen={onOpen} className="mp-cook-row-value" />
       </div>
     </article>
   );
@@ -355,6 +402,7 @@ export function CookingCatalogList({
         <span>{t('cookingWorkbench.listColIngredients')}</span>
         <span>{t('cookingWorkbench.buff')}</span>
         <span className="text-right">{t('cookingWorkbench.listColStamina')}</span>
+        <span className="text-right">{t('cookingWorkbench.listColValue')}</span>
       </div>
       <div className="mp-cook-list-rows">
         {recipes.map((recipe) => {

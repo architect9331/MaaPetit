@@ -6,7 +6,6 @@ import {
   dispatchDueAggregatorItemSubscriptions,
   listingMatchesSubscription,
   loadAggregatorItemSubscriptions,
-  loadSavedAggregatorFavoriteNames,
   MAX_ITEM_SUBSCRIPTIONS,
   MAX_ITEMS_PER_REMINDER,
   MAX_STAR_CODES_PER_ITEM,
@@ -21,7 +20,6 @@ import {
 import { marketItemName, resolvePrimaryChineseSearch } from '@/components/aggregator/aggregatorLocale';
 
 const subscriptionsKey = 'maapetit.aggregator.itemSubscriptions';
-const favoritesKey = 'maapetit.aggregator.favorites';
 let values: Map<string, string>;
 
 beforeEach(() => {
@@ -77,15 +75,7 @@ describe('aggregator item subscriptions', () => {
     expect(addAggregatorItemSubscription(atLimit, 'new item', 1_900_000_000_000).status).toBe('limit');
   });
 
-  it('reads favorites as item names only and matches names in bundled shop listings', () => {
-    values.set(favoritesKey, JSON.stringify([
-      { itemName: '小麦', authorName: 'ignored', starCode: 'SECRET' },
-      { itemName: ' 小麦 ', starCode: 'ALSO_IGNORED' },
-      { itemName: '蓝莓' },
-      { itemName: 4 },
-    ]));
-
-    expect(loadSavedAggregatorFavoriteNames()).toEqual(['小麦', '蓝莓']);
+  it('matches names in bundled shop listings', () => {
     expect(listingMatchesSubscription('小麦', '小麦、水稻')).toBe(true);
     expect(listingMatchesSubscription('小麦、水稻', '小麦、水稻')).toBe(true);
     expect(listingMatchesSubscription('小麦、水稻', '水稻')).toBe(true);
@@ -106,6 +96,14 @@ describe('aggregator item subscriptions', () => {
     expect(text).not.toContain('DONE0001');
     expect(buildAggregatorReminderItemText('小麦', [{ id: 5, item_name: '小麦', status: 'closed' }]))
       .toContain('没有查到在售记录');
+  });
+
+  it('falls back to starCode when star_code is blank', () => {
+    const text = buildAggregatorReminderItemText('小麦', [
+      { id: 1, item_name: '小麦', star_code: '  ', starCode: 'AB12CD34', status: 'active' },
+    ]);
+    expect(text).toContain('AB12CD34');
+    expect(text).not.toContain('没有可用星空码');
   });
 
   it('limits each reminder to five unique star codes and explains missing stock or codes', async () => {
@@ -208,7 +206,6 @@ describe('aggregator item subscriptions', () => {
       setItem: () => { throw new Error('write denied'); },
     });
     expect(loadAggregatorItemSubscriptions()).toEqual([]);
-    expect(loadSavedAggregatorFavoriteNames()).toEqual([]);
     expect(saveAggregatorItemSubscriptions([])).toBe(false);
   });
 

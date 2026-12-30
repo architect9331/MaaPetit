@@ -1,20 +1,31 @@
 import type { AggregatorEndpoint } from './contract';
 
-/** UTC+8 server clock; before 06:00 belongs to the previous evening/day. */
-export function aggregatorWindowKey(endpoint: AggregatorEndpoint, now = Date.now()): string {
-  const start = aggregatorWindowStartMs(endpoint, now);
+import { SERVER_UTC_HOURS, serverForSource, type AggregatorSource } from '@/types/config';
+
+const offsetMs = (source?: AggregatorSource) => SERVER_UTC_HOURS[serverForSource(source)] * 3_600_000;
+
+export function aggregatorWindowKey(endpoint: AggregatorEndpoint, now = Date.now(), source?: AggregatorSource): string {
+  const start = aggregatorWindowStartMs(endpoint, now, source);
   if (!start) return '';
-  const local = new Date(start + 8 * 3_600_000).toISOString();
+  const local = new Date(start + offsetMs(source)).toISOString();
   return endpoint === 'shop_items' ? local.slice(0, 10) : `${local.slice(0, 10)}#${local.slice(11, 13)}`;
 }
-export function aggregatorWindowStartMs(endpoint: AggregatorEndpoint, now = Date.now()): number {
-  const local = now + 8 * 3_600_000, day = Math.floor(local / 86_400_000) * 86_400_000, hour = new Date(local).getUTCHours();
-  if (endpoint === 'shop_items') return day + 6 * 3_600_000 - (hour < 6 ? 86_400_000 : 0) - 8 * 3_600_000;
-  if (['vegetable_prices', 'vegetable_preset', 'vegetable_export'].includes(endpoint)) return day + (hour >= 20 ? 20 : hour >= 12 ? 12 : -4) * 3_600_000 - 8 * 3_600_000;
+export function aggregatorWindowStartMs(endpoint: AggregatorEndpoint, now = Date.now(), source?: AggregatorSource): number {
+  const offset = offsetMs(source);
+  const local = now + offset, day = Math.floor(local / 86_400_000) * 86_400_000, hour = new Date(local).getUTCHours();
+  if (endpoint === 'shop_items') return day + 6 * 3_600_000 - (hour < 6 ? 86_400_000 : 0) - offset;
+  if (['vegetable_prices', 'vegetable_preset', 'vegetable_export'].includes(endpoint)) return day + (hour >= 20 ? 20 : hour >= 12 ? 12 : -4) * 3_600_000 - offset;
   return 0;
 }
 
 export const normalizeStarCode = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+/** Prefer snake_case star_code, but fall back to starCode when the former is missing or blank. */
+export function pickItemStarCode(item: { star_code?: unknown; starCode?: unknown }): string {
+  for (const raw of [item.star_code, item.starCode]) {
+    if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  }
+  return '';
+}
 export const isValidStarCode = (value: string) => /^[A-Z0-9]{8}$/.test(value) && /[A-Z]/.test(value);
 
 const INTERNATIONAL_STAR_CODE_RE = /^[A-Z]{2,6}-[A-Z0-9]{6,16}$/;
@@ -41,7 +52,7 @@ export function isValidCropPrice(crop: string, price: number) {
   return Number.isFinite(price) && price >= min && price <= max;
 }
 
-export interface CropPrice { crop: string; price: number }
+export interface CropPrice { crop: string; price: number; pct?: number }
 /** Accept the site's crop:price strings and JSON forms without evaluating content. */
 export function parseCropsData(value: unknown): CropPrice[] {
   if (typeof value === 'string') {
@@ -54,7 +65,11 @@ export function parseCropsData(value: unknown): CropPrice[] {
   if (Array.isArray(value)) return value.flatMap(parseCropsData);
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>;
-    if (typeof record.crop === 'string' && Number.isFinite(Number(record.price))) return [{ crop: record.crop, price: Number(record.price) }];
+    if (typeof record.crop === 'string' && Number.isFinite(Number(record.price))) {
+      const entry: CropPrice = { crop: record.crop, price: Number(record.price) };
+      if (typeof record.pct === 'number' && Number.isFinite(record.pct)) entry.pct = record.pct;
+      return [entry];
+    }
     return Object.entries(record).flatMap(([crop, price]) => Number.isFinite(Number(price)) && Number(price) >= 0 ? [{ crop, price: Number(price) }] : []);
   }
   return [];

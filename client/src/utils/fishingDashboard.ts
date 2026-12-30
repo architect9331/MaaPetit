@@ -1,3 +1,4 @@
+import { toServerDate, type GameServer } from '@/types/config';
 import { uiLanguage } from '@/i18n';
 import { runSession } from './harvestSnapshot';
 import {
@@ -253,8 +254,12 @@ export function sumDaysCatches(
   return total;
 }
 
-function extractHourFromIso(iso?: string | null): string | null {
+function extractHourFromIso(iso?: string | null, server?: GameServer): string | null {
   if (!iso) return null;
+  if (server && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso)) {
+    const instant = Date.parse(iso);
+    if (Number.isFinite(instant)) return String(toServerDate(instant, server).getUTCHours()).padStart(2, '0');
+  }
   const match = /T(\d{2}):/.exec(iso);
   if (match) {
     const h = Number(match[1]);
@@ -284,6 +289,7 @@ function mergeHourlyBucket(
 function addSessionHourly(
   target: Record<string, FishingHourlyBucket>,
   session: FishingSessionEntry,
+  server?: GameServer,
 ) {
   const recorded = session.hourly;
   if (recorded && Object.keys(recorded).length > 0) {
@@ -295,7 +301,7 @@ function addSessionHourly(
     }
     return;
   }
-  const fallbackHour = extractHourFromIso(session.started_at);
+  const fallbackHour = extractHourFromIso(session.started_at, server);
   if (fallbackHour) {
     mergeHourlyBucket(target, fallbackHour, session.catches ?? 0, session.duration_secs ?? 0);
   }
@@ -304,6 +310,7 @@ function addSessionHourly(
 function addDayHourly(
   target: Record<string, FishingHourlyBucket>,
   day: FishingDayDoc,
+  server?: GameServer,
 ) {
   const recorded = day.hourly;
   if (recorded && Object.keys(recorded).length > 0) {
@@ -316,18 +323,19 @@ function addDayHourly(
     return;
   }
   for (const session of day.sessions ?? []) {
-    addSessionHourly(target, session);
+    addSessionHourly(target, session, server);
   }
 }
 
 /** Lightweight hourly aggregation across all days in a ledger (without computing profit/ranking). */
 export function aggregateHourlyFromDays(
   daysMap: Record<string, FishingDayDoc> | undefined,
+  server?: GameServer,
 ): Record<string, FishingHourlyBucket> {
   const hourly: Record<string, FishingHourlyBucket> = {};
   if (!daysMap) return hourly;
   for (const doc of Object.values(daysMap)) {
-    addDayHourly(hourly, doc);
+    addDayHourly(hourly, doc, server);
   }
   return hourly;
 }
@@ -424,6 +432,7 @@ function aggregateDaysList(
   dayKeys: readonly string[],
   knownRarity: Record<string, string>,
   fishFilter: string,
+  server?: GameServer,
 ): RawAggregate {
   const agg = emptyAggregate();
   for (const dayKey of dayKeys) {
@@ -457,7 +466,7 @@ function aggregateDaysList(
     for (const [name, qty] of Object.entries(doc.radiant_fish ?? {})) {
       if (qty > 0) agg.radiantFish[name] = (agg.radiantFish[name] ?? 0) + qty;
     }
-    addDayHourly(agg.hourly, doc);
+    addDayHourly(agg.hourly, doc, server);
   }
   return agg;
 }
@@ -466,6 +475,7 @@ function aggregateSingleSession(
   session: FishingSessionEntry | null,
   knownRarity: Record<string, string>,
   fishFilter: string,
+  server?: GameServer,
 ): RawAggregate {
   const agg = emptyAggregate();
   if (!session) return agg;
@@ -495,7 +505,7 @@ function aggregateSingleSession(
   for (const [name, qty] of Object.entries(session.radiant_fish ?? {})) {
     if (qty > 0) agg.radiantFish[name] = qty;
   }
-  addSessionHourly(agg.hourly, session);
+  addSessionHourly(agg.hourly, session, server);
   return agg;
 }
 
@@ -564,6 +574,7 @@ export function buildFishRanking(
 }
 
 export function buildFishingScopeSnapshot(params: {
+  server?: GameServer;
   scope: FishingTimeScope;
   runId?: string;
   daysMap: Record<string, FishingDayDoc>;
@@ -586,7 +597,7 @@ export function buildFishingScopeSnapshot(params: {
 
   if (scope === 'session') {
     dayKeys = latest ? [latest.day] : [];
-    agg = aggregateSingleSession(latest?.session ?? null, knownRarity, fishFilter);
+    agg = aggregateSingleSession(latest?.session ?? null, knownRarity, fishFilter, params.server);
     // Compare latest session against average across other sessions (use object reference to avoid empty-id collisions).
     const allSessions: FishingSessionEntry[] = [];
     for (const doc of Object.values(daysMap)) {
@@ -613,9 +624,9 @@ export function buildFishingScopeSnapshot(params: {
     }
   } else if (scope === 'today') {
     dayKeys = [todayKey];
-    agg = aggregateDaysList(daysMap, dayKeys, knownRarity, fishFilter);
+    agg = aggregateDaysList(daysMap, dayKeys, knownRarity, fishFilter, params.server);
     const yesterdayKey = shiftDayKey(todayKey, -1);
-    const prevAgg = aggregateDaysList(daysMap, [yesterdayKey], knownRarity, fishFilter);
+    const prevAgg = aggregateDaysList(daysMap, [yesterdayKey], knownRarity, fishFilter, params.server);
     const curCount = isFiltered ? agg.filteredFishTotal : agg.catches;
     const prevCount = isFiltered ? prevAgg.filteredFishTotal : prevAgg.catches;
     const hasBase = isFiltered ? prevCount > 0 : prevAgg.catches > 0 || prevAgg.sessions > 0;
@@ -630,10 +641,10 @@ export function buildFishingScopeSnapshot(params: {
     );
   } else if (scope === 'week') {
     dayKeys = buildRecentDayKeys(todayKey, 7);
-    agg = aggregateDaysList(daysMap, dayKeys, knownRarity, fishFilter);
+    agg = aggregateDaysList(daysMap, dayKeys, knownRarity, fishFilter, params.server);
     const prevEnd = shiftDayKey(todayKey, -7);
     const prevKeys = buildRecentDayKeys(prevEnd, 7);
-    const prevAgg = aggregateDaysList(daysMap, prevKeys, knownRarity, fishFilter);
+    const prevAgg = aggregateDaysList(daysMap, prevKeys, knownRarity, fishFilter, params.server);
     const curCount = isFiltered ? agg.filteredFishTotal : agg.catches;
     const prevCount = isFiltered ? prevAgg.filteredFishTotal : prevAgg.catches;
     const hasBase = isFiltered ? prevCount > 0 : prevAgg.catches > 0 || prevAgg.sessions > 0;
@@ -648,9 +659,9 @@ export function buildFishingScopeSnapshot(params: {
     );
   } else if (scope === 'month') {
     dayKeys = buildMonthDayKeys(monthKey);
-    agg = aggregateDaysList(daysMap, dayKeys, knownRarity, fishFilter);
+    agg = aggregateDaysList(daysMap, dayKeys, knownRarity, fishFilter, params.server);
     const prevMonth = shiftMonthKey(monthKey, -1);
-    const prevAgg = aggregateDaysList(daysMap, buildMonthDayKeys(prevMonth), knownRarity, fishFilter);
+    const prevAgg = aggregateDaysList(daysMap, buildMonthDayKeys(prevMonth), knownRarity, fishFilter, params.server);
     const curCount = isFiltered ? agg.filteredFishTotal : agg.catches;
     const prevCount = isFiltered ? prevAgg.filteredFishTotal : prevAgg.catches;
     const hasBase = isFiltered ? prevCount > 0 : prevAgg.catches > 0 || prevAgg.sessions > 0;
@@ -665,7 +676,7 @@ export function buildFishingScopeSnapshot(params: {
     );
   } else {
     dayKeys = allDayKeys;
-    agg = aggregateDaysList(daysMap, allDayKeys, knownRarity, fishFilter);
+    agg = aggregateDaysList(daysMap, allDayKeys, knownRarity, fishFilter, params.server);
     // Backfill archived totals (aligning with TaskStatsPage.tsx Math.max semantics so gold/purple never spill into normalQuality).
     if (totals) {
       let totalsGoldFromFish = 0;

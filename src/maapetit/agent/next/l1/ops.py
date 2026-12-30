@@ -102,8 +102,8 @@ NOT_SENT = Command(Sent.NOT_SENT)
 STALE = Command(Sent.NOT_SENT, stale=True)
 # The commands aimed at a place: each takes ``basis`` (the observation it was aimed from).
 AIMED = frozenset({"click", "click_repeat", "click_panel", "native_click", "wheel", "native_wheel", "drag", "move"})
-# The pause after each click of a ``click_repeat`` run unless the caller gives one: the stable
-# edition's pace for the batch ``+`` (``action/cooking.py``, ``QUANTITY_PLUS_CLICK_DELAY_SEC``).
+# The pause after each click of a ``click_repeat`` run unless the caller gives one: the pace
+# auto-cooking has always clicked the batch ``+`` at.
 REPEAT_INTERVAL = 0.12
 
 
@@ -185,7 +185,9 @@ class BasicOps(Protocol):
     def click_panel(self, x: int, y: int, *, post_delay: float = 0.45,
                     basis: Observation | None = None) -> Command: ...
 
-    def press(self, key: int, *, post_delay: float = 0.08) -> Command: ...
+    def press(self, key: int | str, *, post_delay: float = 0.08) -> Command:
+        """A key by its code, or by its name in the player's key settings (``game_keys``)."""
+        ...
 
     def native_click(self, x: int, y: int, *, basis: Observation | None = None) -> Command: ...
 

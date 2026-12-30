@@ -60,6 +60,20 @@ describe('debugOverlayModel', () => {
     });
   });
 
+  it('migrates legacy preferences and preserves the four display modes', () => {
+    expect(normalizeDebugOverlaySettings({ islandAutoHide: true }).islandMode).toBe('full');
+    expect(normalizeDebugOverlaySettings({ islandAutoHide: true })).not.toHaveProperty('islandAutoHide');
+    expect(normalizeDebugOverlaySettings({ collapsed: true }).islandMode).toBe('summary');
+    for (const islandMode of ['auto', 'hover', 'summary', 'full'] as const) {
+      expect(normalizeDebugOverlaySettings({ islandMode }).islandMode).toBe(islandMode);
+    }
+  });
+
+  it('keeps old settings in classic mode unless explicitly enabled', () => {
+    expect(normalizeDebugOverlaySettings({ enabled: true }).island).toBe(false);
+    expect(normalizeDebugOverlaySettings({ island: true }).island).toBe(true);
+  });
+
   it('computes timeout progress percentages and warning/danger tones', () => {
     expect(buildTimeoutProgress(null)).toBeNull();
     expect(

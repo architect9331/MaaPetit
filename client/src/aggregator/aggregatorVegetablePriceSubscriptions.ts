@@ -1,12 +1,13 @@
 import { uiLanguage } from '@/i18n';
 import type { AggregatorFetchRequest, AggregatorItem } from '@/market/contract';
-import { aggregatorWindowKey, CROP_PRICE_RANGES, isValidCropPrice, normalizeAlertStarCode, parseCropsData } from '@/market/listingRules';
+import { aggregatorWindowKey, CROP_PRICE_RANGES, isValidCropPrice, normalizeAlertStarCode, parseCropsData, pickItemStarCode } from '@/market/listingRules';
 import { subscriptionSettlement, type SubscriptionResult } from './subscriptionSettlement';
 
 export interface AggregatorVegetablePriceSubscription {
   id: string;
-  /** `null` watches the highest price across all crops. */
-  crop: string | null;
+  crop: string;
+  target: number;
+  otherWindows?: string[];
   lastNotifiedWindow?: string;
   lastNotifiedPrice?: number;
   pendingRequestId?: string;
@@ -22,7 +23,6 @@ export interface AggregatorVegetablePriceAlert {
 
 const STORAGE_KEY = 'maapetit.aggregator.vegetablePriceSubscriptions';
 export const AGGREGATOR_VEGETABLE_PRICE_SUBSCRIPTIONS_UPDATED = 'aggregator-vegetable-price-subscriptions-updated';
-export const MAX_VEGETABLE_PRICE_SUBSCRIPTIONS = 10;
 export const MAX_PRICE_ALERTS_PER_MESSAGE = 5;
 export const MAX_STAR_CODES_PER_PRICE_ALERT = 3;
 
@@ -37,9 +37,15 @@ function sanitizeSubscription(value: unknown): AggregatorVegetablePriceSubscript
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (typeof raw.id !== 'string' || !raw.id.trim()) return null;
-  const crop = raw.crop === null ? null : typeof raw.crop === 'string' ? raw.crop.trim() : '';
-  if (crop !== null && !Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, crop)) return null;
-  const result: AggregatorVegetablePriceSubscription = { id: raw.id.slice(0, 96), crop };
+  const crop = typeof raw.crop === 'string' ? raw.crop.trim() : '';
+  if (!Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, crop)) return null;
+  // Old subscriptions had no target. Default to the maximum for this crop.
+  const target = raw.target ?? CROP_PRICE_RANGES[crop][1];
+  if (typeof target !== 'number' || !Number.isInteger(target) || !isValidCropPrice(crop, target)) return null;
+  const result: AggregatorVegetablePriceSubscription = { id: raw.id.slice(0, 96), crop, target };
+  if (Array.isArray(raw.otherWindows)) {
+    result.otherWindows = raw.otherWindows.filter(key => typeof key === 'string' && key.length <= 32).slice(0, 8);
+  }
   if (typeof raw.lastNotifiedWindow === 'string' && raw.lastNotifiedWindow.length <= 32) result.lastNotifiedWindow = raw.lastNotifiedWindow;
   if (typeof raw.lastNotifiedPrice === 'number' && Number.isFinite(raw.lastNotifiedPrice) && raw.lastNotifiedPrice >= 0) {
     result.lastNotifiedPrice = raw.lastNotifiedPrice;
@@ -58,12 +64,11 @@ export function sanitizeAggregatorVegetablePriceSubscriptions(value: unknown): A
   for (const candidate of value) {
     const subscription = sanitizeSubscription(candidate);
     if (!subscription || seenIds.has(subscription.id)) continue;
-    const scopeKey = subscription.crop ?? '*';
+    const scopeKey = subscription.crop;
     if (seenScopes.has(scopeKey)) continue;
     seenIds.add(subscription.id);
     seenScopes.add(scopeKey);
     result.push(subscription);
-    if (result.length >= MAX_VEGETABLE_PRICE_SUBSCRIPTIONS) break;
   }
   return result;
 }
@@ -90,7 +95,16 @@ export function saveAggregatorVegetablePriceSubscriptions(subscriptions: readonl
 const settlement = subscriptionSettlement();
 export const retryVegetablePriceSettlement = settlement.flush;
 
-/** Save the high-water mark before sending so that even P4 can recover it. */
+function sourceWindow(key: string, source: AggregatorFetchRequest['source'] = 'cn') {
+  return source === 'cn' ? key : `${key}:${source}`;
+}
+
+function notified(item: AggregatorVegetablePriceSubscription, key: string) {
+  return (item.lastNotifiedWindow === key && (item.lastNotifiedPrice ?? 0) >= item.target)
+    || item.otherWindows?.includes(key);
+}
+
+/** Reserve the market window before handing the notification to the host. */
 export async function persistVegetablePriceDispatch(
   batch: readonly AggregatorVegetablePriceAlert[],
   requestId: string,
@@ -104,8 +118,17 @@ export async function persistVegetablePriceDispatch(
   const byId = new Map(pending.map(alert => [alert.subscription.id, alert]));
   const marked = current.map(item => {
     const alert = byId.get(item.id);
-    return alert ? { ...item, lastNotifiedWindow: alert.windowKey,
-      lastNotifiedPrice: alert.price, pendingRequestId: requestId } : item;
+    if (!alert) return item;
+    // Different regions can be in different local periods at the same instant.
+    const latest = new Map<string, string>();
+    for (const key of [alert.windowKey, item.lastNotifiedWindow, ...(item.otherWindows ?? [])]) {
+      if (!key) continue;
+      const region = key.split(':')[1] ?? 'cn';
+      if (!latest.has(region)) latest.set(region, key);
+    }
+    const otherWindows = [...latest.values()].slice(1);
+    return { ...item, otherWindows, lastNotifiedWindow: alert.windowKey,
+      lastNotifiedPrice: alert.price, pendingRequestId: requestId };
   });
   const previous = new Map(current.map(item => [item.id, item]));
   return settlement.dispatch(currentBatch, () => saveAggregatorVegetablePriceSubscriptions(marked), send, accepted => {
@@ -120,19 +143,21 @@ export async function persistVegetablePriceDispatch(
 
 export type AddVegetablePriceSubscriptionResult = {
   subscriptions: AggregatorVegetablePriceSubscription[];
-  status: 'added' | 'duplicate' | 'limit' | 'invalid';
+  status: 'added' | 'duplicate' | 'invalid';
 };
 
 export function addAggregatorVegetablePriceSubscription(
   subscriptions: readonly AggregatorVegetablePriceSubscription[],
-  crop: string | null,
+  crop: string,
+  target?: number,
 ): AddVegetablePriceSubscriptionResult {
   const current = sanitizeAggregatorVegetablePriceSubscriptions(subscriptions);
-  const cleanCrop = crop === null ? null : crop.trim();
-  if (cleanCrop !== null && !Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, cleanCrop)) return { subscriptions: current, status: 'invalid' };
+  const cleanCrop = crop.trim();
+  if (!Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, cleanCrop)) return { subscriptions: current, status: 'invalid' };
+  const price = target ?? CROP_PRICE_RANGES[cleanCrop][1];
+  if (!Number.isInteger(price) || !isValidCropPrice(cleanCrop, price)) return { subscriptions: current, status: 'invalid' };
   if (current.some((item) => item.crop === cleanCrop)) return { subscriptions: current, status: 'duplicate' };
-  if (current.length >= MAX_VEGETABLE_PRICE_SUBSCRIPTIONS) return { subscriptions: current, status: 'limit' };
-  return { subscriptions: [{ id: createId(), crop: cleanCrop }, ...current], status: 'added' };
+  return { subscriptions: [{ id: createId(), crop: cleanCrop, target: price }, ...current], status: 'added' };
 }
 
 export function removeAggregatorVegetablePriceSubscription(
@@ -143,9 +168,7 @@ export function removeAggregatorVegetablePriceSubscription(
 }
 
 function itemStarCode(item: AggregatorItem): string {
-  const raw = item.star_code ?? item.starCode;
-  if (typeof raw !== 'string') return '';
-  return normalizeAlertStarCode(raw);
+  return normalizeAlertStarCode(pickItemStarCode(item));
 }
 
 interface PriceObservation { crop: string; price: number; starCode: string }
@@ -173,16 +196,15 @@ export function findAggregatorVegetablePriceAlerts(
   now = Date.now(),
   source: AggregatorFetchRequest['source'] = 'cn',
 ): AggregatorVegetablePriceAlert[] {
-  const key = aggregatorWindowKey('vegetable_prices', now);
-  // Existing records without a source suffix belong to the default market.
-  const windowKey = source === 'cn' ? key : `${key}:${source}`;
+  const key = aggregatorWindowKey('vegetable_prices', now, source);
+  const windowKey = sourceWindow(key, source);
   const observations = getPriceObservations(items);
   const alerts: AggregatorVegetablePriceAlert[] = [];
   for (const subscription of sanitizeAggregatorVegetablePriceSubscriptions(subscriptions)) {
-    const matching = subscription.crop ? observations.filter((entry) => entry.crop === subscription.crop) : observations;
+    const matching = observations.filter(entry => entry.crop === subscription.crop);
     if (!matching.length) continue;
     const price = Math.max(...matching.map((entry) => entry.price));
-    if (subscription.lastNotifiedWindow === windowKey && subscription.lastNotifiedPrice !== undefined && price <= subscription.lastNotifiedPrice) continue;
+    if (price < subscription.target || notified(subscription, windowKey)) continue;
     const highest = matching.filter((entry) => entry.price === price);
     alerts.push({
       subscription,
@@ -205,21 +227,15 @@ export function selectAggregatorVegetablePriceAlertBatch(
   );
   const pending = alerts.filter((alert) => {
     const current = currentById.get(alert.subscription.id);
-    if (!current || current.crop !== alert.subscription.crop) return false;
-    if (
-      current.lastNotifiedWindow === alert.windowKey
-      && current.lastNotifiedPrice !== undefined
-      && alert.price <= current.lastNotifiedPrice
-    ) {
-      return false;
-    }
-    return true;
+    return current && current.crop === alert.subscription.crop && current.target === alert.subscription.target
+      && alert.price >= current.target && !notified(current, alert.windowKey);
   });
   const batchSize = Math.max(0, Math.floor(limit));
   return { batch: pending.slice(0, batchSize), hasMore: pending.length > batchSize };
 }
 
 export interface VegetablePriceFetchResult {
+  truncated?: boolean;
   items: AggregatorItem[];
   stale?: boolean;
   windowKey?: string;
@@ -236,39 +252,54 @@ export interface DispatchVegetablePriceSubscriptionsResult {
 export async function dispatchAggregatorVegetablePriceSubscriptions(
   subscriptions: readonly AggregatorVegetablePriceSubscription[],
   checkedAt: number,
-  fetchItems: (crop: string | null) => Promise<VegetablePriceFetchResult>,
+  fetchItems: (crop?: string) => Promise<VegetablePriceFetchResult>,
   sendAlert: (content: string, batch: readonly AggregatorVegetablePriceAlert[]) => Promise<SubscriptionResult>,
   formatAlerts: (alerts: readonly AggregatorVegetablePriceAlert[]) => string,
   getLatestSubscriptions: () => readonly AggregatorVegetablePriceSubscription[],
   options: {
     isActive?: () => boolean;
     source?: AggregatorFetchRequest['source'];
-    onFetchError?: (subscription: AggregatorVegetablePriceSubscription, error: unknown) => void;
+    onFetchError?: (error: unknown) => void;
     limit?: number;
   } = {},
 ): Promise<DispatchVegetablePriceSubscriptionsResult> {
   const isActive = options.isActive ?? (() => true);
-  const expectedWindowKey = aggregatorWindowKey('vegetable_prices', checkedAt);
-  const alerts: AggregatorVegetablePriceAlert[] = [];
-  let hadFailures = false;
-
-  for (const subscription of sanitizeAggregatorVegetablePriceSubscriptions(subscriptions)) {
-    if (!isActive()) return { delivered: [], hadFailures: false, hasMore: false, sendFailed: false };
-    try {
-      const response = await fetchItems(subscription.crop);
-      if (!isActive()) return { delivered: [], hadFailures: false, hasMore: false, sendFailed: false };
-      if (response.stale || response.windowKey !== expectedWindowKey) {
-        hadFailures = true;
-        continue;
-      }
-      alerts.push(...findAggregatorVegetablePriceAlerts([subscription], response.items, checkedAt, options.source));
-    } catch (error) {
-      hadFailures = true;
-      options.onFetchError?.(subscription, error);
-    }
+  const expectedWindowKey = aggregatorWindowKey('vegetable_prices', checkedAt, options.source);
+  const windowKey = sourceWindow(expectedWindowKey, options.source);
+  const pending = sanitizeAggregatorVegetablePriceSubscriptions(subscriptions).filter(item => !notified(item, windowKey));
+  const empty = { delivered: [], hadFailures: false, hasMore: false, sendFailed: false };
+  if (!isActive() || !pending.length) return empty;
+  let response: VegetablePriceFetchResult;
+  try {
+    response = await fetchItems();
+  } catch (error) {
+    options.onFetchError?.(error);
+    return { ...empty, hadFailures: true };
   }
-
-  if (!isActive()) return { delivered: [], hadFailures: false, hasMore: false, sendFailed: false };
+  if (!isActive()) return empty;
+  if (response.stale || response.windowKey !== expectedWindowKey) return { ...empty, hadFailures: true };
+  const alerts = findAggregatorVegetablePriceAlerts(pending, response.items, checkedAt, options.source);
+  let hadFailures = false;
+  // A capped market-wide scan can miss lower-priced crops entirely.
+  if (response.truncated && (!options.source || options.source === 'cn')) {
+    const covered = new Set(alerts.map(alert => alert.subscription.crop));
+    for (const subscription of pending) {
+      if (covered.has(subscription.crop)) continue;
+      if (!isActive()) return empty;
+      try {
+        const top = await fetchItems(subscription.crop);
+        if (top.stale || top.windowKey !== expectedWindowKey) {
+          hadFailures = true;
+          continue;
+        }
+        alerts.push(...findAggregatorVegetablePriceAlerts([subscription], top.items, checkedAt, options.source));
+      } catch (error) {
+        options.onFetchError?.(error);
+        hadFailures = true;
+      }
+    }
+    if (!isActive()) return empty;
+  }
   const { batch, hasMore } = selectAggregatorVegetablePriceAlertBatch(
     alerts,
     getLatestSubscriptions(),
@@ -290,8 +321,7 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
 }
 
 export interface VegetablePriceAlertLabels {
-  allCrops: string;
-  highestPrice: string;
+  targetReached: string;
   price: string;
   starCodes: string;
   noStarCodes: string;
@@ -307,11 +337,9 @@ export function buildAggregatorVegetablePriceAlertText(
   const formatCrop = labels.formatCropName ?? ((name: string) => name);
   const sep = labels.listSeparator ?? '、';
   return alerts.slice(0, MAX_PRICE_ALERTS_PER_MESSAGE).map((alert) => {
-    const scope = alert.subscription.crop ? formatCrop(alert.subscription.crop) : labels.allCrops;
-    const crops = alert.subscription.crop === null ? alert.crops.map(formatCrop).join(sep) : '';
+    const scope = formatCrop(alert.subscription.crop);
     const starCodes = alert.starCodes.slice(0, MAX_STAR_CODES_PER_PRICE_ALERT);
     const codeLine = starCodes.length ? `${labels.starCodes}：${starCodes.join(sep)}` : labels.noStarCodes;
-    const cropLabel = crops ? `${crops} ` : '';
-    return `${scope} · ${labels.highestPrice}：${cropLabel}${labels.price} ${alert.price} ${labels.currency}\n${codeLine}`;
+    return `${scope} · ${labels.targetReached}：${labels.price} ${alert.price} ${labels.currency}\n${codeLine}`;
   }).join('\n\n');
 }

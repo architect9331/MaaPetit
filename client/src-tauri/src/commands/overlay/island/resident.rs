@@ -2,7 +2,7 @@
 //! can only refresh that scene within the selected run and instance.
 use super::super::fishing::FishingOverlayOptions;
 use chrono::{DateTime, Utc};
-use maapetit_island::data::game_day;
+use maapetit_game_time::game_day;
 use maapetit_maa::{HarvestSessionEvent, EXPLORATION_INSTANCE_ID};
 use serde_json::{json, Value};
 use std::{
@@ -97,7 +97,7 @@ impl Resident {
         let Some(at) = v["at"].as_i64() else { return };
         if at <= self.at
             || at > now + 5_000_000
-            || now - at >= 30_000_000
+            || at <= now - 30_000_000
             || v.get("runId").is_some_and(|id| *id != self.run)
             || v.get("dayKey").is_some_and(|d| *d != self.day)
         {
@@ -163,7 +163,10 @@ impl Resident {
             let (Some(rev), Some(id)) = (rev.as_u64(), v["sessionId"].as_str()) else {
                 return;
             };
-            if rev == 0 || id.is_empty() || id.len() > 160 || rev < self.previous(id) {
+            let previous = self.previous(id);
+            let current = self.target.as_ref().is_some_and(|t| t.id == id && t.scene == scene);
+            if rev == 0 || id.is_empty() || id.len() > 160 || rev < previous
+                || (rev == previous && !current) {
                 return;
             }
             self.remember(id, rev);
@@ -246,6 +249,7 @@ impl Resident {
             return;
         }
         if row.is_null() {
+            self.remember(&t.id, t.revision);
             self.reset();
             return;
         }
@@ -368,7 +372,7 @@ impl Resident {
             return (o, changed);
         }
         let now = Utc::now();
-        let day = game_day(now);
+        let day = game_day(now, o.game_server.as_deref());
         let now = now.timestamp_micros();
         let run = if listen {
             o.fishing_run_id.as_deref().unwrap_or_default()
@@ -484,6 +488,8 @@ fn summary(v: &Value, c: &Value) -> Value {
 mod tests {
     use super::*;
     use maapetit_maa::HarvestSessionData;
+    // Each listening update drains the process-wide event queue.
+    static QUEUE_TEST: Mutex<()> = Mutex::new(());
     const NOW: i64 = 1_800_000_000_000_000;
     fn fixture() -> Resident {
         Resident {
@@ -542,6 +548,7 @@ mod tests {
 
     #[test]
     fn auto_mode_switches_on_first_event_and_resets_for_next_scene() {
+        let _guard = QUEUE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = Resident::default();
         let o = FishingOverlayOptions {
             island_scene: Some("auto".into()),
@@ -557,7 +564,7 @@ mod tests {
         assert!(r.standby());
 
         let now = Utc::now();
-        let day = game_day(now);
+        let day = game_day(now, None);
         let ts = now.timestamp_micros();
         enqueue(Event::Packet(json!({
             "scene":"shore","at":ts,"caught":true,"name":"海星","catches":1,"species":1,
@@ -596,6 +603,7 @@ mod tests {
 
     #[test]
     fn fixed_scene_standby_waits_hidden_until_matching_event() {
+        let _guard = QUEUE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = Resident::default();
         let o = FishingOverlayOptions {
             island_scene: Some("insect".into()),
@@ -611,7 +619,7 @@ mod tests {
         assert!(r.standby());
 
         let now = Utc::now();
-        let day = game_day(now);
+        let day = game_day(now, None);
         let ts = now.timestamp_micros();
         enqueue(Event::Packet(json!({
             "scene":"shore","at":ts,"caught":true,"name":"海星","catches":1,"species":1,
@@ -730,6 +738,19 @@ mod tests {
         assert!(r.account.is_none());
         assert!(r.current.is_null());
     }
+    #[test]
+    fn cleared_revision_cannot_be_replayed_but_a_new_catch_is_accepted() {
+        let mut r = fixture();
+        r.packet(packet(NOW, 3), NOW);
+        r.accept(r.target.clone().unwrap(), Value::Null);
+        r.packet(packet(NOW + 1, 3), NOW + 1);
+        assert!(r.current.is_null());
+        r.packet(packet(NOW + 2, 4), NOW + 2);
+        assert_eq!(r.current["catches"], 4);
+        r.packet(packet(NOW + 3, 4), NOW + 3);
+        assert_eq!(r.at, NOW + 3);
+    }
+
     #[test]
     fn recovery_cannot_steal_new_scene_or_revive_idle() {
         let mut r = fixture();

@@ -15,7 +15,7 @@ from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.game_view import REFERENCE_VIEWPORT, GameViewport
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.orchard import OrchardError, Point, Pulse, Tree
-from maapetit.agent.orchard_harvest import Attempt, HarvestLog
+from maapetit.agent.orchard.harvest import Attempt, HarvestLog
 from maapetit.agent.task_control import FocusLost, TaskStopped, task_session
 from maapetit.agent.telemetry import telemetry_scope
 from tests.test_focus_lost_debounce import _FakeContext
@@ -746,7 +746,7 @@ def test_single_map_entry_and_optional_code_share_the_same_task_contract():
 def test_selected_tree_round_trip_counts_only_new_wood_then_skips_on_restart(tmp_path, monkeypatch):
     import maapetit.agent.account_state as acct
     from maapetit.agent.navigation.orchard_view import player
-    from maapetit.agent.orchard_map import Atlas, publish
+    from maapetit.agent.orchard.map import Atlas, publish
 
     monkeypatch.setattr(acct, "STATE_PATH", tmp_path / "account.json")
     island = scene()

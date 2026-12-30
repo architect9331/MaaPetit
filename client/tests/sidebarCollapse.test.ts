@@ -38,6 +38,18 @@ function listSourceFiles(dir: string): string[] {
 
 const LOCALE_FILES = ['zh-CN', 'en-US', 'zh-TW', 'ja-JP', 'ko-KR'] as const;
 
+describe('Galactic Bazaar navigation', () => {
+  it('places the local minigames icon immediately below assist and opens its own page', () => {
+    const pages = [...sidebar.matchAll(/page: '([^']+)'/g)].map(match => match[1]);
+    const index = pages.indexOf('assist');
+    expect(pages.slice(index, index + 3)).toEqual(['assist', 'minigames', 'album']);
+    expect(sidebar).toContain('iconSrc: GAME_ICONS.minigames');
+    expect(appShell).toContain('<MiniGamesPage');
+    expect(readFileSync(join(SRC_DIR, 'components/ResidentAssistModal.tsx'), 'utf8')).not.toContain('StoryAuctionPanel');
+    expect(readFileSync(join(SRC_DIR, 'components/MiniGamesPage.tsx'), 'utf8')).toContain('<StoryAuctionPanel');
+  });
+});
+
 describe('desktop navigation collapse', () => {
   it('defines the collapsed width and keeps no seam handle outside the rail', () => {
     expect(css).toMatch(/--mp-sidebar-collapsed-width:\s*56px;/);
@@ -69,8 +81,8 @@ describe('desktop navigation collapse', () => {
     );
     // The toggle swaps a single direction glyph instead of cross-fading two stacked ones.
     expect(css).not.toContain('.mp-nav-swap');
-    expect(sidebar).toMatch(/\{collapsed \? \(\s*<PanelLeftOpen className=\{clsx\(RAIL_GLYPH, 'text-text-muted'\)\}/s);
-    expect(sidebar).toMatch(/\) : \(\s*<PanelLeftClose className=\{clsx\(RAIL_GLYPH, 'text-text-muted'\)\}/s);
+    expect(sidebar).toContain('const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose');
+    expect(sidebar).toContain('<ToggleIcon className={RAIL_GLYPH}');
   });
 
   it('drops the collapse motion when the app switch or the system preference turns it off', () => {
@@ -153,7 +165,7 @@ describe('desktop navigation collapse', () => {
     }
   });
 
-  it('renders the toggle as an ordinary rail row inside the sidebar', () => {
+  it('keeps the icon-only sidebar toggle accessible in both rail modes', () => {
     expect(sidebar).toMatch(/navigateRootPage,\s*sidebarCollapsed,\s*toggleSidebarCollapsed,/);
     expect(sidebar).toContain('data-testid="sidebar-collapse-toggle"');
     expect(sidebar).toContain("t('redesign.nav.expandSidebar', '展开侧边栏')");
@@ -164,7 +176,7 @@ describe('desktop navigation collapse', () => {
     // Same row contract as the settings entry, so it inherits the rail surface and padding.
     const toggleButton = sidebar.slice(sidebar.indexOf('data-testid="sidebar-collapse-toggle"'));
     expect(toggleButton).toContain('RAIL_ROW');
-    expect(toggleButton).toContain('<span className={RAIL_LABEL}>');
+    expect(toggleButton.split('</button>')[0]).not.toContain('RAIL_LABEL');
     // No pin timer or duration probe: the row moves with the rail instead of being chased.
     expect(sidebar).not.toContain('railTransitionMs');
     expect(sidebar).not.toContain('pinTimerRef');
@@ -182,7 +194,7 @@ describe('desktop navigation collapse', () => {
 
   it('asks the navigation indicator to visit entries in their rendered order', () => {
     expect(sidebar).toMatch(
-      /<SelectionIndicator\s+containerRef={asideRef}\s+activeKey={currentPage}\s+variant="nav"\s+traverseOrdered\s+\/>/s,
+      /<SelectionIndicator\s+containerRef={asideRef}\s+activeKey={currentPage === 'music' \? 'minigames' : currentPage}\s+variant="nav"\s+traverseOrdered\s+\/>/s,
     );
   });
 
@@ -205,7 +217,10 @@ describe('desktop navigation collapse', () => {
     );
     // The pinned 自动流 entry keeps its taller expanded row and interpolates down to 32px.
     expect(sidebar).toContain('mp-nav-row mp-nav-row-primary');
-    expect(css).toMatch(/\.mp-nav-row-primary\s*\{[^}]*height:\s*2\.25rem;/s);
+    expect(css).toMatch(/\.mp-nav-row-primary\s*\{[^}]*height:\s*2\.125rem;/s);
+    // 入口与右侧页头同高居中，底色不压过页头的分隔线。
+    expect(sidebar).toContain('className="mp-nav-primary"');
+    expect(css).toMatch(/\.mp-nav-primary\s*\{[^}]*align-items:\s*center;[^}]*height:\s*var\(--mp-header-height, 56px\);/s);
     expect(css).toMatch(
       /\.mp-nav-shell\[data-nav-collapsed='true'\] \.mp-nav-row-primary\s*\{[^}]*height:\s*2rem;/s,
     );
@@ -241,15 +256,16 @@ describe('desktop navigation collapse', () => {
     expect(toggleClassNames).not.toMatch(/\bborder(-|['"\s])/);
   });
 
-  it('keeps the desktop connection control usable and state-colored in the sidebar footer', () => {
+  it('keeps the desktop connection control readable inside the Direction B status card', () => {
     expect(sidebar).toContain('id="connection-panel"');
     expect(sidebar).toContain('data-connect-trigger="true"');
     expect(sidebar).toContain('onClick={(event) => toggleConnectPopover(event.currentTarget)}');
     expect(sidebar).toContain('connectionPill.className');
     expect(sidebar).toContain('connectionPill.dotClassName');
     expect(sidebar).toContain("'mp-nav-conn'");
+    expect(sidebar).toContain('mp-conn-card');
     expect(sidebar).toContain('<Gamepad2');
-    expect(sidebar).not.toContain('>{connectionPill.label}</span>');
+    expect(sidebar).toContain('{connectionPill.label}');
     expect(sidebar).toContain('aria-label={connectionPill.label}');
   });
 
@@ -257,20 +273,20 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).not.toContain('data-testid="sidebar-docs-entry"');
     expect(sidebar).not.toContain('openDocsPage');
     expect(sidebar).not.toContain('border-t border-border-chrome');
-    expect(sidebar).toContain('px-3 pt-1 pb-3 flex flex-col gap-1');
+    expect(sidebar).toContain('px-3 pt-1 pb-3 flex flex-col gap-1.5');
   });
 
-  it('uses the current connection state as the connection tooltip text', () => {
-    expect(sidebar).toContain('content={connectionPill.label}');
+  it('uses the current connection state as the connection tooltip text when collapsed', () => {
+    expect(sidebar).toContain('content={collapsed ? connectionPill.label : undefined}');
     expect(sidebar).toContain('aria-label={connectionPill.label}');
     expect(sidebar).not.toContain('deviceLabel');
     expect(sidebar).not.toContain('connectionTitle');
     expect(sidebar).not.toContain("t('controller.idleStandbyHint')");
   });
 
-  it('lets the selection highlight sweep over the connection row without hiding its contents', () => {
-    expect(sidebar).toContain('<div className="shrink-0 px-3 pt-1 pb-3 flex flex-col gap-1">');
-    expect(sidebar).toContain('relative z-[1] grid justify-items-center');
+  it('lets the selection highlight sweep over the connection card without hiding its contents', () => {
+    expect(sidebar).toContain('<div className="shrink-0 px-3 pt-1 pb-3 flex flex-col gap-1.5">');
+    expect(sidebar).toContain('mp-conn-card relative z-[1]');
     // The selectable settings row stays above the indicator, just like the nav items.
     const settingsButton = sidebar.slice(sidebar.indexOf('data-selection-key="settings"'));
     expect(settingsButton).toContain("'relative z-[1]'");

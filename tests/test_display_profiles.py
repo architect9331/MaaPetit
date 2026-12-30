@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -13,6 +13,7 @@ import numpy as np
 from maapetit.agent.daily.exploration import ARROW_ROI, DialogueDetector, Exploration, QUOTE_ROI
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent import task_control
 from maapetit.agent.game_view import (
     DisplayProfile,
     GameFrameSizeError,
@@ -77,6 +78,28 @@ class TestDisplayProfiles(unittest.TestCase):
             with self.assertRaisesRegex(NavigationError, "未获取到游戏画面"):
                 runtime.capture()
             self.assertEqual(context.tasker.controller.post_screencap.call_count, attempts)
+
+    def test_a_capture_cancelled_by_a_stop_is_a_stop_not_a_missing_picture(self):
+        """Real run 2026-12-28: asked for a stop 14 ms before it came, the session still said no when
+        the cancelled screenshot came back empty, and the stop was reported as 未获取到游戏画面."""
+        from maapetit.agent.navigation.models import NavigationError
+
+        for stops in (True, False):
+            context = self.make_context(np.zeros((720, 1280, 3), dtype=np.uint8), None)
+            context.run_task = Mock()
+            tasker = context.tasker
+
+            def cancelled(tasker=tasker, stops=stops):
+                tasker.stopping = stops
+                return Mock(succeeded=False)
+
+            tasker.controller.post_screencap.side_effect = cancelled
+            with task_control.task_session(context, 1) as session:
+                runtime = Runtime(context)
+                with patch.object(session, "wait", side_effect=lambda session=session, **_kwargs: session.stopped()), \
+                        self.assertRaises(NavigationError) as raised:
+                    runtime.capture()
+            self.assertEqual(isinstance(raised.exception, task_control.TaskStopped), stops, raised.exception)
 
     def test_failed_capture_ignores_stale_cache_and_retries(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -993,6 +1016,7 @@ class TestCoastalPatrolUltrawide(unittest.TestCase):
 
     def test_coastal_fishing_walk_forwards_ultrawide_scale_to_vision(self) -> None:
         from maapetit.agent.action import coastal_fishing as cf_mod
+        from maapetit.agent.action.coastal_patrol import movement as movement_mod
         from maapetit.agent.game_keys import Binding
 
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1022,9 +1046,9 @@ class TestCoastalPatrolUltrawide(unittest.TestCase):
                     return _fn
 
                 with (
-                    unittest.mock.patch.object(cf_mod, "segment_coastal_scene", side_effect=_record("seg", (mask, None))),
-                    unittest.mock.patch.object(cf_mod, "extend_ocean_with_surf", side_effect=_record("ext", mask)),
-                    unittest.mock.patch.object(cf_mod, "coastal_scene_motion", side_effect=_record("mot", 12.0)),
+                    unittest.mock.patch.object(movement_mod, "segment_coastal_scene", side_effect=_record("seg", (mask, None))),
+                    unittest.mock.patch.object(movement_mod, "extend_ocean_with_surf", side_effect=_record("ext", mask)),
+                    unittest.mock.patch.object(movement_mod, "coastal_scene_motion", side_effect=_record("mot", 12.0)),
                 ):
                     result = cf_mod.CoastalFishingAction._walk_guarded(
                         runtime,
@@ -1049,6 +1073,7 @@ class TestCoastalPatrolUltrawide(unittest.TestCase):
     def test_coastal_fishing_reads_ultrawide_scale_only_after_first_capture(self) -> None:
         """Runtime starts with no viewport; the first 21:9 capture must flip the scale for vision."""
         from maapetit.agent.action import coastal_fishing as cf_mod
+        from maapetit.agent.action.coastal_patrol import movement as movement_mod
         from maapetit.agent.game_keys import Binding
 
         hs = self.H_SCALE
@@ -1084,7 +1109,7 @@ class TestCoastalPatrolUltrawide(unittest.TestCase):
             recorded.append(kwargs)
             return (mask, None)
 
-        with unittest.mock.patch.object(cf_mod, "segment_coastal_scene", side_effect=_record):
+        with unittest.mock.patch.object(movement_mod, "segment_coastal_scene", side_effect=_record):
             result = cf_mod.CoastalFishingAction._walk_guarded(
                 runtime,
                 adapter,

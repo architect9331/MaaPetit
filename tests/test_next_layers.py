@@ -13,7 +13,8 @@
 - Nothing in the new package takes a ``Command``'s truth value: callers decide on its state.
 - Every input L2 aims at a place names the observation it was aimed from (``basis=``), so L1
   can refuse it once that picture is out of date.
-- Picture atlases are opened only by ``l2.cooking_resources``, once per process.
+- Picture atlases are opened only by ``l2.cooking_resources``, once per process. The pictures a
+  scan keeps for a later task change between tasks, so ``l2.item_pictures`` reads them per task.
 """
 
 import ast
@@ -31,7 +32,6 @@ RUNTIME = "maapetit.agent.daily.runtime"
 # ``recipe_survey`` stay for the hint overlay until that is retired). ``cooking_vision`` and
 # ``recipe_hint_window`` are not among them: shops, crafting and the resident assist use them too.
 OLD_COOKING = {
-    "maapetit.agent.action.cooking",
     "maapetit.agent.action.recipe_explore",
     "maapetit.agent.action.recipe_hint",
     "maapetit.agent.recipe_history",
@@ -43,13 +43,14 @@ OLD_COOKING = {
 # Tests of the new package, which stay when the old cooking modules and their own tests go.
 NEW_TESTS = ("cooking_stove_screens.py", "test_cooking_stove_replay.py", "test_cooking_inventory_scan.py",
              "test_cooking_recipe_scan.py", "test_next_*.py", "test_cooking_*_next.py")
-OLD_TESTS = {"tests.test_cooking_vision", "tests.test_recipe_hint"}
+OLD_TESTS = {"tests.test_recipe_hint"}
 # What a wiring module may import besides the new package and the standard library.
 # Resources are loaded through ``l2.cooking_resources`` (once per process), not opened here.
 WIRING_ALLOWED = {
     "maa.custom_action",
     "maapetit.agent.registration",
     "maapetit.agent.client_config",
+    "maapetit.agent.ingredient_groups",  # a side service, handed to the task that uses it
 }
 STDLIB = {"__future__", "dataclasses", "pathlib", "typing", "collections.abc"}
 
@@ -131,6 +132,8 @@ L1_COMMANDS = {"click", "click_repeat", "click_panel", "press", "native_click", 
 AIMED = {"click", "click_repeat", "click_panel", "native_click", "wheel", "native_wheel", "drag", "move"}
 # Picture resources are opened only here (once per process, read-only arrays).
 RESOURCES = NEXT / "l2" / "cooking_resources.py"
+# Pictures one task keeps on this computer for another: read per task, never shipped.
+KEPT = NEXT / "l2" / "item_pictures.py"
 OPENERS = {"np.load", "numpy.load", "cv2.imread", "IngredientAtlas"}
 
 
@@ -340,7 +343,7 @@ class NextLayerImportTest(unittest.TestCase):
         # for every callback, and its arrays could be changed under another task.
         problems = []
         for path in NEXT.rglob("*.py"):
-            if path == RESOURCES:
+            if path in (RESOURCES, KEPT):
                 continue
             tree, _ = _parse(path)
             problems += [f"{path.relative_to(ROOT)}:{line}" for line in _opens_pictures(tree)]
@@ -361,10 +364,11 @@ class NextLayerImportTest(unittest.TestCase):
                 self.assertEqual(takes_basis, AIMED)
 
     def test_side_services_do_not_import_behaviour(self):
-        for name in _imports(AGENT / "cuisine_record.py"):
-            self.assertFalse(name.startswith("maapetit.agent.next"), name)
-            self.assertFalse(name.startswith("maapetit.agent.action"), name)
-            self.assertNotEqual(name, RUNTIME)
+        for service in ("cuisine_record.py", "ingredient_groups.py"):
+            for name in _imports(AGENT / service):
+                self.assertFalse(name.startswith("maapetit.agent.next"), name)
+                self.assertFalse(name.startswith("maapetit.agent.action"), name)
+                self.assertNotEqual(name, RUNTIME)
 
 
 if __name__ == "__main__":

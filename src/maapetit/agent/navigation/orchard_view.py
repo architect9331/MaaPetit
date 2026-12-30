@@ -9,7 +9,7 @@ import cv2
 from maapetit.agent.game_view import REFERENCE_SIZE, GameViewport, scale_vertical_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.orchard import OrchardError, Point, nameplates, project, register
-from maapetit.agent.orchard_map import OX, OY, local_canopy_fit
+from maapetit.agent.orchard.map import OX, OY, local_canopy_fit
 
 from .map_player_locator import MapPlayerLocateState, locate_map_player
 

@@ -17,8 +17,6 @@ use super::{
     FishingOverlayDragResult, FishingOverlayOptions,
 };
 use maapetit_maa::island_trace::{self as trace, Source, Stage};
-#[cfg(windows)]
-use maapetit_storage::get_app_data_dir;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::thread::Builder as ThreadBuilder;
 use std::time::Instant;
@@ -65,10 +63,8 @@ fn create_overlay_window_for_coordinator(app: &AppHandle) {
     }
 
     #[cfg(target_os = "windows")]
-    {
-        if let Ok(data_dir) = get_app_data_dir() {
-            builder = builder.data_directory(data_dir.join("cache").join("webview_data"));
-        }
+    if let Some(data_dir) = maapetit_core::webview_data_dir() {
+        builder = builder.data_directory(data_dir.to_path_buf());
     }
 
     if maapetit_maa::island_trace::enabled() {
@@ -341,10 +337,10 @@ pub async fn sync_fishing_overlay(
         return Ok(());
     };
 
+    // The coordinator also owns the subscription cache. Unsubscribing here can
+    // lose a disable/enable pair between ticks and leave telemetry off forever.
     if needs_coordinator || app.get_webview_window(OVERLAY_WINDOW_LABEL).is_some() {
         ensure_coordinator_running(&app);
-    } else {
-        super::super::debug::set_fishing_island_telemetry_consumer(&app, false);
     }
     Ok(())
 }

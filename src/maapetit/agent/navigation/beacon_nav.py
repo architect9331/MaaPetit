@@ -13,12 +13,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextvars import ContextVar
 import time as wall_time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import cv2
 import numpy as np
 
-from maapetit.agent.daily.catalog import DIALOGUE_SPEAKER_ROI, check_dialogue_speaker
+from maapetit.agent.daily.catalog import DIALOGUE_SPEAKER_ROI, check_dialogue_speaker, resident_name_candidates
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import (
@@ -45,6 +45,7 @@ from maapetit.agent.navigation.map_session import (
     MAP_TRACK_BTN_FALLBACK,
     MAP_TRACK_BTN_ROI,
     TargetSearchDiagnostic,
+    japanese_tracking_start,
     select_map_target as _select_map_target_shared,
     switch_map_category_tab as _switch_map_category_tab,
 )
@@ -157,9 +158,9 @@ def is_in_bazaar(runtime: Runtime, frame: Frame) -> bool:
 
 
 def _is_map_open(runtime: RuntimeProtocol, frame: Frame) -> bool:
-    if runtime.find_text(("区域负荷显示", "区域负荷", "Display Area Load"), roi=MAP_HEADER_ROI, frame=frame) is not None:
+    if runtime.find_text(("区域负荷显示", "区域负荷", "Display Area Load", "エリア負荷表示"), roi=MAP_HEADER_ROI, frame=frame) is not None:
         return True
-    tabs = ("友邻", "设施", "房屋", "Neighbors", "Facilities", "Houses")
+    tabs = ("友邻", "设施", "房屋", "Neighbors", "Facilities", "Houses", "ご近所さん", "建築・インフラ")
     return runtime.find_text(tabs, roi=MAP_TABS_ROI, frame=frame) is not None
 
 
@@ -182,13 +183,57 @@ def _slot_has_portrait(
     return float(np.mean(diff > 30.0)) >= 0.25
 
 
+OpenMapFailureReason = Literal["stopped", "dialogue_open", "map_open_failed"]
+MapTrackingFailureReason = Literal[
+    "map_open_failed",
+    "dialogue_open",
+    "stopped",
+    "invalid_target",
+    "target_not_found",
+    "tracking_start_failed",
+    "map_close_failed",
+]
+NavFailureReason = Literal[
+    "missing_beacon_template",
+    "wrong_dialogue_speaker",
+    "tracking_lost",
+    "stopped",
+    "timeout",
+]
+
+_LAST_OPEN_MAP_FAILURE_VAR: ContextVar[OpenMapFailureReason | None] = ContextVar(
+    "_LAST_OPEN_MAP_FAILURE_VAR", default=None,
+)
+_LAST_MAP_TRACKING_FAILURE_VAR: ContextVar[MapTrackingFailureReason | None] = ContextVar(
+    "_LAST_MAP_TRACKING_FAILURE_VAR", default=None,
+)
+
+
+def get_last_open_map_failure() -> OpenMapFailureReason | None:
+    """返回当前上下文最近一次 `open_map` 失败的结构化原因；成功或尚未调用时为 `None`。"""
+    return _LAST_OPEN_MAP_FAILURE_VAR.get()
+
+
+def get_last_map_tracking_failure() -> MapTrackingFailureReason | None:
+    """返回当前上下文最近一次 `start_map_tracking` 失败的结构化原因；成功或尚未调用时为 `None`。"""
+    return _LAST_MAP_TRACKING_FAILURE_VAR.get()
+
+
+def clear_last_map_tracking_failure() -> None:
+    """清空当前上下文缓存的 `start_map_tracking` 失败原因，避免跨调用读取陈旧状态。"""
+    _LAST_MAP_TRACKING_FAILURE_VAR.set(None)
+
+
 def open_map(runtime: Runtime) -> bool:
     """Ensure the planet Map overlay is open."""
+    _LAST_OPEN_MAP_FAILURE_VAR.set(None)
     for attempt in range(4):
         if runtime.stopped:
+            _LAST_OPEN_MAP_FAILURE_VAR.set("stopped")
             return False
         frame = runtime.capture()
         if _is_dialogue_open_for_runtime(runtime, frame):
+            _LAST_OPEN_MAP_FAILURE_VAR.set("dialogue_open")
             return False
         if _is_map_open(runtime, frame):
             return True
@@ -198,7 +243,20 @@ def open_map(runtime: Runtime) -> bool:
             runtime.press_key(27, post_delay=0.8)
             if runtime.click_text("地图", roi=(90, 140, 410, 440), post_delay=0.9) is None:
                 runtime.press_key(VK_M, post_delay=0.9)
-    return _is_map_open(runtime, runtime.capture())
+    if runtime.stopped:
+        _LAST_OPEN_MAP_FAILURE_VAR.set("stopped")
+        return False
+    final_frame = runtime.capture()
+    if _is_map_open(runtime, final_frame):
+        return True
+    if runtime.stopped:
+        _LAST_OPEN_MAP_FAILURE_VAR.set("stopped")
+        return False
+    if _is_dialogue_open_for_runtime(runtime, final_frame):
+        _LAST_OPEN_MAP_FAILURE_VAR.set("dialogue_open")
+        return False
+    _LAST_OPEN_MAP_FAILURE_VAR.set("map_open_failed")
+    return False
 
 
 def _is_already_tracking_on_hud(runtime: Runtime, frame: Frame, target_name: str) -> bool:
@@ -215,7 +273,7 @@ def _is_already_tracking_on_hud(runtime: Runtime, frame: Frame, target_name: str
     return runtime.find_text(tuple(keywords), roi=banner_roi, frame=frame) is not None
 
 
-_TRACK_CANCEL_KEYWORDS = ("取消寻找", "取消追踪", "取消")
+_TRACK_CANCEL_KEYWORDS = ("取消寻找", "取消追踪", "取消", "キャンセル")
 _TRACK_START_KEYWORDS = ("寻找友邻", "寻找设施", "寻找房屋", "寻找", "追踪")
 
 
@@ -289,23 +347,42 @@ def start_map_tracking(
     aliases: tuple[str, ...] = (),
 ) -> bool:
     """Open Map (or reuse open Map when `map_already_open=True`), select `target_name` (or alias), and start tracking."""
+    _LAST_MAP_TRACKING_FAILURE_VAR.set(None)
+    if runtime.stopped:
+        _LAST_MAP_TRACKING_FAILURE_VAR.set("stopped")
+        return False
     names = _dedupe_target_names(target_name, aliases)
     if not names:
+        _LAST_MAP_TRACKING_FAILURE_VAR.set("invalid_target")
         return False
+
+    def _ensure_map_open() -> bool:
+        _LAST_OPEN_MAP_FAILURE_VAR.set(None)
+        if open_map(runtime):
+            return True
+        open_reason = _LAST_OPEN_MAP_FAILURE_VAR.get()
+        if runtime.stopped or open_reason == "stopped":
+            _LAST_MAP_TRACKING_FAILURE_VAR.set("stopped")
+            return False
+        if open_reason == "dialogue_open":
+            _LAST_MAP_TRACKING_FAILURE_VAR.set("dialogue_open")
+            return False
+        _LAST_MAP_TRACKING_FAILURE_VAR.set("map_open_failed")
+        runtime.log("未能打开地图界面，无法启动自动寻路。")
+        return False
+
     if map_already_open:
         cur = runtime.capture()
         if not _is_map_open(runtime, cur):
             if any(_is_already_tracking_on_hud(runtime, cur, n) for n in names):
                 return True
-            if not open_map(runtime):
-                runtime.log("未能打开地图界面，无法启动自动寻路。")
+            if not _ensure_map_open():
                 return False
     else:
         initial = runtime.capture()
         if any(_is_already_tracking_on_hud(runtime, initial, n) for n in names):
             return True
-        if not open_map(runtime):
-            runtime.log("未能打开地图界面，无法启动自动寻路。")
+        if not _ensure_map_open():
             return False
 
     _LAST_SELECT_DIAG_VAR.set(None)
@@ -313,18 +390,25 @@ def start_map_tracking(
         diag = _LAST_SELECT_DIAG_VAR.get()
         _LAST_SELECT_DIAG_VAR.set(None)
         if runtime.stopped:
+            _LAST_MAP_TRACKING_FAILURE_VAR.set("stopped")
             return False
         if diag is not None:
             runtime.log(f"未在地图「{category}」列表中找到「{target_name}」（{diag.format_summary()}）。")
         else:
             runtime.log(f"未在地图「{category}」列表中找到「{target_name}」。")
         _close_map_safe(runtime)
+        _LAST_MAP_TRACKING_FAILURE_VAR.set("target_not_found")
         return False
     _LAST_SELECT_DIAG_VAR.set(None)
 
     # 若目标已处于追踪状态，按钮为「取消寻找」——严禁误点取消！
     btn_frame = runtime.capture()
-    if runtime.find_text(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, frame=btn_frame) is None:
+    jp_tracking = japanese_tracking_start(runtime, btn_frame)
+    if jp_tracking is False:
+        _close_map_safe(runtime)
+        _LAST_MAP_TRACKING_FAILURE_VAR.set("stopped" if runtime.stopped else "tracking_start_failed")
+        return False
+    if jp_tracking is None and runtime.find_text(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, frame=btn_frame) is None:
         if runtime.click_text(_TRACK_START_KEYWORDS, roi=MAP_TRACK_BTN_ROI, post_delay=0.9, frame=btn_frame) is None:
             click_hud(runtime, MAP_TRACK_BTN_FALLBACK[0], MAP_TRACK_BTN_FALLBACK[1], post_delay=0.9)
 
@@ -345,6 +429,7 @@ def start_map_tracking(
                 _cancel_tracking_best_effort()
             except Exception:
                 pass
+        _LAST_MAP_TRACKING_FAILURE_VAR.set("stopped" if runtime.stopped else "map_close_failed")
         raise
     if not closed:
         if not runtime.stopped:
@@ -352,6 +437,7 @@ def start_map_tracking(
                 _cancel_tracking_best_effort()
             except Exception:
                 pass
+        _LAST_MAP_TRACKING_FAILURE_VAR.set("stopped" if runtime.stopped else "map_close_failed")
         return False
     return True
 
@@ -678,8 +764,9 @@ def _dedupe_target_names(target_name: str, aliases: tuple[str, ...] = ()) -> tup
     ordered: list[str] = []
     for raw in (target_name, *aliases):
         name = str(raw or "").strip()
-        if name and name not in ordered:
-            ordered.append(name)
+        for candidate in resident_name_candidates(name):
+            if candidate not in ordered:
+                ordered.append(candidate)
     return tuple(ordered)
 
 
@@ -693,6 +780,7 @@ class BeaconNavigator:
             _circular_mask(*self._beacon_tpl.shape[:2]) if self._beacon_tpl is not None else None
         )
         self._f_tpl = _load_bgr("exploration/interact_f.png")
+        self.last_failure_reason: NavFailureReason | None = None
 
     def detect_beacon(self, frame: Frame) -> tuple[int, int, float] | None:
         if self._beacon_tpl is None:
@@ -708,7 +796,7 @@ class BeaconNavigator:
             scale_x=hs,
         )
 
-    def detect_target_interact(self, frame: Frame, target_name: str) -> bool:
+    def detect_target_interact(self, frame: Frame, target_name: str, *, exact: bool = False) -> bool:
         """True when `[F] <target_name>` interaction capsule is visible."""
         if self._f_tpl is None:
             return False
@@ -730,7 +818,11 @@ class BeaconNavigator:
         if not target_name:
             return True
         # Match full name or 2-char slice for mild OCR noise tolerance (e.g. 艾莎莎尼 -> 莎莎尼).
-        keywords: list[str] = [target_name]
+        keywords: list[str] = list(resident_name_candidates(target_name))
+        if exact:
+            return self.runtime.find_text(
+                tuple(keywords), roi=pill_roi, frame=frame, anchor="world", exact=True,
+            ) is not None
         if len(target_name) >= 3:
             keywords.append(target_name[:2])
             keywords.append(target_name[-2:])
@@ -902,7 +994,9 @@ class BeaconNavigator:
         at frame rate and would overshoot/slow down if humanized sub-stepping were stacked
         on top of its own corrections.
         """
+        self.last_failure_reason = None
         if self._beacon_tpl is None:
+            self.last_failure_reason = "missing_beacon_template"
             self.runtime.log("缺少寻路信标模板（nav/beacon_bullseye.png），无法执行自动寻路。")
             return False
 
@@ -910,6 +1004,12 @@ class BeaconNavigator:
 
         def _matches_target(img: Frame) -> bool:
             return self._matches_target(img, names)
+
+        def _finish_open_dialogue(img: Frame) -> bool:
+            if self._is_dialogue_speaker_compatible(img, names):
+                return True
+            self.last_failure_reason = "wrong_dialogue_speaker"
+            return False
 
         self.runtime._foreground_guard(require_foreground=True)
         adapter = self.runtime._foreground_input()
@@ -949,7 +1049,7 @@ class BeaconNavigator:
                 # 对话已打开时先松键；仅当名牌兼容目标友邻（或无法读出名牌）时才判为到达。
                 if _is_dialogue_open_for_runtime(self.runtime, frame):
                     adapter.release()
-                    return self._is_dialogue_speaker_compatible(frame, names)
+                    return _finish_open_dialogue(frame)
 
                 # 1. 到达检测：`[F] <target_name>`（含别名）；移动中命中先松键停稳复检，防止冲过交互区。
                 if _matches_target(frame):
@@ -961,7 +1061,7 @@ class BeaconNavigator:
                         wall_time.sleep(0.16)
                         settled = self.runtime.capture()
                         if _is_dialogue_open_for_runtime(self.runtime, settled):
-                            return self._is_dialogue_speaker_compatible(settled, names)
+                            return _finish_open_dialogue(settled)
                         if _matches_target(settled):
                             return True
                         # 刹车惯性带离交互区：短时禁止冲刺，保留 last_sprint_cancel_at 防止连续过冲绕过节流。
@@ -1029,7 +1129,7 @@ class BeaconNavigator:
                         settled = self.runtime.capture()
                         if _is_dialogue_open_for_runtime(self.runtime, settled):
                             adapter.release()
-                            return self._is_dialogue_speaker_compatible(settled, names)
+                            return _finish_open_dialogue(settled)
                         if _matches_target(settled):
                             adapter.release()
                             return True
@@ -1042,8 +1142,11 @@ class BeaconNavigator:
                         # If tracking banner vanished, maybe we already arrived right next to NPC.
                         if self.runtime.find_text("正在寻找", roi=(15, 130, 260, 120), frame=frame) is None:
                             if _is_dialogue_open_for_runtime(self.runtime, frame):
-                                return self._is_dialogue_speaker_compatible(frame, names)
-                            return _matches_target(frame)
+                                return _finish_open_dialogue(frame)
+                            if _matches_target(frame):
+                                return True
+                            self.last_failure_reason = "tracking_lost"
+                            return False
                         lost_sweeps = 0
                     # Combine horizontal sweep with gentle vertical pitch recovery in case camera stared at floor/sky.
                     sweep_dy = 0
@@ -1244,7 +1347,7 @@ class BeaconNavigator:
                             wall_time.sleep(0.16)
                             settled = self.runtime.capture()
                             if _is_dialogue_open_for_runtime(self.runtime, settled):
-                                return self._is_dialogue_speaker_compatible(settled, names)
+                                return _finish_open_dialogue(settled)
                             if _matches_target(settled):
                                 return True
                             suppress_sprint_until = wall_time.monotonic() + SUPPRESS_SPRINT_AFTER_NEAR_S
@@ -1268,6 +1371,7 @@ class BeaconNavigator:
                 wall_time.sleep(0.10)
         finally:
             adapter.release()
+        self.last_failure_reason = "stopped" if self.runtime.stopped else "timeout"
         return False
 
 

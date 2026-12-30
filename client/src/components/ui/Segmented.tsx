@@ -113,7 +113,7 @@ export function Segmented<T extends string>({
               option.disabled && 'opacity-45 cursor-not-allowed',
             )}
           >
-            <span>{option.label}</span>
+            <span className="inline-flex items-center gap-1">{option.label}</span>
             {option.count !== undefined && (
               <span className="text-xs font-medium tabular-nums text-text-muted">
                 {option.count}

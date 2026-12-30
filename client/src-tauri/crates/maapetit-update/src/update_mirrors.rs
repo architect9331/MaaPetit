@@ -177,7 +177,7 @@ fn push_valid_base(raw: &str, out: &mut Vec<String>) {
     }
 }
 
-fn collect_custom_bases(custom_mirrors: Option<&[String]>) -> Vec<String> {
+pub(super) fn collect_custom_bases(custom_mirrors: Option<&[String]>) -> Vec<String> {
     let mut bases = Vec::new();
     if let Some(custom) = custom_mirrors {
         for base in custom {
@@ -187,7 +187,7 @@ fn collect_custom_bases(custom_mirrors: Option<&[String]>) -> Vec<String> {
     bases
 }
 
-fn collect_proxy_bases(custom_mirrors: Option<&[String]>) -> Vec<String> {
+pub(super) fn collect_proxy_bases(custom_mirrors: Option<&[String]>) -> Vec<String> {
     let mut bases = Vec::new();
     for base in &CONFIG.github_proxies {
         push_valid_base(base, &mut bases);

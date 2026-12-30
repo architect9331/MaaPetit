@@ -2,8 +2,10 @@
 
 The file layout, schema and lock mirror ``maapetit-account/src/cuisine.rs``:
 ``config/cuisine/CN/<uid>.json`` (``config/cuisine/default.json`` before an
-account is known), guarded by ``config/cuisine/store.lock``. This module is a
-side service: it never touches the game and can be used by old and new code.
+account is known), guarded by ``config/cuisine/store.lock``. The ingredient inventory lives
+in the account's backpack (``backpack_record``) under the same lock; the record read here
+carries it as ``inventory``. This module is a side service: it never touches the game and
+can be used by old and new code.
 """
 
 from __future__ import annotations
@@ -13,18 +15,23 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
-import os
 import unicodedata
 from pathlib import Path
 from typing import Any
 
+from maapetit.agent.backpack_record import (
+    INGREDIENTS,
+    BackpackError,
+    backpack_dir,
+    read_backpack,
+    write_section,
+)
 from maapetit.agent.cuisine_catalog import CuisineCatalog, load_catalog
-from maapetit.agent.file_io import read_json, write_json
+from maapetit.agent.file_io import process_file_lock, read_json, write_json
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.paths import app_root
 
 SCHEMA_VERSION = 1
-_WINDOWS = os.name == "nt"
 MAX_STARS = 3
 MAX_COUNT = 999_999
 MAX_MATERIALS = 4096
@@ -85,13 +92,34 @@ def active_account_key(root: Path | None = None) -> str | None:
     return None
 
 
+def _known_account_keys(root: Path | None) -> set[str]:
+    folders = (_root(root) / "config" / "accounts", cuisine_dir(root), backpack_dir(_root(root)))
+    return {key for folder in folders for key in _uid_files(folder / "CN")}
+
+
 def default_account_key(root: Path | None = None) -> str:
     """Pick the record the client opens by default: active, else a known UID, else default."""
-    active = active_account_key(root)
-    if active:
-        return active
-    known = _uid_files(_root(root) / "config" / "accounts" / "CN") + _uid_files(cuisine_dir(root) / "CN")
-    return sorted(set(known))[0] if known else "default"
+    return active_account_key(root) or min(_known_account_keys(root), default="default")
+
+
+def certain_account_key(root: Path | None = None) -> str | None:
+    """``default_account_key``, or None when that would be a guess: no account is active and several are known."""
+    if active_account_key(root) is None and len(_known_account_keys(root)) > 1:
+        return None
+    return default_account_key(root)
+
+
+def knows_other_accounts(key: str, root: Path | None = None) -> bool:
+    """Whether another account than ``key`` was seen on this computer: a folder of records or statistics
+    has a file for it, a task ran for it, or the client treats it as current. A UID that is cut short or
+    has more digits behind it is ``key`` itself, misread from the game."""
+    config = _root(root) / "config"
+    state = read_json(config / "account_state.json", default=None)
+    ran_for = state.get("accounts") if isinstance(state, dict) else None
+    names = [path.stem for path in config.glob("*/CN/*.json")]
+    names.extend(ran_for if isinstance(ran_for, dict) else ())
+    seen = {normalize_account_key(name) for name in names} | {active_account_key(root)}
+    return any(other and not (key.startswith(other) or other.startswith(key)) for other in seen)
 
 
 # Material categories that 万象收藏 covers; forage and basic materials are not in it.
@@ -115,7 +143,9 @@ def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def read_record(key: str, root: Path | None = None) -> dict[str, Any]:
+def _read_own(key: str, root: Path | None) -> dict[str, Any]:
+    """The record's own file. Its ``inventory`` is set only in a file written before the
+    ingredients moved into the backpack."""
     path = record_path(key, root)
     if not path.exists():
         return empty_record()
@@ -126,6 +156,39 @@ def read_record(key: str, root: Path | None = None) -> dict[str, Any]:
     if not isinstance(value, dict) or value.get("schema_version") != SCHEMA_VERSION:
         raise CuisineRecordError("料理记录格式无效。")
     return value
+
+
+def _latest(*stamps: object) -> str | None:
+    return max((stamp for stamp in stamps if isinstance(stamp, str)), default=None)
+
+
+def read_record(key: str, root: Path | None = None) -> dict[str, Any]:
+    """One account's cooking record, with its ingredients from the backpack as ``inventory``.
+
+    The own file is read first: a write that moves the ingredients out of it fills the backpack
+    before it drops them there, so a read in between finds them in one of the two."""
+    record = _read_own(key, root)
+    try:
+        backpack = read_backpack(_root(root), key)
+    except BackpackError as error:
+        raise CuisineRecordError(str(error)) from error
+    if INGREDIENTS in backpack["sections"]:
+        record["inventory"] = backpack["sections"][INGREDIENTS]
+        record["updated_at"] = _latest(record.get("updated_at"), backpack.get("updated_at"))
+    return record
+
+
+def _write_record(key: str, record: dict[str, Any], root: Path | None, *, inventory: bool = False) -> None:
+    """Save a changed record under the store lock: the ingredients to the backpack when they are
+    what changed, everything else to the record's own file. Ingredients still in the own file
+    move to the backpack with the first write, whatever it changes."""
+    moving = _read_own(key, root).get("inventory") is not None
+    if inventory or moving:
+        write_section(_root(root), key, INGREDIENTS, record.get("inventory"), record["updated_at"])
+    if not inventory or moving:
+        path = record_path(key, root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, {name: value for name, value in record.items() if name != "inventory"})
 
 
 def _valid_material_id(material_id: object) -> bool:
@@ -230,43 +293,28 @@ def carried_counts(previous: object, items: Mapping[str, list[int]]) -> tuple[di
 
 @contextmanager
 def _store_lock(root: Path | None) -> Generator[None, None, None]:
-    """Hold ``config/cuisine/store.lock`` the way ``cuisine.rs`` does, for one read and write.
+    """Hold config/cuisine/store.lock the way cuisine.rs does, for one read and write.
 
-    On Windows the Rust side's ``File::lock`` is a mandatory exclusive lock on the whole
-    (empty) file, so nothing may touch the file's bytes before the lock is ours: this locks
-    byte 0 at once (Windows locks past the end of a file) and never writes to it. ``LK_LOCK``
-    retries for about 10 seconds; if the client holds the file longer, nothing is written
-    and ``CuisineRecordError`` says why.
+    On Windows the Rust side's File::lock holds a mandatory exclusive lock on the whole
+    file, so nothing may touch its bytes before the lock is ours: this locks byte 0 at
+    once, Windows locks past the end of a file, and never writes to it. LK_LOCK retries
+    for about 10 seconds; if the client holds the file longer, nothing is written and
+    CuisineRecordError says why.
     """
-    lock_path = cuisine_dir(root) / "store.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+b") as handle:
-        handle.seek(0)
-        if _WINDOWS:
-            import msvcrt
-
-            try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-            except OSError as error:
-                raise CuisineRecordError("料理记录被客户端占用，等了约 10 秒仍未释放，这次没有写入。") from error
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            handle.seek(0)
-            if _WINDOWS:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    with process_file_lock(
+        cuisine_dir(root) / "store.lock",
+        marker=False,
+        on_windows_error=lambda: CuisineRecordError(
+            "料理记录被客户端占用，等了约 10 秒仍未释放，这次没有写入。"
+        ),
+    ):
+        yield
 
 
 def replace_inventory(key: str, items: Mapping[str, list[int]], *, root: Path | None = None,
                       source: str = "scan", unresolved: Iterable[Mapping[str, Any]] = (),
                       complete: bool = True) -> dict[str, Any]:
-    """Write a new inventory for one account. Recipes and the cooking level stay untouched.
+    """Write a new inventory into one account's backpack. The cooking record stays untouched.
 
     ``items`` are the counts read; ``unresolved`` the stacks seen but not fully read (kept so
     the client shows them as unknown, never as none). A ``complete`` scan covered the whole
@@ -290,10 +338,83 @@ def replace_inventory(key: str, items: Mapping[str, list[int]], *, root: Path | 
                 inventory["carried_at"] = carried_at
         record["inventory"] = inventory
         record["updated_at"] = stamp
-        path = record_path(key, root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(path, record)
+        _write_record(key, record, root, inventory=True)
     return record
+
+
+def merge_inventory_levels(key: str, readings: Mapping[str, Mapping[int, int]], *, root: Path | None = None) -> None:
+    """Refresh just the levels read in a cooking picker, without replacing a full scan.
+
+    Level 0 means a material without stars. A new account gets a partial inventory.
+    Unseen levels keep their counts, including any older carried levels.
+    """
+    if not readings:
+        return
+    with _store_lock(root):
+        record = read_record(key, root)
+        stamp = _now()
+        inventory: dict[str, Any] | None = record.get("inventory")
+        if inventory is None:
+            inventory = {"items": {}, "coverage": "partial", "source": "scan", "updated_at": stamp}
+            record["inventory"] = inventory
+        if not isinstance(inventory, dict):
+            raise CuisineRecordError("库存记录格式无效。")
+        items = inventory.get("items")
+        carried = inventory.get("carried", {})
+        if not isinstance(items, dict) or not isinstance(carried, dict):
+            raise CuisineRecordError("库存记录格式无效。")
+        pending = clean_unresolved(inventory.get("unresolved", ()))
+        unread = inventory.get("unread_levels", {})
+        if not isinstance(unread, dict):
+            raise CuisineRecordError("库存未盘点星级格式无效。")
+        for material, levels in readings.items():
+            expected = {0} if 0 in levels else set(range(1, MAX_STARS + 1))
+            size = len(expected)
+            counts = _counts(items.get(material))
+            older = _counts(carried.get(material))
+            if not levels or not expected.issuperset(levels) or (material in items and
+                    (counts is None or len(counts) != size)):
+                raise CuisineRecordError("库存星级与食材不匹配。")
+            # Only real scan failures belong in unresolved. Full scans confirm absent
+            # materials as zero. Partial picker rows need a separate presence marker.
+            pending = [entry for entry in pending if entry.get("material") != material
+                       or (entry["stars"] not in levels and levels.keys() != expected)]
+            missing = set(unread.get(material, ()))
+            if counts is None:
+                counts = [0] * size
+                if inventory.get("coverage") == "partial":
+                    missing = expected.copy()
+            missing.difference_update(levels)
+            if missing:
+                unread[material] = sorted(missing)
+            else:
+                unread.pop(material, None)
+            for level, count in levels.items():
+                index = level - 1 if level else 0
+                counts[index] = count
+                if older and len(older) == size:
+                    older[index] = 0
+            items[material] = counts
+            if older is not None:
+                if any(older):
+                    carried[material] = older
+                else:
+                    carried.pop(material, None)
+        inventory["items"] = clean_inventory_items(items)
+        if unread:
+            inventory["unread_levels"] = unread
+        else:
+            inventory.pop("unread_levels", None)
+        if pending:
+            inventory["unresolved"] = pending
+        else:
+            inventory.pop("unresolved", None)
+        if not carried:
+            inventory.pop("carried", None)
+            inventory.pop("carried_at", None)
+        inventory["updated_at"] = stamp
+        record["updated_at"] = stamp
+        _write_record(key, record, root, inventory=True)
 
 
 def consume_inventory(key: str, used: Mapping[str, Mapping[int, int]], *, root: Path | None = None) -> list[str]:
@@ -332,9 +453,7 @@ def consume_inventory(key: str, used: Mapping[str, Mapping[int, int]], *, root: 
         if len(missing) == len(used):
             return missing  # nothing to take off: the record stays as it was, unwritten
         record["updated_at"] = _now()
-        path = record_path(key, root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(path, record)
+        _write_record(key, record, root, inventory=True)
     return missing
 
 
@@ -395,9 +514,7 @@ def apply_recipe_scan(key: str, unlocked: Mapping[str, int | None], locked: Iter
         if cooking_level is not None:
             record["cooking_level"] = cooking_level
         record["updated_at"] = stamp
-        path = record_path(key, root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(path, record)
+        _write_record(key, record, root)
     return record
 
 
@@ -434,9 +551,7 @@ def mark_unlocked(key: str, names: Iterable[str], *, explored: bool = False,
                 raise CuisineRecordError("料理记录条目过多。")
             record["collected_recipes"] = {"items": items, "updated_at": stamp}
         record["updated_at"] = stamp
-        path = record_path(key, root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(path, record)
+        _write_record(key, record, root)
     return record
 
 
@@ -459,9 +574,7 @@ def mark_collected(key: str, names: Iterable[str], *, root: Path | None = None) 
         stamp = _now()
         record["collected_recipes"] = {"items": items, "updated_at": stamp}
         record["updated_at"] = stamp
-        path = record_path(key, root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(path, record)
+        _write_record(key, record, root)
     return True
 
 

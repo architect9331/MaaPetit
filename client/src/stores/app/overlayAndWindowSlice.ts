@@ -44,18 +44,15 @@ export function normalizeFishingOverlaySettings(
     return { ...defaultFishingOverlaySettings };
   }
   const hasLegacyConfig = Object.keys(raw).length > 0;
-  // 方案 A：新用户（无历史配置）默认体验灵动岛 + 顶部居中；存量老用户配置（缺 uiMode）默认保留原版经典样式，零破坏迁移。
   const uiMode: FishingOverlaySettings['uiMode'] =
     raw.uiMode === 'classic' || raw.uiMode === 'dynamic-island'
       ? raw.uiMode
       : hasLegacyConfig
         ? 'classic'
         : defaultFishingOverlaySettings.uiMode;
-  const defaultPosition: FishingOverlayPosition =
-    uiMode === 'classic' ? 'top-right' : defaultFishingOverlaySettings.position;
   const position = VALID_OVERLAY_POSITIONS.includes(raw.position as FishingOverlayPosition)
     ? (raw.position as FishingOverlayPosition)
-    : defaultPosition;
+    : defaultFishingOverlaySettings.position;
   const showMode = raw.showMode === 'always' ? 'always' : 'fishing';
   const placementMode: FishingOverlaySettings['placementMode'] =
     raw.placementMode === 'desktop' ? 'desktop' : 'game';
@@ -264,7 +261,7 @@ export function createOverlayAndWindowSlice(set: AppStore['setState'], get: AppS
       set((state) => ({
         fishingOverlay: normalizeFishingOverlaySettings({
           ...state.fishingOverlay,
-          position: state.fishingOverlay.uiMode === 'dynamic-island' ? 'top-center' : 'top-right',
+          position: defaultFishingOverlaySettings.position,
           ...(state.fishingOverlay.placementMode === 'desktop'
             ? { desktopCustomX: undefined, desktopCustomY: undefined }
             : { customX: undefined, customY: undefined }),

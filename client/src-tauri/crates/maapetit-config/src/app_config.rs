@@ -98,6 +98,14 @@ impl Snapshot {
         self.notification.channels(&self.value)
     }
 
+    pub fn fertilizer_reminder_revision(&self) -> u64 {
+        self.notification.fertilizer
+    }
+
+    pub fn allows_fertilizer_at(&self, due_at: i64) -> bool {
+        self.notification.allows_fertilizer_at(&self.value, due_at)
+    }
+
     pub fn no_catch_revision(&self, instance: &str, task: &str) -> u64 {
         self.notification.no_catch(instance, task)
     }
@@ -120,10 +128,6 @@ impl Snapshot {
 
     pub fn bot_control_revision(&self) -> u64 {
         self.notification.control()
-    }
-
-    pub fn bot_authorization_revision(&self) -> u64 {
-        self.notification.bot_authorization()
     }
 }
 
@@ -415,11 +419,43 @@ impl AppConfigState {
         &self.data
     }
 
-    /// Return editable values only to the local desktop. Never publish this copy.
-    pub fn desktop_config(&self) -> Result<Value, String> {
+    /// Reject stale authenticated form values after another client changes or clears the proxy.
+    pub fn desktop_update_proxy(
+        &self,
+        supplied: Option<String>,
+        official_asset: bool,
+    ) -> Result<Option<String>, String> {
+        let saved = self.update_proxy()?;
+        let supplied = supplied
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        // Some download routes (e.g. MirrorChyan CDN) intentionally omit the
+        // proxy. Resolve first so an unavailable key cannot look like this opt-out.
+        if supplied.is_some() && supplied != saved {
+            return Err("代理配置已更改，请保存并重新加载后再试".into());
+        }
+        Ok(if official_asset { saved } else { supplied })
+    }
+
+    /// A locked proxy must stop the update before direct or system fallback.
+    pub fn update_proxy(&self) -> Result<Option<String>, String> {
+        self.ensure_available()?;
+        super::config_secrets::proxy::resolve(
+            self.project_name.as_deref().unwrap_or_default(),
+            &self.snapshot().value,
+        )
+    }
+
+    fn ensure_available(&self) -> Result<(), String> {
         if self.blocked {
             return Err(INVALID.into());
         }
+        Ok(())
+    }
+
+    /// Return editable values only to the local desktop. Never publish this copy.
+    pub fn desktop_config(&self) -> Result<Value, String> {
+        self.ensure_available()?;
         let snapshot = self.snapshot();
         let opened = open_lenient(
             self.project_name.as_deref().unwrap_or_default(),
@@ -451,6 +487,12 @@ impl AppConfigState {
         self.key.migrate(project, self.interface(), config)
     }
 
+    fn initialize_game_server(&self, config: &mut Value) {
+        if self._writer.is_some() {
+            initialize_game_server(config, crate::market_region::detect);
+        }
+    }
+
     /// Read configuration during construction.
     fn load_config(&mut self, data_dir: &Path) {
         let project_name = &self.project_name;
@@ -466,17 +508,19 @@ impl AppConfigState {
                         match parse_json(&content) {
                             Ok(mut config) if is_valid_mxu_config(&config) => {
                                 let original = config.clone();
+                                crate::renamed_tasks::migrate(&mut config);
                                 if let Err(error) = self.seal_loaded(&mut config) {
                                     log::error!("Configuration unavailable: {error}");
                                     self.blocked = true;
                                     return;
                                 }
+                                self.initialize_game_server(&mut config);
                                 if config != original && self._writer.is_some() {
                                     if let Err(error) = to_string_pretty(&config)
                                         .map_err(|e| e.to_string())
                                         .and_then(|text| atomic_write_config(&config_path, &text))
                                     {
-                                        log::error!("Cannot persist credential migration: {error}");
+                                        log::error!("Cannot persist configuration migration: {error}");
                                         self.blocked = true;
                                     }
                                 }
@@ -515,9 +559,15 @@ impl AppConfigState {
             );
         }
 
-        // 默认配置（第一次使用时）
-        *self.config.lock().unwrap_or_else(PoisonError::into_inner) =
-            Snapshot::from(default_config());
+        let mut config = default_config();
+        // Never overwrite a damaged or inaccessible profile with first-run defaults.
+        if self._writer.is_some() && matches!(config_path.try_exists(), Ok(false)) {
+            self.initialize_game_server(&mut config);
+            if let Err(error) = atomic_write_config(&config_path, &config.to_string()) {
+                log::warn!("Cannot persist initial game server: {error}");
+            }
+        }
+        *self.config.lock().unwrap_or_else(PoisonError::into_inner) = Snapshot::from(config);
     }
 
     /// 配置损坏时尝试从备份池恢复，成功返回恢复出的配置。
@@ -575,11 +625,13 @@ impl AppConfigState {
                 }
             };
 
+            crate::renamed_tasks::migrate(&mut parsed);
             if let Err(error) = self.seal_loaded(&mut parsed) {
                 log::error!("Backup credentials unavailable: {error}");
                 self.blocked = true;
                 return None;
             }
+            self.initialize_game_server(&mut parsed);
             let content = to_string_pretty(&parsed).ok()?;
             // 写回磁盘，让随后读盘的前端直接拿到好文件；写失败也仍然可以用内存里这份
             if let Err(e) = atomic_write_config(config_path, &content) {
@@ -702,12 +754,30 @@ impl AppConfigState {
         }
         let project = self.project_name.as_deref().unwrap_or_default();
         let Prepared {
-            config,
+            mut config,
             status,
             backup_required,
         } = self
             .key
             .prepare(project, self.interface(), &current.value, change)?;
+        let current_channels = current.value["settings"]["externalNotification"]["configs"]
+            .as_array()
+            .map_or(0, Vec::len);
+        let incoming_channels = config["settings"]["externalNotification"]["configs"]
+            .as_array()
+            .map_or(0, Vec::len);
+        if incoming_channels > crate::MAX_NOTIFICATION_CHANNELS
+            && (current_channels <= crate::MAX_NOTIFICATION_CHANNELS
+                || incoming_channels > current_channels)
+        {
+            return Err(Invalid("通知渠道数量超过上限（最多 64 个）"));
+        }
+        // Older clients can save unrelated edits without either region field.
+        if crate::configured_server(&config).is_none() {
+            if let Some(server) = crate::configured_server(&current.value) {
+                config["settings"]["gameServer"] = Value::from(server);
+            }
+        }
         let next = revision.checked_add(1).ok_or(Invalid("版本已耗尽"))?;
         let data_path = &self.data;
         let project_name = &self.project_name;
@@ -755,14 +825,16 @@ impl AppConfigState {
             self.rolling_backup(Path::new(&data_path), &config_filename, &config_path);
         }
 
+        let notification = current
+            .notification
+            .advance(&current.value, &config, project, next);
+        notification.persist_fertilizer_since(&mut config);
         let content = to_string_pretty(&config).map_err(|e| format!("序列化配置失败: {}", e))?;
 
         let mut updated = Snapshot {
             revision: next,
             webhooks: Default::default(),
-            notification: current
-                .notification
-                .advance(&current.value, &config, project, next),
+            notification,
             value: Arc::new(config),
         };
         self.prune_webhook_access(&mut current, &updated)?;
@@ -808,10 +880,11 @@ impl AppConfigState {
         if found.path.canonicalize()? != expected || !found.path.is_file() {
             return Err(PermissionDenied.into());
         }
-        let config: Value = parse_json_bytes(&read(expected)?)?;
+        let mut config: Value = parse_json_bytes(&read(expected)?)?;
         if !is_valid_mxu_config(&config) {
             return Err(InvalidData.into());
         }
+        crate::renamed_tasks::migrate(&mut config);
         Ok(config)
     }
 
@@ -856,6 +929,12 @@ impl AppConfigState {
 /// 与前端 configService.ts 保持一致，避免进程在写入中途被杀时把配置文件截断为 0 字节。
 fn atomic_write_config(config_path: &Path, content: &str) -> Result<(), String> {
     write_atomic(config_path, content).map_err(|e| format!("写入配置文件失败: {}", e))
+}
+
+fn initialize_game_server(config: &mut Value, detect: impl FnOnce() -> &'static str) {
+    if crate::configured_server(config).is_none() {
+        config["settings"]["gameServer"] = Value::from(detect());
+    }
 }
 
 fn default_config() -> Value {
@@ -1249,6 +1328,68 @@ fn strip_jsonc_comments(content: &str) -> String {
 }
 
 #[cfg(test)]
+mod server_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn configured_profiles_skip_host_detection() {
+        for (settings, expected) in [
+            (json!({"gameServer":"cn","aggregatorSource":"gameta_us"}), "cn"),
+            (json!({"gameServer":"eu","aggregatorSource":"auto"}), "eu"),
+            (json!({"aggregatorSource":"cn"}), "cn"),
+            (json!({"gameServer":"bad","aggregatorSource":"gameta_us"}), "us"),
+        ] {
+            let mut config = default_config();
+            config["settings"] = settings;
+            initialize_game_server(&mut config, || panic!("unexpected host detection"));
+            assert_eq!(crate::game_server(&config), expected);
+        }
+    }
+
+    #[test]
+    fn automatic_market_becomes_a_single_host_choice() {
+        for source in [None, Some("auto"), Some("unknown")] {
+            let mut config = default_config();
+            if let Some(source) = source {
+                config["settings"]["aggregatorSource"] = Value::from(source);
+            }
+            initialize_game_server(&mut config, || "cht");
+            initialize_game_server(&mut config, || panic!("detected twice"));
+            assert_eq!(config["settings"]["gameServer"], "cht");
+        }
+    }
+
+    #[test]
+    fn legacy_saves_preserve_the_clock_but_can_supply_a_market() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AppConfigState::acquire(dir.path(), dir.path()).unwrap();
+        let mut explicit = default_config();
+        explicit["settings"]["gameServer"] = json!("eu");
+        store.commit(0, explicit).unwrap();
+        store.commit(1, default_config()).unwrap();
+        assert_eq!(crate::game_server(&store.snapshot().value), "eu");
+        let mut legacy = default_config();
+        legacy["settings"]["aggregatorSource"] = json!("gameta_asia");
+        store.commit(2, legacy).unwrap();
+        assert_eq!(crate::game_server(&store.snapshot().value), "asia");
+    }
+
+    #[test]
+    fn fresh_profile_persists_the_same_server_for_desktop_and_web() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = AppConfigState::acquire(root, root).unwrap();
+        let server = store.snapshot().value["settings"]["gameServer"].clone();
+        assert!(server.is_string());
+        assert_eq!(store.web_config()["config"]["settings"]["gameServer"], server);
+        drop(store);
+        let reopened = AppConfigState::open(root, root);
+        assert_eq!(reopened.snapshot().value["settings"]["gameServer"], server);
+    }
+}
+
+#[cfg(test)]
 mod backup_sanitize_tests {
     use super::sanitize_backup_content;
 
@@ -1349,6 +1490,115 @@ mod transaction_tests {
     }
 
     #[test]
+    fn proxy_routes_preserve_opt_out_and_reject_stale_or_locked_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let state = AppConfigState::acquire(root, root).unwrap();
+        assert_eq!(state.update_proxy().unwrap(), None);
+
+        let mut plain_config = default_config();
+        plain_config["settings"]["proxy"] = serde_json::json!({"url": serde_json::Value::Null});
+        state.commit(0, plain_config).unwrap();
+        assert_eq!(state.update_proxy().unwrap(), None);
+
+        let mut blank_config = default_config();
+        blank_config["settings"]["proxy"] = serde_json::json!({"url": "   "});
+        state.commit(1, blank_config).unwrap();
+        assert_eq!(state.update_proxy().unwrap(), None);
+
+        let mut unauth_config = default_config();
+        let plain_url = "http://localhost:8080";
+        unauth_config["settings"]["proxy"] = serde_json::json!({"url": plain_url});
+        state.commit(2, unauth_config).unwrap();
+        assert_eq!(state.update_proxy().unwrap().as_deref(), Some(plain_url));
+        assert_eq!(state.desktop_update_proxy(None, false).unwrap(), None);
+        assert_eq!(
+            state.desktop_update_proxy(None, true).unwrap().as_deref(),
+            Some(plain_url)
+        );
+
+        let mut config = default_config();
+        let url = "http://user:dummy@localhost:8080";
+        config["settings"]["proxy"] = serde_json::json!({"url": format!("  {url}  ")});
+        state.commit(3, config).unwrap();
+        assert_eq!(state.update_proxy().unwrap().as_deref(), Some(url));
+        assert_eq!(state.desktop_update_proxy(None, false).unwrap(), None);
+        assert_eq!(
+            state
+                .desktop_update_proxy(Some(format!(" {url} ")), false)
+                .unwrap()
+                .as_deref(),
+            Some(url)
+        );
+        assert!(state
+            .desktop_update_proxy(Some("http://elsewhere:80".into()), false)
+            .is_err());
+        assert_eq!(
+            state.desktop_update_proxy(None, true).unwrap().as_deref(),
+            Some(url)
+        );
+        let updated_url = "http://user:dummy@another:9000";
+        let mut edit = state.desktop_config().unwrap()["config"].take();
+        edit["settings"]["proxy"]["url"] = updated_url.into();
+        state.save_desktop(4, edit, false).unwrap();
+        assert_eq!(state.update_proxy().unwrap().as_deref(), Some(updated_url));
+        let mut stored = (*state.snapshot().value).clone();
+        assert!(!stored.to_string().contains("dummy"));
+        assert!(!state.web_config().to_string().contains("enc:v2:"));
+        state.commit(5, default_config()).unwrap();
+        assert!(state
+            .desktop_update_proxy(Some(updated_url.into()), false)
+            .is_err());
+        drop(state);
+
+        stored["settings"]["proxy"]["url"] = serde_json::json!("enc:v2:damaged");
+        let path = root.join("config").join(make_config_filename(None));
+        stored["settings"]["externalNotification"] = serde_json::json!({"configs":[
+            {"type":"qqBot","id":"qq","appSecret":"enc:v2:unavailable"}
+        ]});
+        let mut legacy = stored.clone();
+        legacy["settings"]["proxy"]["url"] = url.into();
+        write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let mixed = AppConfigState::acquire(root, root).unwrap();
+        assert!(mixed.update_proxy().is_err());
+        drop(mixed);
+        write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        let locked = AppConfigState::acquire(root, root).unwrap();
+        assert!(locked.update_proxy().is_err());
+        assert!(locked.desktop_update_proxy(None, false).is_err());
+        assert!(locked.desktop_update_proxy(None, true).is_err());
+        assert!(locked
+            .desktop_update_proxy(Some(url.into()), false)
+            .is_err());
+        let mut locked_edit = locked.desktop_config().unwrap()["config"].take();
+        locked_edit["settings"]["proxy"]["url"] = "http://user:other@another:9000".into();
+        assert!(matches!(
+            locked.save_desktop(0, locked_edit, true),
+            Err(CommitError::Invalid(_))
+        ));
+        drop(locked);
+
+        write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "version": "1.0",
+                "settings": {
+                    "externalNotification": {
+                        "configs": [{"type": "customWebhook", "id": "bad", "url": "enc:v1:!!!"}]
+                    }
+                },
+                "instances": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let blocked = AppConfigState::acquire(root, root).unwrap();
+        assert!(blocked.blocked);
+        assert!(blocked.update_proxy().is_err());
+        assert!(blocked.desktop_update_proxy(None, false).is_err());
+    }
+
+    #[test]
     fn concurrent_edits_commit_only_one_generation() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1413,6 +1663,53 @@ mod ownership {
         assert!(AppConfigState::acquire(&dir, &dir).is_err());
         drop(first);
         drop(AppConfigState::acquire(&dir, &dir).unwrap());
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn commit_rejects_oversized_notification_channel_list() {
+        let dir = temp_dir().join(format!(
+            "maapetit-channel-limit-commit-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        let make_config = |count: usize| {
+            let configs: Vec<Value> = (0..count)
+                .map(|i| {
+                    serde_json::json!({
+                        "id": format!("hook-{i}"),
+                        "type": "customWebhook",
+                        "url": format!("https://example.com/{i}"),
+                        "body": "{}"
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "version": "1.0",
+                "instances": [],
+                "settings": {
+                    "externalNotification": {
+                        "delivery": {"enable": true},
+                        "configs": configs
+                    }
+                }
+            })
+        };
+        assert!(matches!(
+            store.commit(0, make_config(500)),
+            Err(CommitError::Invalid(_))
+        ));
+        assert!(matches!(
+            store.commit(0, make_config(crate::MAX_NOTIFICATION_CHANNELS + 1)),
+            Err(CommitError::Invalid(_))
+        ));
+        assert_eq!(store.snapshot().revision, 0);
+        let rev = store
+            .commit(0, make_config(crate::MAX_NOTIFICATION_CHANNELS))
+            .unwrap();
+        assert_eq!(rev, 1);
+        drop(store);
         remove_dir_all(dir).unwrap();
     }
 }

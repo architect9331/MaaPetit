@@ -16,6 +16,7 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 export function AggregatorDialog({
   title,
+  headerMeta,
   children,
   footer,
   onClose,
@@ -25,6 +26,7 @@ export function AggregatorDialog({
   width = 620,
 }: {
   title: ReactNode;
+  headerMeta?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
@@ -43,6 +45,7 @@ export function AggregatorDialog({
       onBackdropBlocked={onBackdropBlocked}
       width={width}
       title={title}
+      headerMeta={headerMeta}
       closeLabel={t('common.close')}
       bodyClassName="space-y-4"
       footer={footer}

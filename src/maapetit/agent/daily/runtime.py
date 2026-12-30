@@ -24,8 +24,9 @@ from maapetit.agent.game_view import (
 )
 from maapetit.agent.message_log import write_message
 from maapetit.agent.model_metrics import run_with_metrics
-from maapetit.agent.navigation.controller import ForegroundInput, Win32ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
-from maapetit.agent.task_control import active_session, task_time
+from maapetit.agent.navigation.controller import ForegroundInput, MAX_WAIT_SECONDS, Win32ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
+from maapetit.agent.navigation.models import NavigationError
+from maapetit.agent.task_control import TaskStopped, active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
 from maapetit.agent.zh_text import normalize_zh_ocr, zh_text_matches
 from maapetit.paths import app_root
@@ -122,7 +123,7 @@ def _extract_ocr_hits(detail: RecognitionDetail | None, *, unfiltered: bool = Fa
 
 
 def capture_original_frame(controller: Controller | None, reference: Frame) -> Frame | None:
-    """Return unscaled game content without letterbox bars, or None for normal capture."""
+    """Return unscaled game content without the bars around it, or None for normal capture."""
     if controller is None:
         return None
     session = active_session()
@@ -150,9 +151,11 @@ def capture_original_frame(controller: Controller | None, reference: Frame) -> F
 
     if raw is None or raw.shape != (height, width, 3):
         return None
-    if width * 10 == height * 16:
+    if width * 9 != height * 16:
         # Both UID masking and toast detection use coordinates relative to the game content.
-        viewport, _ = parse_game_frame(raw, DisplayProfile.FULLSCREEN)
+        viewport, _ = parse_game_frame(raw)
+        if width * 9 > height * 16:
+            return raw[:, viewport.left:viewport.left + viewport.content_size[0]]
         return raw[viewport.top:viewport.top + viewport.height]
     return raw
 
@@ -163,11 +166,22 @@ class PopupCooldowns:
     retry_after: dict[str, float] = field(default_factory=dict)
 
 
+def _wheel_tick(runtime: Runtime, adapter: Win32ForegroundInput, x: int, y: int, dy: int) -> bool:
+    point = runtime.cursor_position()
+    if runtime.stopped or point is None or max(abs(point[0] - x), abs(point[1] - y)) > 5:
+        return False
+    if not adapter.wheel_tick(dy):
+        return False
+    video_annotations.publish_input(video_annotations.Input.SCROLL, dy, (x, y))
+    return True
+
+
 class Runtime:
     retry_empty_capture = False
     display_profile = DisplayProfile.WINDOWED
     frame_viewport: GameViewport | None = None
     _viewport_generation: int | None = None
+    passive_frame_poll: Callable[[Frame], bool] | None = None
 
     def __init__(self, context, *, allow_background: bool = False):
         self.context = context
@@ -197,6 +211,18 @@ class Runtime:
         if session is not None:
             return session.stopped()
         return bool(self.context.tasker.stopping)
+
+    def check_stopped(self) -> None:
+        if self.stopped:
+            raise TaskStopped("任务已停止。")
+
+    def recheck_stopped(self) -> None:
+        """`check_stopped` with the question asked anew: the session keeps an answer for a moment,
+        and that may be from just before the stop."""
+        session = active_session()
+        if session is not None:
+            session.stopped(fresh=True)  # replaces the kept answer
+        self.check_stopped()
 
     def _sync_session_background(self) -> None:
         session = active_session()
@@ -231,6 +257,11 @@ class Runtime:
         if seconds > 0:
             self._sync_session_background()
             task_time.sleep(seconds)
+
+    def poll_passive_frame(self, frame: Frame) -> bool:
+        """Run an action-attached passive frame watcher; True means use a fresh frame."""
+        poll = self.passive_frame_poll
+        return bool(poll(frame)) if poll is not None else False
 
     def log(
         self, text: str, *, detail: bool = False, after_stop: bool = False,
@@ -274,6 +305,9 @@ class Runtime:
             job.wait()
             frame = self.controller.cached_image if job.succeeded else None
         elapsed_ms = (_wall_time.perf_counter() - t0) * 1000.0
+        if frame is None or frame.size == 0:
+            # A stop cancels the screenshot under way: that is no missing picture.
+            self.recheck_stopped()
         if session is not None and stop_on_bad_frame:
             viewport, valid_frame = session.parse_frame(frame)
         else:
@@ -400,7 +434,40 @@ class Runtime:
         self.sleep(.55)
         return commit
 
-    def cursor_position(self) -> tuple[int, int] | None:
+    def primary_pointer(self, viewport: GameViewport, close_key: int) -> tuple[bool, tuple[int, int] | None] | None:
+        """Sample the foreground pointer without capturing or sending input."""
+        from maapetit.agent.mouse_guard import is_any_key_down
+
+        adapter = self._foreground_input()
+        if not adapter.foreground():
+            return None
+        if isinstance(adapter, Win32ForegroundInput):
+            if is_any_key_down((close_key,)):
+                return None
+            primary = 2 if adapter.user32.GetSystemMetrics(23) else 1  # SM_SWAPBUTTON
+            down = is_any_key_down((primary,))
+            return None if down is None else (down, self.cursor_position(viewport))
+
+        from maapetit.agent.mac.input import MacForegroundInput
+        from maapetit.agent.mac import keys, window
+
+        if not isinstance(adapter, MacForegroundInput) or window.Quartz is None:
+            return None
+        q = window.Quartz
+        rect = window.bounds(adapter._mac.window_id)
+        if not rect or min(rect[2:]) <= 0:
+            return None
+        key = keys.to_cgkeycode(close_key)
+        if key is not None and q.CGEventSourceKeyState(q.kCGEventSourceStateCombinedSessionState, key):
+            return None
+        down = q.CGEventSourceButtonState(q.kCGEventSourceStateCombinedSessionState, q.kCGMouseButtonLeft)
+        point = q.CGEventGetLocation(q.CGEventCreate(None))
+        w, h = viewport.frame_size
+        x = round((point.x - rect[0]) * w / rect[2])
+        y = round((point.y - rect[1]) * h / rect[3])
+        return bool(down), viewport.to_reference(x, y)
+
+    def cursor_position(self, viewport: GameViewport | None = None) -> tuple[int, int] | None:
         """Read the foreground game's pointer in the same reference coordinates as move()."""
         import ctypes
         from ctypes import wintypes
@@ -418,9 +485,34 @@ class Runtime:
                     and user.GetClientRect(adapter.hwnd, ctypes.byref(rect))
                     and 0 <= point.x < rect.right and 0 <= point.y < rect.bottom):
                 return None
-        viewport = self._input_viewport()
+        viewport = viewport or self._input_viewport()
         w, h = viewport.frame_size
         return viewport.to_reference(round(point.x*w/rect.right), round(point.y*h/rect.bottom))
+
+    @contextmanager
+    def foreground_click(self, x: int, y: int) -> Generator[None, None, None]:
+        """Process an already captured frame while the controller completes one click."""
+        self._foreground_guard(require_foreground=True)
+        self.check_stopped()
+        # Maa's default click holds for 50 ms. For feedback-driven controls
+        # submit the release immediately and always drain it, even on stop.
+        cx, cy = self._input_viewport().to_capture(x, y)
+        try:
+            if not self.controller.post_touch_down(cx, cy).wait().succeeded:
+                raise NavigationError("无法按下鼠标")
+        except BaseException:
+            self.controller.post_touch_up().wait()
+            raise
+        release = self.controller.post_touch_up()
+        try:
+            yield
+        finally:
+            succeeded = release.wait().succeeded
+            if succeeded:
+                video_annotations.publish("click", [(x, y)])
+        self.check_stopped()
+        if not succeeded:
+            raise NavigationError("前台点击失败")
 
     def click(self, x: int, y: int, *, post_delay: float = 0.45, hold_alt: bool = False) -> bool:
         self._foreground_guard()
@@ -568,14 +660,18 @@ class Runtime:
             return False
         self.sleep(.1)
         for _ in range(steps):
-            point = self.cursor_position()
-            if self.stopped or point is None or max(abs(point[0] - x), abs(point[1] - y)) > 5:
+            if not _wheel_tick(self, adapter, x, y, dy):
                 return False
-            if not adapter.wheel_tick(dy):
-                return False
-            video_annotations.publish_input(video_annotations.Input.SCROLL, dy, (x, y))
             self.sleep(.075)
         return True
+
+    def scroll_hovered(self, x: int, y: int, *, dy: int) -> bool:
+        """Send one wheel event without moving or sleeping. Verify focus and pointer first."""
+        from maapetit.agent.navigation.controller import Win32ForegroundInput
+
+        self._foreground_guard(require_foreground=True)
+        adapter = self._foreground_input()
+        return isinstance(adapter, Win32ForegroundInput) and _wheel_tick(self, adapter, x, y, dy)
 
     def scroll(
         self,
@@ -718,6 +814,44 @@ class Runtime:
         with adapter.pressed_many(keys):
             yield adapter
 
+    def play_key_timeline(self, actions: Sequence[tuple[int, str, str]]) -> None:
+        """Play a sorted sequence of ``(at_ms, 'down' | 'up', key_name)`` events."""
+        if not actions:
+            return
+        self._sync_session_background()
+        adapter = self._foreground_input()
+        bindings = {key: parse_key(key) for _, _, key in actions}
+        for key, binding in bindings.items():
+            if binding.kind != "key":
+                raise ValueError(f"Unsupported non-key binding for music timeline: {key}")
+        held: set[int] = set()
+        origin = _wall_time.monotonic()
+        try:
+            for at_ms, kind, key in actions:
+                target_s = at_ms / 1000.0
+                remaining = target_s - (_wall_time.monotonic() - origin)
+                while remaining > MAX_WAIT_SECONDS:
+                    adapter.wait(MAX_WAIT_SECONDS)
+                    remaining = target_s - (_wall_time.monotonic() - origin)
+                if remaining > 0:
+                    adapter.wait(remaining)
+                code = bindings[key].code
+                if kind == "down":
+                    # Track before pressing so a failed or interrupted down is still released.
+                    held.add(code)
+                    adapter.press_key(code)
+                elif kind == "up":
+                    adapter.release_key(code)
+                    held.discard(code)
+        finally:
+            for code in list(held):
+                try:
+                    adapter.release_key(code)
+                except Exception:
+                    pass
+                finally:
+                    held.discard(code)
+
     def ocr(
         self,
         *,
@@ -727,8 +861,12 @@ class Runtime:
         unfiltered: bool = False,
     ) -> list[OCRHit]:
         source = self.capture() if frame is None else frame
-        search = self._search_roi(roi, anchor)
-        image, ocr_roi, scale_back = _desquash_ocr_input(source, search, self.capture_horizontal_scale)
+        if anchor == "natural":
+            # Supplied image already has the game's natural pixel proportions.
+            image, ocr_roi, scale_back = source, list(roi), 1.0
+        else:
+            search = self._search_roi(roi, anchor)
+            image, ocr_roi, scale_back = _desquash_ocr_input(source, search, self.capture_horizontal_scale)
         override = {
             "MaaPetit_Daily_OCR": {
                 "roi": ocr_roi,

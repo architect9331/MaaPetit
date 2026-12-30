@@ -1,3 +1,5 @@
+import { toServerDate, type GameServer } from '@/types/config';
+import { useAppStore } from '@/stores/appStore';
 import { sessionStrategies } from '@/utils/fishingStrategy';
 import { FishingLayout } from './fishing/FishingLayout';
 import { useStatsTab } from '@/hooks/useStatsTab';
@@ -219,18 +221,18 @@ function isChineseUi(): boolean {
   return uiLanguage().toLowerCase().startsWith('zh');
 }
 
-export function formatTimeOnly(iso?: string | null): string {
+export function formatTimeOnly(iso?: string | null, server?: GameServer): string {
   if (!iso) return '--:--:--';
-  const date = new Date(iso);
+  const date = toServerDate(Date.parse(iso), server);
   if (Number.isNaN(date.getTime())) return iso.slice(11, 19) || iso;
-  return date.toLocaleTimeString(uiLanguage(), { hour12: false });
+  return date.toLocaleTimeString(uiLanguage(), { hour12: false, timeZone: 'UTC' });
 }
 
-export function formatDateTime(iso?: string | null): string {
+export function formatDateTime(iso?: string | null, server?: GameServer): string {
   if (!iso) return i18n.t('stats.fishing.noRecord');
-  const date = new Date(iso);
+  const date = toServerDate(Date.parse(iso), server);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(uiLanguage(), { hour12: false });
+  return date.toLocaleString(uiLanguage(), { hour12: false, timeZone: 'UTC' });
 }
 
 type ChartMetric = FishingChartMetric;
@@ -328,7 +330,8 @@ export function FishingReportPanel({
   const num = (val: number) => val.toLocaleString(lang);
   const fishName = (name: string) => localizedCreatureName(name, lang);
   const T = (key: string, vars?: Record<string, unknown>) => t(`stats.fishing.panel.${key}`, vars);
-  const todayKey = petitServerDayKey();
+  const server = useAppStore(state => state.gameServer);
+  const todayKey = petitServerDayKey(Date.now(), server);
   const daysMap = useMemo(() => data?.stats?.days ?? {}, [data?.stats?.days]);
   const availableDayKeys = useMemo(() => Object.keys(daysMap).sort(), [daysMap]);
 
@@ -693,6 +696,7 @@ export function FishingReportPanel({
   const scopeSnapshot = useMemo(
     () =>
       buildFishingScopeSnapshot({
+        server,
         scope: timeScope,
         runId,
         daysMap,
@@ -703,7 +707,7 @@ export function FishingReportPanel({
         fishFilter,
         profitSettings,
       }),
-    [data?.stats?.totals, daysMap, fishFilter, knownFishRarity, monthKey, profitSettings, runId, timeScope, todayKey],
+    [data?.stats?.totals, daysMap, fishFilter, knownFishRarity, monthKey, profitSettings, runId, timeScope, todayKey, server],
   );
 
   const scopeBadgeCounts = useMemo(() => {
@@ -1028,7 +1032,7 @@ export function FishingReportPanel({
                 <Sparkles className="h-3 w-3 text-accent" aria-hidden="true" />
                 <span>
                   {timeScope === 'session' && scopeSnapshot.latestSession
-                    ? `${formatTimeOnly(scopeSnapshot.latestSession.started_at)} · ${MODE_META[scopeSnapshot.latestSession.mode as FishingMode]?.shortLabel ?? scopeSnapshot.latestSession.mode}`
+                    ? `${formatTimeOnly(scopeSnapshot.latestSession.started_at, server)} · ${MODE_META[scopeSnapshot.latestSession.mode as FishingMode]?.shortLabel ?? scopeSnapshot.latestSession.mode}`
                     : timeScope === 'month'
                       ? formatMonthLabel(monthKey)
                       : timeScope === 'today'
@@ -1330,13 +1334,13 @@ export function FishingReportPanel({
                                 <span className="inline-flex items-center gap-0.5 shrink-0">
                                   {hasRadiantFish && (
                                     <span
-                                      className="h-1.5 w-1.5 rounded-full bg-fuchsia-500"
+                                      className="h-1.5 w-1.5 rounded-full bg-radiant"
                                       data-mp-tooltip={T('calendar.dotRadiant', { n: s!.radiant_catches })}
                                     />
                                   )}
                                   {(hasGoldFish || hasGoldShadow) && (
                                     <span
-                                      className="h-1.5 w-1.5 rounded-full bg-amber-500"
+                                      className="h-1.5 w-1.5 rounded-full bg-gold"
                                       data-mp-tooltip={
                                         hasGoldFish
                                           ? hasGoldShadow
@@ -1348,7 +1352,7 @@ export function FishingReportPanel({
                                   )}
                                   {hasPurpleFish && (
                                     <span
-                                      className="h-1.5 w-1.5 rounded-full bg-purple-500"
+                                      className="h-1.5 w-1.5 rounded-full bg-purple"
                                       data-mp-tooltip={T('calendar.dotPurple', { n: rc.purple })}
                                     />
                                   )}
@@ -1533,9 +1537,9 @@ export function FishingReportPanel({
                         const rarity = getFishRarity(name, knownFishRarity[name]);
                         const dotClass =
                           rarity === 'gold'
-                            ? 'bg-amber-400'
+                            ? 'bg-gold'
                             : rarity === 'purple'
-                              ? 'bg-purple-400'
+                              ? 'bg-purple'
                               : 'bg-text-muted/60';
                         return {
                           value: name,
@@ -1768,9 +1772,9 @@ export function FishingReportPanel({
                         >
                           <div className="flex flex-wrap items-center gap-2 text-reading">
                             <span className="font-mono text-xs text-text-muted">
-                              {formatTimeOnly(session.started_at)}
+                              {formatTimeOnly(session.started_at, server)}
                               {sessionEndTime
-                                ? ` – ${formatTimeOnly(sessionEndTime)}`
+                                ? ` – ${formatTimeOnly(sessionEndTime, server)}`
                                 : session.status === 'running'
                                   ? ` – ${T('sessions.running')}`
                                   : ''}

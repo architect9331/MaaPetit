@@ -250,6 +250,15 @@ class IngredientTest(unittest.TestCase):
         frame[256:262, 155:160] = (45, 50, 70)
         self.assertIs(quantity_has_digit(frame, center), True)
 
+    def test_the_tip_of_a_tail_is_no_number(self):
+        frame, center = np.full((720, 1280, 3), PANEL, np.uint8), (204, 300)
+        cv2.circle(frame, center, 29, SWATCHES[2], -1)
+        x, y = center
+        frame[y + 13:y + 15, x + 19:x + 21] = (40, 60, 80)  # 4 dark pixels
+        self.assertIs(quantity_has_digit(frame, center), False)
+        frame[y + 11:y + 25, x + 22:x + 40] = (0, 200, 250)  # the pointer lies over the spot
+        self.assertIsNone(quantity_has_digit(frame, center))
+
     def test_counts(self):
         for text, count in (("12", 12), ("", 0), ("x3", 0), ("12345", 0)):
             with self.subTest(text=text):

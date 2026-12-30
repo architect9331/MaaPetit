@@ -17,6 +17,7 @@ import { useExportLogs } from '@/utils/useExportLogs';
 import { IntegritySupportNotice } from '@/components/shell/IntegrityNotice';
 import { ExportLogsModal } from './system/ExportLogsModal';
 import { FeedbackScreenshots } from './FeedbackScreenshots';
+import { SettingsLinkBanner } from './SettingsLinkBanner';
 
 async function readFailureNodes(failure?: FailureFeedback): Promise<FeedbackNode[]> {
   if (!failure?.startedAt || !failure.failedAt || !failure.taskId || !failure.phase) return [];
@@ -106,6 +107,13 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
           )}
         </div>
       </div>
+      {show() && (
+        <SettingsLinkBanner
+          text={t('settings.banners.feedbackToLogs')}
+          actionLabel={t('settings.nav.logs')}
+          targetSection="logs"
+        />
+      )}
       <IntegritySupportNotice />
       {failure && (
         <div className="mp-card p-3 text-reading leading-5">

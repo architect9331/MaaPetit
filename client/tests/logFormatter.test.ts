@@ -194,6 +194,13 @@ describe('conservative redaction', () => {
     expect(redactSensitiveText('chat_id=-1234 messageThreadId=987 botToken=broken')).toBe('chat_id=*** messageThreadId=*** botToken=***');
   });
 
+  it('masks Bark device keys and api.day.app key paths', () => {
+    const key = 'SyntheticBarkDeviceKey22';
+    expect(redactSensitiveText('https://api.day.app/' + key + '/title')).not.toContain(key);
+    expect(redactSensitiveText('device_key=' + key + ' deviceKey=' + key)).toBe('device_key=*** deviceKey=***');
+    expect(formatLogArg({ deviceKey: key, level: 'timeSensitive' })).toBe('{ deviceKey: ***, level: timeSensitive }');
+  });
+
   it('does not mangle ordinary paths, UUIDs, hashes or task names', () => {
     const ordinary =
       'C:/Users/alice/MaaPetit/tasks/daily/UUID-1234-5678-90ab-cdef-1234567890ab/task.json sha256:9f86d081884c7d659a2feaa0c55ad015';

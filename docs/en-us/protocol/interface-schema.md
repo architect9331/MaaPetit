@@ -84,7 +84,7 @@ MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a
 - `display_short_side: 720` instructs MaaFramework to scale captured frames so the shorter dimension equals `720` pixels (`1280x720` on `16:9` windows).
 - On Windows, `permission_required: true` prompts elevation checks when the game runs as Administrator. When HDR capture (`hdrCaptureMode = auto` on an active HDR display, or `force`) is enabled in the desktop client, Rust wraps the underlying `Win32` controller with a `MaaCustomControllerCreate` proxy that replaces 8-bit `FramePool` capture with WGC FP16 + GPU tone mapping while forwarding `Seize` mouse and keyboard calls unchanged.
 - On Linux, both controllers set `use_win32_vk_code: true` so MaaFramework translates Win32 virtual-key codes to Linux `evdev` keycodes; `petit_linux_gamescope` discovers Gamescope PipeWire + `libei` EIS sockets automatically, while `petit_linux_portal` opens an `xdg-desktop-portal` ScreenCast stream and sends input via `/dev/uinput`.
-- On non-Windows hosts, when `agent.child_exec` (`"./python/python.exe"`) does not exist on disk, `maa_agent.rs` resolves the interpreter in order: `MAAPETIT_PYTHON` -> `./python/bin/python3` -> `./python/bin/python` -> `./.venv/bin/python3` -> `./venv/bin/python3` -> `python3` on `PATH`, preserving the Windows portable layout and HTTP trusted-agent allowlist.
+- On non-Windows hosts, when `agent.child_exec` (`"./python/python.exe"`) does not exist on disk, `crates/maapetit-maa/src/agent.rs` resolves the interpreter in order: `MAAPETIT_PYTHON` -> `./python/bin/python3` -> `./python/bin/python` -> `./.venv/bin/python3` -> `./venv/bin/python3` -> `python3` on `PATH`, preserving the Windows portable layout and HTTP trusted-agent allowlist.
 
 ### Localization (`$i18n_key`) Resolution
 
@@ -146,7 +146,7 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `DailyClaims` | Daily Claims | `Gift` | `claim_mail` (`true`), `claim_events` (`true`), `claim_footprints` (`true`), `claim_encyclopedia` (`true`), `close_game` (`false`) |
 | `InlandLakeFishing` | Pond Auto-Fishing | `Compass` | `fishing_inland_lake` (`true`), `close_game` (`false`) |
 | `AutoCook` | Auto-Cooking | `ChefHat` | `auto_cook` (`true`), `close_game` (`false`) |
-| `TreeChopping` | Auto Tree Chopping | `TreePine` | `tree_chopping` (`true`), `close_game` (`false`) |
+| `TreeChopping` | Auto Tree Chopping | `TreePine` | `tree_chopping` (`true`), `tree_chopping_pickup` (`false`), `close_game` (`false`) |
 | `CoastalFishing` | Coastal Patrol Fishing | `Compass` | `fishing_coastal` (`true`), `close_game` (`false`) |
 | `BazaarBridgeFishing` | Bazaar Bridge Fishing | `Compass` | `fishing_bazaar_bridge` (`true`), `close_game` (`false`) |
 
@@ -167,21 +167,21 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `redeem_codes` | `tasks/Routine.json` | `MaaPetit_RedeemCodes` | `routine` | `false` | `Redeem_UseBuiltin`, `Redeem_Codes` |
 | `fishing_coastal` | `tasks/Fishing.json` | `MaaPetit_CoastalFishing` | `periodic` | `false` | `CoastalFishing_MaxCatches`, `CoastalFishing_CustomStop`, `CoastalFishing_AutoRecover`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
 | `fishing_bazaar_bridge` | `tasks/Fishing.json` | `MaaPetit_BazaarBridgeFishing` | `periodic` | `false` | `BazaarFishing_MaxCatches`, `BazaarFishing_AvoidCompetition`, `BazaarFishing_AutoEat`, `BazaarFishing_RecordHarvest` |
-| `auto_cook` | `tasks/Cooking.json` | `MaaPetit_AutoCook` | `periodic` | `false` | `AutoCook_MaxQuality`, `AutoCook_MaxRounds` |
+| `auto_cook` | `tasks/Cooking.json` | `MaaPetit_AutoCook` | `periodic` | `false` | `AutoCook_Scope` (case `selected` reveals `AutoCook_MaxRounds`, case `plan` reveals `AutoCook_Plan`, `AutoCook_MaxStars`, `AutoCook_Reserve`), `AutoCook_MaxQuality`, `AutoCook_MaxBatch`, `AutoCook_StopWhenFull`, `AutoCook_MiracleFeastScreenshot` |
+| `value_cook` | `tasks/Cooking.json` | `MaaPetit_ValueCook` | `periodic` | `false` | `ValueCook_Least`, `ValueCook_Portions`, `ValueCook_Fruit`, `ValueCook_Vegetable`, `ValueCook_Fish`, `ValueCook_Flower`, `ValueCook_MaxQuality`, `ValueCook_MaxStars`, `ValueCook_Keep`, `ValueCook_Preview` |
 | `shop_bulk_buy` | `tasks/Cooking.json` | `MaaPetit_ShopBulkBuy` | `periodic` | `false` | `ShopBuy_Items`, `ShopBuy_Loops`, `ShopBuy_CustomLoops` |
 | `close_game` | `tasks/CloseGame.json` | `MaaPetit_CloseGame` | `game_control` | `false` | `CloseGame_Mode` |
 | `coastal_patrol_test` | `tasks/Fishing.json` | `MaaPetit_CoastalPatrolTest` | `developer` (hidden) | `false` | None |
 | `inspect_daily_ui` | `tasks/Fishing.json` | `MaaPetit_InspectUI` | `developer` (hidden) | `false` | `Inspect_Tag` |
 | `auto_recovery` | `tasks/AutoRecovery.json` | `MaaPetit_AutoRecovery` | `experimental` | `false` | `AutoRecovery_UseStarCode` (off by default) enables `AutoRecovery_StarCode` on Windows; `AutoRecovery_CustomMovement` switch with an ordered list of steps in `AutoRecovery_Movements` |
 | `custom_movement` | `tasks/CustomMovement.json` | `MaaPetit_CustomMovement` | `experimental` | `false` | `CustomMovement_Movements` with an ordered list of movement or wait steps |
-| `auto_cook_next` | `tasks/Cooking.json` | `MaaPetit_AutoCookNext` | `experimental` | `false` | `AutoCookNext_Scope` (case `selected` reveals `AutoCookNext_SelectedPortions`, case `plan` reveals `AutoCookNext_Plan`, `AutoCookNext_MaxStars`, `AutoCookNext_Reserve`), `AutoCookNext_MaxQuality`, `AutoCookNext_MaxBatch`, `AutoCookNext_StopWhenFull`, `AutoCookNext_MiracleFeastScreenshot` |
 | `daily_routine` | `tasks/Daily.json` | `MaaPetit_DailyRoutine` | `daily` (dev placeholder) | `false` | `Daily_Modules`, `Daily_T1_Modules`, `Daily_T2_Modules`, `Daily_BuyStarAnchors`, `Daily_CropMarketMinRatio`, `Daily_StarExpressMaxOrders`, `Daily_ReturnHome`, `Daily_SkipCompletedToday`, `Daily_LittleCornerBrowseCount`, `Daily_DeleteReadMail`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact` |
 | `crop_market_check` | `tasks/Daily.json` | `MaaPetit_CropMarket` | `daily` (dev placeholder) | `false` | `Daily_CropMarketMinRatio`, `GameKey_Map`, `GameKey_Interact` |
 | `galactic_bazaar_daily` | `tasks/Daily.json` | `MaaPetit_GalacticBazaar` | `daily` (dev placeholder) | `false` | `GameKey_Map`, `GameKey_Phone` |
 
 ## Option Types & Stored Config Representation
 
-Each entry in an `option` map uses one of four schema types (`select` is assumed if `type` is omitted; `ai/mcp_server.py` also accepts `hotkey` objects following the `input` field layout):
+Each entry in an `option` map uses one of four schema types (`select` is assumed if `type` is omitted; the MCP server (`src/maapetit/mcp/task_schema.py`) also accepts `hotkey` objects following the `input` field layout):
 
 | Schema `type` | Schema Fields | Stored Shape in `config/mxu-MaaPetit.json` | `pipeline_override` Mechanism |
 | --- | --- | --- | --- |
@@ -219,7 +219,7 @@ Runtime & Hotkeys contains the `game_keys`, `pickup_assist` and `rhythm_assist` 
 | `AssistPickupBlacklist` | `tasks/Exploration.json` (`pickup_assist`) | `input` | `keywords` (string) | `""` | `MaaPetit_Assist_PickupFilter` |
 | `AssistRhythmAudio` | `tasks/Exploration.json` (`rhythm_assist`) | `switch` | `Yes`, `No` | `"Yes"` | `MaaPetit_Assist_Rhythm_Audio` |
 
-`options/GameKeys.json` also defines four per-task keybind selectors (`GameKey_Phone` default `"esc"` with `esc|tab|p|f1`; `GameKey_Map` default `"m"` with `m|tab|g`; `GameKey_Backpack` default `"e"` with `e|b|i|tab`; `GameKey_Interact` default `"f"` with `f|e`). Note that `set_game_keys` in `ai/mcp_server.py` only modifies keys present in `global_option` that start with `GameKey` (currently `GameKey_Skip`).
+`options/GameKeys.json` also defines four per-task keybind selectors (`GameKey_Phone` default `"esc"` with `esc|tab|p|f1`; `GameKey_Map` default `"m"` with `m|tab|g`; `GameKey_Backpack` default `"e"` with `e|b|i|tab`; `GameKey_Interact` default `"f"` with `f|e`). Note that `set_game_keys` in `src/maapetit/mcp/mutations.py` only modifies keys present in `global_option` that start with `GameKey` (currently `GameKey_Skip`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, and `GameKey_Interact`).
 
 ### Resident Assist Switches (`tasks/Exploration.json`)
 
@@ -266,23 +266,36 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `BazaarFishing_AutoEat` | `fishing_bazaar_bridge` | `switch` | `Yes`, `No` | `"Yes"` |
 | `BazaarFishing_RecordHarvest` | `fishing_bazaar_bridge` | `switch` | `Yes`, `No` | `"Yes"` |
 | `Inspect_Tag` | `inspect_daily_ui` | `input` | `tag` | `"fishing"` |
-| `AutoCook_MaxQuality` | `auto_cook` | `select` | `blue`, `purple`, `gold` | `"blue"` |
-| `AutoCook_MaxRounds` | `auto_cook` | `select` | `unlimited`, `5`, `10`, `20`, `50` | `"unlimited"` |
-| `AutoCookNext_Scope` | `auto_cook_next` | `select` | `selected` (empties `plan`, reveals `AutoCookNext_SelectedPortions`), `plan` (reveals `AutoCookNext_Plan`, `AutoCookNext_MaxStars`, `AutoCookNext_Reserve`) | `"selected"` |
-| `AutoCookNext_SelectedPortions` | `auto_cook_next` | `input` | `portions` (`pipeline_type: "int"`, `^(0\|[1-9][0-9]{0,2})$`), sent as `max_portions`: how many portions of the selected dish to cook, 0 until the ingredients run out; shown only under `selected` | `"0"` |
-| `AutoCookNext_Plan` | `auto_cook_next` | `input` | `plan` (`input_type: "cooking_plan"`): edited as a list in the UI and saved as JSON text in the shape of the `plan` the workbench Auto-Cook tab sends: `[{"recipe": recipe id, "portions": 0 to 999, "materials": [material id or null per slot], "target": "unlock"}]`; 0 portions cook until the ingredients run out, and `target` appears only when the Auto-Explore tab starts the task (explore only, 0 portions, sent with `explore: true`); the Auto-Cook task options only cook learned dishes and never write `target`, and the agent does not explore an old `target: "unlock"` entry left there: with 0 portions it is dropped and named in the log, with portions it is cooked as usual | `"[]"` |
-| `AutoCookNext_MaxStars` | `auto_cook_next` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars`; limits only the ingredients chosen in the plan, and an ingredient with a star range of its own in `AutoCookNext_Reserve` follows its own | `"3"` |
-| `AutoCookNext_Reserve` | `auto_cook_next` | `input` | `reserve` (`input_type: "cooking_reserve"`): edited as a list in the UI and saved as JSON text `{"material id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`, the shape of the tab's `reserve`: `stars` are the star levels the ingredient may use (1 to 3; `max_stars` when left out), `keep` how many of each star level to leave (0 to 999, a level left out keeps none), and a material without star levels uses `"0"` only and no `stars`; the old format `{"material id": 0 to 999}` (all star levels together) still reads; kept only in slots whose ingredient the plan chooses | `"{}"` |
-| `AutoCookNext_MaxQuality` | `auto_cook_next` | `select` | `white`, `blue`, `purple`, `gold` | `"blue"` |
-| `AutoCookNext_MaxBatch` | `auto_cook_next` | `switch` | `Yes`, `No` | `"Yes"` |
-| `AutoCookNext_StopWhenFull` | `auto_cook_next` | `switch` | `Yes`, `No` | `"No"` |
-| `AutoCookNext_MiracleFeastScreenshot` | `auto_cook_next` | `switch` | `Yes` (reveals `AutoCookNext_MiracleFeastScreenshotDir`, `AutoCookNext_MiracleFeastScreenshotMaskUid`), `No` | `"No"` |
-| `AutoCookNext_MiracleFeastScreenshotDir` | `auto_cook_next` | `input` | `directory` (`input_type: "directory"`) | `""` |
-| `AutoCookNext_MiracleFeastScreenshotMaskUid` | `auto_cook_next` | `switch` | `Yes`, `No` | `"Yes"` |
+| `AutoCook_MaxQuality` | `auto_cook` | `select` | `white`, `blue`, `purple`, `gold` | `"blue"` |
+| `AutoCook_MaxRounds` | `auto_cook` | `select` | `unlimited` (`0`), `5`, `10`, `20`, `50`, sent as `max_rounds`; `custom` (reveals `AutoCook_CustomRounds`), `portions` (reveals `AutoCook_SelectedPortions`); shown only with `AutoCook_Scope` set to `selected` | `"unlimited"` |
+| `AutoCook_Scope` | `auto_cook` | `select` | `selected` (empties `plan`, reveals `AutoCook_MaxRounds`), `plan` (reveals `AutoCook_Plan`, `AutoCook_MaxStars`, `AutoCook_Reserve`) | `"selected"` |
+| `AutoCook_SelectedPortions` | `auto_cook` | `input` | `portions` (`pipeline_type: "int"`, `^[1-9][0-9]{0,2}$`), sent as `max_portions`: how many portions of the selected dish to cook; shown only with `AutoCook_MaxRounds` set to `portions` | `"5"` |
+| `AutoCook_Plan` | `auto_cook` | `input` | `plan` (`input_type: "cooking_plan"`) stores a JSON array as text. Each entry has a recipe ID (`recipe`) and a portion count (`portions`), with optional `materials` and `followPrevious`. See the rules below the table. | `"[]"` |
+| `AutoCook_MaxStars` | `auto_cook` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars`; limits only the ingredients chosen in the plan, and an ingredient with a star range of its own in `AutoCook_Reserve` follows its own | `"3"` |
+| `AutoCook_Reserve` | `auto_cook` | `input` | `reserve` (`input_type: "cooking_reserve"`) stores a JSON object as text, keyed by material ID or `all_fish`. Each entry sets `keep` by star level. An individual ingredient can also set `stars`. | `"{}"` |
+| `AutoCook_StopWhenFull` | `auto_cook` | `switch` | `Yes`, `No` | `"No"` |
+| `ValueCook_Least` | `value_cook` | `select` | `best` (+0.4 only), `good` (+0.2 and up), `even` (0 and up), sent as `least` | `"best"` |
+| `ValueCook_Portions` | `value_cook` | `input` | `portions` (`pipeline_type: "int"`, 0–999), sent as `max_portions`; 0 means no limit | `"0"` |
+| `ValueCook_Fruit` | `value_cook` | `select` | `tree` (Plum, Mango), `islet_tree` (Apple, Avocado, Cactus Fruit), `crop` (Strawberry, Pineapple, Melon), `bred` (Dragon Fruit, Passion Fruit, and Strange, Plump and Dreamcrown fruit), `limited` (Blueberry), sent as `fruit`. The values of these four options are the tiers in `resource/data/ingredient_tiers.json`; each includes those before it | `"tree"` |
+| `ValueCook_Vegetable` | `value_cook` | `select` | `bamboo` (Bamboo Shoot), `crop` (common crops), `mushroom` (mushrooms), `bred` (Garlic, and Strange, Plump and Dreamcrown vegetables), sent as `vegetable` | `"crop"` |
+| `ValueCook_Fish` | `value_cook` | `select` | `home` (common lake and sea fish), `beach` (beachcombing seafood), `islet` (from the permanent islets), `limited` (from the Season of Snowfall), sent as `fish` | `"home"` |
+| `ValueCook_Flower` | `value_cook` | `select` | `shop` (with seeds in the shop), `islet` (from the permanent islets), `bred` (bred colors), `limited` (Winter Adonis), sent as `flower` | `"shop"` |
+| `ValueCook_MaxQuality` | `value_cook` | `select` | `white`, `blue`, `purple`, `gold`, sent as `max_quality` | `"white"` |
+| `ValueCook_MaxStars` | `value_cook` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars` | `"2"` |
+| `ValueCook_Keep` | `value_cook` | `input` | `keep` (`pipeline_type: "int"`, 0–999): how many of each ingredient to keep at each star level | `"0"` |
+| `ValueCook_Preview` | `value_cook` | `switch` | `Yes`, `No` | `"No"` |
 | `ShopBuy_Items` | `shop_bulk_buy` | `checkbox` | `meat`, `egg`, `milk` | All 3 checked |
 | `ShopBuy_Loops` | `shop_bulk_buy` | `select` | `5`, `10`, `20`, `30`, `50`, `custom` (reveals `ShopBuy_CustomLoops`) | `"10"` |
 | `ShopBuy_CustomLoops` | `shop_bulk_buy` | `input` | `custom_loops` (`^[1-9][0-9]{0,2}$`, `pipeline_type: "int"`, 1-999) | `"15"` |
 | `CloseGame_Mode` | `close_game` | `select` | `graceful_then_force`, `graceful_only` | `"graceful_then_force"` |
+
+**Auto-Cooking plans and reserves**
+
+- New dishes default to 5 portions. Set `portions` to 1–999 for a fixed target. Entering 0 in the editor skips the dish and saves the string `"skip"`. Entering `-1` or `inf`, or pressing Down at 0, displays ∞ and saves the number `-1`. Cooking continues until the usable ingredients run out. Legacy numeric `0` still means ∞.
+- Each slot in `materials` accepts a material ID, an array of alternatives, or `null` for the game's choice. A group reference `"group:<group>"` can replace any ID. `followPrevious` lists the zero-based indices of slots that follow earlier choices. In `{"recipe":"时鱼汤","portions":5,"materials":["41002","41002"],"followPrevious":[1]}` the second slot follows the nearest earlier slot with the same set of candidates. The editor updates `materials` so the agent can use the resolved choices directly.
+- For example, `reserve` can be `{"all_fish":{"keep":{"1":10,"2":-1}},"41002":{"stars":[1,2],"keep":{"1":15}}}`. Each `keep` value for levels `"1"`–`"3"` is 0–999 (default 0) or `-1` for ∞ (keep all). `all_fish` takes only `keep`. At each level, the agent keeps the larger of the two amounts for each species, with ∞ taking precedence. An ingredient's `stars` overrides `max_stars`. Ingredients without star levels use only `"0"` and omit `stars`. Legacy `{"material ID":4}` still reserves a total across all levels.
+- A target may exceed available stock. For multiple choices with complete inventory records, quality, allowed star levels and reserves determine the maximum portions. Slots count shared stock once. This limit applies to the run and leaves the saved target intact. Incomplete records defer the check to ingredient selection.
+- The Auto-Explore tab sends `target: "unlock"` with `portions: 0` and the task parameter `explore: true` to explore only. Auto-Cooking cooks learned dishes only. It skips and logs legacy `unlock` entries with zero portions and cooks those with positive counts as usual.
 
 ### Development Placeholder Options (`tasks/Daily.json`)
 
@@ -303,19 +316,21 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 
 ## Additional tasks and options
 
-`Nav_Mode` and `NpcChat_Target` reveal `Nav_CustomNpc` and `NpcChat_CustomName` respectively only for the `custom` case.
+`Nav_Mode`, `NpcChat_Target` and `NpcChat_Rounds` reveal `Nav_CustomNpc`, `NpcChat_CustomName` and `NpcChat_CustomRounds` respectively only for the `custom` case.
 
 | Name | Label | Fragment | Type | Entry | Options |
 | --- | --- | --- | --- | --- | --- |
 | `start_game_macos` | Launch Game | `tasks/StartGame.json` | pretask | `MaaPetit_StartGame` | `StartGameProgram`, `StartGameTimeout` |
-| `npc_chat` | Auto-Chat with Neighbor | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_NavMode` |
+| `npc_chat` | Auto-Chat with Neighbor | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_CustomRounds`, `NpcChat_NavMode` |
+| `npc_visit` | Neighbor visit | `tasks/Routine.json` | task | `MaaPetit_NpcVisit` | `NpcVisit_Travel`, `NpcVisit_AcceptRequests`, `NpcVisit_Unknown`, `NpcVisit_EditMatrix` |
 | `star_visit` | Visit by Star Code | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
-| `fishing_inland_lake` | Pond Auto-Fishing | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound` |
+| `fishing_inland_lake` | Pond Auto-Fishing | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound`, `InlandLakeFishing_AutoAcceptVisit` |
 | `pier_bypass_test` | Wooden Pier Round-Trip Test (No Fishing) | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
 | `glen_auto_select_daily_fish` | Select Today's Catch at Glenn's Goods | `tasks/GlenSell.json` | task | `MaaPetit_GlenAutoSelectDailyFish` | `GlenSell_QuotaMode`, `GlenSell_ExcludeUndonated`, `GlenSell_ExcludeRadiant`, `GlenSell_ReserveCount` |
 | `shop_item_scan` | Scan Items at Glenn's Goods | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
 | `recipe_explore` | Recipe discovery and hints | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | Auto Tree Chopping | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
+| `tree_chopping_pickup` | Pick Up Tree Drops | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChoppingPickup` | — |
 | `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
 | `island_map_update` | Island Map Update (Automated Incremental Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_ExportDiagnostic` |
 | `map_player_locate` | Map Player Locator Test | `tasks/Navigation.json` | task | `MaaPetit_MapPlayerLocate` | `MapLocate_TargetName`, `MapLocate_CloseOnFinish` |
@@ -348,7 +363,8 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `StarVisit_Code` | Destination Star Code | input | — | `star_code` |
 | `NpcChat_Target` | Target Neighbor | select | yunguo | `yunguo`, `mianduoli`, `huanxue`, `yizuoqi`, `duojielang`, `manman`, `rebeier`, `heyu`, `safeili`, `hapeinuo`, `tika`, `naleina`, `bayan`, `aisashani`, `mobai`, `gelian`, `moersi`, `custom` |
 | `NpcChat_CustomName` | Custom Neighbor Name | input | — | `custom_name` |
-| `NpcChat_Rounds` | Chat Rounds | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_0` |
+| `NpcChat_Rounds` | Chat Rounds | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_150`, `rounds_250`, `custom`, `rounds_0` |
+| `NpcChat_CustomRounds` | Custom Chat Rounds | input | — | `rounds` |
 | `NpcChat_NavMode` | Locate Mode | select | auto | `auto`, `nearby_only` |
 
 | Key | Label | Type | Default case | Cases or inputs |
@@ -393,6 +409,8 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `InlandLakeFishing_RadiantScreenshotMaskUid` | Hide UID in Screenshots | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_KnockSound` | Hook-Knock Sound Detection (Re-cast When No Knock Before Timeout) | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_KnockSoundWait` | Knock-Sound Wait Time (Seconds) | input | — | `seconds` |
+| `InlandLakeFishing_AutoAcceptVisit` | Auto-approve Planet Visit Requests from Whitelisted Friends | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_VisitWhitelist` | Visit Request Whitelist (Friend Nicknames) | input | — | `keywords` |
 | `InlandLakeFishing_AutoClaimFootprints` | Auto-Claim Loomix Footprints | switch | No | `Yes`, `No` |
 | `InlandLakeFishing_AutoClaimFootprintsMode` | Footprints Claim Strategy | select | realtime | `realtime`, `scheduled`, `periodic` |
 | `InlandLakeFishing_AutoClaimFootprintsTime` | Daily Claim Time (UTC+8) | input | — | `time` |

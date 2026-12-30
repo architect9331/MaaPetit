@@ -1,3 +1,4 @@
+import { useAppStore } from '@/stores/appStore';
 import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -9,6 +10,7 @@ import {
   formatDuration,
   RadiantBadge,
 } from './FishingReportPanel';
+import { monthDaysList } from './ReportCalendarGrid';
 import { HarvestCalendarCard } from './HarvestCalendarCard';
 import { HarvestProfitCard } from './HarvestProfitCard';
 import { HarvestSessionList } from './HarvestSessionList';
@@ -40,15 +42,7 @@ const HOUR_ORDER = [
   '22', '23', '00', '01', '02', '03', '04', '05',
 ] as const;
 
-function monthDaysList(monthKey: string): string[] {
-  const [y, m] = monthKey.split('-').map(Number);
-  if (!y || !m) return [];
-  const total = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return Array.from(
-    { length: total },
-    (_, i) => `${y}-${String(m).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`,
-  );
-}
+
 
 function formatDayHeading(dayKey: string): string {
   const [y, m, d] = dayKey.split('-').map(Number);
@@ -108,19 +102,14 @@ export function HarvestReportPanel({
   const lang = uiLanguage(i18nInstance.language);
   const kt = (key: string, options?: Record<string, unknown>) => t(`stats.harvest.kinds.${kind}.${key}`, options);
   const fmt = (value: number) => value.toLocaleString(lang);
-  const todayKey = petitServerDayKey();
+  const server = useAppStore(state => state.gameServer);
+  const todayKey = petitServerDayKey(Date.now(), server);
   const meta = HARVEST_KIND_META[kind];
   const daysMap = useMemo(() => reconcileStaleRunningDays(ledger?.days), [ledger?.days]);
   const [speciesFilter, setSpeciesFilter] = useState<string>('all');
   const [profitScope, setProfitScope] = useState<'day' | 'month'>('day');
 
   const monthDays = useMemo(() => monthDaysList(monthKey), [monthKey]);
-  const leadingEmptyCells = useMemo(() => {
-    if (!monthDays.length) return 0;
-    const [y, m] = monthKey.split('-').map(Number);
-    const weekday = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
-    return (weekday + 6) % 7;
-  }, [monthDays.length, monthKey]);
 
   const knownRarity = useMemo(() => {
     const map: Record<string, string> = {};
@@ -409,7 +398,6 @@ export function HarvestReportPanel({
           meta={meta}
           daysMap={daysMap}
           monthDays={monthDays}
-          leadingEmptyCells={leadingEmptyCells}
           selectedDay={selectedDay}
           todayKey={todayKey}
           speciesFilter={speciesFilter}
@@ -436,7 +424,7 @@ export function HarvestReportPanel({
                   {t('stats.harvest.report.latest', {
                     name: localizedCreatureName(activeDayDoc.last_catch.name, lang),
                     radiant: activeDayDoc.last_catch.radiant ? t('stats.harvest.report.radiantTag') : '',
-                    time: formatDateTime(activeDayDoc.last_catch.time),
+                    time: formatDateTime(activeDayDoc.last_catch.time, server),
                   })}
                 </span>
               )}
@@ -548,6 +536,7 @@ export function HarvestReportPanel({
 
           {/* 当日场次明细 */}
           <HarvestSessionList
+            server={server}
             kind={kind}
             meta={meta}
             sessions={sessions}

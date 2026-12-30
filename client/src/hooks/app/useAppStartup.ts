@@ -36,7 +36,13 @@ import {
 import { isTauri, isValidWindowSize, setWindowSize, setWindowPosition, showWindow } from '@/utils/windowUtils';
 import { resolveRestoredWindowBounds } from '@/utils/windowBounds';
 import { loadLastPage } from '@/utils/pageMemory';
-import { defaultConfig, defaultWindowSize, isValidMxuConfig } from '@/types/config';
+import {
+  defaultConfig,
+  defaultWindowSize,
+  isValidMxuConfig,
+  parseGameServer,
+  serverForSource,
+} from '@/types/config';
 import type { AppBindings } from './useAppBindings';
 import { SETUP_VERSION } from './useAppBindings';
 
@@ -143,12 +149,18 @@ export function useAppStartup(
         // 微信独立绑定。只开整点提醒时，可能既没有自动流也没有 QQ 或 Webhook 配置。
         delivery?.enable === true ||
         (delivery?.botCommands ?? delivery?.qqCommands) === true ||
+        config.settings.exploration?.AssistFertilizerReminder === true ||
         config.settings.exploration?.AssistStarOrder === true ||
         config.settings.exploration?.starOrderMuted === true ||
         !!config.settings.exploration?.starOrderOptions ||
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
         Object.keys(config.globalOptionValues ?? {}).length > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];
+      // First-run profiles have a host-selected server but no workflows yet.
+      if (!shouldImport) {
+        const gameServer = parseGameServer(config.settings.gameServer) ?? serverForSource(config.settings.aggregatorSource);
+        useAppStore.setState({ gameServer });
+      }
 
       // 初始化匿名遥测（仅当 interface 声明了 telemetry.sentry.dsn 且非调试 / 开发版本）
       // 即便用户当前关闭，也传入配置以便后端缓存，用户在设置中开启时无需重启

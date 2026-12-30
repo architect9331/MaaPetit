@@ -1,3 +1,4 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { PageFrame, PageHeader, PageToolbar } from '@/components/ui/PageFrame';
 import { migrateSharedTab } from '@/utils/spotFishingMigration';
@@ -320,6 +321,11 @@ export function DesktopMainWorkspace() {
 
   // Instance tab rail overflow, quick-pick, inline rename, add-flow dropdown & recently closed popover
   const [splitContainerEl, setSplitContainerEl] = useState<HTMLDivElement | null>(null);
+  const flowBody = useTabEntry(activeInstance?.id);
+  const attachFlowBody = useCallback((element: HTMLDivElement | null) => {
+    flowBody.current = element;
+    setSplitContainerEl(element);
+  }, [flowBody]);
   const addFlowBtnRef = useRef<HTMLButtonElement>(null);
   const addFlowMenuRef = useRef<HTMLDivElement>(null);
   const quickPickBtnRef = useRef<HTMLButtonElement>(null);
@@ -1073,16 +1079,14 @@ export function DesktopMainWorkspace() {
       {activeInstance && (
         <>
           {/* Split Workspace: Resizable Queue column (default 320px, 260–440px) + Fluid Detail/AddTask Pane */}
-          <div ref={setSplitContainerEl} className="mp-page-panes flex-1 min-h-0 flex overflow-hidden relative">
+          <div ref={attachFlowBody} className="mp-page-panes flex-1 min-h-0 flex overflow-hidden relative">
         {hasQueue && (!isNarrowSplit || narrowPane === 'queue') && (
           <section
             id="task-queue-area"
             aria-label={t('taskList.title', 'Task Queue')}
             style={isNarrowSplit ? undefined : { width: `${effectiveQueueWidth}px` }}
             className={clsx(
-              'shrink-0 flex flex-col min-h-0 bg-bg-canvas overflow-hidden',
-              // TaskList already includes 0.625rem of padding around its rows.
-              !isMobile && 'pl-[calc(var(--mp-page-gutter)-0.625rem)]',
+              'mp-island-pane shrink-0 flex flex-col min-h-0 bg-bg-elevated overflow-hidden',
               isNarrowSplit && 'flex-1 w-full',
             )}
           >
@@ -1173,7 +1177,7 @@ export function DesktopMainWorkspace() {
                   ? t('preset.emptyTitle')
                   : t('taskItem.options', 'Task Options')
             }
-            className="mp-page-pane flex-1 min-w-0 flex flex-col min-h-0 bg-bg-canvas overflow-hidden"
+            className="mp-page-pane mp-island-pane flex-1 min-w-0 flex flex-col min-h-0 bg-bg-elevated overflow-hidden"
           >
             {showAddTaskPanel ? (
               <AddTaskPanel desktopMode onDone={() => setShowAddTaskPanel(false)} />
@@ -1403,7 +1407,7 @@ export function DesktopMainWorkspace() {
                                 setRenameDraft(null);
                               }
                             }}
-                            className="flex-1 min-w-0 h-8 px-2 text-reading rounded-sm border border-accent bg-bg-elevated text-text-primary focus:outline-none"
+                            className="flex-1 min-w-0 h-8 px-2 text-reading rounded-sm border border-accent bg-bg-elevated text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
                           />
                           <button
                             type="button"

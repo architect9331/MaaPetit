@@ -2,24 +2,34 @@
 
 Each macro checks for a stop request before every input and re-observes after
 it. A macro either finishes or raises ``MacroFailed`` with a user-facing reason;
-it never guesses. Nothing here consumes ingredients.
+it never guesses. Nothing here consumes ingredients: a stack selected to read its name is taken
+out of the tray again.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from statistics import median
 
-from maapetit.agent.next.l2 import Cell, CookingInventoryVision, DetectionFailed, Observation
-from maapetit.agent.next.l2.cooking_inventory import COLUMN_X, FIRST_ROW_Y, ROW_PITCH, grid_column, grid_row
+from maapetit.agent.next.l2 import Cell, CookingInventoryVision, DetectionFailed, Observation, TrayNotEmpty
+from maapetit.agent.next.l2.cooking_inventory import (
+    COLUMN_X,
+    FIRST_ROW_Y,
+    RANK_COLOURS,
+    ROW_PITCH,
+    grid_column,
+    grid_row,
+)
 from maapetit.agent.task_control import TaskStopped
 
 ALL_CATEGORY = "全部"
 MAX_PAGES = 64
+MOVED = 4  # px a page has to move up before it counts as another page
 STALE_FAILURE = "切换烹饪模式时画面一再过期（游戏窗口失焦后恢复，或有别的操作），没有按旧画面继续操作。请保持游戏在前台后重试。"
 LIST_COLUMNS = len(COLUMN_X)
+MAX_UNREAD = 4  # cards in a row without a known name: the card is not where it is expected
 
 
 class MacroFailed(RuntimeError):
@@ -71,6 +81,9 @@ class PageGrid:
         return cls(reference, whole, tuple(clipped), off_grid)
 
 
+ENOUGH_NAMED = 6  # stacks with the same name on both pages that outweigh one misread stack
+
+
 def _agree(a: Cell, b: Cell) -> bool:
     """Two readings that can be the same stack: same background, stars and name.
 
@@ -81,30 +94,50 @@ def _agree(a: Cell, b: Cell) -> bool:
             and (a.name is None or b.name is None or a.name == b.name))
 
 
-def row_offsets(before: PageGrid, after: PageGrid) -> list[int]:
-    """Offsets k (row j of ``after`` is row j + k of ``before``) the stacks agree with.
+@dataclass(frozen=True)
+class Overlap:
+    """How the stacks two pages share compare when the pages are laid ``offset`` rows apart."""
 
-    Rows whole on both pages are compared stack by stack; an offset needs at least one pair
-    and no disagreement. A stack missing on one page decides nothing (it can be a missed ring).
+    offset: int
+    pairs: int  # stacks that agree
+    named: int  # of those, named on both pages
+    clashes: tuple[tuple[int, int, Cell, Cell], ...]  # (row on the later page, column, before, after)
+
+
+def overlaps(before: PageGrid, after: PageGrid) -> list[Overlap]:
+    """Every offset k (row j of ``after`` is row j + k of ``before``) with stacks to compare.
+
+    Rows whole on both pages are compared stack by stack. A stack missing on one page decides
+    nothing (it can be a missed ring).
     """
     found = []
     for k in range(0, max(before.whole) + 1):
-        pairs, agree = 0, True
-        for row, stacks in after.whole.items():
-            other = before.whole.get(row + k)
-            if other is None:
-                continue
-            for column, cell in stacks.items():
-                if column in other:
-                    if not _agree(other[column], cell):
-                        agree = False
-                        break
-                    pairs += 1
-            if not agree:
-                break
-        if agree and pairs:
-            found.append(k)
+        shared = [(row, column, before.whole[row + k][column], cell)
+                  for row, stacks in after.whole.items() if row + k in before.whole
+                  for column, cell in stacks.items() if column in before.whole[row + k]]
+        clashes = tuple(item for item in shared if not _agree(item[2], item[3]))
+        named = sum(a.name is not None and a.name == b.name and _agree(a, b) for _, _, a, b in shared)
+        if shared:
+            found.append(Overlap(k, len(shared) - len(clashes), named, clashes))
     return found
+
+
+def row_offsets(before: PageGrid, after: PageGrid) -> list[int]:
+    """Offsets with at least one pair of stacks and no disagreement."""
+    return [overlap.offset for overlap in overlaps(before, after) if overlap.pairs and not overlap.clashes]
+
+
+def describe_clash(before: PageGrid, after: PageGrid) -> str | None:
+    """The first stack that keeps the likeliest offset from fitting, for the log; None without one."""
+    likely = max(overlaps(before, after), key=lambda overlap: (overlap.named, -len(overlap.clashes)), default=None)
+    if likely is None or not likely.clashes or not likely.named:
+        return None
+    row, column, old, new = min(likely.clashes, key=lambda item: item[:2])
+
+    def text(cell: Cell) -> str:
+        colour = f"（{RANK_COLOURS[cell.rank]}底）" if old.rank != new.rank else ""
+        return f"{cell.name or '没认出'}{f' {cell.stars} 星' if cell.stars else ''}{colour}"
+    return f"这一屏第 {row + 1} 行第 {column + 1} 格，上一屏读到{text(old)}，这一屏读到{text(new)}"
 
 
 @dataclass
@@ -136,10 +169,17 @@ def place(before: PageGrid, after: PageGrid, raw_shift: float, estimate: ShiftEs
     One kind is the stacks themselves (``row_offsets``); the other is the thumb's move. Each alone
     can be fooled: rows repeat (one fish at three star levels), and the thumb is coarse. An
     offset is taken only when it is the one both allow.
+
+    One misread stack must not cost the rest of the list. Once the thumb is calibrated, it
+    leaves at most one or two offsets; if none fits outright, the only one with a single
+    disagreement and at least ``ENOUGH_NAMED`` names in common is taken.
     """
     low, high = estimate.window(raw_shift)
-    both = [k for k in row_offsets(before, after)
-            if low <= before.reference + k * ROW_PITCH - after.reference <= high]
+    allowed = [overlap for overlap in overlaps(before, after)
+               if low <= before.reference + overlap.offset * ROW_PITCH - after.reference <= high]
+    both = [overlap.offset for overlap in allowed if overlap.pairs and not overlap.clashes]
+    if not both and estimate.factors:
+        both = [overlap.offset for overlap in allowed if len(overlap.clashes) == 1 and overlap.named >= ENOUGH_NAMED]
     if len(both) != 1:
         return None
     estimate.learn(raw_shift, before.reference + both[0] * ROW_PITCH - after.reference)
@@ -155,10 +195,16 @@ class InventoryWalk:
     scroll track and ``fits_one_screen``. When a page cannot be placed against the one before,
     the walk ends early. Either way ``reason`` says what is missing; the pages given stay valid,
     their slots counted from the first row the walk saw.
+
+    With ``names`` (background rank → the names a stack of it can have), a stack whose icon was not
+    recognised is selected and named by its card, once.
     """
 
-    def __init__(self, vision: CookingInventoryVision):
+    def __init__(self, vision: CookingInventoryVision, names: Mapping[int, Collection[str]] | None = None):
         self._vision = vision
+        self._names = names
+        self._cards: dict[tuple[int, int], str | None] = {}  # slot → what its card said
+        self._unread = 0  # cards in a row without a known name
         self.complete = False
         self.reason: str | None = None
 
@@ -188,6 +234,42 @@ class InventoryWalk:
             raise MacroFailed("托盘里有已选的食材，数量会少算。请先清空托盘再扫描。")
         return reading.cells
 
+    def _name(self, observation: Observation, grid: PageGrid, top: int) -> Observation:
+        """Name the whole stacks of ``grid`` no picture named. Gives the picture to go on from."""
+        for row, stacks in sorted(grid.whole.items()):
+            for column, cell in sorted(stacks.items()):
+                slot = top + row, column
+                if cell.name is None and slot not in self._cards and self._names is not None:
+                    observation = self._read_card(observation, cell, slot, self._names.get(cell.rank, ()))
+                if cell.name is None and (name := self._cards.get(slot)) is not None:
+                    stacks[column] = replace(cell, name=name)
+        return observation
+
+    def _read_card(self, observation: Observation, cell: Cell, slot: tuple[int, int],
+                   names: Collection[str]) -> Observation:
+        where = f"第 {slot[0] + 1} 行第 {slot[1] + 1} 格"
+        self._cards[slot] = None
+        try:
+            name, text, observation = self._vision.read_card(observation, cell, names)
+        except TrayNotEmpty:
+            raise  # the counts and pages after it would be wrong, and the user has to empty the tray
+        except DetectionFailed as error:
+            self._vision.log(f"{where}：{error}后面认不出的格子不再点开。")
+            self._names = None
+            return self._vision.observe()
+        self._cards[slot] = name
+        self._unread = 0 if name is not None else self._unread + 1
+        if name is not None:
+            self._vision.log(f"{where}的图标没认出，点开读到「{name}」。")
+        elif text:
+            self._vision.log(f"{where}的图标没认出，点开读到「{text}」，不是这种品质里已知的食材。")
+        else:
+            self._vision.log(f"{where}的图标没认出，点开后也没读到名字。")
+        if self._unread == MAX_UNREAD:
+            self._vision.log(f"连续 {MAX_UNREAD} 格点开后没读到名字，后面认不出的格子不再点开。")
+            self._names = None
+        return observation
+
     @staticmethod
     def _reading(page: int, grid: PageGrid, top: int, last: bool) -> PageReading:
         # A stack cut by the list edge shows whole on the next page, so read it there. The
@@ -199,6 +281,22 @@ class InventoryWalk:
         return PageReading(page, tuple(cell for _, _, cell in placed),
                            tuple((row, column) for row, column, _ in placed))
 
+    def _last_rows(self, observation: Observation, grid: PageGrid) -> tuple[Observation, PageGrid, int] | None:
+        """The page at the very end, its stacks and how many rows it is further down, when the list's
+        edge cuts the last row of ``grid`` although the thumb is at the bottom. None when nothing
+        better shows."""
+        if not any(cell.clipped == "bottom" for _, _, cell in grid.clipped):
+            return None
+        lower = self._vision.push_down(observation)
+        page = None if lower is None else PageGrid.of(self._read(lower))
+        if lower is None or page is None:
+            return None
+        # The rest of a cut row is less than a row, so only one offset can be right. A list that
+        # did not move shows nothing new.
+        fits = [overlap.offset for overlap in overlaps(grid, page) if overlap.pairs and not overlap.clashes
+                and MOVED <= grid.reference + overlap.offset * ROW_PITCH - page.reference < ROW_PITCH * 3 / 4]
+        return (lower, page, fits[0]) if len(fits) == 1 else None
+
     def _walk(self) -> Iterator[PageReading]:
         vision = self._vision
         observation = self._rewind()
@@ -208,6 +306,7 @@ class InventoryWalk:
         if thumb is None:
             # No scroll thumb: a short list, or a track we failed to see. Only the screen can tell.
             if grid is not None:
+                self._name(observation, grid, 0)
                 yield self._reading(1, grid, 0, last=False)
             if vision.fits_one_screen(observation, cells):
                 self.complete = True
@@ -222,8 +321,15 @@ class InventoryWalk:
         top = 0
         seen = False
         for page in range(1, MAX_PAGES + 1):
+            if grid is not None:
+                observation = self._name(observation, grid, top)
             following = vision.scroll(observation)
             last = following is None
+            if last and grid is not None and (lower := self._last_rows(observation, grid)) is not None:
+                yield self._reading(page, grid, top, last=False)
+                seen, page = seen or bool(grid.whole), page + 1
+                grid, top = lower[1], top + lower[2]
+                self._name(lower[0], grid, top)
             if grid is not None:
                 reading = self._reading(page, grid, top, last)
                 seen = seen or bool(reading.cells)
@@ -244,7 +350,9 @@ class InventoryWalk:
             next_grid = PageGrid.of(next_cells)
             offset = None if grid is None or next_grid is None else place(grid, next_grid, raw_shift, estimate)
             if offset is None:
-                self.reason = f"第 {page + 1} 屏和上一屏对不上位置（没有唯一的重叠行），后面的格子没有计入"
+                clash = None if grid is None or next_grid is None else describe_clash(grid, next_grid)
+                self.reason = (f"第 {page + 1} 屏和上一屏对不上位置（没有唯一的重叠行），后面的格子没有计入"
+                               + (f"（{clash}）" if clash else ""))
                 return
             top += offset
             observation, thumb, grid = following, after, next_grid
@@ -313,9 +421,10 @@ class CookingMacros:
         except DetectionFailed as error:
             raise MacroFailed(str(error)) from error
 
-    def inventory_pages(self) -> InventoryWalk:
-        """Rewind the 全部 list to the top, then read it one page at a time down to the end.
+    def inventory_pages(self, names: Mapping[int, Collection[str]] | None = None) -> InventoryWalk:
+        """Rewind the 全部 list to the top, then read it one page at a time down to the end. With
+        ``names`` (background rank → names), stacks no picture named are named by their cards.
 
         Iterate the result for the pages; then its ``complete`` and ``reason`` say whether the
         pages cover the whole list."""
-        return InventoryWalk(self._vision)
+        return InventoryWalk(self._vision, names)

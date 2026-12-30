@@ -584,6 +584,9 @@ pub(super) async fn start_single_agent(launch: AgentLaunch) -> Result<Agent, Str
 
         cmd.env("MAAPETIT_DEBUG_INSTANCE", &instance_id);
         cmd.env("MAAPETIT_DATA_DIR", maapetit_storage::get_app_data_dir()?);
+        if let Ok(host) = std::env::current_exe() {
+            cmd.env("MAAPETIT_PUBLISH_HOST", host);
+        }
 
         #[cfg(windows)]
         if let Some(guard_channel) = maapetit_platform::ensure_mouse_guard_channel() {
@@ -672,6 +675,7 @@ pub(super) async fn start_single_agent(launch: AgentLaunch) -> Result<Agent, Str
                             if crate::harvest_events::consume(clean_line, &harvest, &event_bus)
                                 || crate::tree_count::consume(clean_line, &tree_counts)
                                 || crate::no_catch::consume(clean_line, &timeouts)
+                                || event_bus.consume_fertilizer(clean_line, &event_instance_id)
                             {
                                 continue;
                             }

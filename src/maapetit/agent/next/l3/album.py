@@ -7,15 +7,18 @@ from dataclasses import dataclass, field
 
 from maapetit.agent.next.l2 import (
     ALBUM_SECTIONS,
-    PACES,
+    GROUPED_PACES,
+    PLAIN_PACES,
     AlbumSection,
     AlbumStrip,
     AlbumTab,
     AlbumTitle,
     AlbumVision,
     DetectionFailed,
+    ItemPicture,
     Observation,
     album_items,
+    album_picture,
 )
 
 from .cooking import MacroFailed
@@ -24,6 +27,7 @@ __all__ = ["ALBUM_SECTIONS", "AlbumMacros", "AlbumReading", "AlbumSection", "Alb
 
 MAX_DRAGS = 100
 END_REPEATS = 3  # drags in a row that move nothing: the end of the list
+END_PULLS = 3    # tries to show a last row that rests under the foot of the page
 READ_STEP = 10   # names between two progress notes
 
 
@@ -32,7 +36,16 @@ class AlbumReading:
     """One tab, read: the names of its collected items as the game shows them."""
 
     count: int  # collected, from the title
+    total: int
     names: list[str] = field(default_factory=list)
+    seen: int | None = None  # every item in the list, collected or not; None when the list hides them
+    pictures: dict[str, ItemPicture] = field(default_factory=dict)  # of collected 家具 and 服饰, by name
+
+    @property
+    def overcounted(self) -> bool:
+        """More items read as collected than the title says: some of them are not, and nothing
+        tells which."""
+        return self.seen is not None and len(self.names) > self.count
 
 
 @dataclass(frozen=True)
@@ -58,6 +71,10 @@ class AlbumMacros:
 
     def log(self, text: str) -> None:
         self._album.log(text)
+
+    def account_key(self) -> str | None:
+        """The account the game shows (``AlbumVision.account_key``)."""
+        return self._album.account_key()
 
     # ── macros ──────────────────────────────────────────────────────────
     def open_section(self, section: AlbumSection, note: Callable[[str], None]) -> None:
@@ -97,6 +114,7 @@ class AlbumMacros:
         """The open tab's title from a fresh picture, before something is decided from its count."""
         page = self._open_page()
         assert page.tab is not None
+        self._album.wait(0.25)  # what was over the count may be gone by then
         try:
             observation, title = self._album.find_title((page.tab.title,))
         except DetectionFailed as error:
@@ -105,25 +123,35 @@ class AlbumMacros:
         return title
 
     def read_tab(self, speed: int, note: Callable[[str], None]) -> AlbumReading:
-        """Read the open tab: to its top, down to its end joining the pages, then every name."""
+        """Read the open tab: to its top, down to its end joining the pages, then every name of what is collected."""
         page = self._open_page()
         assert page.tab is not None
-        tab = page.tab
+        section, tab = page.section, page.tab
         try:
             self._walk(speed, note, None)
             strip = AlbumStrip(self._album.picture(self._open_page().observation))
             pages = self._walk(speed, note, strip)
             note(f"{tab.title} · 已截取 {pages} 屏，正在识别")
             items = album_items(strip.image(), tab.key)
+            for _ in range(END_PULLS):
+                if section.grouped or len(items) >= page.title.total:
+                    break
+                rested = self._album.pull_past_end(section, self._open_page().observation, strip)
+                self._page = _Page(section, tab, rested, page.title)
+                items = album_items(strip.image(), tab.key)
             del strip
         except DetectionFailed as error:
             raise MacroFailed(str(error)) from error
-        reading = AlbumReading(page.title.collected)
-        for index, item in enumerate(items, start=1):
+        reading = AlbumReading(page.title.collected, page.title.total, seen=None if section.grouped else len(items))
+        wanted = [item for item in items if item.collected]
+        for index, item in enumerate(wanted, start=1):
             self._album.check()
-            reading.names.append(self._album.read_name(tab.key, item, page.observation.scales))
+            name = self._album.read_name(tab.key, item, page.observation.scales)
+            reading.names.append(name)
+            if name and item.icon is not None:
+                reading.pictures[name] = album_picture(item.icon)
             if index % READ_STEP == 0:
-                note(f"{tab.title} · 正在识别 {index}/{len(items)}")
+                note(f"{tab.title} · 正在识别 {index}/{len(wanted)}")
         self._album.check()
         return reading
 
@@ -139,12 +167,13 @@ class AlbumMacros:
         page = self._open_page()
         assert page.tab is not None
         section, tab, latest = page.section, page.tab, page.observation
+        paces = GROUPED_PACES if section.grouped else PLAIN_PACES
         way = "回到顶部" if strip is None else "下滑"
         still = 0
         pages = 1
         for step in range(MAX_DRAGS):
-            pace = PACES[max(0, min(len(PACES) - 1, speed) - self._slower)]
-            album.scroll(latest, pace, upward=strip is None)
+            pace = paces[max(0, min(len(paces) - 1, speed) - self._slower)]
+            album.scroll(section, latest, pace, upward=strip is None)
             current, restless = album.settle()
             if restless and strip is not None and speed - self._slower > 0:
                 self._slower += 1

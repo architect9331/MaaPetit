@@ -105,13 +105,15 @@ export function ColorPickerPopover({
   }, [open]);
 
   return (
-    <div ref={rootRef} className={clsx('relative', className)}>
+    <div ref={rootRef} className={clsx('relative shrink-0', className)}>
       <button
         type="button"
         aria-expanded={open}
         aria-controls={`color-popover-${id}`}
         onClick={() => setOpen((v) => !v)}
-        className="w-14 h-14 rounded-lg border-2 border-border overflow-hidden shadow-sm"
+        /* Sized to the control height so it lines up with the hex field beside it
+           instead of towering over the row. */
+        className="size-8 shrink-0 rounded-md border border-border-strong overflow-hidden shadow-sm"
         style={{ backgroundColor: color }}
         data-mp-tooltip="" aria-label={label}
       />

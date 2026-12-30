@@ -3,7 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from '@/utils/paths';
 import { apiGet } from '@/utils/backendApi';
 import i18n from '@/i18n';
-import type { GameServer } from '@/types/config';
+import { SERVER_UTC_HOURS, type GameServer } from '@/types/config';
+export { SERVER_UTC_HOURS };
 import type { OptionValue } from '@/types/interface';
 
 export interface CollectionKey { name: string; slot: string; color: string }
@@ -73,10 +74,6 @@ const requiredItems: Record<string, string[]> = {
   weekly_free_gifts: ['虹迹赠礼', '芳馨赠礼', '星实置业之礼'],
   monthly_crystal_exchange: ['启示水晶', '共鸣水晶'],
   crown: ['challenge'],
-};
-// Fixed UTC offsets from the in-game Weather Clock, independent of host DST.
-export const SERVER_UTC_HOURS: Record<GameServer, number> = {
-  cn: 8, asia: 8, us: -5, eu: 1, cht: 8,
 };
 const HOUR_MS = 60 * 60 * 1000;
 export const PETIT_DAILY_RESET_HOUR = 6;
@@ -148,16 +145,16 @@ export function cropMarketWindowInfo(now = Date.now(), server: GameServer = 'cn'
 
 export function petitDailyProgress(
   data: AccountView | null,
-  now = Date.now(),
+  now = Date.now(), server?: GameServer,
 ): Record<string, { outcome: string; confirmed_at: string; summary?: string }> {
   const record = data?.tasks?.petit_daily;
-  if (!record || record.period !== petitServerDayKey(now) || !record.items) {
+  if (!record || record.period !== petitServerDayKey(now, server) || !record.items) {
     return {};
   }
   return record.items;
 }
-export function periodKey(task: string, now = Date.now()): string {
-  const day = gameDay(now);
+export function periodKey(task: string, now = Date.now(), server?: GameServer): string {
+  const day = gameDay(now, server);
   if (task === 'weekly_free_gifts') {
     day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
     return day.toISOString().slice(0, 10);
@@ -170,25 +167,25 @@ export function crownTargetStars(values: Record<string, OptionValue>): number {
   const raw = option?.type === 'input' ? option.values.stars : undefined;
   return raw && /^(?:[1-9]|1[0-9]|2[0-4])$/.test(raw) ? Number(raw) : 12;
 }
-export function crownProgress(data: AccountView | null): { stars: number; total: number } | null {
+export function crownProgress(data: AccountView | null, server?: GameServer): { stars: number; total: number } | null {
   const record = data?.tasks?.crown;
-  if (record?.period !== periodKey('crown') || typeof record.stars !== 'number' ||
+  if (record?.period !== periodKey('crown', Date.now(), server) || typeof record.stars !== 'number' ||
       !Number.isInteger(record.stars) || record.total !== 24 ||
       record.stars < 0 || record.stars > record.total ||
       !record.observed_at || !Number.isFinite(Date.parse(record.observed_at))) return null;
   return { stars: record.stars, total: record.total };
 }
-export function crownAwardsClaimed(data: AccountView | null): boolean {
-  const progress = crownProgress(data);
+export function crownAwardsClaimed(data: AccountView | null, server?: GameServer): boolean {
+  const progress = crownProgress(data, server);
   const awards = data?.tasks?.crown?.awards;
   return Boolean(progress && awards && Number.isInteger(awards.claimed_stars) &&
     awards.claimed_stars >= progress.stars && awards.claimed_stars <= progress.total &&
     Number.isFinite(Date.parse(awards.confirmed_at)));
 }
-export function periodCompleted(data: AccountView | null, task: string, targetStars = 12): boolean {
+export function periodCompleted(data: AccountView | null, task: string, targetStars = 12, server?: GameServer): boolean {
   if (task === 'crown') {
-    const progress = crownProgress(data);
-    return progress !== null && progress.stars >= targetStars && crownAwardsClaimed(data);
+    const progress = crownProgress(data, server);
+    return progress !== null && progress.stars >= targetStars && crownAwardsClaimed(data, server);
   }
   const required = requiredItems[task];
   const record = data?.tasks?.[task];
@@ -196,7 +193,7 @@ export function periodCompleted(data: AccountView | null, task: string, targetSt
     weekly_free_gifts: ["claimed", "sold_out"],
     monthly_crystal_exchange: ["exchanged", "already_exchanged", "sold_out"],
   };
-  return Boolean(required && record?.period === periodKey(task) && required.every((key) =>
+  return Boolean(required && record?.period === periodKey(task, Date.now(), server) && required.every((key) =>
     record.items?.[key] && outcomes[task].includes(record.items[key].outcome) &&
     Number.isFinite(Date.parse(record.items[key].confirmed_at))));
 }

@@ -7,7 +7,6 @@ use crate::{
     AppConfigState, CommitError,
     CommitError::{Conflict, Invalid},
 };
-use chrono::NaiveTime;
 use serde::de::IgnoredAny;
 use serde_json::{
     json, Value,
@@ -166,15 +165,26 @@ fn schedules(value: &Value) -> Result<(), CommitError> {
             || !policy["weekdays"]
                 .as_array()
                 .is_some_and(|v| v.iter().all(|n| n.as_u64().is_some_and(|d| d < 7)))
-            || !policy["times"].as_array().is_some_and(|v| {
-                v.iter().all(|t| {
-                    t.as_str().is_some_and(|s| {
-                        s.len() == 5 && NaiveTime::parse_from_str(s, "%H:%M").is_ok()
-                    })
-                })
-            })
         {
             return Err(Invalid("无效定时策略"));
+        }
+        let times = policy["times"].as_array().ok_or(Invalid("无效开始时间"))?;
+        let mut starts = HashSet::new();
+        for time in times {
+            let start = time.as_str().ok_or(Invalid("无效开始时间"))?;
+            crate::schedule_time(start).ok_or(Invalid("无效开始时间"))?;
+            starts.insert(start);
+        }
+        if let Some(ends) = policy.get("endTimes") {
+            for (start, value) in ends.as_object().ok_or(Invalid("无效结束时间"))? {
+                let end = value.as_str().ok_or(Invalid("无效结束时间"))?;
+                if !starts.contains(start.as_str())
+                    || end == start
+                    || crate::schedule_time(end).is_none()
+                {
+                    return Err(Invalid("无效结束时间"));
+                }
+            }
         }
     }
     Ok(())
@@ -212,6 +222,9 @@ fn notification_inputs<'a>(
     let mut slots = HashSet::new();
     let mut inputs = Vec::new();
     let items = incoming.as_array().ok_or(Invalid("缺少列表"))?;
+    if items.len() > crate::MAX_NOTIFICATION_CHANNELS.max(saved.as_array().map_or(0, Vec::len)) {
+        return Err(Invalid("通知渠道数量超过上限（最多 64 个）"));
+    }
     for (index, item) in items.iter().enumerate() {
         // A placeholder carries no editable data. Only the checked host
         // revision can supply its contents when the channels are merged.
@@ -342,7 +355,12 @@ impl AppConfigState {
         status
             .locked_secrets
             .retain(|entry| !matches!(entry.scope, ExternalNotification { .. }));
-        json!({"revision":snapshot.revision,"config":self.project_config(&snapshot.value),"lockedSecrets":status.locked_secrets})
+        let mut view = self.project_config(&snapshot.value);
+        // Read-only for the fertilizer card. Resident preferences stay desktop-owned.
+        if snapshot.value["settings"]["exploration"]["AssistFertilizerReminder"] == true {
+            view["settings"]["exploration"] = json!({"AssistFertilizerReminder": true});
+        }
+        json!({"revision":snapshot.revision,"config":view,"lockedSecrets":status.locked_secrets})
     }
 
     /// Backups and live data share the same projection, including nested password filtering.
@@ -369,9 +387,7 @@ impl AppConfigState {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
-        if let Some(server) = data["settings"].get("gameServer").and_then(Value::as_str) {
-            view["settings"]["gameServer"] = json!(server);
-        }
+        view["settings"]["gameServer"] = json!(crate::game_server(data));
         replace(&mut view["settings"], &data["settings"], DISPLAY);
         let notify = &data["settings"]["externalNotification"];
         if let Some(channels) = notify["configs"].as_array() {
@@ -383,6 +399,13 @@ impl AppConfigState {
                         return Null;
                     }
                     let mut visible = select(channel, &["id", "type", "enabled", "format"]);
+                    if channel["type"] == "bark" {
+                        if let Some(level) = channel["level"].as_str().filter(|v| {
+                            matches!(*v, "active" | "timeSensitive" | "passive" | "critical")
+                        }) {
+                            visible["level"] = json!(level);
+                        }
+                    }
                     if channel.get("id").is_none() || channel["id"] == "" {
                         visible["id"] = json!("");
                         visible["legacyChannelIndex"] = json!(index);
@@ -462,7 +485,7 @@ impl AppConfigState {
 
     pub fn apply_web_with_access(
         &self,
-        change: ConfigChange,
+        mut change: ConfigChange,
         manage: bool,
     ) -> Result<CommitReceipt, CommitError> {
         let snapshot = self.snapshot();
@@ -471,6 +494,8 @@ impl AppConfigState {
                 actual: snapshot.revision,
             });
         }
+        // A file or a client may be older than this version.
+        crate::renamed_tasks::migrate(&mut change.config);
         let config = change.merge(&snapshot.value, self.interface(), manage)?;
         let mut receipt = self.write_revision(change.revision, Replace(config))?;
         receipt
@@ -502,6 +527,9 @@ impl ConfigChange {
             match server.as_str() {
                 Some("cn" | "asia" | "us" | "eu" | "cht") => {
                     config["settings"]["gameServer"] = server.clone();
+                    if let Some(settings) = config["settings"].as_object_mut() {
+                        settings.remove("aggregatorSource");
+                    }
                 }
                 _ => return Err(Invalid("未知游戏区服")),
             }
@@ -619,6 +647,9 @@ impl ConfigChange {
         if !manage && !access::unchanged(previous_config, &config, project) {
             return Err(Invalid("请在宿主或通过本机回环管理凭证"));
         }
+        if !manage && access::bot_privileges_escalated(previous_config, &config) {
+            return Err(Invalid("请在宿主或通过本机回环开启 Bot 指令或远程控制"));
+        }
         Ok(config)
     }
 }
@@ -633,6 +664,26 @@ mod tests {
         fs::{create_dir_all, remove_dir_all, write},
         process::id as process_id,
     };
+
+    #[test]
+    fn schedule_ends_must_match_a_start_and_use_a_different_valid_minute() {
+        let mut policies = json!([{"id":"p","name":"n","enabled":true,"weekdays":[1],
+            "times":["23:00","08:00"]}]);
+        assert!(schedules(&policies).is_ok());
+        policies[0]["endTimes"] = json!({"23:00":"01:00"});
+        assert!(schedules(&policies).is_ok());
+        for invalid in [
+            json!([]),
+            json!({"10:00":"11:00"}),
+            json!({"08:00":"08:00"}),
+            json!({"08:00":"24:00"}),
+            json!({"08:00":"1:00"}),
+        ] {
+            policies[0]["endTimes"] = invalid;
+            assert!(schedules(&policies).is_err());
+        }
+    }
+
     #[test]
     fn exclude_secret_and_local_input_fields() {
         let project = json!({"option":{"form":{"type":"input","inputs":[{"name":"password","password":true},{"name":"path","input_type":"file"},{"name":"label"}]}}});
@@ -688,6 +739,43 @@ mod tests {
             .unwrap();
         let saved = &store.snapshot().value["settings"]["externalNotification"]["delivery"];
         assert_eq!(saved["botCommands"], false);
+        remove_dir_all(dir).unwrap();
+    }
+
+    /// Both settings-page configuration import and browser saves go through `apply_web`
+    /// (review of #1459).
+    #[test]
+    fn an_older_file_keeps_its_renamed_tasks_and_their_options() {
+        let dir = temp_dir().join(format!(
+            "maapetit-import-renamed-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let store = AppConfigState::open(&root, &dir);
+        store
+            .save_config(0, json!({"version":"1.0", "instances":[], "settings":{}}))
+            .unwrap();
+        let plan = r#"[{"recipe":"时鱼汤","portions":8}]"#;
+        let mut config = store.web_config()["config"].take();
+        config["instances"] = json!([{"id":"i", "name":"做菜", "tasks":[{"id":"t",
+            "taskName":"auto_cook_next", "customName":"晚饭", "enabled":true, "optionValues":{
+                "AutoCookNext_Scope":{"type":"select","caseName":"plan"},
+                "AutoCookNext_Plan":{"type":"input","values":{"plan":plan}},
+                "AutoCookNext_SelectedPortions":{"type":"input","values":{"portions":"-1"}}}}]}]);
+        let change = ConfigChange {
+            _locks: None,
+            revision: 1,
+            config,
+            change: None,
+        };
+        store.apply_web(change).unwrap();
+        let saved = &store.snapshot().value["instances"][0]["tasks"][0];
+        assert_eq!((&saved["taskName"], &saved["customName"]), (&json!("auto_cook"), &json!("晚饭")));
+        assert_eq!(saved["optionValues"]["AutoCook_Scope"]["caseName"], "plan");
+        assert_eq!(saved["optionValues"]["AutoCook_Plan"]["values"]["plan"], plan);
+        assert_eq!(saved["optionValues"]["AutoCook_MaxRounds"]["caseName"], "portions");
+        assert_eq!(saved["optionValues"]["AutoCook_SelectedPortions"]["values"]["portions"], "-1");
         remove_dir_all(dir).unwrap();
     }
 
@@ -847,6 +935,14 @@ mod tests {
             Err(Invalid(_))
         ));
         assert_eq!(saved["form"]["encryptedValues"]["pwd"], "sealed");
+    }
+
+    #[test]
+    fn legacy_market_selection_is_visible_as_a_game_server() {
+        let mut config = json!({"settings":{"aggregatorSource":"gameta_us"}});
+        assert_eq!(crate::game_server(&config), "us");
+        config["settings"]["gameServer"] = json!("cn");
+        assert_eq!(crate::game_server(&config), "cn");
     }
 
     #[test]
@@ -1031,6 +1127,60 @@ mod tests {
         edit["configs"][0]["botToken"] = json!("new-token");
         let replaced = notifications(&saved, &edit).unwrap();
         assert!(replaced["configs"][0].get("messageThreadId").is_none());
+    }
+
+    #[test]
+    fn bark_device_key_and_group_are_hidden_and_preserved_on_web_edits() {
+        let root = temp_dir().join(format!("maapetit-bark-{}", process_id()));
+        let store = AppConfigState::open(&root, &root);
+        let saved = json!({"configs":[{"id":"bk","type":"bark","enabled":false,
+            "deviceKey":"SyntheticBarkDeviceKey22", "group":"MaaPetit", "level":"timeSensitive"}]});
+        let mut backup = json!({"settings":{"externalNotification":saved}});
+        let view = store.project_config(&backup);
+        crate::redact::strip_credential_fields(&mut backup);
+        let mut edit = view["settings"]["externalNotification"].clone();
+        assert_eq!(
+            edit["configs"],
+            json!([{"id":"bk","type":"bark","enabled":false,"level":"timeSensitive"}])
+        );
+        assert!(!view.to_string().contains("SyntheticBarkDeviceKey22"));
+        assert!(!view.to_string().contains("MaaPetit"));
+        assert!(!backup.to_string().contains("SyntheticBarkDeviceKey22"));
+        assert_eq!(notifications(&saved, &edit).unwrap()["configs"], saved["configs"]);
+        edit["configs"][0]["level"] = json!("active");
+        edit["configs"][0]["enabled"] = json!(true);
+        let updated = notifications(&saved, &edit).unwrap();
+        assert_eq!(updated["configs"][0]["deviceKey"], "SyntheticBarkDeviceKey22");
+        assert_eq!(updated["configs"][0]["group"], "MaaPetit");
+        assert_eq!(updated["configs"][0]["level"], "active");
+        assert_eq!(updated["configs"][0]["enabled"], true);
+        for field in ["deviceKey", "group", "level"] {
+            for invalid in [Value::Null, json!(42)] {
+                let mut broken = saved.clone();
+                broken["configs"][0][field] = invalid;
+                assert!(notifications(&saved, &broken).is_err());
+            }
+        }
+        let mut bad_level = saved.clone();
+        bad_level["configs"][0]["level"] = json!("urgent");
+        assert!(notifications(&saved, &bad_level).is_err());
+        bad_level["configs"][0]["level"] = json!(" timeSensitive ");
+        assert!(notifications(&saved, &bad_level).is_err());
+        for bad_group in ["line1\nline2", &"组".repeat(65), &"🐟".repeat(49)] {
+            let mut broken = saved.clone();
+            broken["configs"][0]["group"] = json!(bad_group);
+            assert!(notifications(&saved, &broken).is_err(), "{bad_group}");
+        }
+        // Replacing Device Key on Web replaces the unit (clearing an omitted group unless re-entered).
+        let mut replace_without_group = edit.clone();
+        replace_without_group["configs"][0]["deviceKey"] = json!("ReplacementBarkKey2233");
+        let replaced = notifications(&saved, &replace_without_group).unwrap();
+        assert_eq!(replaced["configs"][0]["deviceKey"], "ReplacementBarkKey2233");
+        assert!(replaced["configs"][0].get("group").is_none());
+        let mut replace_with_group = replace_without_group;
+        replace_with_group["configs"][0]["group"] = json!("NewGroup");
+        let replaced = notifications(&saved, &replace_with_group).unwrap();
+        assert_eq!(replaced["configs"][0]["group"], "NewGroup");
     }
 
     #[test]
@@ -1253,5 +1403,159 @@ mod tests {
             "300"
         );
         remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn web_save_rejects_notification_channels_over_limit_and_accepts_exact_limit() {
+        let dir = temp_dir().join(format!(
+            "maapetit-channel-limit-web-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        let make_channels = |count: usize| -> Vec<Value> {
+            (0..count)
+                .map(|i| {
+                    json!({
+                        "id": format!("ch-{i}"),
+                        "type": "customWebhook",
+                        "enabled": true,
+                        "url": format!("https://example.com/hook/{i}"),
+                        "headers": "",
+                        "body": "{\"text\":\"{{content}}\"}"
+                    })
+                })
+                .collect()
+        };
+
+        let over = store.apply_web(
+            from_value(json!({
+                "revision": 0,
+                "config": {
+                    "settings": {
+                        "externalNotification": {
+                            "delivery": {"enable": true},
+                            "configs": make_channels(crate::MAX_NOTIFICATION_CHANNELS + 1)
+                        }
+                    },
+                    "instances": []
+                }
+            }))
+            .unwrap(),
+        );
+        assert!(matches!(over, Err(CommitError::Invalid(_))));
+        assert_eq!(store.snapshot().revision, 0);
+
+        let exact = store.apply_web(
+            from_value(json!({
+                "revision": 0,
+                "config": {
+                    "settings": {
+                        "externalNotification": {
+                            "delivery": {"enable": true},
+                            "configs": make_channels(crate::MAX_NOTIFICATION_CHANNELS)
+                        }
+                    },
+                    "instances": []
+                }
+            }))
+            .unwrap(),
+        );
+        assert!(exact.is_ok());
+        assert_eq!(
+            store.snapshot().value["settings"]["externalNotification"]["configs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            crate::MAX_NOTIFICATION_CHANNELS
+        );
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn non_loopback_web_can_only_disable_or_preserve_bot_command_and_control_switches() {
+        let dir = temp_dir().join(format!(
+            "maapetit-bot-access-web-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        let save = |revision: u64, delivery: Value, manage: bool| {
+            store.apply_web_with_access(
+                from_value(json!({
+                    "revision": revision,
+                    "config": {
+                        "settings": {
+                            "externalNotification": {
+                                "delivery": delivery,
+                                "configs": []
+                            }
+                        },
+                        "instances": []
+                    }
+                }))
+                .unwrap(),
+                manage,
+            )
+        };
+
+        // Non-loopback cannot turn on botCommands, legacy qqCommands, or botControl.
+        for delivery in [
+            json!({"botCommands": true, "botControl": false}),
+            json!({"qqCommands": true}),
+            json!({"botCommands": false, "botControl": true}),
+        ] {
+            assert!(matches!(save(0, delivery, false), Err(CommitError::Invalid(_))));
+        }
+        assert_eq!(store.snapshot().revision, 0);
+
+        // Loopback can turn on botCommands only.
+        let rev = save(0, json!({"botCommands": true, "botControl": false}), true)
+            .unwrap()
+            .revision;
+        assert_eq!(rev, 1);
+
+        // Non-loopback still cannot escalate botControl from false to true.
+        assert!(matches!(
+            save(rev, json!({"botCommands": true, "botControl": true}), false),
+            Err(CommitError::Invalid(_))
+        ));
+
+        // Loopback turns on botControl too.
+        let rev = save(rev, json!({"botCommands": true, "botControl": true}), true)
+            .unwrap()
+            .revision;
+        assert_eq!(rev, 2);
+
+        // Non-loopback may keep both enabled during unrelated edits.
+        let rev = save(
+            rev,
+            json!({"botCommands": true, "botControl": true, "detailLevel": "compact"}),
+            false,
+        )
+        .unwrap()
+        .revision;
+        assert_eq!(rev, 3);
+
+        // Non-loopback may disable botControl and botCommands.
+        let rev = save(rev, json!({"botCommands": true, "botControl": false}), false)
+            .unwrap()
+            .revision;
+        assert_eq!(rev, 4);
+        assert_eq!(
+            store.snapshot().value["settings"]["externalNotification"]["delivery"]["botControl"],
+            false
+        );
+
+        let rev = save(rev, json!({"botCommands": false, "botControl": false}), false)
+            .unwrap()
+            .revision;
+        assert_eq!(rev, 5);
+        assert_eq!(
+            store.snapshot().value["settings"]["externalNotification"]["delivery"]["botCommands"],
+            false
+        );
+
+        remove_dir_all(dir).unwrap();
     }
 }

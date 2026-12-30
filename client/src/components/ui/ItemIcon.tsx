@@ -2,7 +2,7 @@ import { thumbnailProps } from '@/components/ui/thumbnail';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import {
-  aggregatorIconFallback,
+  tryIconFallback,
   resolveExactItemIcon,
 } from '@/components/aggregator/aggregatorIcons';
 
@@ -49,7 +49,6 @@ export function ItemIcon({
     <img
       {...thumbnailProps}
       key={icon.url}
-      data-icon-url={icon.url}
       src={icon.url}
       alt={decorative ? '' : (title ?? name)}
       aria-hidden={decorative ? true : undefined}
@@ -65,30 +64,10 @@ export function ItemIcon({
         shadow && 'mp-sprite-shadow',
         className,
       )}
-      onError={async (event) => {
-        const image = event.currentTarget;
-        const expectedUrl = icon.url;
-        const markFailed = () => {
-          failedIconUrls.add(expectedUrl);
-          if (!image.isConnected || image.dataset?.iconUrl !== expectedUrl) return;
-          image.hidden = true;
-          setFailedUrl(expectedUrl);
-        };
-        if (image.dataset?.fallbackAttempted) {
-          markFailed();
-          return;
-        }
-        if (image.dataset) {
-          image.dataset.fallbackAttempted = 'true';
-        }
-        try {
-          const source = await aggregatorIconFallback(icon);
-          if (image.isConnected && image.dataset?.iconUrl === expectedUrl) {
-            image.src = source;
-          }
-        } catch {
-          markFailed();
-        }
+      onError={({ currentTarget }) => {
+        if (tryIconFallback(currentTarget, icon)) return;
+        failedIconUrls.add(icon.url);
+        setFailedUrl(icon.url);
       }}
     />
   );

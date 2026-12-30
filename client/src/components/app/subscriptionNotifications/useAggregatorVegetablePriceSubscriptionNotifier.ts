@@ -1,7 +1,8 @@
 import { useMarketPolling, type MarketPolicy } from './useMarketPolling';
+import { fetchAggregatedPages, pricePageBudget } from '@/market/listingPages';
+import { aggregatorFetch } from '@/services/aggregatorService';
 import type { AggregatorListData } from '@/market/contract';
 import i18n from '@/i18n';
-import { aggregatorFetch } from '@/services/aggregatorService';
 
 import { loggers } from '@/utils/logger';
 import { marketItemName } from '@/components/aggregator/aggregatorLocale';
@@ -27,30 +28,27 @@ const prices: MarketPolicy<ReturnType<typeof loadAggregatorVegetablePriceSubscri
       subscriptions,
       checkedAt,
       async (crop) => {
-        const response = await aggregatorFetch<AggregatorListData>({
+        if (crop) {
+          const top = await aggregatorFetch<AggregatorListData>({
+            endpoint: 'vegetable_prices', crop, sort: 'price', order: 'desc', page: 1, limit: 10,
+          });
+          return { items: top.data.items, stale: top.stale, windowKey: top.windowKey };
+        }
+        const external = source && source !== 'cn';
+        const response = await fetchAggregatedPages({
           endpoint: 'vegetable_prices',
-          crop: crop ?? undefined,
-          sort: 'price',
-          order: 'desc',
-          page: 1,
-          limit: 50,
-          ...(source && source !== 'cn' ? { source } : {}),
-        });
-        return {
-          items: response.data.items ?? [],
-          stale: response.stale,
-          windowKey: response.windowKey,
-        };
+          ...(external ? { source } : {}),
+        }, false, () => !current(), pricePageBudget(source), false);
+        return response
+          ? { items: response.data.items, truncated: response.data.hasMore, stale: response.stale, windowKey: response.windowKey }
+          : { items: [], stale: true };
       },
-      // Keep the high-water mark for uncertain sends too. A higher price
-      // or a new market window remains a distinct notification.
       (content, batch) => persistVegetablePriceDispatch(batch, requestId,
         () => submit(i18n.t('aggregator.priceSubscriptions.notificationTitle'), content), current),
       (batch) => {
         const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
         return buildAggregatorVegetablePriceAlertText(batch, {
-          allCrops: i18n.t('aggregator.priceSubscriptions.allCrops'),
-          highestPrice: i18n.t('aggregator.priceSubscriptions.highestPrice'),
+          targetReached: i18n.t('aggregator.priceSubscriptions.targetReached'),
           price: i18n.t('aggregator.priceSubscriptions.price'),
           starCodes: i18n.t('aggregator.priceSubscriptions.starCodes'),
           noStarCodes: i18n.t('aggregator.priceSubscriptions.noStarCodes'),
@@ -63,8 +61,8 @@ const prices: MarketPolicy<ReturnType<typeof loadAggregatorVegetablePriceSubscri
       {
         isActive: current,
         source,
-        onFetchError: (_subscription, error) => {
-          loggers.app.warn('聚合站菜价订阅读取失败，已跳过该项:', error);
+        onFetchError: (error) => {
+          loggers.app.warn('聚合站菜价订阅读取失败，已跳过本轮:', error);
         },
       },
     );

@@ -12,8 +12,8 @@ import numpy as np
 from maapetit.agent.daily.runtime import Runtime, RESOURCE
 from maapetit.agent.game_view import GameViewport, REFERENCE_VIEWPORT, hud_point, scale_vertical_roi
 from maapetit.agent.img_types import Frame
+from maapetit.agent.local_ocr import read_line_label as _read_label
 from maapetit.agent.mac.controller import MacController
-from maapetit.agent.ort_ctypes import DmlCacheKey, _dml_enabled, create_ort_session, dml_cache_key
 from maapetit.agent.mac.star_clipboard import ClipboardNotice, MacTextClipboard
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.visit_status import has_visit_skip_prompt, star_visit_rejection, visit_status_text
@@ -160,17 +160,6 @@ def filled_cells(frame: Frame, paste: Point, visit: Point) -> int:
     return sum(_filled(tile) for tile in _cell_ink(frame, paste, visit))
 
 
-@lru_cache(maxsize=1)
-def _local_ocr(_selection: DmlCacheKey):
-    folder = RESOURCE / "model/ocr"
-    keys = [""] + (folder / "keys.txt").read_text(encoding="utf8").splitlines() + [" "]
-    return create_ort_session(
-        (folder / "rec.onnx").read_bytes(),
-        intra_op_threads=2,
-        model_id="ocr/rec",
-    ), keys
-
-
 def _matches_target(cells: list[Frame], code: str) -> bool:
     """Verify an unchanged row locally; no code, crop or OCR text goes to Maa."""
     glyphs = []
@@ -182,34 +171,6 @@ def _matches_target(cells: list[Frame], code: str) -> bool:
         glyphs.append(cv2.copyMakeBorder(glyph, 0, 0, 1, 1, cv2.BORDER_CONSTANT, value=(205,)))
     line = cv2.copyMakeBorder(np.hstack(glyphs), 5, 5, 0, 0, cv2.BORDER_CONSTANT, value=(205,))
     return normalize_code(_read_label(line)) == code
-
-
-def _read_label(line: Frame) -> str:
-    """Recognize a single grayscale line locally, without logging private text."""
-    try:
-        model, keys = _local_ocr(dml_cache_key(_dml_enabled()))
-        if model is None:
-            return ""
-        width = round(line.shape[1] * 48 / line.shape[0])
-        image = cv2.resize(line, (width, 48))
-        blob = np.zeros((1, 3, 48, max(width, 320)), np.float32)
-        blob[0, :, :, :width] = image.astype(np.float32) / 127.5 - 1
-        scores = model.run(blob)[0]
-    except (OSError, RuntimeError, ValueError):
-        return ""
-    if scores.ndim != 2 or scores.shape[1] != len(keys):
-        return ""
-    # CTC: collapse consecutive equal classes, then remove blank tokens.
-    last = 0
-    chars: list[str] = []
-    for row in scores:
-        k = int(row.argmax())
-        if k and k != last:
-            if not float(row[k]) >= .85:
-                return ""
-            chars.append(keys[k])
-        last = k
-    return "".join(chars)
 
 
 def _paste_ready(frame: Frame, controls: tuple[Point, Point], previous: list[Frame], *, verify: str = "") -> bool:

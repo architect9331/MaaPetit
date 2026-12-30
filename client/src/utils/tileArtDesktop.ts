@@ -37,15 +37,15 @@ export async function readDrop(path: string, kind?: ImportKind) {
 }
 
 export async function saveDrawing(name: unknown, blob: unknown) {
-  // The sandbox may suggest a display name, never an output path.
-  if (typeof name !== 'string' || !/^地砖设计图-\d{1,3}x\d{1,3}-(?:清单\.csv|(?:预览|施工图)\.png)$/.test(name)
-    || !(blob instanceof Blob) || !blob.size) throw new Error('export');
-  const csv = name.endsWith('.csv');
+  // Accept a generated display name only. The save dialog supplies the output path.
+  const match = typeof name === 'string' && /^([\p{L}][\p{L} ]{0,47})-([1-9]\d{0,2})x([1-9]\d{0,2})-([\p{L}]{1,24})\.(csv|png)$/u.exec(name);
+  if (!match || +match[2] > 160 || +match[3] > 160 || !(blob instanceof Blob) || !blob.size) throw new Error('export');
+  const csv = match[5] === 'csv';
   const ext = csv ? 'csv' : 'png';
   if (blob.type.split(';')[0] !== (csv ? 'text/csv' : 'image/png')
     || blob.size > (csv ? 4 : 128) * 1024 * 1024) throw new Error('format');
   const { save } = await import('@tauri-apps/plugin-dialog');
-  const path = await save({ defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  const path = await save({ defaultPath: match[0], filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
   if (!path) return false;
   if (!path.toLowerCase().endsWith('.' + ext)) throw new Error('extension');
   const { writeFile } = await import('@tauri-apps/plugin-fs');

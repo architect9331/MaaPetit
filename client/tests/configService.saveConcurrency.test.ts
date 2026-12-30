@@ -42,7 +42,7 @@ describe('configuration commit queue', () => {
   });
 });
 
-it('does not save Telegram credentials in browser storage on a failed development write', async () => {
+it('does not save Telegram or Bark credentials in browser storage on a failed development write', async () => {
   const setItem = vi.fn();
   transport.desktop = false;
   vi.stubGlobal('window', { location: { protocol: 'http:', hostname: 'localhost', host: 'localhost' } });
@@ -50,10 +50,13 @@ it('does not save Telegram credentials in browser storage on a failed developmen
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
   try {
     const telegram = { type: 'telegram' as const, id: 'tg', enabled: false, botToken: 'private', chatId: '123', messageThreadId: '' };
+    const bark = { type: 'bark' as const, id: 'bk', enabled: false, deviceKey: '', group: 'MaaPetit', level: 'active' as const };
     const { defaultExternalNotificationSettings } = await import('@/types/config');
-    const externalNotification = { ...defaultExternalNotificationSettings, configs: [telegram] };
-    expect(await saveConfig('', { ...config, settings: { externalNotification } })).toEqual({ ok: false });
-    expect(fetch).toHaveBeenCalledOnce();
+    for (const channel of [telegram, bark]) {
+      const externalNotification = { ...defaultExternalNotificationSettings, configs: [channel] };
+      expect(await saveConfig('', { ...config, settings: { externalNotification } })).toEqual({ ok: false });
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(setItem).not.toHaveBeenCalled();
   } finally {
     transport.desktop = true;

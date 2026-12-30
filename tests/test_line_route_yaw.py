@@ -19,8 +19,8 @@ from maapetit.agent.navigation.line_route import (
     align_camera_to_line,
     turn_quarter,
 )
-from maapetit.agent.tree_chopping_line import LineBranch, LineRouteView
-from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY
+from maapetit.agent.tree_chopping.line import LineBranch, LineRouteView
+from maapetit.agent.tree_chopping.vision import PLAYER_TILE_CENTER_XY
 
 from .test_tree_chopping import (
     _VirtualTileWorld,

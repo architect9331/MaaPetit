@@ -8,6 +8,7 @@ members = [
     "crates/maapetit-config",
     "crates/maapetit-core",
     "crates/maapetit-daemon",
+    "crates/maapetit-game-time",
     "crates/maapetit-island",
     "crates/maapetit-maa",
     "crates/maapetit-notification",
@@ -32,6 +33,7 @@ maapetit-config = { path = "crates/maapetit-config" }
 maapetit-core = { path = "crates/maapetit-core" }
 maapetit-credentials = { path = "crates/system/credentials" }
 maapetit-hdr = { path = "crates/system/hdr" }
+maapetit-game-time = { path = "crates/maapetit-game-time" }
 maapetit-island = { path = "crates/maapetit-island" }
 maapetit-maa = { path = "crates/maapetit-maa" }
 maapetit-notification = { path = "crates/maapetit-notification" }
@@ -68,7 +70,7 @@ winsafe = "0.0.28"
 zip = "7.2.0"
 
 [workspace.package]
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 
 [package]
 name = "mxu"
@@ -103,6 +105,7 @@ maapetit-assets.workspace = true
 maapetit-app.workspace = true
 maapetit-account.workspace = true
 maapetit-config.workspace = true
+maapetit-game-time.workspace = true
 maapetit-maa.workspace = true
 maapetit-notification.workspace = true
 maapetit-platform.workspace = true
@@ -140,6 +143,11 @@ serde_json.workspace = true
 semver.workspace = true
 tempfile = "3"
 reqwest = { workspace = true, features = ["json"] }
+
+# Windows 透明窗口缩放时，draw_surface 需要整帧填充背景以保留 Mica。
+# 让编译器优化这个像素循环，应用本身仍按 dev 配置调试。
+[profile.dev.package.tauri-runtime-wry]
+opt-level = 2
 
 [profile.release]
 # 保留行号级调试信息供崩溃回溯，避免完整 DWARF/PDB 符号显著拖慢发布编译与链接

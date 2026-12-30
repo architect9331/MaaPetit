@@ -10,6 +10,7 @@ import type {
   AccentColor,
   AccentInfo,
   CustomAccent,
+  SemanticColors,
 } from './types';
 import { createLogger } from '@/utils/logger';
 import { resolveLanguagePreference, type LanguagePreference } from '@/i18n';
@@ -27,6 +28,14 @@ import terracottaAccent from './presets/accents/terracotta.json';
 import violetAccent from './presets/accents/violet.json';
 import twilightAccent from './presets/accents/twilight.json';
 import crimsonAccent from './presets/accents/crimson.json';
+import lukaSpringAccent from './presets/accents/lukaSpring.json';
+import lukaAmberAccent from './presets/accents/lukaAmber.json';
+import lukaGoldAccent from './presets/accents/lukaGold.json';
+import lukaVerdantAccent from './presets/accents/lukaVerdant.json';
+import lukaPineAccent from './presets/accents/lukaPine.json';
+import lukaSkyAccent from './presets/accents/lukaSky.json';
+import lukaAzureAccent from './presets/accents/lukaAzure.json';
+import lukaBlossomAccent from './presets/accents/lukaBlossom.json';
 
 /** 模式主题映射 */
 const modeThemes: Record<ThemeMode, ModeTheme> = {
@@ -44,6 +53,15 @@ const accentThemes: Record<AccentColor, AccentTheme> = {
   violet: violetAccent as AccentTheme,
   twilight: twilightAccent as AccentTheme,
   crimson: crimsonAccent as AccentTheme,
+  // 露卡果实系列：配色取自游戏内果实图，预览球带闪点纹理。
+  lukaSpring: lukaSpringAccent as AccentTheme,
+  lukaAmber: lukaAmberAccent as AccentTheme,
+  lukaGold: lukaGoldAccent as AccentTheme,
+  lukaVerdant: lukaVerdantAccent as AccentTheme,
+  lukaPine: lukaPineAccent as AccentTheme,
+  lukaSky: lukaSkyAccent as AccentTheme,
+  lukaAzure: lukaAzureAccent as AccentTheme,
+  lukaBlossom: lukaBlossomAccent as AccentTheme,
 };
 
 /** 默认强调色；配置中保存的旧预设已移除时也回到这里。 */
@@ -85,6 +103,7 @@ export function onAccentColor(hex: string): string {
 export function readableText(color: string, mode: ModeTheme): string {
   const surfaces = [
     mode.bg.primary, mode.bg.secondary, mode.bg.tertiary,
+    mode.bg.panel ?? mode.bg.tertiary,
     mode.bg.chrome ?? mode.bg.primary,
     mode.bg.elevated ?? mode.bg.secondary,
     mode.bg.log ?? mode.bg.primary,
@@ -115,40 +134,113 @@ const registeredCustomAccentNames = new Set<AccentColor>();
  * 语义色配置
  * 成功、警告、错误按昼夜模式配置，信息色跟随当前模式的强调色。
  */
-const semanticColors = {
+const semanticColors: Record<ThemeMode, SemanticColors> = {
   light: {
     success: '#047857',
-    warning: '#d97706',
+    successBg: '#e6f5ef',
+    successBorder: '#b6e3d1',
+    warning: '#b45309',
+    warningBg: '#fef4df',
+    warningBorder: '#f3d28f',
     error: '#dc2626',
+    errorBg: '#fdecec',
+    errorBorder: '#f6bcbc',
     dangerCta: '#dc2626',
+    blueBg: '#edf5ff',
+    blueBorder: '#c5ddfc',
+    blueText: '#1d4ed8',
     gold: '#eab308',
+    goldBg: '#fff7e0',
+    goldBorder: '#edd085',
+    goldText: '#8c5508',
     purple: '#7c3aed',
+    purpleBg: '#f4eefc',
+    purpleBorder: '#d8c2f7',
+    purpleText: '#682ec0',
     radiant: '#db2777',
-    backdrop: 'rgba(0, 0, 0, 0.36)',
+    radiantBg: '#fcebf7',
+    radiantBorder: '#f0bae0',
+    radiantText: '#9d1766',
+    backdrop: 'rgba(15, 23, 42, 0.36)',
   },
   dark: {
     success: '#6fd39e',
+    successBg: 'rgba(111, 211, 158, 0.14)',
+    successBorder: 'rgba(111, 211, 158, 0.30)',
     warning: '#f0c875',
+    warningBg: 'rgba(240, 200, 117, 0.14)',
+    warningBorder: 'rgba(240, 200, 117, 0.32)',
     error: '#f59891',
+    errorBg: 'rgba(245, 152, 145, 0.14)',
+    errorBorder: 'rgba(245, 152, 145, 0.32)',
     dangerCta: '#d13438',
+    blueBg: 'rgba(96, 165, 250, 0.16)',
+    blueBorder: 'rgba(96, 165, 250, 0.36)',
+    blueText: '#93c5fd',
     gold: '#f0c45c',
+    goldBg: 'rgba(240, 196, 92, 0.14)',
+    goldBorder: 'rgba(240, 196, 92, 0.32)',
+    goldText: '#f6d27d',
     purple: '#b197fc',
+    purpleBg: 'rgba(177, 151, 252, 0.15)',
+    purpleBorder: 'rgba(177, 151, 252, 0.34)',
+    purpleText: '#c8b4fe',
     radiant: '#f58eb2',
-    backdrop: 'rgba(0, 0, 0, 0.56)',
+    radiantBg: 'rgba(245, 142, 178, 0.16)',
+    radiantBorder: 'rgba(245, 142, 178, 0.34)',
+    radiantText: '#f9a8c9',
+    backdrop: 'rgba(0, 0, 0, 0.58)',
   },
 };
 
-/** 主按钮优先使用独立的 CTA 色，未配置时沿用强调色。 */
-export function resolveCtaColors(accent: AccentTheme, isDark: boolean): {
-  bg: string;
+export interface ResolvedAccentColors {
+  /** 当前外观下实际生效的强调色。 */
+  default: string;
   hover: string;
-  text: string;
-  hoverText: string;
-} {
+  secondary: string;
+  /** 当前外观下的浅色底。 */
+  light: string;
+  cta: {
+    bg: string;
+    hover: string;
+    text: string;
+    hoverText: string;
+  };
+}
+
+/**
+ * 按实际外观解析强调色。主题应用与预览球共用这一份逻辑，避免深色预览退回浅色色值。
+ */
+export function resolveAccentColors(accent: AccentTheme, isDark: boolean): ResolvedAccentColors {
   const dark = isDark ? accent.dark : undefined;
-  const bg = sanitizeHexColor(dark?.cta ?? accent.cta ?? accent.default, queceAccent.default);
-  const hover = sanitizeHexColor(dark?.ctaHover ?? accent.ctaHover ?? accent.hover, queceAccent.hover);
-  return { bg, hover, text: onAccentColor(bg), hoverText: onAccentColor(hover) };
+  const primary = sanitizeHexColor(dark?.default ?? accent.default, queceAccent.default);
+  const hover = sanitizeHexColor(dark?.hover ?? accent.hover, queceAccent.hover);
+  const secondary = sanitizeHexColor(
+    dark?.secondary ?? accent.secondary ?? primary,
+    primary,
+  );
+  const ctaBg = sanitizeHexColor(dark?.cta ?? accent.cta ?? accent.default, queceAccent.default);
+  const ctaHover = sanitizeHexColor(
+    dark?.ctaHover ?? accent.ctaHover ?? accent.hover,
+    queceAccent.hover,
+  );
+  return {
+    default: primary,
+    hover,
+    secondary,
+    light: isDark ? accent.lightDark : accent.light,
+    cta: {
+      bg: ctaBg,
+      hover: ctaHover,
+      text: onAccentColor(ctaBg),
+      hoverText: onAccentColor(ctaHover),
+    },
+  };
+}
+
+/** 主按钮优先使用独立的 CTA 色，未配置时沿用强调色。 */
+export function resolveCtaColors(accent: AccentTheme, isDark: boolean): ResolvedAccentColors['cta'] {
+  return resolveAccentColors(accent, isDark).cta;
 }
 
 /** 当前主题状态 */
@@ -161,9 +253,9 @@ let currentAccent: AccentColor = 'quece';
 function applyCSSVariables(mode: ModeTheme, accent: AccentTheme, isDark: boolean): void {
   const root = document.documentElement;
 
-  // 背景色（保留旧 --color-bg-* 契约，并补充设计体系语义表面令牌）
+  // 背景色（保留旧 --color-bg-* 契约，并补充方向 B 三级浮岛语义表面令牌）
   const bgCanvas = mode.bg.primary;
-  const bgPanel = isDark ? mode.bg.secondary : mode.bg.tertiary;
+  const bgPanel = mode.bg.panel ?? (isDark ? mode.bg.secondary : mode.bg.tertiary);
   const bgChrome = mode.bg.chrome ?? bgPanel;
   const bgElevated = mode.bg.elevated ?? (isDark ? mode.bg.tertiary : mode.bg.secondary);
   const bgLog = mode.bg.log ?? bgPanel;
@@ -197,44 +289,56 @@ function applyCSSVariables(mode: ModeTheme, accent: AccentTheme, isDark: boolean
   root.style.setProperty('--shadow-lg', mode.shadow.lg);
 
   // 强调色（根据模式选择浅色或深色前景，并自动派生选中/CTA 表面）
-  const accentColor = isDark ? accent.dark?.default ?? accent.default : accent.default;
-  const accentHover = isDark ? accent.dark?.hover ?? accent.hover : accent.hover;
-  const cta = resolveCtaColors(accent, isDark);
-
-  const accentText = readableText(accentColor, mode);
+  const resolvedAccent = resolveAccentColors(accent, isDark);
+  const accentText = readableText(resolvedAccent.default, mode);
   root.style.setProperty('--color-accent-text', accentText);
-  root.style.setProperty('--color-accent-hover-text', readableText(accentHover, mode));
-  root.style.setProperty('--color-accent', accentColor);
-  root.style.setProperty('--color-accent-hover', accentHover);
-  root.style.setProperty('--color-accent-light', isDark ? accent.lightDark : accent.light);
-  root.style.setProperty('--color-on-accent', onAccentColor(accentColor));
-  root.style.setProperty('--color-on-accent-hover', onAccentColor(accentHover));
-  root.style.setProperty(
-    '--color-accent-secondary',
-    (isDark ? accent.dark?.secondary : accent.secondary) ?? accentColor,
-  );
-  root.style.setProperty('--color-cta-bg', cta.bg);
-  root.style.setProperty('--color-cta-hover', cta.hover);
-  root.style.setProperty('--color-cta-text', cta.text);
-  root.style.setProperty('--color-cta-hover-text', cta.hoverText);
+  root.style.setProperty('--color-accent-hover-text', readableText(resolvedAccent.hover, mode));
+  root.style.setProperty('--color-accent', resolvedAccent.default);
+  root.style.setProperty('--color-accent-hover', resolvedAccent.hover);
+  root.style.setProperty('--color-accent-light', resolvedAccent.light);
+  root.style.setProperty('--color-on-accent', onAccentColor(resolvedAccent.default));
+  root.style.setProperty('--color-on-accent-hover', onAccentColor(resolvedAccent.hover));
+  root.style.setProperty('--color-accent-secondary', resolvedAccent.secondary);
+  root.style.setProperty('--color-cta-bg', resolvedAccent.cta.bg);
+  root.style.setProperty('--color-cta-hover', resolvedAccent.cta.hover);
+  root.style.setProperty('--color-cta-text', resolvedAccent.cta.text);
+  root.style.setProperty('--color-cta-hover-text', resolvedAccent.cta.hoverText);
 
-  // 语义色与稀有度徽章令牌
+  // 语义色与稀有度徽章令牌（背景/边框/可读文本均由主题单一源头提供）
   const semantic = semanticColors[isDark ? 'dark' : 'light'];
   root.style.setProperty('--color-success', semantic.success);
+  root.style.setProperty('--color-success-bg', semantic.successBg);
+  root.style.setProperty('--color-success-border', semantic.successBorder);
   root.style.setProperty('--color-on-success', onAccentColor(semantic.success));
   root.style.setProperty('--color-success-text', readableText(semantic.success, mode));
-  root.style.setProperty('--color-info', accentColor);
+  root.style.setProperty('--color-info', resolvedAccent.default);
   root.style.setProperty('--color-warning', semantic.warning);
+  root.style.setProperty('--color-warning-bg', semantic.warningBg);
+  root.style.setProperty('--color-warning-border', semantic.warningBorder);
   root.style.setProperty('--color-on-warning', onAccentColor(semantic.warning));
   root.style.setProperty('--color-warning-text', readableText(semantic.warning, mode));
   root.style.setProperty('--color-error', semantic.error);
+  root.style.setProperty('--color-error-bg', semantic.errorBg);
+  root.style.setProperty('--color-error-border', semantic.errorBorder);
   root.style.setProperty('--color-on-error', onAccentColor(semantic.error));
   root.style.setProperty('--color-error-text', readableText(semantic.error, mode));
   root.style.setProperty('--color-danger-cta', semantic.dangerCta);
   root.style.setProperty('--color-danger-cta-text', '#ffffff');
+  root.style.setProperty('--color-blue-bg', semantic.blueBg);
+  root.style.setProperty('--color-blue-border', semantic.blueBorder);
+  root.style.setProperty('--color-blue-text', semantic.blueText);
   root.style.setProperty('--color-gold', semantic.gold);
+  root.style.setProperty('--color-gold-bg', semantic.goldBg);
+  root.style.setProperty('--color-gold-border', semantic.goldBorder);
+  root.style.setProperty('--color-gold-text', semantic.goldText);
   root.style.setProperty('--color-purple', semantic.purple);
+  root.style.setProperty('--color-purple-bg', semantic.purpleBg);
+  root.style.setProperty('--color-purple-border', semantic.purpleBorder);
+  root.style.setProperty('--color-purple-text', semantic.purpleText);
   root.style.setProperty('--color-radiant', semantic.radiant);
+  root.style.setProperty('--color-radiant-bg', semantic.radiantBg);
+  root.style.setProperty('--color-radiant-border', semantic.radiantBorder);
+  root.style.setProperty('--color-radiant-text', semantic.radiantText);
   root.style.setProperty('--color-kbd-bg', bgElevated);
   root.style.setProperty('--color-kbd-border', mode.border.strong);
   root.style.setProperty('--color-kbd-text', mode.text.secondary);
@@ -270,41 +374,25 @@ export function applyTheme(mode: ThemeMode, accent: AccentColor): void {
 }
 
 /**
- * 获取当前主题模式
+ * 自定义强调色在指定语言下的显示名称。
+ *
+ * `CustomAccent.name` 是内部标识（`custom-<uuid>`），只用于选择与应用；面向用户展示时
+ * 必须走 `label`，否则界面上会直接露出那串 id。
  */
-function getCurrentMode(): ThemeMode {
-  return currentMode;
-}
-
-/**
- * 获取当前强调色
- */
-function getCurrentAccent(): AccentColor {
-  return currentAccent;
-}
-
-/**
- * 获取所有可用的主题模式
- */
-function getAvailableModes(): ThemeMode[] {
-  return Object.keys(modeThemes) as ThemeMode[];
-}
-
-/**
- * 获取所有可用的强调色
- */
-function getAvailableAccents(): AccentColor[] {
-  return [
-    ...(Object.keys(accentThemes) as AccentColor[]),
-    ...(Object.keys(customAccentThemes) as AccentColor[]),
-  ];
+export function getCustomAccentLabel(accent: CustomAccent, lang: string): string {
+  const resolvedLang = resolveLanguagePreference(lang as LanguagePreference);
+  return accent.label[resolvedLang] || accent.label['en-US'] || accent.name;
 }
 
 /**
  * 获取强调色信息列表（用于 UI 展示）
  * @param lang 语言代码
  */
-export function getAccentInfoList(lang: string, customAccents?: CustomAccent[]): AccentInfo[] {
+export function getAccentInfoList(
+  lang: string,
+  customAccents?: CustomAccent[],
+  mode: ThemeMode = 'light',
+): AccentInfo[] {
   const resolvedLang = resolveLanguagePreference(lang as LanguagePreference);
   const langKey = resolvedLang as keyof AccentTheme['label'];
   const base = Object.keys(accentThemes) as AccentColor[];
@@ -334,28 +422,17 @@ export function getAccentInfoList(lang: string, customAccents?: CustomAccent[]):
 
     const isCustom = !!customAccentThemes[name as string];
 
+    const colors = resolveAccentColors(accent, mode === 'dark');
     return {
       name,
       label: accent.label[langKey] || accent.label['en-US'],
-      color: accent.default,
-      secondary: accent.secondary,
+      color: colors.default,
+      secondary: colors.secondary,
       isCustom,
+      // Only built-in presets carry a preview texture; custom accents stay plain.
+      texture: isCustom ? undefined : accent.texture,
     };
   });
-}
-
-/**
- * 获取指定强调色的主题配置
- */
-function getAccentTheme(accent: AccentColor): AccentTheme | undefined {
-  return customAccentThemes[accent] || accentThemes[accent];
-}
-
-/**
- * 获取指定模式的主题配置
- */
-function getModeTheme(mode: ThemeMode): ModeTheme | undefined {
-  return modeThemes[mode];
 }
 
 /**
@@ -369,19 +446,6 @@ export function resolveThemeMode(theme: ThemeMode | 'system'): ThemeMode {
     : theme;
 }
 
-// 默认导出便于使用
-export default {
-  applyTheme,
-  getCurrentMode,
-  getCurrentAccent,
-  getAvailableModes,
-  getAvailableAccents,
-  getAccentInfoList,
-  getAccentTheme,
-  getModeTheme,
-  resolveThemeMode,
-};
-
 // 重新导出类型
 export type {
   ModeTheme,
@@ -390,6 +454,7 @@ export type {
   AccentColor,
   AccentInfo,
   CustomAccent,
+  SemanticColors,
 } from './types';
 
 /**

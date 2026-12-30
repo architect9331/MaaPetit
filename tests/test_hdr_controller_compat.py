@@ -392,7 +392,7 @@ class TestHdrTelemetryMetadata(unittest.TestCase):
         embedded: list[dict] = []
         frame = np.full((180, 320, 3), 120, dtype=np.uint8)
         with (
-            mock.patch.object(cs_mod, "diagnostic_image", return_value=(frame, (0, 0, 10, 10))),
+            mock.patch.object(cs_mod, "diagnostic_image", return_value=(frame, [[0, 0, 10, 10]])),
             mock.patch.object(cs_mod.cv2, "imencode", return_value=(True, np.array([1, 2, 3], dtype=np.uint8))),
             mock.patch.object(
                 cs_mod,

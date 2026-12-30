@@ -7,16 +7,18 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
-from maapetit.agent import cuisine_record
+from maapetit.agent import file_io
+from maapetit.agent.backpack_record import INGREDIENTS, backpack_path, read_backpack, write_section
 from maapetit.agent.cuisine_record import (
     Collected,
     CuisineRecordError,
     MaterialIndex,
+    apply_recipe_scan,
     carried_counts,
     clean_unresolved,
     default_account_key,
@@ -28,7 +30,15 @@ from maapetit.agent.cuisine_record import (
 from maapetit.agent.game_view import hud_x
 from maapetit.agent.next.l1 import STALE, Command, Observation, Sent, TextHit
 from maapetit.agent.next.l1.overlay import MAX_PICTURES, _thumbnails, guarded
-from maapetit.agent.next.l2 import Cell, CookingInventoryVision, DetectionFailed, PageCells, RankMatcher
+from maapetit.agent.next.l2 import (
+    Cell,
+    CookingInventoryVision,
+    DetectionFailed,
+    PageCells,
+    RankMatcher,
+    TrayNotEmpty,
+)
+from maapetit.agent.next.l2.cooking_ingredients import stack_stars
 from maapetit.agent.next.l2.cooking_inventory import (
     COLUMN_X,
     CROP,
@@ -43,13 +53,16 @@ from maapetit.agent.next.l2.cooking_inventory import (
     TRACK_X,
     VIEW_BOTTOM,
     VIEW_TOP,
+    DETAIL_NAME_AREA,
+    MISREAD,
     DigitReader,
     cell_centers,
     inventory_thumb,
+    stack_crop,
 )
 from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
 from maapetit.agent.next.l3 import CookingMacros, MacroFailed, PageReading
-from maapetit.agent.next.l3.cooking import PageGrid, ShiftEstimate, place, row_offsets
+from maapetit.agent.next.l3.cooking import MAX_UNREAD, PageGrid, ShiftEstimate, describe_clash, place, row_offsets
 from maapetit.agent.next.l4.cooking_inventory_scan import (
     FailurePictures,
     InventoryScan,
@@ -58,6 +71,7 @@ from maapetit.agent.next.l4.cooking_inventory_scan import (
     write_refusal,
 )
 from maapetit.agent.task_control import TaskStopped
+from tests._fake_msvcrt import FakeMsvcrt
 
 ROOT = Path(__file__).resolve().parents[1]
 MATERIALS = MaterialIndex([
@@ -272,6 +286,66 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(saved["inventory"]["items"], {"41002": [1, 2, 3]})
         self.assertEqual(saved["inventory"]["source"], "scan")
         self.assertTrue((self.root / "config/cuisine/store.lock").exists())
+        # The sample holds its ingredients itself, as before the backpack: they moved out of it.
+        self.assertNotIn("inventory", json.loads(path.read_text(encoding="utf-8")))
+
+    def old_record(self, key="CN:123456789"):
+        """A record written before the backpack, with its ingredients in the own file."""
+        path = record_path(key, self.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        inventory = {"items": {"41002": [1, 0, 2]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z",
+                     "unresolved": [{"rank": 1, "stars": 0, "count": None}]}
+        path.write_text(json.dumps({"schema_version": 1, "cooking_level": 4, "recipes": {}, "inventory": inventory,
+                                    "collected": None, "updated_at": "2026-12-01T08:00:00Z"}), encoding="utf-8")
+        return path, inventory
+
+    def test_old_ingredients_move_to_the_backpack_with_the_first_write(self):
+        key = "CN:123456789"
+        path, inventory = self.old_record()
+        self.assertEqual(read_record(key, self.root)["inventory"], inventory)  # read where they are
+        self.assertFalse(backpack_path(self.root, key).exists())
+        apply_recipe_scan(key, {"菌菇汤": 2}, [], None, root=self.root)  # a write that is not about them
+        self.assertEqual(read_backpack(self.root, key)["sections"][INGREDIENTS], inventory)
+        self.assertNotIn("inventory", json.loads(path.read_text(encoding="utf-8")))
+        record = read_record(key, self.root)
+        self.assertEqual(record["inventory"], inventory)
+        self.assertEqual(record["cooking_level"], 4)
+
+    def test_the_backpack_wins_over_ingredients_left_in_the_old_place(self):
+        # A move cut short after its first half: the backpack is written, the own file not yet.
+        key = "CN:123456789"
+        path, _ = self.old_record()
+        write_section(self.root, key, INGREDIENTS, {"items": {"41002": [9]}, "source": "scan", "updated_at": None}, "2026-12-02T00:00:00Z")
+        record = read_record(key, self.root)
+        self.assertEqual(record["inventory"]["items"], {"41002": [9]})
+        self.assertEqual(record["updated_at"], "2026-12-02T00:00:00Z")
+        apply_recipe_scan(key, {"菌菇汤": 2}, [], None, root=self.root)
+        self.assertEqual(read_record(key, self.root)["inventory"]["items"], {"41002": [9]})
+        self.assertNotIn("inventory", json.loads(path.read_text(encoding="utf-8")))
+
+    def test_only_the_file_that_changes_is_written(self):
+        key = "CN:123456789"
+        replace_inventory(key, {"41002": [1]}, root=self.root)
+        self.assertFalse(record_path(key, self.root).exists())
+        write_section(self.root, key, "furniture", {"items": {"1": [2]}}, "2026-12-02T00:00:00Z")
+        before = backpack_path(self.root, key).stat().st_mtime_ns
+        apply_recipe_scan(key, {"菌菇汤": 2}, [], None, root=self.root)
+        self.assertEqual(backpack_path(self.root, key).stat().st_mtime_ns, before)
+        replace_inventory(key, {"41002": [3]}, root=self.root)  # the other sections stay
+        self.assertEqual(read_backpack(self.root, key)["sections"]["furniture"], {"items": {"1": [2]}})
+
+    def test_a_backpack_in_an_unknown_format_is_refused_and_kept(self):
+        key = "CN:123456789"
+        path = backpack_path(self.root, key)
+        path.parent.mkdir(parents=True)
+        for text in ('{"schema_version": 9, "sections": {}}', '{"schema_version": 1}', "[]", "{"):
+            path.write_text(text, encoding="utf-8")
+            with self.subTest(text=text):
+                with self.assertRaises(CuisineRecordError):
+                    read_record(key, self.root)
+                with self.assertRaises(CuisineRecordError):
+                    replace_inventory(key, {"41002": [1]}, root=self.root)
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
 
     def test_unknown_files_and_bad_items_are_refused(self):
         path = record_path("default", self.root)
@@ -338,7 +412,7 @@ class RecordTest(unittest.TestCase):
                     {"rank": 0, "stars": 0, "count": None, "name": ""}):
             with self.assertRaises(CuisineRecordError, msg=str(bad)):
                 replace_inventory("CN:123456789", {}, root=self.root, unresolved=[bad])
-        self.assertFalse(record_path("CN:123456789", self.root).exists())
+        self.assertFalse(backpack_path(self.root, "CN:123456789").exists())
 
     def test_an_unread_stack_that_is_not_an_object_is_refused(self):
         for bad in (123, "bad", None, ["rank", 0]):
@@ -346,24 +420,7 @@ class RecordTest(unittest.TestCase):
                 clean_unresolved([{"rank": 0, "stars": 0, "count": None}, bad])  # type: ignore[list-item]
         with self.assertRaises(CuisineRecordError):
             replace_inventory("CN:123456789", {}, root=self.root, unresolved=[123])  # type: ignore[list-item]
-        self.assertFalse(record_path("CN:123456789", self.root).exists())
-
-
-class FakeMsvcrt:
-    """``msvcrt.locking`` as Windows does it, next to a client that may hold the lock: each call
-    is recorded with the file position and size it saw. A held lock makes ``LK_LOCK`` give up
-    (after its 10 tries) with ``OSError``; the real Rust lock would also refuse any write."""
-
-    LK_UNLCK, LK_LOCK, LK_NBLCK, LK_RLCK, LK_NBRLCK = range(5)
-
-    def __init__(self, *, held=False):
-        self.held = held
-        self.calls = []
-
-    def locking(self, fd, mode, nbytes):
-        self.calls.append((mode, nbytes, os.lseek(fd, 0, os.SEEK_CUR), os.fstat(fd).st_size))
-        if mode == self.LK_LOCK and self.held:
-            raise OSError(36, "Resource deadlock avoided")
+        self.assertFalse(backpack_path(self.root, "CN:123456789").exists())
 
 
 class StoreLockTest(unittest.TestCase):
@@ -378,7 +435,7 @@ class StoreLockTest(unittest.TestCase):
         self.dir.cleanup()
 
     def write(self, fake):
-        with patch.object(cuisine_record, "_WINDOWS", True), patch.dict(sys.modules, {"msvcrt": fake}):
+        with patch.object(file_io, "_WINDOWS", True), patch.dict(sys.modules, {"msvcrt": fake}):
             return replace_inventory("CN:123456789", {"41002": [1]}, root=self.root)
 
     def test_byte_zero_is_locked_before_the_file_is_touched(self):
@@ -394,8 +451,9 @@ class StoreLockTest(unittest.TestCase):
         with self.assertRaises(CuisineRecordError) as raised:
             self.write(fake)
         self.assertIn("10 秒", str(raised.exception))
+        self.assertIsInstance(raised.exception.__cause__, OSError)
         self.assertEqual([call[0] for call in fake.calls], [FakeMsvcrt.LK_LOCK])  # nothing to unlock
-        self.assertFalse(record_path("CN:123456789", self.root).exists())
+        self.assertFalse(backpack_path(self.root, "CN:123456789").exists())
 
     def test_collected_list_is_read_and_kept_by_inventory_writes(self):
         self.assertIsNone(read_collected("CN:123456789", self.root))
@@ -427,6 +485,8 @@ class StoreLockTest(unittest.TestCase):
         (self.root / "config/cuisine/CN").mkdir(parents=True)
         (self.root / "config/cuisine/CN/987654321.json").write_text("{}", encoding="utf-8")
         self.assertEqual(default_account_key(self.root), "CN:987654321")
+        write_section(self.root, "CN:111222333", INGREDIENTS, None, "2026-12-02T00:00:00Z")  # a backpack alone counts
+        self.assertEqual(default_account_key(self.root), "CN:111222333")
         (self.root / "config/accounts").mkdir(parents=True)
         (self.root / "config/accounts/index.json").write_text('{"active_game_account": "CN:123456789"}', encoding="utf-8")
         self.assertEqual(default_account_key(self.root), "CN:123456789")
@@ -439,8 +499,10 @@ class FakeList:
     THUMB = 63
 
     def __init__(self, rows, *, step=PAGE_SHIFT, thumbless=False, fits=True, modes=("free",), selected=0,
-                 thumb_scale=1.0, stop_at_page=None, stuck_at=0.0):
+                 thumb_scale=1.0, stop_at_page=None, stuck_at=0.0, short_of_end=0.0, pushes=True, cards=None):
         self.rows = rows
+        self.cards = cards or {}  # (row, column) → the name on its card, or an error
+        self.opened = []
         self.step = step
         self.thumbless = thumbless
         self.fits = fits
@@ -458,6 +520,8 @@ class FakeList:
         self.logs = []
         last = 171 + (len(rows) - 1) * ROW_PITCH + RING_RADIUS + 12 if rows else 0
         self.end = max(0.0, last - VIEW_BOTTOM)
+        self.thumb_end = self.end - short_of_end  # where the thumb already looks to be at the bottom
+        self.pushes = pushes
 
     def observe(self):
         self.looks += 1
@@ -494,6 +558,15 @@ class FakeList:
     def read_count(self, image):
         return None
 
+    def read_card(self, observation, cell, names):
+        assert self.offsets[observation.seq] == self.offset, "the list has moved since"
+        slot = round((cell.center[1] - 171 + self.offset) / ROW_PITCH), COLUMN_X.index(cell.center[0])
+        self.opened.append(slot)
+        text = self.cards.get(slot, "")
+        if isinstance(text, Exception):
+            raise text
+        return (text if text in names else None), text, self.observe()
+
     def thumb(self, observation):
         if self.thumbless:
             return None
@@ -512,9 +585,15 @@ class FakeList:
                 return observation
             self.offset = 0.0
             return self.observe()
-        if self.thumbless or offset >= self.end:
+        if self.thumbless or offset >= self.thumb_end:
             return None
-        self.offset = min(self.end, offset + self.step)
+        self.offset = min(self.thumb_end, offset + self.step)
+        return self.observe()
+
+    def push_down(self, observation):
+        if not self.pushes:
+            return None
+        self.offset = self.end
         return self.observe()
 
     def cells(self, observation):
@@ -541,8 +620,8 @@ def distinct_rows(count):
             for row in range(count)]
 
 
-def walk(vision):
-    pages = CookingMacros(vision).inventory_pages()  # type: ignore[arg-type]
+def walk(vision, names=None):
+    pages = CookingMacros(vision).inventory_pages(names)  # type: ignore[arg-type]
     return pages, list(pages)
 
 
@@ -564,6 +643,94 @@ class MacroTest(unittest.TestCase):
         _, readings = walk(vision)
         self.assertTrue(all(not c.clipped for reading in readings[:-1] for c in reading.cells))
         self.assertEqual(readings[0].slots[-1], (5, 3))  # row 6 is cut on the first page
+
+    def test_a_last_row_cut_at_the_end_is_pushed_into_view(self):
+        for short in (20.0, 45.0):  # less than a row, whichever row the page starts with
+            for count in (9, 17, 20):
+                vision = FakeList(distinct_rows(count), short_of_end=short)
+                pages, readings = walk(vision)
+                self.assertTrue(pages.complete)
+                stacks = {slot: c for reading in readings for c, slot in zip(reading.cells, reading.slots)}
+                self.assertEqual(sorted(stacks), [(row, column) for row in range(count) for column in range(4)])
+                self.assertEqual([stacks[count - 1, column].count for column in range(4)],
+                                 [count + column for column in range(4)])
+                self.assertEqual([reading.page for reading in readings], list(range(1, len(readings) + 1)))
+
+    def test_a_last_row_that_stays_cut_is_still_reported(self):
+        pages, readings = walk(FakeList(distinct_rows(9), short_of_end=20.0, pushes=False))
+        self.assertTrue(pages.complete)
+        self.assertEqual([(slot, c.count) for c, slot in zip(readings[-1].cells, readings[-1].slots)][-4:],
+                         [((8, column), None) for column in range(4)])
+
+    def test_a_push_that_moves_nothing_does_not_show_the_page_twice(self):
+        vision = FakeList(distinct_rows(9), short_of_end=20.0)
+        vision.push_down = lambda observation: vision.observe()
+        pages, readings = walk(vision)
+        self.assertTrue(pages.complete)
+        self.assertEqual(len(readings), len(walk(FakeList(distinct_rows(9), short_of_end=20.0, pushes=False))[1]))
+        self.assertEqual([(slot, c.count) for c, slot in zip(readings[-1].cells, readings[-1].slots)][-4:],
+                         [((8, column), None) for column in range(4)])
+
+    def unnamed(self, count, *slots):
+        """``distinct_rows`` with no name at ``slots``; the names their cards show; every name by rank."""
+        rows = distinct_rows(count)
+        names = {rank: {stack[1] for row in rows for stack in row if stack[0] == rank} for rank in range(4)}
+        cards = {(row, column): rows[row][column][1] for row, column in slots}
+        for row, column in slots:
+            rank, _, stars, number = rows[row][column]
+            rows[row][column] = rank, None, stars, number
+        return rows, cards, names
+
+    def test_a_stack_without_a_name_is_selected_once_and_named_by_its_card(self):
+        slots = [(0, 0), (5, 1), (5, 2), (6, 3), (19, 0)]  # some of them show on two pages
+        for more in ({}, {"short_of_end": 45.0}):
+            rows, cards, names = self.unnamed(20, *slots)
+            vision = FakeList(rows, cards=cards, **more)
+            pages, readings = walk(vision, names)
+            self.assertTrue(pages.complete)
+            self.assertEqual(vision.opened, slots)
+            found = {slot: c.name for reading in readings for c, slot in zip(reading.cells, reading.slots)}
+            self.assertEqual(found, {(row, column): f"食材{row}-{column}" for row in range(20) for column in range(4)})
+
+    def test_without_names_no_stack_is_selected(self):
+        rows, cards, _ = self.unnamed(9, (0, 0))
+        vision = FakeList(rows, cards=cards)
+        walk(vision)
+        self.assertEqual(vision.opened, [])
+
+    def test_a_card_that_names_nothing_of_that_rarity_leaves_the_stack_unknown(self):
+        rows, cards, names = self.unnamed(9, (1, 1), (1, 2))
+        cards[1, 1], cards[1, 2] = "食材2-0", ""
+        vision = FakeList(rows, cards=cards)
+        _, readings = walk(vision, names)
+        self.assertEqual({slot for r in readings for c, slot in zip(r.cells, r.slots) if c.name is None},
+                         {(1, 1), (1, 2)})
+        self.assertTrue(any("读到「食材2-0」" in line for line in vision.logs))
+
+    def test_stacks_are_no_longer_selected_when_the_cards_cannot_be_read(self):
+        slots = [(0, column) for column in range(4)] + [(1, 0), (4, 0)]
+        rows, _, names = self.unnamed(9, *slots)
+        vision = FakeList(rows)
+        pages, _ = walk(vision, names)
+        self.assertEqual(vision.opened, slots[:MAX_UNREAD])
+        self.assertTrue(pages.complete)
+
+    def test_a_stack_that_could_not_be_clicked_ends_the_selecting(self):
+        rows, cards, names = self.unnamed(9, (0, 0), (0, 1))
+        cards[0, 0] = DetectionFailed("点开食材时画面一再过期。")
+        vision = FakeList(rows, cards=cards)
+        pages, _ = walk(vision, names)
+        self.assertEqual(vision.opened, [(0, 0)])
+        self.assertTrue(pages.complete)
+        self.assertTrue(any("不再点开" in line for line in vision.logs))
+
+    def test_a_stack_that_stays_in_the_tray_ends_the_scan(self):
+        rows, cards, names = self.unnamed(9, (0, 0), (0, 1))
+        cards[0, 0] = TrayNotEmpty("点开的食材没能从托盘里取出来。请手动清空托盘后再扫描。")
+        vision = FakeList(rows, cards=cards)
+        with self.assertRaisesRegex(MacroFailed, "手动清空托盘"):
+            walk(vision, names)
+        self.assertEqual(vision.opened, [(0, 0)])
 
     def test_repeated_rows_are_placed_by_the_thumb(self):
         # Every row alike: the stacks fit any offset, only the thumb singles one out.
@@ -663,6 +830,15 @@ class MacroTest(unittest.TestCase):
         self.assertTrue(scan.key == "default" or scan.key.startswith("CN:"))
         self.assertEqual(vision.candidates, MATERIALS.candidates())
 
+    def test_feature_counts_a_stack_named_by_its_card(self):
+        # Not collected as far as the record knows, which only narrows what the pictures may name.
+        rows = [[(0, "草鱼", 2, 3), (1, None, 0, 5), (0, None, 1, 4), (0, None, 0, 2)]]
+        vision = FakeList(rows, thumbless=True, cards={(0, 1): "小麦", (0, 2): "草鱼", (0, 3): "小麦"})
+        scan = scan_inventory(CookingMacros(vision), lambda text, images=(): None,  # type: ignore[arg-type]
+                              MATERIALS, collected=lambda key: None)
+        self.assertEqual(scan.items, {"41002": [4, 3, 0], "30001": [5]})
+        self.assertEqual(scan.unresolved, [{"rank": 0, "stars": 0, "count": 2}])  # 小麦 is not white
+
     def test_feature_reports_a_partial_walk(self):
         vision = FakeList([[(0, "草鱼", 2, 3)]], thumbless=True, fits=False)
         scan = scan_inventory(CookingMacros(vision), lambda text, images=(): None,  # type: ignore[arg-type]
@@ -671,6 +847,202 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(scan.items, {"41002": [0, 3, 0]})
         self.assertTrue(scan.warnings[0].startswith("没有覆盖整个列表"))
         self.assertIsNone(write_refusal(scan))
+
+
+class StoveOps:
+    """A stove with four stacks: selecting one shows its card and puts a minus on it, the minus
+    takes it out again. The cursor hides what lies under it."""
+
+    can_move = True
+    STACK, OTHER = (COLUMN_X[1], 171), (COLUMN_X[2], 171)
+
+    def __init__(self, text="草鱼", *, before="", minus_after=0, sticks=0, refused=False, stale=0, wrong=None):
+        self.text, self.card = text, before
+        self.minus_after, self.sticks, self.refused, self.stale = minus_after, sticks, refused, stale
+        self.lands = wrong or self.STACK
+        self.selected, self.cursor, self.clicks, self.looks = None, None, [], 0
+        self.logs = []
+        self.stopped = False
+
+    def minus(self):
+        return self.lands[0] + 13, self.lands[1] - 24
+
+    def observe(self):
+        frame = np.full((720, 1280, 3), LIST_BACKGROUND, np.uint8)
+        for x in COLUMN_X:
+            cv2.circle(frame, (x, 171), RING_RADIUS, SWATCHES[0], -1)
+        if self.selected is not None:
+            self.looks += 1
+            if self.looks > self.minus_after and self.cursor != self.minus():
+                x, y = self.minus()
+                cv2.circle(frame, (x, y), 13, (70, 130, 230), -1)
+                cv2.rectangle(frame, (x - 6, y - 2), (x + 6, y + 2), (210, 235, 245), -1)
+        return Observation(frame)
+
+    def read(self, image, roi, **kwargs):
+        assert roi[:2] == DETAIL_NAME_AREA[:2]
+        text = self.card.pop(0) if isinstance(self.card, list) and len(self.card) > 1 else self.card
+        text = text[0] if isinstance(text, list) else text
+        return [TextHit(text, 0.9)] if text else []
+
+    def click(self, x, y, *, post_delay=0.45, basis=None):
+        if self.stale:
+            self.stale -= 1
+            return STALE
+        self.clicks.append((x, y))
+        self.cursor = x, y
+        if self.selected is not None and (x, y) == self.minus():
+            if self.sticks:
+                self.sticks -= 1
+            else:
+                self.selected = None
+        elif (x, y) == self.STACK:
+            self.card = self.text
+            self.selected = None if self.refused else self.lands
+        return Command(Sent.SENT)
+
+    def move(self, x, y, *, basis=None):
+        self.cursor = x, y
+        return Command(Sent.SENT)
+
+    def wait(self, seconds):
+        pass
+
+    def log(self, text):
+        self.logs.append(text)
+
+
+class ReadCardTest(unittest.TestCase):
+    def read(self, ops, names=("草鱼", "女神鸟尾蛤")):
+        vision = CookingInventoryVision(ops, SimpleNamespace())  # type: ignore[arg-type]
+        name, text, seen = vision.read_card(ops.observe(), Cell(0, None, 0, 4, ops.STACK), names)
+        self.assertIsNone(ops.selected, "nothing may stay in the tray")
+        self.assertEqual(seen.frame.shape, (720, 1280, 3))
+        return name, text
+
+    def test_the_name_is_read_and_the_stack_taken_out_with_its_minus(self):
+        ops = StoveOps()
+        self.assertEqual(self.read(ops), ("草鱼", "草鱼"))
+        self.assertEqual(ops.clicks, [ops.STACK, ops.minus()])
+        self.assertNotEqual(ops.cursor, ops.minus())  # off the stack: it would hide a minus still there
+
+    def test_a_card_that_said_the_same_before_counts_with_a_minus(self):
+        self.assertEqual(self.read(StoveOps(before="草鱼")), ("草鱼", "草鱼"))
+
+    def test_a_card_that_changes_after_the_minus_shows_is_waited_for(self):
+        names = ("草鱼", "鲫鱼")
+        late = StoveOps(["鲫鱼", "鲫鱼", "鲫鱼", "草鱼", "草鱼"], before="鲫鱼")
+        self.assertEqual(self.read(late, names), ("草鱼", "草鱼"))
+
+    def test_two_looks_running_must_read_the_same_name(self):
+        self.assertEqual(self.read(StoveOps(["草", "草鱼", "草", "草鱼", "草鱼"]))[0], "草鱼")
+        self.assertIsNone(self.read(StoveOps(["草鱼", "鱼"] * 20))[0])
+
+    def test_a_name_of_another_rarity_is_only_reported(self):
+        self.assertEqual(self.read(StoveOps("小麦")), (None, "小麦"))
+
+    def test_rare_characters_are_read_as_ocr_gives_them(self):
+        self.assertEqual(self.read(StoveOps("女神乌尾蛤"))[0], "女神鸟尾蛤")
+        for names in MaterialIndex.load().candidates().values():
+            self.assertEqual(len({name.translate(MISREAD) for name in names}), len(names))
+
+    def test_a_minus_that_comes_late_is_still_clicked(self):
+        ops = StoveOps(minus_after=6)
+        self.assertEqual(self.read(ops)[0], "草鱼")
+        self.assertEqual(ops.clicks, [ops.STACK, ops.minus()])
+
+    def test_a_stack_the_tool_does_not_take_is_named_by_a_new_card_only(self):
+        self.assertEqual(self.read(StoveOps(refused=True)), ("草鱼", "草鱼"))
+        self.assertEqual(self.read(StoveOps(refused=True, before="草鱼")), (None, "草鱼"))
+        self.assertEqual(self.read(StoveOps("", refused=True)), (None, ""))
+
+    def test_a_minus_that_did_not_work_is_clicked_again_and_then_given_up(self):
+        ops = StoveOps(sticks=1)
+        self.assertEqual(self.read(ops)[0], "草鱼")
+        self.assertEqual(ops.clicks, [ops.STACK, ops.minus(), ops.minus()])
+        with self.assertRaisesRegex(TrayNotEmpty, "手动清空托盘"):
+            self.read(StoveOps(sticks=9))
+
+    def test_a_minus_gone_from_a_newer_picture_is_not_clicked_where_it_was(self):
+        ops = StoveOps()
+        click = ops.click
+
+        def taken_out(x, y, **kwargs):
+            if ops.selected is None:
+                return click(x, y, **kwargs)
+            ops.selected = None  # by the user, just before the click went out
+            return STALE
+        ops.click = taken_out
+        self.assertEqual(self.read(ops)[0], "草鱼")
+        self.assertEqual(ops.clicks, [ops.STACK])
+
+    def test_a_minus_that_is_never_clicked_leaves_the_tray_to_the_user(self):
+        ops = StoveOps()
+        click = ops.click
+        ops.click = lambda x, y, **kwargs: click(x, y, **kwargs) if ops.selected is None else STALE
+        with self.assertRaisesRegex(TrayNotEmpty, "画面一再过期.*手动清空托盘"):
+            self.read(ops)
+        self.assertEqual(ops.clicks, [ops.STACK])
+
+    def test_a_minus_on_another_stack_is_clicked_too(self):
+        for late in (0, 3):
+            ops = StoveOps(wrong=StoveOps.OTHER, minus_after=late)
+            # The card is that of the other stack: it says nothing about the one that was meant.
+            self.assertEqual(self.read(ops), (None, ""))
+            self.assertEqual(ops.clicks, [ops.STACK, (StoveOps.OTHER[0] + 13, StoveOps.OTHER[1] - 24)])
+            self.assertTrue(any("别的格子" in text for text in ops.logs))
+
+    def test_a_stale_click_is_aimed_again_and_never_at_another_stack(self):
+        self.assertEqual(self.read(StoveOps(stale=2))[0], "草鱼")
+        with self.assertRaises(DetectionFailed):
+            self.read(StoveOps(stale=9))
+        ops = StoveOps(stale=1)
+        first = ops.observe()
+        blank_list = Observation(np.full((720, 1280, 3), LIST_BACKGROUND, np.uint8))
+        vision = CookingInventoryVision(ops, SimpleNamespace())  # type: ignore[arg-type]
+        with patch.object(ops, "observe", return_value=blank_list):
+            self.assertEqual(vision.read_card(first, Cell(0, None, 0, 4, ops.STACK), ("草鱼",)), (None, "", blank_list))
+        self.assertEqual(ops.clicks, [])
+
+    def test_a_stop_sends_nothing_more(self):
+        ops = StoveOps()
+        ops.stopped = True
+        with self.assertRaises(TaskStopped):
+            self.read(ops)
+        self.assertEqual(ops.clicks, [])
+
+
+class PushDownTest(unittest.TestCase):
+    """``CookingInventoryVision.push_down`` on drawn pictures of the end of a long list."""
+
+    def push(self, pictures, sent):
+        shown = iter(pictures)
+        commands, looks = iter(sent), []
+
+        def observe():
+            looks.append(1)
+            return Observation(next(shown))
+        drag = Mock(side_effect=lambda *_, **__: next(commands))
+        ops = SimpleNamespace(stopped=False, observe=observe, drag=drag, wait=lambda _: None, log=lambda _: None)
+        first = observe()
+        return CookingInventoryVision(ops, SimpleNamespace()).push_down(first), drag, len(looks)  # type: ignore[arg-type]
+
+    def test_it_waits_until_the_list_stands_still(self):
+        cut, passing, whole = (ExploreListLayoutTest.frame(rows, (586, 614)) for rows in ([520, 590], [495, 565], [500, 570]))
+        lower, drag, looks = self.push([cut, cut, passing, whole, whole, cut], [Command(Sent.SENT)])
+        self.assertEqual(looks, 5)
+        np.testing.assert_array_equal(lower.frame, whole)
+        (_, start), (_, end) = drag.call_args.args
+        self.assertGreater(end, start)
+
+    def test_a_stale_picture_is_replaced_and_an_input_not_sent_gives_up(self):
+        cut = ExploreListLayoutTest.frame([520, 590], (586, 614))
+        lower, drag, _ = self.push([cut] * 5, [STALE, Command(Sent.SENT)])
+        self.assertIsNotNone(lower)
+        self.assertEqual(drag.call_count, 2)
+        self.assertIsNone(self.push([cut] * 5, [Command(Sent.NOT_SENT)])[0])
+        blank = np.full((720, 1280, 3), LIST_BACKGROUND, np.uint8)
+        self.assertIsNone(self.push([blank], [])[0])
 
 
 class ExploreListLayoutTest(unittest.TestCase):
@@ -780,6 +1152,30 @@ class AlignmentTest(unittest.TestCase):
         self.assertEqual(row_offsets(before, after), [0])
         self.assertEqual(row_offsets(before, self.grid([(1, "鲫鱼"), (1, None)])), [])
 
+    def test_one_misread_stack_does_not_end_the_walk(self):
+        names = [[(0, f"{row}{column}") for column in "abcd"] for row in range(5)]
+        before = self.grid(*names)
+        rows = [list(row) for row in names[2:]]
+        rows[1][2] = (0, "别的")
+        after = self.grid(*rows)
+        self.assertEqual(row_offsets(before, after), [])
+        self.assertEqual(place(before, after, 2 * ROW_PITCH, ShiftEstimate([1.0])), 2)
+        self.assertIsNone(place(before, after, 2 * ROW_PITCH, ShiftEstimate()))  # the thumb is not calibrated yet
+        self.assertIsNone(place(before, after, ROW_PITCH, ShiftEstimate([1.0])))  # the thumb says otherwise
+        rows[2][0] = (0, "再一个")
+        self.assertIsNone(place(before, self.grid(*rows), 2 * ROW_PITCH, ShiftEstimate([1.0])))  # two of them
+        few = self.grid(rows[1])
+        self.assertIsNone(place(before, few, 3 * ROW_PITCH, ShiftEstimate([1.0])))  # too little in common
+
+    def test_the_log_names_the_stack_that_does_not_fit(self):
+        before = self.grid([(0, "甲"), (0, "乙")], [(0, "丙"), (0, "丁")])
+        after = self.grid([(0, "丙"), (0, "戊")])
+        self.assertEqual(describe_clash(before, after),
+                         "这一屏第 1 行第 2 格，上一屏读到丁 1 星，这一屏读到戊 1 星")
+        self.assertEqual(describe_clash(before, self.grid([(0, "丙"), (2, "丁")])),
+                         "这一屏第 1 行第 2 格，上一屏读到丁 1 星（白底），这一屏读到丁 1 星（紫底）")
+        self.assertIsNone(describe_clash(before, self.grid([(0, "丙"), (0, "丁")])))
+
     def test_calibration_narrows_the_window_to_half_a_row(self):
         estimate = ShiftEstimate()
         low, high = estimate.window(300)
@@ -881,6 +1277,12 @@ def short_list(rows, *, columns=4, track=False, dx=0):
 
 
 class VisionTest(unittest.TestCase):
+    def test_stack_crops_are_never_masked(self):
+        # The scan reads counts from them, and the first row lies where a diagnostic picture hides the phone's UID.
+        panel = np.full((720, 1280, 3), 200, np.uint8)
+        for x in COLUMN_X:
+            self.assertEqual(stack_crop(panel, (x, 171)).min(), 200)
+
     def test_cell_centers_flag_a_ring_cut_by_the_lower_edge(self):
         frame = list_frame(None)
         for y in (300, 600):
@@ -889,6 +1291,83 @@ class VisionTest(unittest.TestCase):
         found = {center[1] // 10: clipped for _, center, clipped in cell_centers(frame)}
         self.assertEqual(found.pop(30), None)
         self.assertEqual(list(found.values()), ["bottom"])
+
+    @staticmethod
+    def crab(frame, center, legs=5, width=6):
+        """An icon like a crab's: a body with legs that reach over the edge of the disc."""
+        cv2.circle(frame, center, 17, (60, 110, 190), -1)
+        for turn in range(legs):
+            angle = 2 * np.pi * (turn + 0.5) / legs
+            tip = (round(center[0] + 33 * np.cos(angle)), round(center[1] + 33 * np.sin(angle)))
+            cv2.line(frame, center, tip, (60, 110, 190), width)
+
+    def test_a_stack_whose_icon_cuts_its_ring_is_found_from_the_grid(self):
+        for dx in (0, 2):
+            for rank in range(len(SWATCHES)):
+                frame, cells = short_list(5, columns=2, dx=dx)
+                spots = [cells[index].center for index in (0, 6, 13, 17)]  # corners, the middle, the last stack
+                for spot in spots:
+                    cv2.circle(frame, spot, RING_RADIUS, SWATCHES[rank], -1)
+                    self.crab(frame, spot)
+                with patch("maapetit.agent.next.l2.cooking_inventory._covered_rings", return_value=[]):
+                    self.assertEqual(len(cell_centers(frame)), len(cells) - len(spots))  # no ring of their own
+                found = cell_centers(frame)
+                self.assertEqual(len(found), len(cells))  # and nothing at the two free spots of the last row
+                for spot in spots:
+                    near = [item for item in found if abs(item[1][0] - spot[0]) <= 2 and abs(item[1][1] - spot[1]) <= 2]
+                    self.assertEqual([(item[0], item[2]) for item in near], [(rank, None)])
+
+    def test_a_cut_ring_gives_the_grid_centre_so_its_stars_are_read(self):
+        for dx in (0, 2):
+            frame, cells = short_list(5, columns=2, dx=dx)
+            spot = cells[6].center
+            cv2.circle(frame, spot, RING_RADIUS, SWATCHES[0], -1)
+            self.crab(frame, spot)
+            frame[spot[1] - 6:spot[1] + 6, spot[0] + 21:spot[0] + 34] = (60, 110, 190)  # cut more on one side
+            for x, y in ((-17, -23), (-23, -17), (-10, -26)):
+                cv2.rectangle(frame, (spot[0] + x - 2, spot[1] + y - 2), (spot[0] + x + 2, spot[1] + y + 2),
+                              (215, 250, 250), -1)
+            found = [center for _, center, _ in cell_centers(frame) if abs(center[0] - spot[0]) < 9
+                     and abs(center[1] - spot[1]) < 9]
+            self.assertEqual(found, [spot])
+            self.assertEqual(stack_stars(frame, found[0]), 3)
+
+    def test_a_leg_beside_a_single_digit_is_not_its_tens(self):
+        center = (204, 300)
+
+        def count(right, *texts):
+            frame = list_frame(None)
+            cv2.circle(frame, center, RING_RADIUS, SWATCHES[0], -1)
+            cv2.rectangle(frame, (center[0] + right - 6, center[1] + 11), (center[0] + right, center[1] + 22),
+                          (40, 60, 80), -1)
+            vision = CookingInventoryVision(FakeOps([frame], texts), pictures=None)  # type: ignore[arg-type]
+            return vision._count(frame, center, 1.0)
+        self.assertEqual(count(21, "52", "2"), (2, True, False))  # the ink ends where one digit does
+        self.assertEqual(count(21, "52", "52"), (None, True, False))  # the narrow look does not settle it
+        self.assertEqual(count(24, "52"), (52, True, True))
+        self.assertEqual(count(22, "21"), (21, True, True))  # a final 1 is narrow
+        self.assertEqual(count(21, "2"), (2, True, True))
+        # Ink that ends before a single digit does: one digit is all there can be.
+        self.assertEqual(count(19, "2"), (2, True, True))
+        self.assertEqual(count(19, "52", "2"), (2, True, False))
+        # Realtest 2026-12-22, 37 read as 3 on one page: the ink goes on to where two digits end.
+        self.assertEqual(count(24, "3", "3"), (None, True, False))
+        self.assertEqual(count(24, "3", "37", "37"), (37, True, False))
+
+    def test_free_spots_that_hold_no_whole_stack_stay_empty(self):
+        frame, cells = short_list(4, columns=1)
+        free = [(COLUMN_X[column], round(171 + 3 * ROW_PITCH)) for column in (1, 2, 3)]
+        cv2.circle(frame, free[0], RING_RADIUS, SWATCHES[0], -1)
+        cv2.rectangle(frame, (free[0][0] - 40, free[0][1] - 40), (free[0][0] + 40, free[0][1] + 4), (60, 110, 190), -1)
+        cv2.rectangle(frame, (free[2][0] - 36, free[2][1] - 36), (free[2][0] + 36, free[2][1] + 36), SWATCHES[0], -1)
+        self.assertEqual(len(cell_centers(frame)), len(cells))
+
+    def test_one_ring_alone_does_not_say_where_the_rows_are(self):
+        frame = list_frame(None)
+        cv2.circle(frame, (COLUMN_X[0], 171), RING_RADIUS, SWATCHES[1], -1)
+        cv2.circle(frame, (COLUMN_X[1], 171), RING_RADIUS, SWATCHES[1], -1)
+        self.crab(frame, (COLUMN_X[1], 171))
+        self.assertEqual(len(cell_centers(frame)), 1)
 
     def test_rank_matcher_names_an_outlined_icon_and_refuses_a_tie(self):
         icons = np.zeros((3, 64, 64, 4), np.uint8)
@@ -961,6 +1440,26 @@ class VisionTest(unittest.TestCase):
         self.assertIsNotNone(moved)
         self.assertEqual([call[0] for call in ops.sent], ["drag"])  # the scrollbar goes first
         self.assertIsNone(vision.scroll(Observation(list_frame((560, 615)))))  # already at the end
+
+    def test_a_slot_list_ends_where_its_own_track_does(self):
+        """Realtest 2026-12-28, 12 pages of fish: the last page has the thumb at 589 to 656. At 546
+        to 614, where free cooking's list ends, a page of the slot list was still to come."""
+        from maapetit.agent.next.l2.cooking_inventory import SLOT_LIST
+
+        def slot_frame(thumb):
+            frame = list_frame(None)
+            frame[137:657, TRACK_X] = (204, 225, 228)
+            frame[thumb[0]:thumb[1] + 1, TRACK_X] = (184, 207, 212)
+            return Observation(frame)
+
+        ops = FakeOps([slot_frame((588, 656)).frame])
+        vision = CookingInventoryVision(ops, pictures=None)  # type: ignore[arg-type]
+        self.assertIsNone(vision.scroll(slot_frame((546, 614))))  # as free cooking's list
+        vision.layout = SLOT_LIST
+        self.assertIsNotNone(vision.scroll(slot_frame((546, 614))))
+        self.assertEqual([call[0] for call in ops.sent], ["drag"])
+        self.assertIsNone(vision.scroll(slot_frame((589, 656))))
+        self.assertEqual((SLOT_LIST.track, SLOT_LIST.view, SLOT_LIST.strip), ((140, 655), (136, 657), (133, 596, 180)))
 
     def test_a_stop_is_never_read_as_the_end_of_the_list(self):
         from maapetit.agent.task_control import TaskStopped
@@ -1161,8 +1660,8 @@ class VisionTest(unittest.TestCase):
         center = (COLUMN_X[1], 241)
         cv2.circle(panel, center, RING_RADIUS, SWATCHES[0], -1)
         x, y = center
-        panel[y - CROP:y + CROP, x - CROP:x + CROP] = count_crop("7")  # ink where the count goes
         for read, expected in (("7", 7), ("46", 46), ("1", None), ("0", None), ("05", None), ("120", None)):
+            panel[y - CROP:y + CROP, x - CROP:x + CROP] = count_crop("46" if expected == 46 else "7")
             with self.subTest(read=read):
                 vision = CookingInventoryVision(FakeOps([panel], [read] * 3), pictures=None)  # type: ignore[arg-type]
                 self.assertEqual(vision.count_at(panel, center, 1.0), expected)

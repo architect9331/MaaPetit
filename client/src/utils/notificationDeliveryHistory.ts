@@ -38,6 +38,9 @@ function sameDraft(a: ExternalNotificationConfig, b: ExternalNotificationConfig)
   if (a.type === 'telegram' && b.type === 'telegram') {
     return a.botToken === b.botToken && a.chatId === b.chatId && a.messageThreadId === b.messageThreadId;
   }
+  if (a.type === 'bark' && b.type === 'bark') {
+    return a.deviceKey === b.deviceKey && a.group === b.group && (a.level || 'active') === (b.level || 'active');
+  }
   if (a.type === 'serverChanMax' && b.type === 'serverChanMax') {
     return a.sendKey === b.sendKey;
   }

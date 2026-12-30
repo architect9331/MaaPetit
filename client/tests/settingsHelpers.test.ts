@@ -10,7 +10,8 @@ const index: SettingsIndex = new Map([
     { key: 'extraSettings.customMirrorsTitle', text: searchable('自定义 GitHub 镜像站') },
   ] }],
   ['storage', { page: searchable('数据与隐私'), entries: [
-    { key: 'settings.cards.storageAndLogs', text: searchable('存储与日志') },
+    { key: 'settings.cards.logsManagement', text: searchable('日志导出与清理') },
+    { key: 'settings.cards.cacheCleanup', text: searchable('缓存与运行时空间清理') },
     { key: 'debug.exportLogs', text: searchable('导出日志') },
     { key: 'debug.clearCache', text: searchable('清理缓存') },
   ] }],
@@ -37,7 +38,7 @@ describe('live settings search', () => {
 
   it('does not expand unrelated rows when a heading and a control both match', () => {
     expect(filterSettings(index, '日志').get('storage')).toEqual(new Set(['debug.exportLogs']));
-    expect(filterSettings(index, '存储').get('storage')).toEqual(new Set(['settings.cards.storageAndLogs']));
+    expect(filterSettings(index, '运行时').get('storage')).toEqual(new Set(['settings.cards.cacheCleanup']));
   });
 });
 

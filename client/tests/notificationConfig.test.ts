@@ -1,10 +1,19 @@
 import preferences from './notificationPreferences.json';
 import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
-import { encryptSecret } from '@/utils/secretCrypto';
 import { sanitizeCredentialBackup } from '@/services/configService';
 import { duplicateChannelIds } from '@/notifications/channel';
-import { loadExternalNotificationSettings, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
+import {
+  loadExternalNotificationSettings,
+  serializeExternalNotificationSettings,
+} from '@/utils/notificationConfig';
+
+function encodeLegacySecret(plaintext: string, keyMaterial: string): string {
+  const key = new TextEncoder().encode(keyMaterial);
+  const bytes = new TextEncoder().encode(plaintext);
+  const xored = bytes.map((byte, index) => byte ^ key[index % key.length]);
+  return btoa(String.fromCharCode(...xored));
+}
 
 describe('external notification config migration and normalization', () => {
   it('drops the old GET setting even when the channel list is malformed', () => {
@@ -32,7 +41,7 @@ describe('external notification config migration and normalization', () => {
   });
 
   it('reads legacy v1 and prepares plaintext for authenticated encryption', () => {
-    const encoded = 'enc:v1:' + encryptSecret('old-key', 'MXU-NOTIFICATION-project');
+    const encoded = 'enc:v1:' + encodeLegacySecret('old-key', 'MXU-NOTIFICATION-project');
     const migrated = loadExternalNotificationSettings({
       externalNotification: {
         ...defaultExternalNotificationSettings,
@@ -273,10 +282,31 @@ describe('external notification config migration and normalization', () => {
     expect(loadExternalNotificationSettings({ externalNotification: serializeExternalNotificationSettings(runtime) })).toEqual(runtime);
   });
 
+  it('normalizes Bark fields, defaults invalid levels to active and requires explicit opt-in', () => {
+    const runtime = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: false },
+        configs: [
+          { type: 'bark', id: 'bk', deviceKey: 'SyntheticBarkDeviceKey22', group: 'MaaPetit', level: 'timeSensitive', url: 'https://invalid.test' },
+          { type: 'bark', id: 'bad', enabled: true, deviceKey: 'SyntheticBarkDeviceKey22', group: 99, level: 'urgent' },
+        ],
+      } as unknown as ExternalNotificationSettings,
+    });
+    expect(runtime.configs[0]).toEqual({
+      id: 'bk', type: 'bark', enabled: false,
+      deviceKey: 'SyntheticBarkDeviceKey22', group: 'MaaPetit', level: 'timeSensitive',
+    });
+    expect(runtime.configs[1]).toEqual({
+      id: 'bad', type: 'bark', enabled: true,
+      deviceKey: 'SyntheticBarkDeviceKey22', group: '', level: 'active',
+    });
+    expect(loadExternalNotificationSettings({ externalNotification: serializeExternalNotificationSettings(runtime) })).toEqual(runtime);
+  });
+
   it('round-trips ServerChan Max sendKey and decrypts legacy v1 values', () => {
     const key = 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx';
     const project = 'project';
-    const encoded = 'enc:v1:' + encryptSecret(key, `MXU-NOTIFICATION-${project}`);
+    const encoded = 'enc:v1:' + encodeLegacySecret(key, `MXU-NOTIFICATION-${project}`);
     const runtime = loadExternalNotificationSettings({
       externalNotification: {
         delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
@@ -379,4 +409,18 @@ it.each(preferences)('shares host preference defaults for $input', ({ input, exp
   const { delivery } = loadExternalNotificationSettings(settings);
   expect(delivery).toMatchObject(expected);
   expect(delivery).not.toHaveProperty('futureFlag');
+});
+
+it('flags oversized channel lists without silently truncating imported entries', () => {
+  const configs = Array.from({ length: 65 }, (_, i) => ({
+    id: `ch-${i}`,
+    type: 'customWebhook' as const,
+    url: `https://example.org/${i}`,
+    headers: '',
+    body: '{}',
+  }));
+  const loaded = loadExternalNotificationSettings({
+    externalNotification: { delivery: defaultExternalNotificationSettings.delivery, configs },
+  });
+  expect(loaded.configs).toHaveLength(65);
 });

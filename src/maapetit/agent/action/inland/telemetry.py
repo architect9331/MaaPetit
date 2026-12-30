@@ -175,13 +175,15 @@ def _finish_inland_tracker(
     tracker: FishingSessionTracker,
     counters: _SessionCounters,
     harvest_counts: Counter[str],
+    *,
+    interrupted: bool = False,
 ) -> None:
     finish_status = (
         "stopped"
         if runtime.stopped or counters.bank_failed or counters.stop_reason in ("手动停止", "丢失白线")
         else (
             "interrupted"
-            if counters.eat_metrics.blocked or counters.telemetry_stop_reason in ("overlay_blocked", "network_disconnected")
+            if interrupted or counters.eat_metrics.blocked or counters.telemetry_stop_reason in ("overlay_blocked", "network_disconnected")
             else "completed"
         )
     )

@@ -53,6 +53,7 @@ describe('docsLinks URL builder and contextual mapping', () => {
       'claim_mail',
       'claim_events',
       'npc_chat',
+      'npc_visit',
       'star_visit',
       'redeem_codes',
       'open_meteors',
@@ -70,6 +71,7 @@ describe('docsLinks URL builder and contextual mapping', () => {
     expect(getPageDocsPath('flower')).toBe('manual/features/workbenches/');
     expect(getPageDocsPath('cooking')).toBe('manual/features/workbenches/');
     expect(getPageDocsPath('assist')).toBe('manual/features/resident-assist/');
+    expect(getPageDocsPath('minigames')).toBe('manual/features/minigames/');
     expect(getPageDocsPath('settings')).toBe('manual/settings/');
     expect(getPageDocsPath('main')).toBe('');
   });

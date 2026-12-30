@@ -5,7 +5,6 @@ import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
 import { StarseaWorkbenchModal } from '@/components/StarseaWorkbenchModal';
-import { creatures } from '@/utils/handbookCreatures';
 import { flowerKey, getFamilyColorTiers } from '@/utils/flowerHybrid';
 import { neighbors } from '@/utils/handbookNeighbors';
 import i18n, { setLanguage } from '@/i18n';
@@ -153,9 +152,32 @@ function lastToastUndo(): () => void {
 }
 
 describe('handbook batch mark/clear guard (#996)', () => {
+  it('only marks and clears the seasonal results, preserving hidden progress through undo', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    const key = 'maapetit-creature-owned-v1';
+    storage.set(key, JSON.stringify(['41009', '41298']));
+    await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
+    await click(batchButton());
+    const marked = readStoredList(key);
+    expect(marked).toHaveLength(256);
+    expect(marked).toContain('41009');
+    expect(marked).not.toContain('41058');
+    await React.act(async () => lastToastUndo()());
+    expect(new Set(readStoredList(key))).toEqual(new Set(['41009', '41298']));
+
+    await click(batchButton());
+    await click(batchButton());
+    await click(button(i18n.t('handbook.batchClearConfirmAction', { count: 255 })));
+    expect(readStoredList(key)).toEqual(['41009']);
+    await React.act(async () => lastToastUndo()());
+    expect(new Set(readStoredList(key))).toEqual(new Set(marked));
+  });
+
   it('protects scanned creature progress from accidental batch clear, supports undo on mark and clear, and ignores Enter on confirm dialog', async () => {
     const storageKey = 'maapetit-creature-owned-v1';
-    const scannedIds = creatures.slice(0, 5).map((item) => item.id);
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    const scannedIds = ['41077', '41079', '41080', '41081', '41083'];
+    const winterCount = 255;
     storage.set(storageKey, JSON.stringify(scannedIds));
 
     await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
@@ -167,13 +189,13 @@ describe('handbook batch mark/clear guard (#996)', () => {
 
     // 2. Normal batch mark marks all remaining visible creatures and offers delta undo.
     await click(batchButton());
-    expect(readStoredList(storageKey)).toHaveLength(creatures.length);
+    expect(readStoredList(storageKey)).toHaveLength(winterCount);
     expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
     expect(text(batchButton())).not.toContain('取消筛选');
     expect(batchButton().getAttribute('data-batch-action')).toBe('clear');
     expect(batchButton().className).toContain('text-error');
 
-    const addedCount = creatures.length - scannedIds.length;
+    const addedCount = winterCount - scannedIds.length;
     expect(toastMocks.success).toHaveBeenLastCalledWith(
       i18n.t('handbook.batchMarkedToast', { count: addedCount }),
       expect.objectContaining({ duration: 8000 }),
@@ -188,39 +210,39 @@ describe('handbook batch mark/clear guard (#996)', () => {
 
     // Re-apply batch mark so all are marked and we can test the clear guard.
     await click(batchButton());
-    expect(readStoredList(storageKey)).toHaveLength(creatures.length);
+    expect(readStoredList(storageKey)).toHaveLength(winterCount);
 
     // 3. Clicking clear does NOT immediately wipe progress; it opens ConfirmDialog.
     await click(batchButton());
-    expect(readStoredList(storageKey)).toHaveLength(creatures.length);
+    expect(readStoredList(storageKey)).toHaveLength(winterCount);
     expect(confirmDialogs()).toHaveLength(1);
     expect(text(confirmDialogs()[0])).toContain(
-      i18n.t('handbook.batchClearConfirmMessage', { count: creatures.length }),
+      i18n.t('handbook.batchClearConfirmMessage', { count: winterCount }),
     );
     // Initial focus rests safely on Cancel, and pressing Enter must NOT trigger destructive confirm.
     const cancelBtn = button(i18n.t('common.cancel'));
     expect(dom.document.activeElement).toBe(cancelBtn);
     await pressEnter();
     expect(confirmDialogs()).toHaveLength(1);
-    expect(readStoredList(storageKey)).toHaveLength(creatures.length);
+    expect(readStoredList(storageKey)).toHaveLength(winterCount);
 
     // 4. Pressing Escape cancels only the confirm dialog without closing the parent modal or clearing data.
     await escape();
     expect(confirmDialogs()).toHaveLength(0);
     expect(onClose).not.toHaveBeenCalled();
-    expect(readStoredList(storageKey)).toHaveLength(creatures.length);
+    expect(readStoredList(storageKey)).toHaveLength(winterCount);
 
     // 5. Clicking Cancel also keeps all progress intact.
     await click(batchButton());
     expect(confirmDialogs()).toHaveLength(1);
     await click(button(i18n.t('common.cancel')));
     expect(confirmDialogs()).toHaveLength(0);
-    expect(readStoredList(storageKey)).toHaveLength(creatures.length);
+    expect(readStoredList(storageKey)).toHaveLength(winterCount);
 
     // 6. Explicitly confirming clears progress and provides one-click Undo to restore all entries.
     await click(batchButton());
     const confirmBtn = button(
-      i18n.t('handbook.batchClearConfirmAction', { count: creatures.length }),
+      i18n.t('handbook.batchClearConfirmAction', { count: winterCount }),
     );
     expect(confirmBtn.className).toContain('mp-btn-danger');
     await click(confirmBtn);
@@ -229,14 +251,14 @@ describe('handbook batch mark/clear guard (#996)', () => {
     expect(readStoredList(storageKey)).toHaveLength(0);
     expect(text(batchButton())).toBe(i18n.t('handbook.markAll'));
     expect(toastMocks.success).toHaveBeenLastCalledWith(
-      i18n.t('handbook.batchClearedToast', { count: creatures.length }),
+      i18n.t('handbook.batchClearedToast', { count: winterCount }),
       expect.objectContaining({ duration: 8000 }),
     );
 
     const undoClear = lastToastUndo();
     await React.act(async () => undoClear());
     dom.flushFrames();
-    expect(readStoredList(storageKey)).toHaveLength(creatures.length);
+    expect(readStoredList(storageKey)).toHaveLength(winterCount);
     expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
 
     // Second undo click is a no-op (idempotent).

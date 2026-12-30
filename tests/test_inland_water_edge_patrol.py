@@ -10,7 +10,7 @@ import numpy as np
 from maapetit.agent.action import inland_lake_fishing as ilf
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
 from maapetit.agent.navigation import water_edge as we
-from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY
+from maapetit.agent.tree_chopping.vision import PLAYER_TILE_CENTER_XY
 
 ROOT = Path(__file__).resolve().parents[1]
 

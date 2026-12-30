@@ -2,20 +2,21 @@ import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ShoppingList } from '../src/components/aggregator/ShoppingList';
 import AggregatorPage from '../src/components/AggregatorPage';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import type { AggregatorChannel, AggregatorItem } from '../src/market/contract';
 
 const fixture = vi.hoisted(() => ({
   channel: 'shop' as AggregatorChannel,
-  activePanel: 'channel' as 'channel' | 'favorites' | 'subscriptions',
+  activePanel: 'channel' as 'channel' | 'shoppingList',
   view: 'card' as 'card' | 'list',
   isMobile: true,
   isBelowLg: true,
   response: null as unknown,
   owners: {} as Record<string, string>,
   offers: [] as string[],
-  favorites: [] as { itemName: string; catalogCategory?: string; catalogQuality?: string; addedAt: number }[],
+  shoppingList: [] as { itemName: string; catalogCategory?: string; catalogQuality?: string; quantity: number }[],
   now: Date.parse('2026-12-14T14:00:00+08:00'),
 }));
 
@@ -43,6 +44,7 @@ vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal =
     ...actual,
     useAggregatorFeed: () => ({
       response: fixture.response,
+      aggregated: fixture.channel === 'vegetable_price',
       loading: false,
       error: '',
       reset: false,
@@ -73,11 +75,11 @@ vi.mock('../src/components/aggregator/aggregatorUtils', async importOriginal => 
   };
 });
 
-vi.mock('@/aggregator/aggregatorFavorites', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/aggregator/aggregatorFavorites')>();
+vi.mock('@/aggregator/shoppingList', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/aggregator/shoppingList')>();
   return {
     ...actual,
-    loadAggregatorFavorites: () => fixture.favorites,
+    loadShoppingList: () => fixture.shoppingList,
   };
 });
 
@@ -101,11 +103,11 @@ beforeEach(() => {
   fixture.response = null;
   fixture.owners = {};
   fixture.offers = [];
-  fixture.favorites = [];
+  fixture.shoppingList = [];
 });
 
 describe('Issue #535 narrow-screen aggregator card density and hierarchy', () => {
-  it('uses container-query grid breakpoints, compact shop favorite/owner buttons, and hides empty mobile placeholders', () => {
+  it('uses container-query grid breakpoints, compact shop cart/owner buttons, and hides empty mobile placeholders', () => {
     fixture.channel = 'shop';
     fixture.owners = { 'shop-1': 'tok-shop-1' };
     fixture.response = makeResponse('shop_items', [
@@ -135,43 +137,80 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
 
     const html = renderToStaticMarkup(createElement(AggregatorPage));
 
-    // Container query on #aggregator-panel and Artideck auto-fill grid keep 1-5 responsive columns cleanly sized
     expect(html).toContain('@container');
-    expect(html).toContain('grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4');
-    // Card horizontal padding resolves 5cqi against the card @container rather than self-querying #aggregator-panel
-    expect(html).toContain('<article data-aggregator-card="shop" class="mp-card @container mp-card-panel flex flex-col min-w-0 hover:border-border-strong transition-colors"><div class="flex-1 min-w-0 py-3.5 px-[clamp(14px,5cqi,18px)] flex flex-col gap-3">');
+    expect(html).toContain('data-item-visual="list"');
+    expect(html).not.toContain('data-item-visual-empty="true"');
 
-    // Card visuals match Artideck 72×72 card thumb spec (inner 64×64)
-    expect(html).toContain('w-[72px] h-[72px] rounded-panel p-1');
-    // Empty visual placeholder is hidden below sm so narrow cards reclaim horizontal space
-    expect(html).toContain('data-item-visual-empty="true"');
-    expect(html).toContain('hidden sm:flex shrink-0 w-[72px] h-[72px] rounded-panel');
-
-    // Card structure keeps price badge prominent, author+time aligned, and shop like+favorite+close using compact buttons
+    // Card structure keeps price badge prominent, author+time aligned, and shop like+cart+close using compact buttons
     expect(html).toContain('data-aggregator-card="shop"');
     expect(html).toContain(i18n.t('aggregator.price'));
     expect(html).toContain('1280');
-    expect(html).toContain(i18n.t('aggregator.addFavorite'));
+    expect(html).toContain(i18n.t('aggregator.addShoppingItem'));
     expect(html).toContain(i18n.t('aggregator.closePost'));
     expect(html).toContain('mp-btn mp-btn-sm');
     expect(html).toContain('line-clamp-2 lg:line-clamp-3');
     expect(html).toContain('<time');
   });
 
-  it('applies container-query grid and compact actions to the PR #561 favorites tab', () => {
-    fixture.activePanel = 'favorites';
-    fixture.favorites = [
-      { itemName: '复古绿色风衣', catalogCategory: '服饰', catalogQuality: '稀有', addedAt: fixture.now },
-      { itemName: '纯文字自定义未收录收藏项', addedAt: fixture.now },
+  it('edits the shared shopping quantity instead of the seller stock on each matching row', () => {
+    fixture.channel = 'shop';
+    fixture.shoppingList = [{ itemName: '复古绿色风衣', quantity: 17 }];
+    fixture.response = makeResponse('shop_items', [
+      { id: 'first', item_name: '复古绿色风衣', item_count: 2, price: 100 },
+      { id: 'second', item_name: '复古绿色风衣', item_count: 7, price: 100 },
+      { id: 'other', item_name: '玻璃花瓶', item_count: 3, price: 120 },
+    ]);
+    const html = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(html.match(/value="17"/g)).toHaveLength(2);
+    expect(html).toContain(i18n.t('aggregator.addShoppingItem'));
+  });
+
+  it('shows quantities and actions for saved and custom shopping list items', () => {
+    fixture.activePanel = 'shoppingList';
+    fixture.shoppingList = [
+      { itemName: '复古绿色风衣', catalogCategory: '服饰', catalogQuality: '稀有', quantity: 3 },
+      { itemName: '纯文字自定义未收录收藏项', quantity: 3 },
     ];
 
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('data-aggregator-favorite-card="true"');
-    expect(html).toContain('grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4');
-    expect(html).not.toContain('grid-cols-1 md:grid-cols-2 xl:grid-cols-3');
-    expect(html).toContain(i18n.t('aggregator.searchFavorite'));
-    expect(html).toContain(i18n.t('aggregator.removeFavorite'));
-    expect(html).toContain('mp-btn mp-btn-sm');
+    expect(html).toContain('value="3"');
+    expect(html).toContain(i18n.t('aggregator.viewSellers'));
+    expect(html).toContain(i18n.t('aggregator.removeShoppingItem'));
+    expect(html).toContain(i18n.t('aggregator.quantity'));
+  });
+
+  it('shows pending counts on cart items and limits the separate panel to the selected product', () => {
+    const render = (panelOpen: boolean) => renderToStaticMarkup(createElement(ShoppingList, {
+      shopWindow: 0,
+      selected: panelOpen ? '蓝莓' : null, closePanel: vi.fn(), notificationConfigured: true, onOpenNotificationSettings: vi.fn(),
+      items: [{ itemName: '蓝莓', quantity: 4 }],
+      nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(),
+      onReminder: vi.fn(), onSaveReminders: () => true,
+      reminders: [
+        { id: 'a', itemName: '蓝莓', remindAt: fixture.now },
+        { id: 'b', itemName: ' 蓝莓 ', remindAt: fixture.now + 1000, sentAt: fixture.now },
+        { id: 'c', itemName: '小麦', remindAt: fixture.now },
+      ],
+    }));
+    const cart = render(false);
+    expect(cart.match(/<article/g)).toHaveLength(1);
+    expect(cart).toContain(i18n.t('aggregator.subscriptions.title') + ' 蓝莓 (1)');
+    expect(cart).not.toContain('小麦');
+    expect(cart).not.toContain('<time ');
+    const html = render(true);
+    const [items, reminders] = html.split('<aside');
+    expect(items).not.toContain('<time ');
+    expect(reminders).not.toContain('小麦');
+    expect(reminders.match(/<time /g)).toHaveLength(2);
+    expect(items.match(/<input /g)).toHaveLength(1);
+    expect(items).toContain(i18n.t('aggregator.subscriptions.title') + ' 蓝莓 (1)');
+    expect(items).not.toContain(i18n.t('aggregator.subscriptions.add'));
+    expect(reminders).toContain(i18n.t('aggregator.subscriptions.add') + ' 蓝莓');
+    expect(reminders).not.toContain(i18n.t('aggregator.subscriptions.itemPlaceholder'));
+    expect(reminders).not.toContain('<h3');
+    expect(html).toContain(i18n.t('aggregator.subscriptions.sent'));
+    expect(html).toContain(i18n.t('aggregator.subscriptions.pending'));
+    expect(reminders).not.toContain(i18n.t('aggregator.addShoppingItem'));
   });
 
   it('keeps multi-button consignment and wanted cards wrapped cleanly with header status badges', () => {
@@ -209,7 +248,6 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
       expect(closedCard).not.toContain(i18n.t(key));
     }
     expect(consHtml).toContain(i18n.t('common.delete'));
-    expect(consHtml).toContain(i18n.t('aggregator.hide'));
     // Closed card surfaces status pill in header cleanly without duplicating completed text inline
     const completed = i18n.t('aggregator.completed').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     expect(consHtml.match(new RegExp(completed, 'g'))).toHaveLength(1);
@@ -296,27 +334,14 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     expect(cardHtml).toContain('data-vegetable-record="veg-2"');
     expect(cardHtml).toContain(i18n.t('aggregator.reportRiskAction'));
 
-    // Mobile (<768px) list view renders stacked rows without table overflow
+    // The crop list adapts to its container at every viewport size.
     fixture.view = 'list';
-    fixture.isMobile = true;
-    fixture.isBelowLg = true;
-    const mobileListHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(mobileListHtml).toContain('data-aggregator-compact-list="true"');
-    expect(mobileListHtml).not.toContain('<table');
-
-    // Narrow desktop / tablet (768-1023px: isMobile=false, isBelowLg=true) also uses stacked rows instead of squeezing 4 table columns
-    fixture.isMobile = false;
-    fixture.isBelowLg = true;
-    const tabletListHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(tabletListHtml).toContain('data-aggregator-compact-list="true"');
-    expect(tabletListHtml).not.toContain('<table');
-
-    // Desktop lg+ (>=1024px) preserves the full desktop table with min-w-[720px]
-    fixture.isMobile = false;
-    fixture.isBelowLg = false;
-    const desktopListHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(desktopListHtml).toContain('<table');
-    expect(desktopListHtml).toContain('min-w-[720px]');
+    const listHtml = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(listHtml).toContain('data-aggregator-list-row="vegetable_price"');
+    expect(listHtml).toContain('data-vegetable-record="veg-1"');
+    expect(listHtml).toContain('data-vegetable-record="veg-2"');
+    expect(listHtml).toContain(i18n.t('aggregator.reportRiskAction'));
+    expect(listHtml).not.toContain('<table');
   });
 
   it('keeps mobile search bar full-width on row 1 and aligns 768px wrapped toolbar to top', () => {
@@ -326,8 +351,8 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     fixture.isMobile = true;
     fixture.isBelowLg = true;
     const mobileHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(mobileHtml).not.toContain('w-[122px] shrink-0');
-    expect(mobileHtml).toContain('w-[140px] shrink-0');
+    expect(mobileHtml).toContain('role="search" class="relative flex-1 min-w-0"');
+    expect(mobileHtml).toContain('aria-label="' + i18n.t('aggregator.catalogSort') + '"');
 
     fixture.isMobile = false;
     fixture.isBelowLg = true;

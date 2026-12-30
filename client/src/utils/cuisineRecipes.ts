@@ -119,8 +119,6 @@ export type IngredientId =
 
 export type PantryGroupId = 'fish' | 'seafood' | 'grain_dairy' | 'vegetable' | 'fruit_flower';
 
-export type RecipeSortMode = 'default' | 'stamina_desc';
-
 export interface IngredientSlot {
   /** 该槽位接受的任意一种食材或类别 ID */
   accepts: IngredientId[];
@@ -166,7 +164,6 @@ export interface RecipeFilterOptions {
   buffFamily?: BuffFamilyId | 'all';
   quality?: DishQuality | 'all';
   zeroRareOnly?: boolean;
-  sortBy?: RecipeSortMode;
 }
 
 /** 旧版本曾使用的菜名 ID 到公测正式名称的迁移映射，防止已有本地收集记录丢失 */
@@ -411,12 +408,6 @@ export function isZeroRareRecipe(recipe: CuisineRecipe): boolean {
   return recipe.ingredients.every((slot) => slot.quality === 'normal');
 }
 
-/** 格式化材料价显示（保留最多 1 位小数，整数省略 .0） */
-export function formatMaterialCost(cost: number): string {
-  const rounded = Math.round(cost * 10) / 10;
-  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
-}
-
 /** 判断某食材标签是否允许放入指定厨具（榨汁机不收鱼类、肉和贝类以外的海鲜；「任意海鲜」不保证是贝类，也不算） */
 export function isIngredientAllowedForAppliance(
   id: IngredientId,
@@ -449,15 +440,10 @@ export function expandPantrySelection(
   return expanded;
 }
 
-/** 力气从高到低，相同时食材少的在前 */
-function byStamina(a: CuisineRecipe, b: CuisineRecipe): number {
-  return (b.stamina ?? -1) - (a.stamina ?? -1) || a.ingredients.length - b.ingredients.length;
-}
-
-/** 按多维条件筛选与排序食谱 */
+/** 按多维条件筛选食谱 */
 export function filterRecipes(options: RecipeFilterOptions): CuisineRecipe[] {
   const q = (options.query ?? '').trim().toLowerCase();
-  const filtered = CUISINE_RECIPES.filter((recipe) => {
+  return CUISINE_RECIPES.filter((recipe) => {
     if (options.appliance && options.appliance !== 'all' && recipe.appliance !== options.appliance) {
       return false;
     }
@@ -497,6 +483,4 @@ export function filterRecipes(options: RecipeFilterOptions): CuisineRecipe[] {
     }
     return true;
   });
-
-  return options.sortBy === 'stamina_desc' ? filtered.sort(byStamina) : filtered;
 }

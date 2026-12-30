@@ -2,6 +2,8 @@
  * 钓鱼数据悬浮窗前后端同步与事件定序辅助工具（纯逻辑，便于离线单测覆盖）。
  */
 
+import { parseGameServer } from '@/types/config';
+
 export interface OverlaySyncQueue<TPayload extends object> {
   enqueue: (payload: TPayload) => void;
   dispose: () => void;
@@ -27,7 +29,7 @@ const DEFAULT_SESSION_RETRY_DELAYS_MS = [250, 500, 1000] as const;
  * - 同一时刻最多 1 个在途 IPC；
  * - 首次发送前向后端申请单调递增的 `syncSession`，确保前端重载或 Hook 重新挂载后 `syncSeq`
  *   重新从 1 计数也不会被进程内旧状态拒绝，同时后端可拒绝旧队列迟到的在途请求；
- * - 若 `initSession` 瞬态失败，保留最新 `pending` 快照并按有上限延迟自动重试（`dispose` 时取消）；
+ * - 会话初始化或发送瞬态失败时，仅重试最新快照，重试次数有上限，销毁时取消；
  * - 在途期间的连续配置/预览/开关变更只保留最新快照，消除前端乱序到达导致的旧状态反覆写。
  */
 export function createOverlaySyncQueue<TPayload extends object>(
@@ -80,7 +82,7 @@ export function createOverlaySyncQueue<TPayload extends object>(
     }
   };
 
-  const scheduleSessionRetry = () => {
+  const scheduleRetry = () => {
     if (disposed || pending === null || retryTimer !== null) return;
     if (sessionRetryCount >= sessionRetryDelaysMs.length) return;
     const delayMs = sessionRetryDelaysMs[sessionRetryCount];
@@ -102,7 +104,7 @@ export function createOverlaySyncQueue<TPayload extends object>(
           const ok = await ensureSession();
           if (disposed) break;
           if (!ok) {
-            scheduleSessionRetry();
+            scheduleRetry();
             break;
           }
         }
@@ -115,15 +117,15 @@ export function createOverlaySyncQueue<TPayload extends object>(
           );
         } catch (err) {
           onError?.(err);
+          if (!disposed && pending === null) {
+            pending = current;
+            scheduleRetry();
+            break;
+          }
         }
       }
     } finally {
       inFlight = false;
-      if (!disposed && pending !== null && (sessionInitialized || retryTimer === null)) {
-        if (sessionInitialized) {
-          void drain();
-        }
-      }
     }
   };
 
@@ -132,10 +134,8 @@ export function createOverlaySyncQueue<TPayload extends object>(
       if (disposed) return;
       seq += 1;
       pending = { ...payload, syncSeq: seq };
-      if (!sessionInitialized) {
-        sessionRetryCount = 0;
-        clearRetryTimer();
-      }
+      sessionRetryCount = 0;
+      clearRetryTimer();
       void drain();
     },
     dispose() {
@@ -168,7 +168,11 @@ export function applyIncomingOverlayConfig<T extends { configSeq?: number }>(
     return { nextConfig: current, nextSeq: lastConfigSeq, applied: false };
   }
   return {
-    nextConfig: { ...current, ...incoming },
+    nextConfig: {
+      ...current,
+      ...incoming,
+      ...('gameServer' in incoming && { gameServer: parseGameServer(incoming.gameServer) ?? 'cn' }),
+    },
     nextSeq: incomingSeq !== null ? incomingSeq : lastConfigSeq,
     applied: true,
   };

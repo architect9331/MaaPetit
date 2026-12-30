@@ -1,7 +1,8 @@
 //! Outbound-only Telegram Bot API. The token belongs in the fixed HTTPS path,
 //! never in diagnostics. See https://core.telegram.org/bots/api#sendmessage.
 use super::submission::{
-    before_deadline, delivery_client, request_deadline, send_request, Deadline, Failure, Progress,
+    shared_fixed_client, read_bounded, request_deadline, send_request, BoundedReadError, Deadline,
+    Failure, Progress,
 };
 use super::{DeliveryCode, DeliveryPhase, NotificationOperation};
 use serde::Deserialize;
@@ -90,11 +91,17 @@ impl Telegram {
         end: Deadline,
         progress: &Progress,
     ) -> Result<(), Failure> {
-        let client = delivery_client(reqwest::Client::builder(), OPERATION)?;
+        let client = shared_fixed_client(OPERATION)?;
         let url = format!("{api}/bot{}/sendMessage", self.token);
         let parts = split_text(text);
         if parts.is_empty() {
             return Err(invalid());
+        }
+        if parts.len() > super::MAX_SEGMENTS_PER_MESSAGE {
+            return Err((
+                DeliveryCode::InvalidConfig,
+                "通知内容过长，分段数超过上限".into(),
+            ));
         }
         // Message IDs are unique within one chat. A replay cannot confirm a later part.
         let mut accepted_ids = HashSet::new();
@@ -140,16 +147,12 @@ impl Telegram {
         }
         // Message can echo the whole text and entity metadata. Bound decoded
         // bytes even for chunked replies, using the original request deadline.
-        let mut bytes = Vec::new();
-        while let Some(chunk) = before_deadline(end, response.chunk())
-            .await?
-            .map_err(|_| unconfirmed())?
-        {
-            if chunk.len() > 64 * 1024 - bytes.len() {
-                return Err(unconfirmed());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = read_bounded(&mut response, end, 64 * 1024)
+            .await
+            .map_err(|err| match err {
+                BoundedReadError::Timeout(failure) => failure,
+                BoundedReadError::Read(_) | BoundedReadError::Oversized => unconfirmed(),
+            })?;
         self.receipt(&bytes)
     }
 

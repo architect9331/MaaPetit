@@ -45,6 +45,7 @@ from maapetit.agent.protocols import (
     RuntimeProtocol,
 )
 from maapetit.agent.task_control import task_time
+from maapetit.agent.passive_poll import has_passive_frame_poll, poll_passive_frame
 from maapetit.agent.time_budget import timed
 
 if TYPE_CHECKING:
@@ -357,6 +358,7 @@ def confirm_cast_entered(
         check_frame = initial_frame if initial_frame is not None else runtime.capture()
         if runtime.stopped:
             return CastConfirmStopped()
+        poll_passive_frame(runtime, check_frame)
         return CastConfirmed(frame=check_frame)
     cast_confirm_deadline = task_time.monotonic() + timeout_s
     while task_time.monotonic() < cast_confirm_deadline and not runtime.stopped:
@@ -364,6 +366,7 @@ def confirm_cast_entered(
         check_frame = runtime.capture()
         if runtime.stopped:
             return CastConfirmStopped()
+        poll_passive_frame(runtime, check_frame)
         if not vision.is_tool_visible(check_frame):
             skip_stamina_ocr = False
             fv_ready = food_vision is not None and bool(getattr(food_vision, "ready", False))
@@ -577,6 +580,15 @@ def wait_for_bite(
             return BiteStopped() if runtime.stopped else BiteDetected(hit=hit, frame=frame)
         if detector.detect(frame) is not None:
             return BiteStopped() if runtime.stopped else BiteEarlyDialogue(frame=frame)
+
+        # Safe point: the left mouse button is free while waiting for a bite.
+        clicked = poll_passive_frame(runtime, frame)
+        if runtime.stopped:
+            return BiteStopped()
+        if clicked:
+            # The accept click already slept post_delay; start the next tick from a
+            # fresh frame so a bite that appeared meanwhile is not missed.
+            continue
 
         if (now_b - last_popup_check_at) >= 1.2:
             last_popup_check_at = now_b
@@ -1074,6 +1086,11 @@ def finish_cast_and_reel(
         return CastNetworkRecovered()
 
     with timed("settle"):
+        # LMB has just been released; a safe point to approve a visit request
+        # before catch OCR/dialogue work consumes the remaining popup lifetime.
+        if not runtime.stopped and has_passive_frame_poll(runtime):
+            settle_probe = runtime.capture()
+            poll_passive_frame(runtime, settle_probe)
         return settle_catch_outcome(
             runtime,
             vision,

@@ -107,28 +107,43 @@ pub async fn get_account_state() -> Result<Value, String> {
         .map_err(|error| error.to_string())?
 }
 
-const MAX_ALBUM_SYNC_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_ALBUM_SYNC_READ_ATTEMPTS: usize = 8;
+const MAX_SCAN_REPORT_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_SCAN_REPORT_READ_ATTEMPTS: usize = 8;
+
+/// agent 扫描游戏画面时写在 `cache/` 下的报告；`label` 是报错时的叫法。
+struct ScanReport {
+    file: &'static str,
+    label: &'static str,
+}
+
+const ALBUM_SYNC: ScanReport = ScanReport {
+    file: "album-sync.json",
+    label: "图鉴同步",
+};
+const BAG_SCAN: ScanReport = ScanReport {
+    file: "bag-scan.json",
+    label: "背包扫描",
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AlbumSyncError {
+pub enum ScanReportError {
     InvalidSession,
     Io(String),
     InvalidData(String),
 }
 
-impl std::fmt::Display for AlbumSyncError {
+impl std::fmt::Display for ScanReportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidSession => f.write_str("图鉴同步会话无效"),
+            Self::InvalidSession => f.write_str("扫描会话无效"),
             Self::Io(msg) | Self::InvalidData(msg) => f.write_str(msg),
         }
     }
 }
 
-impl std::error::Error for AlbumSyncError {}
+impl std::error::Error for ScanReportError {}
 
-fn valid_album_sync_session(session: &str) -> bool {
+fn valid_scan_session(session: &str) -> bool {
     session.len() == 32
         && session
             .bytes()
@@ -146,98 +161,111 @@ fn is_transient_sharing_error(_err: &std::io::Error) -> bool {
     false
 }
 
-fn read_album_sync_file(path: &Path) -> Result<Option<Value>, AlbumSyncError> {
+fn read_scan_report_file(path: &Path, label: &str) -> Result<Option<Value>, ScanReportError> {
     use std::io::Read as _;
 
-    for attempt in 0..MAX_ALBUM_SYNC_READ_ATTEMPTS {
+    for attempt in 0..MAX_SCAN_REPORT_READ_ATTEMPTS {
         match std::fs::File::open(path) {
             Ok(file) => {
                 let mut buf = Vec::new();
-                match file.take(MAX_ALBUM_SYNC_BYTES + 1).read_to_end(&mut buf) {
+                match file.take(MAX_SCAN_REPORT_BYTES + 1).read_to_end(&mut buf) {
                     Ok(_) => {
-                        if buf.len() as u64 > MAX_ALBUM_SYNC_BYTES {
-                            return Err(AlbumSyncError::InvalidData(
-                                "图鉴同步缓存文件过大".into(),
-                            ));
+                        if buf.len() as u64 > MAX_SCAN_REPORT_BYTES {
+                            return Err(ScanReportError::InvalidData(format!(
+                                "{label}缓存文件过大"
+                            )));
                         }
                         match serde_json::from_slice::<Value>(&buf) {
                             Ok(value) => return Ok(Some(value)),
-                            Err(_) if attempt + 1 < MAX_ALBUM_SYNC_READ_ATTEMPTS => {
+                            Err(_) if attempt + 1 < MAX_SCAN_REPORT_READ_ATTEMPTS => {
                                 std::thread::sleep(std::time::Duration::from_millis(
                                     20 * (attempt as u64 + 1),
                                 ));
                             }
                             Err(_) => {
-                                return Err(AlbumSyncError::InvalidData(
-                                    "图鉴同步缓存格式无效".into(),
-                                ));
+                                return Err(ScanReportError::InvalidData(format!(
+                                    "{label}缓存格式无效"
+                                )));
                             }
                         }
                     }
                     Err(err)
                         if is_transient_sharing_error(&err)
-                            && attempt + 1 < MAX_ALBUM_SYNC_READ_ATTEMPTS =>
+                            && attempt + 1 < MAX_SCAN_REPORT_READ_ATTEMPTS =>
                     {
                         std::thread::sleep(std::time::Duration::from_millis(
                             20 * (attempt as u64 + 1),
                         ));
                     }
                     Err(err) if is_transient_sharing_error(&err) => {
-                        return Err(AlbumSyncError::Io(
-                            "图鉴同步缓存正被占用，请稍后重试".into(),
-                        ));
+                        return Err(ScanReportError::Io(format!(
+                            "{label}缓存正被占用，请稍后重试"
+                        )));
                     }
                     Err(_) => {
-                        return Err(AlbumSyncError::Io("无法读取图鉴同步缓存".into()));
+                        return Err(ScanReportError::Io(format!("无法读取{label}缓存")));
                     }
                 }
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(err)
                 if is_transient_sharing_error(&err)
-                    && attempt + 1 < MAX_ALBUM_SYNC_READ_ATTEMPTS =>
+                    && attempt + 1 < MAX_SCAN_REPORT_READ_ATTEMPTS =>
             {
                 std::thread::sleep(std::time::Duration::from_millis(
                     20 * (attempt as u64 + 1),
                 ));
             }
             Err(err) if is_transient_sharing_error(&err) => {
-                return Err(AlbumSyncError::Io(
-                    "图鉴同步缓存正被占用，请稍后重试".into(),
-                ));
+                return Err(ScanReportError::Io(format!(
+                    "{label}缓存正被占用，请稍后重试"
+                )));
             }
             Err(_) => {
-                return Err(AlbumSyncError::Io("无法读取图鉴同步缓存".into()));
+                return Err(ScanReportError::Io(format!("无法读取{label}缓存")));
             }
         }
     }
-    Err(AlbumSyncError::Io("无法读取图鉴同步缓存".into()))
+    Err(ScanReportError::Io(format!("无法读取{label}缓存")))
 }
 
-fn read_album_sync_from_dir(
+fn read_scan_report_from_dir(
     data_dir: &Path,
+    report: &ScanReport,
     session: &str,
-) -> Result<Option<Value>, AlbumSyncError> {
-    if !valid_album_sync_session(session) {
-        return Err(AlbumSyncError::InvalidSession);
+) -> Result<Option<Value>, ScanReportError> {
+    if !valid_scan_session(session) {
+        return Err(ScanReportError::InvalidSession);
     }
-    let path = data_dir.join("cache/album-sync.json");
-    let report = read_album_sync_file(&path)?;
-    Ok(report.filter(|value| value["session"].as_str() == Some(session)))
+    let path = data_dir.join("cache").join(report.file);
+    let value = read_scan_report_file(&path, report.label)?;
+    Ok(value.filter(|value| value["session"].as_str() == Some(session)))
+}
+
+async fn read_scan_report(
+    report: &'static ScanReport,
+    session: String,
+) -> Result<Option<Value>, ScanReportError> {
+    tokio::task::spawn_blocking(move || {
+        if !valid_scan_session(&session) {
+            return Err(ScanReportError::InvalidSession);
+        }
+        let data_dir =
+            get_app_data_dir().map_err(|_| ScanReportError::Io("无法定位数据目录".into()))?;
+        read_scan_report_from_dir(&data_dir, report, &session)
+    })
+    .await
+    .map_err(|_| ScanReportError::Io(format!("读取{}缓存任务失败", report.label)))?
 }
 
 /// 读取与当前会话匹配的万象收藏本地扫描缓存（桌面端与 Web API 共用）。
-pub async fn read_album_sync(session: String) -> Result<Option<Value>, AlbumSyncError> {
-    tokio::task::spawn_blocking(move || {
-        if !valid_album_sync_session(&session) {
-            return Err(AlbumSyncError::InvalidSession);
-        }
-        let data_dir =
-            get_app_data_dir().map_err(|_| AlbumSyncError::Io("无法定位数据目录".into()))?;
-        read_album_sync_from_dir(&data_dir, &session)
-    })
-    .await
-    .map_err(|_| AlbumSyncError::Io("读取图鉴同步缓存任务失败".into()))?
+pub async fn read_album_sync(session: String) -> Result<Option<Value>, ScanReportError> {
+    read_scan_report(&ALBUM_SYNC, session).await
+}
+
+/// 读取与当前会话匹配的背包扫描结果（桌面端与 Web API 共用）。
+pub async fn read_bag_scan(session: String) -> Result<Option<Value>, ScanReportError> {
+    read_scan_report(&BAG_SCAN, session).await
 }
 
 #[cfg(test)]
@@ -246,25 +274,29 @@ mod tests {
     use crate::make_temp_root;
 
     #[test]
-    fn album_sync_session_validation_requires_32_lowercase_hex_chars() {
-        assert!(valid_album_sync_session("0123456789abcdef0123456789abcdef"));
-        assert!(!valid_album_sync_session("0123456789abcdef0123456789ABCDEF"));
-        assert!(!valid_album_sync_session(""));
-        assert!(!valid_album_sync_session("short"));
-        assert!(!valid_album_sync_session("../etc/passwd0123456789abcdef012"));
-        assert!(!valid_album_sync_session("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"));
+    fn scan_session_validation_requires_32_lowercase_hex_chars() {
+        assert!(valid_scan_session("0123456789abcdef0123456789abcdef"));
+        assert!(!valid_scan_session("0123456789abcdef0123456789ABCDEF"));
+        assert!(!valid_scan_session(""));
+        assert!(!valid_scan_session("short"));
+        assert!(!valid_scan_session("../etc/passwd0123456789abcdef012"));
+        assert!(!valid_scan_session("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"));
     }
 
     #[test]
-    fn read_album_sync_filters_by_matching_session() {
-        let dir = make_temp_root("album_sync_filter");
+    fn read_scan_report_filters_by_matching_session() {
+        let dir = make_temp_root("scan_report_filter");
         let cache_dir = dir.join("cache");
         std::fs::create_dir_all(&cache_dir).unwrap();
         let session = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
         let other = "00000000000000000000000000000000";
 
         // Missing cache file returns Ok(None).
-        assert!(read_album_sync_from_dir(&dir, session).unwrap().is_none());
+        assert!(
+            read_scan_report_from_dir(&dir, &ALBUM_SYNC, session)
+                .unwrap()
+                .is_none()
+        );
 
         std::fs::write(
             cache_dir.join("album-sync.json"),
@@ -278,21 +310,31 @@ mod tests {
         )
         .unwrap();
 
-        let matched = read_album_sync_from_dir(&dir, session).unwrap();
+        let matched = read_scan_report_from_dir(&dir, &ALBUM_SYNC, session).unwrap();
         assert!(matched.is_some());
         assert_eq!(matched.unwrap()["status"], "succeeded");
-        assert!(read_album_sync_from_dir(&dir, other).unwrap().is_none());
+        assert!(
+            read_scan_report_from_dir(&dir, &ALBUM_SYNC, other)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
-            read_album_sync_from_dir(&dir, "bad"),
-            Err(AlbumSyncError::InvalidSession)
+            read_scan_report_from_dir(&dir, &ALBUM_SYNC, "bad"),
+            Err(ScanReportError::InvalidSession)
+        );
+        // The album's report is not the backpack's.
+        assert!(
+            read_scan_report_from_dir(&dir, &BAG_SCAN, session)
+                .unwrap()
+                .is_none()
         );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn read_album_sync_sanitizes_corrupt_and_oversized_files() {
-        let dir = make_temp_root("album_sync_bounds");
+    fn read_scan_report_sanitizes_corrupt_and_oversized_files() {
+        let dir = make_temp_root("scan_report_bounds");
         let cache_dir = dir.join("cache");
         std::fs::create_dir_all(&cache_dir).unwrap();
         let session = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
@@ -300,15 +342,15 @@ mod tests {
 
         // Corrupt JSON returns InvalidData without leaking host paths.
         std::fs::write(&path, b"{not-json").unwrap();
-        let err = read_album_sync_from_dir(&dir, session).unwrap_err();
-        assert!(matches!(err, AlbumSyncError::InvalidData(_)));
-        assert!(!err.to_string().contains("album-sync.json"));
+        let err = read_scan_report_from_dir(&dir, &ALBUM_SYNC, session).unwrap_err();
+        assert!(matches!(err, ScanReportError::InvalidData(_)));
+        assert_eq!(err.to_string(), "图鉴同步缓存格式无效");
 
         // Oversized (> 4 MiB) payload is rejected cleanly.
-        let oversized = vec![b' '; MAX_ALBUM_SYNC_BYTES as usize + 16];
+        let oversized = vec![b' '; MAX_SCAN_REPORT_BYTES as usize + 16];
         std::fs::write(&path, oversized).unwrap();
-        let err = read_album_sync_from_dir(&dir, session).unwrap_err();
-        assert!(matches!(err, AlbumSyncError::InvalidData(_)));
+        let err = read_scan_report_from_dir(&dir, &ALBUM_SYNC, session).unwrap_err();
+        assert!(matches!(err, ScanReportError::InvalidData(_)));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,3 +1,4 @@
+import zhCN from '@/i18n/locales/zh-CN';
 import { describe, expect, it } from 'vitest';
 import { compareStrategies, sessionStrategies, strategyScopes } from '@/utils/fishingStrategy';
 import type { FishingStatsResponse } from '@/utils/fishingStats';
@@ -84,4 +85,14 @@ it('never infers historical settings or exposes pond options at sea', () => {
     .toEqual(['missing', 'missing']);
   expect(sessionStrategies('assist')).toEqual([]);
   expect(sessionStrategies('inland_lake').every(x => x.key === 'missing')).toBe(true);
+});
+
+it('labels saved six-pond routes without guessing unknown routes', () => {
+  const run = sample('six_ponds', 'predictive_flick');
+  const route = sessionStrategies(run.mode, run.meta).find(x => x.field === 'route');
+  expect(route?.key).toBe('six_ponds');
+  expect(zhCN.stats.fishing.panel.sessions.six_ponds).toBe('双排六池塘');
+  expect(compareStrategies(pond(run), 'speed').route[0].name).toBe('双排六池塘');
+  expect(sessionStrategies(run.mode, { patrol_strategy: 'unknown' })
+    .find(x => x.field === 'route')?.key).toBe('missing');
 });

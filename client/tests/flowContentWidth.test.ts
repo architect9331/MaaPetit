@@ -37,7 +37,7 @@ describe('workflow page wide-screen content limit', () => {
   it('caps the add-task content inside its padding, not the padded panel itself', () => {
     const lines = classLines(addTaskPanel);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('flex-1 min-h-0 flex flex-col gap-4');
+    expect(lines[0]).toContain('shrink-0 flex flex-col');
     // 内边距留在外层，1280px 才是可用内容宽度，才能与详情列左对齐。
     expect(addTaskPanel).toMatch(
       /id="add-task-panel"[\s\S]{0,120}className="flex-1 min-h-0 flex flex-col px-5[^"]*"/,

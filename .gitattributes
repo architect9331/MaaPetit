@@ -14,3 +14,4 @@ resource/model/ocr/keys.txt text eol=crlf
 *.onnx binary
 *.npz binary
 *.bin binary
+*.pdf binary

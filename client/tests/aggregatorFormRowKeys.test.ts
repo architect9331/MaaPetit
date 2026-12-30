@@ -128,15 +128,8 @@ function createDialogHarness(channel: AggregatorChannel) {
     return PublishDialog({ channel, onClose, onPublished }) as AnyElement;
   };
 
-  const getRows = (tree: AnyElement) => {
-    const tag = channel === 'vegetable_price' ? 'section' : 'div';
-    const rowPredicate = (el: AnyElement) => {
-      if (el.type !== tag || el.key === null) return false;
-      if (channel === 'vegetable_price') return String(el.props.className ?? '').includes('border-b');
-      return String(el.props.className ?? '').includes('flex items-end gap-2');
-    };
-    return collectElements(tree, rowPredicate);
-  };
+  const getRows = (tree: AnyElement) =>
+    collectElements(tree, el => el.key !== null && el.props.role === 'group');
 
   const findButtonByText = (node: ReactNode, label: string) =>
     collectElements(node, el => el.type === 'button' && collectText(el.props.children as ReactNode).includes(label))[0];

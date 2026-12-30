@@ -1,3 +1,4 @@
+import type { GameServer } from '@/types/config';
 import { invoke } from '@tauri-apps/api/core';
 import { petitServerDayKey } from '@/stores/accountStateStore';
 import { useAppStore } from '@/stores/appStore';
@@ -86,6 +87,7 @@ export function resolveQqStatsScope(
     | undefined,
   detailLevel: 'compact' | 'detailed' | undefined,
   now = Date.now(),
+  server?: GameServer,
 ): QqStatsScope {
   return {
     kind,
@@ -93,7 +95,7 @@ export function resolveQqStatsScope(
     activeRunId: active?.activeRunId,
     activeRunStartedAt: active?.activeRunStartedAt,
     activeTaskIds: active?.pendingTaskIds?.slice() ?? [],
-    gameDay: petitServerDayKey(now),
+    gameDay: petitServerDayKey(now, server),
     compact: detailLevel === 'compact',
   };
 }
@@ -185,6 +187,7 @@ async function loadSessions(kind: QqStatsKind): Promise<{ sessions: FishingSessi
     multiAccountEnabled,
     active ? { ...active, pendingTaskIds: activeTaskIds } : undefined,
     app.externalNotification?.delivery?.detailLevel,
+    Date.now(), app.gameServer,
   );
   const selectedAccountKey = getSelectedFishingAccountKey();
   const account = await invoke<BotStatsAccount>('resolve_bot_stats_account', { selectedAccountKey });

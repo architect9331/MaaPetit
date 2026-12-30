@@ -19,6 +19,8 @@ import { explicitChannelId, makeLegacyChannelId, parseLegacyChannelIndex, stored
 const ENC_PREFIX = 'enc:v1:';
 const BASE_KEY = 'MXU-NOTIFICATION';
 
+export const MAX_NOTIFICATION_CHANNELS = 64;
+
 function buildKey(projectName?: string): string {
   return projectName ? `${BASE_KEY}-${projectName}` : BASE_KEY;
 }
@@ -49,6 +51,8 @@ function mapConfigFields(
       return { ...config, appSecret: map(config.appSecret) };
     case 'telegram':
       return { ...config, botToken: map(config.botToken), chatId: map(config.chatId), messageThreadId: map(config.messageThreadId) };
+    case 'bark':
+      return { ...config, deviceKey: map(config.deviceKey) };
     case 'serverChanMax':
       return { ...config, sendKey: map(config.sendKey) };
   }
@@ -86,6 +90,17 @@ export function withFieldDefaults(config: ExternalNotificationConfig): ExternalN
         messageThreadId: asString(config.messageThreadId),
       };
     }
+    case 'bark': {
+      const level = config.level === 'timeSensitive' || config.level === 'passive' || config.level === 'critical'
+        ? config.level
+        : 'active';
+      return {
+        id, type: config.type, enabled: enabled === true,
+        deviceKey: asString(config.deviceKey),
+        group: asString(config.group),
+        level,
+      };
+    }
     case 'serverChanMax':
       return { ...common, type: config.type, sendKey: asString(config.sendKey) };
   }
@@ -111,7 +126,7 @@ function normalizeSettings(
           ({ c }) =>
             !!c &&
             typeof c === 'object' &&
-            (c.type === 'customWebhook' || c.type === 'qqBot' || c.type === 'serverChanMax' || c.type === 'telegram'),
+            (c.type === 'customWebhook' || c.type === 'qqBot' || c.type === 'serverChanMax' || c.type === 'telegram' || c.type === 'bark'),
         )
         .map(({ c, rawIndex }) => {
           const hasId = typeof c.id === 'string' && c.id.length > 0;

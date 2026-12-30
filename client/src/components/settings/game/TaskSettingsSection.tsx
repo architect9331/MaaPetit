@@ -1,3 +1,4 @@
+import { GameLanguageNotice } from '@/components/ui/GameLanguageNotice';
 import { useSettingMatch } from '@/components/settings/settingFilter';
 import { DisclosureSummary } from '@/components/ui/Disclosure';
 import { useAppStore } from '@/stores/appStore';
@@ -17,10 +18,15 @@ function resolveSettingsText(
   return translations[key] || key;
 }
 
+const defaultPickupFilters = new Set([
+  'AssistPickupAllowPick', 'AssistPickupAllowHarvest', 'AssistPickupAllowSnowball', 'AssistPickupAllowOpen',
+]);
+
 function TaskOptionCard({ optionKey, instanceId }: { optionKey: string; instanceId?: string }) {
   return (
     <div className="px-4 py-3 border-t border-border first:border-t-0">
       <OptionEditor instanceId={instanceId} optionKey={optionKey} globalScope />
+      {defaultPickupFilters.has(optionKey) && <GameLanguageNotice evidence="chinese-text" />}
     </div>
   );
 }
@@ -31,8 +37,10 @@ interface TaskSettingsProps {
   embedded?: boolean;
   /** The search key of the card these rows sit in: a search that finds the card shows its rows too. */
   cardKey?: string;
+  /** Optional card heading override when a single interface section is split across pages. */
+  titleOverride?: string;
 }
-export function TaskSettingsSection({ sectionNames, includeOption, embedded, cardKey }: TaskSettingsProps) {
+export function TaskSettingsSection({ sectionNames, includeOption, embedded, cardKey, titleOverride }: TaskSettingsProps) {
   const show = useSettingMatch();
   const project = useAppStore((state) => state.projectInterface);
   const backendOS = useAppStore((state) => state.backendOS);
@@ -66,7 +74,8 @@ export function TaskSettingsSection({ sectionNames, includeOption, embedded, car
         return (
           <details key={section.name} open={!show() || (section.default_expand ?? true)} className="mp-card">
             <DisclosureSummary className="px-4 py-3 text-sm font-semibold text-text-primary">
-              {resolveSettingsText(section.label, section.name, translations)}{' '}
+              {titleOverride ?? resolveSettingsText(section.label, section.name, translations)}{' '}
+              {section.name === 'rhythm_assist' && <GameLanguageNotice evidence="required" />}
               {description && <HelpTip alwaysVisible content={description} />}
             </DisclosureSummary>
             <div className="border-t border-border">{rows}</div>

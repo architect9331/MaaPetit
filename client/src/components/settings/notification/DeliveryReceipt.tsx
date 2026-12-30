@@ -33,6 +33,10 @@ export function DeliveryReceipt({ result, feedback }: {
     : reason === 'weixin_candidate' ? feedback || t('notification.confirmOnPhone')
     : reason === 'telegram_rate_limited' ? t('notification.telegramRateLimited')
     : reason === 'telegram_rejected' ? t('notification.telegramRejected')
+    : reason === 'bark_rate_limited' ? t('notification.barkRateLimited')
+    : reason === 'bark_rejected' ? t('notification.barkRejected')
+    : reason === 'bark_unavailable' ? t('notification.barkUnavailable')
+    : reason === 'bark_unconfirmed' ? t('notification.barkUnconfirmed')
     : segment?.index != null && segment.state === 'rejected' ? t('notification.segmentRejected', { index: segment.index })
     : segment?.index != null && segment.state === 'unknown' ? t('notification.segmentUnknown', { index: segment.index })
     : undefined;

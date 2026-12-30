@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
   Gamepad2,
-  Images,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -20,6 +19,7 @@ import { useExplorationStore } from '@/services/explorationService';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { MinimapToolbarButtons } from '../MinimapToolbarButtons';
+import { IslandToolbarButton } from '../IslandToolbarButton';
 import { TopBarUpdateIndicator } from '../TopBarUpdateIndicator';
 import { IntegrityBadge } from './IntegrityNotice';
 import { WindowPinControl } from './WindowPinControl';
@@ -58,13 +58,19 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
     desktopOnly: true,
   },
   {
+    page: 'minigames',
+    labelKey: 'redesign.nav.minigames',
+    fallback: '星空街市',
+    iconSrc: GAME_ICONS.minigames,
+  },
+  {
     page: 'album',
     labelKey: 'redesign.nav.album',
     fallback: '本地相册',
-    icon: Images,
+    iconSrc: GAME_ICONS.album,
     desktopOnly: true,
   },
-  { page: 'tileArt', labelKey: 'tileArt.title', fallback: '地砖设计图', iconSrc: GAME_ICONS.tileArt },
+  { page: 'tileArt', labelKey: 'tileArt.title', fallback: '拼豆设计', iconSrc: GAME_ICONS.tileArt },
   { page: 'statistics', labelKey: 'redesign.nav.statistics', fallback: '统计', iconSrc: GAME_ICONS.cards },
 ];
 
@@ -133,6 +139,10 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   );
 
   const collapsed = sidebarCollapsed;
+  const toggleLabel = collapsed
+    ? t('redesign.nav.expandSidebar', '展开侧边栏')
+    : t('redesign.nav.collapseSidebar', '收起侧边栏');
+  const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
   const assistEnabled = useExplorationStore(state => state.enabled);
   const assistStatus = useExplorationStore((state) => state.status);
 
@@ -186,7 +196,8 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   }[connectionState];
 
   const renderNavItem = (item: SidebarNavItem) => {
-    const active = currentPage === item.page;
+    const active =
+      currentPage === item.page || (item.page === 'minigames' && currentPage === 'music');
     const label = t(item.labelKey, item.fallback);
     const assist = item.page === 'assist';
     const description = assist
@@ -240,9 +251,9 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
 
   const sidebarBody = () => (
     <>
-      <FloatingScroll as="nav" className="relative z-[1] pl-3 pt-3 flex flex-col gap-4">
+      <FloatingScroll as="nav" className="relative z-[1] pl-3 flex flex-col gap-4">
         {/* Pinned primary entry: 自动流 */}
-        <div>
+        <div className="mp-nav-primary">
           <button
             id="sidebar-autoflow-entry"
             type="button"
@@ -318,19 +329,15 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
         </span>
       </FloatingScroll>
 
-      {/* Keep the footer out of its own stacking context so the selection highlight can sweep
-          over the connection surface; its contents lift themselves above the indicator. */}
-      <div className="shrink-0 px-3 pt-1 pb-3 flex flex-col gap-1">
+      {/* Direction B readable game connection status card + utility actions */}
+      <div className="shrink-0 px-3 pt-1 pb-3 flex flex-col gap-1.5">
         <div className="relative z-[1] flex flex-wrap items-center gap-1 empty:hidden">
           {tauriRuntime && <TopBarUpdateIndicator placement="sidebar" />}
           <IntegrityBadge />
         </div>
-        <div className={clsx(
-          'relative z-[1] grid justify-items-center',
-          collapsed ? 'grid-cols-1 gap-1' : 'grid-cols-5',
-        )}>
+        <div className="mp-conn-card relative z-[1]">
           <Tooltip
-            content={connectionPill.label}
+            content={collapsed ? connectionPill.label : undefined}
             className={connectPopoverOpen ? 'hidden' : undefined}
           >
             <button
@@ -342,83 +349,80 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
               aria-expanded={connectPopoverOpen}
               aria-label={connectionPill.label}
               className={clsx(
-                'relative size-8 max-w-full rounded-md inline-flex items-center justify-center',
+                'relative w-full rounded-md flex items-center text-left',
+                collapsed ? 'size-8 justify-center' : 'h-8 px-2 gap-2',
                 'mp-nav-conn',
                 connectionPill.className,
               )}
             >
-              <Gamepad2 className="size-[18px]" aria-hidden="true" />
-              <span
-                aria-hidden="true"
-                className={clsx('absolute top-1 right-1 size-[7px] rounded-full ring-2 ring-bg-chrome', connectionPill.dotClassName)}
-              />
+              <span className="relative inline-flex shrink-0 items-center justify-center">
+                <Gamepad2 className="size-[17px]" aria-hidden="true" />
+                <span
+                  aria-hidden="true"
+                  className={clsx(
+                    'absolute -top-0.5 -right-0.5 size-[7px] rounded-full ring-2 ring-bg-panel',
+                    connectionPill.dotClassName,
+                  )}
+                />
+              </span>
+              <span className="mp-nav-fade flex-1 min-w-0 truncate text-caption font-semibold text-text-primary">
+                {connectionPill.label}
+              </span>
             </button>
           </Tooltip>
           {tauriRuntime && (
-            <>
+            <div className={clsx(
+              'grid justify-items-center',
+              collapsed ? 'grid-cols-1 gap-1' : 'grid-cols-3 gap-1 pt-0.5 border-t border-border/70',
+            )}>
+              <IslandToolbarButton />
               <MinimapToolbarButtons placement="sidebar" collapsed={collapsed} />
               <WindowPinControl collapsed={collapsed} />
-            </>
+            </div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => navigateRootPage('settings')}
-          aria-current={currentPage === 'settings' ? 'page' : undefined}
-          data-selection-key="settings"
-          data-mp-tooltip={collapsed ? t('settings.title', '设置') : undefined}
-          className={clsx(
-            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
-            RAIL_ROW,
-            'relative z-[1]',
-            currentPage === 'settings'
-              ? 'text-accent font-semibold'
-              : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
-          )}
-        >
-          <Settings
-            className={clsx(RAIL_GLYPH, currentPage === 'settings' ? 'text-accent' : 'text-text-muted')}
-            strokeWidth={1.75}
-          />
-          <span className={RAIL_LABEL}>{t('settings.title', '设置')}</span>
-        </button>
-        {/* 收起/展开就是一条常规导轨行：和设置行共用 mp-nav-row 的行高与内边距，
-            因此它天然长在导航栏表面上，材质、宽度插值和图标对齐都不需要额外规则。 */}
-        <button
-          type="button"
-          onClick={toggleSidebarCollapsed}
-          aria-label={
-            collapsed
-              ? t('redesign.nav.expandSidebar', '展开侧边栏')
-              : t('redesign.nav.collapseSidebar', '收起侧边栏')
-          }
-          aria-expanded={!collapsed}
-          aria-controls="desktop-sidebar"
-          data-mp-tooltip={
-            collapsed
-              ? t('redesign.nav.expandSidebar', '展开侧边栏')
-              : t('redesign.nav.collapseSidebar', '收起侧边栏')
-          }
-          data-testid="sidebar-collapse-toggle"
-          data-mp-no-press
-          className={clsx(
-            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
-            RAIL_ROW,
-            'relative z-[1]',
-            'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
-          )}
-        >
-          {collapsed ? (
-            <PanelLeftOpen className={clsx(RAIL_GLYPH, 'text-text-muted')} strokeWidth={1.75} aria-hidden="true" />
-          ) : (
-            <PanelLeftClose className={clsx(RAIL_GLYPH, 'text-text-muted')} strokeWidth={1.75} aria-hidden="true" />
-          )}
-          <span className={RAIL_LABEL}>
-            {collapsed
-              ? t('redesign.nav.expandSidebar', '展开侧边栏')
-              : t('redesign.nav.collapseSidebar', '收起侧边栏')}
-          </span>
-        </button>
+        <div className={clsx('flex gap-1', collapsed && 'flex-col')}>
+          <button
+            type="button"
+            onClick={() => navigateRootPage('settings')}
+            aria-current={currentPage === 'settings' ? 'page' : undefined}
+            data-selection-key="settings"
+            data-mp-tooltip={collapsed ? t('settings.title', '设置') : undefined}
+            className={clsx(
+              'min-w-0 rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+              RAIL_ROW,
+              collapsed ? 'w-full' : 'flex-1',
+              'relative z-[1]',
+              currentPage === 'settings'
+                ? 'text-accent font-semibold'
+                : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
+            )}
+          >
+            <Settings
+              className={clsx(RAIL_GLYPH, currentPage === 'settings' ? 'text-accent' : 'text-text-muted')}
+              strokeWidth={1.75}
+            />
+            <span className={RAIL_LABEL}>{t('settings.title', '设置')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleSidebarCollapsed}
+            aria-label={toggleLabel}
+            aria-expanded={!collapsed}
+            aria-controls="desktop-sidebar"
+            data-mp-tooltip={toggleLabel}
+            data-testid="sidebar-collapse-toggle"
+            data-mp-no-press
+            className={clsx(
+              'group relative z-[1] flex shrink-0 rounded-md text-text-muted hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent',
+              collapsed ? '-mx-3 px-3' : 'w-8',
+            )}
+          >
+            <span className={clsx(RAIL_ROW, 'flex w-full items-center rounded-md group-hover:bg-bg-hover', !collapsed && 'justify-center')}>
+              <ToggleIcon className={RAIL_GLYPH} strokeWidth={1.75} aria-hidden="true" />
+            </span>
+          </button>
+        </div>
       </div>
     </>
   );
@@ -440,7 +444,7 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
         <div className="mp-sidebar-caption" data-tauri-drag-region />
         <SelectionIndicator
           containerRef={asideRef}
-          activeKey={currentPage}
+          activeKey={currentPage === 'music' ? 'minigames' : currentPage}
           variant="nav"
           traverseOrdered
         />

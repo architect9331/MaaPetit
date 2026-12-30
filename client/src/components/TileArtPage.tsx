@@ -1,153 +1,165 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { detectPlatform, isTauri } from '@/utils/paths';
-import { pickDrawing, readDrop, saveDrawing } from '@/utils/tileArtDesktop';
+import { BookOpen, Download, FileSpreadsheet, Grid2X2, Image } from 'lucide-react';
+import { toast } from 'sonner';
+import { PageFrame, PageHeader } from './ui/PageFrame';
+import { ActionMenu } from './ui/ActionMenu';
+import { Button } from './ui/Button';
+import { DialogFrame } from './ui/DialogFrame';
+import { defaults, generate, selectedLayer, toggleMaterial, type Source } from './tileArt/design';
+import { exportDesign, type Format } from './tileArt/files';
+import type { Material, Model, Settings } from './tileArt/engine';
+import type { Appearance, Layer } from './tileArt/render';
+import { SettingsPanel } from './tileArt/SettingsPanel';
+import { Materials, TilePicker } from './tileArt/Materials';
+import { Viewer } from './tileArt/Viewer';
+import { modalOpen, useDesignFiles } from './tileArt/useDesignFiles';
+import './tileArt/layout.css';
 
-const root = import.meta.env.BASE_URL;
+type Design = { source?: Source; model?: Model; settings: Settings; dirty: boolean };
 
-// The sandbox cannot inherit CSS custom properties from the shell.
-const palette = [
-  'color-bg-canvas', 'color-bg-elevated', 'mxu-bg-elevated', 'color-bg-hover',
-  'color-text-primary', 'color-text-secondary', 'color-text-muted', 'color-border',
-  'color-border-strong', 'color-switch-off', 'color-accent', 'color-accent-text',
-  'color-accent-light', 'color-cta-bg', 'color-cta-hover', 'color-cta-text',
-  'color-cta-hover-text', 'mp-card-shadow', 'shadow-md',
-];
+function validSide(value: number) {
+  return Number.isInteger(value) && value >= 1 && value <= 160;
+}
 
 export default function TileArtPage({ open }: { open: boolean }) {
-  const { t } = useTranslation();
-  const iframe = useRef<HTMLIFrameElement>(null);
-  const caption = useRef<HTMLDivElement>(null);
-  const drag = useRef<HTMLDivElement>(null);
-  const desktop = isTauri();
-
-  useLayoutEffect(() => {
-    const frame = iframe.current!;
-    let disposed = false;
-    let saving = false;
-    let picking = false;
-    let importId = 0;
-    let zone: DOMRect | undefined;
-    const send = (message: object) => {
-      if (!disposed) frame.contentWindow?.postMessage(message, '*');
-    };
-    const sync = () => {
-      const style = getComputedStyle(frame);
-      send({
-        type: 'tile-art:layout',
-        dark: document.documentElement.classList.contains('dark'),
-        palette: Object.fromEntries(palette.map(key => [key, style.getPropertyValue('--' + key)])),
-        right: caption.current?.offsetWidth ?? 0,
-        height: caption.current?.offsetHeight ?? 0,
+  const { t } = useTranslation(undefined, { keyPrefix: 'tileArt' });
+  const [{ source, model, settings, dirty }, setDesign] = useState<Design>({ settings: defaults, dirty: false });
+  const [plan, setPlan] = useState(false);
+  const [step, setStep] = useState<Layer>('tile');
+  const [appearance, setAppearance] = useState<Appearance>({ lighting: 'sun', angle: false, prints: true });
+  const [filters, setFilters] = useState(new Set<Material>());
+  const [expanded, setExpanded] = useState(false);
+  const [dialog, setDialog] = useState<'guide' | 'picker'>();
+  const [reset, setReset] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const viewer = useRef<HTMLElement>(null);
+  const files = useDesignFiles(open && !dialog && !expanded, data => {
+    // Commit a replacement only once the new source has a usable model.
+    const next = data.model ?? buildPreview(data.source, settings);
+    if (!next) return;
+    setDialog(current => current === 'picker' ? undefined : current);
+    if (data.model) {
+      setPlan(false);
+      // CSV hides the size controls. Keep valid image edits, but never hide
+      // an invalid dimension that would block returning to an image.
+      present(data.source, next, {
+        ...settings,
+        w: validSide(settings.w) ? settings.w : model?.w ?? defaults.w,
+        h: validSide(settings.h) ? settings.h : model?.h ?? defaults.h,
       });
-    };
-    const receiveFile = async (pending: Promise<File | null>) => {
-      const id = ++importId;
-      try {
-        const file = await pending;
-        if (id === importId && file) send({ type: 'tile-art:drop-file', file });
-      } catch {
-        if (id === importId) send({ type: 'tile-art:drop-error' });
-      }
-    };
-    // An opaque-origin iframe cannot sample a normal URL on a canvas.
-    // Share the existing local icon as a Blob, keeping the sandbox intact.
-    const start = () => {
-      sync();
-      if (desktop && detectPlatform() === 'windows') {
-        void import('@tauri-apps/api/core')
-          .then(({ invoke }) => invoke<boolean>('is_elevated'))
-          .then(elevated => send({ type: 'tile-art:privileges', elevated }))
-          .catch(() => { /* The picker works even if the drag hint is unavailable. */ });
-      }
-      void fetch(root + 'favicon.png')
-        .then(response => response.ok ? response.blob() : null)
-        .then(blob => send({ type: 'tile-art:example', blob }))
-        .catch(() => send({ type: 'tile-art:example', blob: null }));
-    };
-    const onMessage = (event: MessageEvent) => {
-      if (event.source !== frame.contentWindow || !desktop) return;
-      const data = event.data;
-      switch (data?.type) {
-        case 'tile-art:drop-zone': {
-          const rect = data.rect;
-          zone = rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) ? rect : undefined;
-          if (drag.current && Number.isFinite(data.width) && Number.isFinite(data.height)) {
-            drag.current.style.width = Math.max(0, Math.min(frame.clientWidth, data.width)) + 'px';
-            drag.current.style.height = Math.max(0, Math.min(96, data.height)) + 'px';
-          }
-          break;
-        }
-        case 'tile-art:pick':
-          if (picking || !frame.getClientRects().length || (data.kind !== 'image' && data.kind !== 'csv')) return;
-          picking = true;
-          void receiveFile(pickDrawing(data.kind)).finally(() => { picking = false; });
-          break;
-        case 'tile-art:save':
-          if (saving) return;
-          saving = true;
-          void saveDrawing(data.name, data.blob)
-            .then(saved => send({ type: 'tile-art:saved', saved }))
-            .catch(() => send({ type: 'tile-art:save-error' }))
-            .finally(() => { saving = false; });
-          break;
-      }
-    };
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, { attributeFilter: ['class', 'style'] });
-    // Wallpaper mode toggles on the shell without changing the root theme.
-    for (let node = frame.parentElement; node && node !== document.body; node = node.parentElement) {
-      observer.observe(node, { attributeFilter: ['class'] });
+    } else {
+      present(data.source, next, settings);
     }
-    const resize = new ResizeObserver(sync);
-    resize.observe(frame);
-    if (caption.current) resize.observe(caption.current);
-    window.addEventListener('message', onMessage);
-    frame.addEventListener('load', start);
+  });
 
-    const listener = desktop && import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
-      getCurrentWebview().onDragDropEvent(({ payload }) => {
-        if (disposed || !frame.getClientRects().length) return;
-        if (payload.type === 'leave' || !zone) {
-          send({ type: 'tile-art:drop-active', active: false });
-          return;
-        }
-        const outer = frame.getBoundingClientRect();
-        const x = payload.position.x / window.devicePixelRatio;
-        const y = payload.position.y / window.devicePixelRatio;
-        const inside = document.elementFromPoint(x, y) === frame
-          && x >= outer.left + zone.x && x < outer.left + zone.x + zone.width
-          && y >= outer.top + zone.y && y < outer.top + zone.y + zone.height;
-        send({ type: 'tile-art:drop-active', active: inside && payload.type !== 'drop' });
-        if (!inside || payload.type !== 'drop' || !payload.paths[0]) return;
-        if (!picking) void receiveFile(readDrop(payload.paths[0]));
-      })).catch(() => send({ type: 'tile-art:drop-error' }));
-    return () => {
-      disposed = true;
-      observer.disconnect();
-      resize.disconnect();
-      window.removeEventListener('message', onMessage);
-      frame.removeEventListener('load', start);
-      if (listener) void listener.then(stop => stop?.());
+  function present(image: Source, next: Model, options: Settings) {
+    setDesign({ source: image, model: next, settings: options, dirty: false });
+    setStep(next.roads ? 'tile' : 'stamp');
+    setFilters(new Set());
+    setAppearance(a => ({ ...a, prints: true }));
+    if (!next.counts.size) toast.info(t('empty'));
+  }
+
+  function buildPreview(image: Source, next: Settings) {
+    if (!validSide(next.w) || !validSide(next.h)) {
+      toast.error(t('invalidSide'));
+      return;
+    }
+    try { return generate(image, next); }
+    catch { toast.error(t('error')); }
+  }
+
+  function preview(next: Settings) {
+    if (!source || source.kind === 'csv') return;
+    const result = buildPreview(source, next);
+    if (!result) { change(next); return; }
+    present(source, result, next);
+    requestAnimationFrame(() => {
+      const panel = viewer.current;
+      const controls = panel?.previousElementSibling;
+      if (panel && controls && panel.getBoundingClientRect().top >= controls.getBoundingClientRect().bottom) {
+        panel.scrollIntoView({ block: 'center' });
+      }
+    });
+  }
+
+  function change(patch: Partial<Settings>) {
+    // A picker opened during an import can only edit its original image.
+    setDesign(current => {
+      if (current.source !== source || current.source?.kind === 'csv') return current;
+      return { ...current, settings: { ...current.settings, ...patch }, dirty: true };
+    });
+  }
+
+  function select(next: Set<Material>) {
+    setFilters(next);
+    setStep(prev => selectedLayer(next, prev));
+  }
+  const clear = () => select(new Set());
+  const close = () => setDialog(undefined);
+
+  useEffect(() => {
+    if (!open || dialog) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || modalOpen() || document.querySelector('[role="menu"]:not([inert])')) return;
+      if (expanded) setExpanded(false);
+      else {
+        setReset(n => n + 1);
+        setFilters(new Set());
+        setStep(prev => prev === 'all' ? 'tile' : prev);
+      }
     };
-  }, [desktop]);
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [open, dialog, expanded]);
 
-  return (
-    <div hidden={!open} className="relative min-h-0 w-full flex-1">
-      {desktop && (
-        <>
-          {/* Mirror the shell's Windows/GTK control insets and macOS overlay height. */}
-          <div ref={caption} aria-hidden className="invisible absolute right-0 top-0 h-[var(--mp-header-height,36px)] w-[var(--mp-caption-space,0px)]" />
-          <div ref={drag} data-tauri-drag-region className="absolute left-0 top-0 z-10" />
-        </>
-      )}
-      <iframe
-        ref={iframe}
-        title={t('tileArt.title')}
-        src={root + 'petitbeads/index.html' + (desktop ? '#desktop' : '')}
-        sandbox={desktop ? 'allow-scripts' : 'allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox'}
-        className="block h-full w-full border-0"
-      />
-    </div>
-  );
+  async function save(format: Format) {
+    if (!model || dirty || saving) return;
+    setSaving(true);
+    try {
+      const result = await exportDesign(model, format, appearance, t);
+      toast(t(result));
+    } catch { toast.error(t('saveError')); }
+    finally { setSaving(false); }
+  }
+
+  return <div className={open ? 'flex flex-col min-h-0 flex-1 select-none' : 'hidden'}>
+    <PageFrame as="section" className={expanded ? 'tile-art-expanded' : undefined}>
+      <PageHeader title={t('title')} actions={<>
+        <Button icon={<BookOpen className="size-4" />} onClick={() => setDialog('guide')} collapseLabel tooltip={t('guide')}>
+          {t('guide')}
+        </Button>
+        {dirty || !model || saving
+          ? <Button variant="primary" icon={<Download className="size-4" />} disabled loading={saving}>{t('export')}</Button>
+          : <ActionMenu label={t('export')} icon={<Download className="size-4" />} showLabel variant="primary" items={[
+            { label: t('exportPlan'), icon: <Grid2X2 className="size-4" />, onSelect: () => save('plan') },
+            { label: t('exportPreview'), icon: <Image className="size-4" />, onSelect: () => save('preview') },
+            { label: t('exportCsv'), icon: <FileSpreadsheet className="size-4" />, onSelect: () => save('csv') },
+          ]} />}
+      </>} />
+      <div className="tile-art-workspace">
+        <SettingsPanel files={files} settings={settings} dirty={dirty} source={source}
+          change={change} preview={preview} pick={() => setDialog('picker')}
+          reset={() => preview(defaults)} />
+        {model && <Viewer ref={viewer} model={model} dirty={dirty} plan={plan} setPlan={setPlan} step={step} setStep={setStep}
+          filters={filters} clear={clear} appearance={appearance} change={setAppearance}
+          expanded={expanded} expand={() => setExpanded(value => !value)} reset={reset} />}
+        {model && <div className="col-span-full">
+          <Materials model={model} filters={filters} clear={clear} toggle={key => {
+            const next = toggleMaterial(filters, key);
+            if (typeof key === 'string' && next.has(key)) setAppearance(a => ({ ...a, prints: true }));
+            select(next);
+          }} />
+        </div>}
+      </div>
+    </PageFrame>
+    {open && dialog === 'picker' && <TilePicker settings={settings} onApply={change} close={close} />}
+    <DialogFrame open={open && dialog === 'guide'} title={t('guide')} onClose={close} closeLabel={t('close')} width={580}>
+      <ol className="list-decimal pl-5 space-y-3 text-reading leading-relaxed">
+        {['guide1', 'guide2', 'guide3', 'guide4'].map(key => <li key={key}>{t(key)}</li>)}
+      </ol>
+      <p className="mt-4 text-body text-text-secondary">{t('note')}</p>
+    </DialogFrame>
+  </div>;
 }

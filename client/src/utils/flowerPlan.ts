@@ -1,17 +1,31 @@
+/**
+ * 杂交排阵计划与本地持久化配置。
+ *
+ * 默认杂交模型依据社区实测研究（kazari-qwp/petit-planet-flower-breeding，
+ * 2026-12-26/27，171 地块 / 890 株后代）：
+ * - 默认采用 M3（发起锁）实测模型、最高日产期望目标、4 好友浇水（+45%）与基础概率 28%（满浇水 40.6%）；
+ * - 可在 M3（发起锁，默认实测模型）与 M1（双亲锁候选，基础 41.7% → 满浇水 ~60.5%）间切换；
+ * - 旧版无 breedingModel 字段的本地存档在 loadFlowerPlan() 中平滑迁移至 M3 默认口径。
+ */
 import {
+  DEFAULT_BREEDING_MODEL,
   FLOWER_FAMILIES,
   CUSTOM_GARDEN_MAX_SIZE,
   MAX_PLACEMENT_SIDE,
+  MODEL_DEFAULT_BASE_RATE_PCT,
+  canTrimForPlacement,
   getFamilyRecipes, flowerRoutes, trialRecipe,
   getFlowerIconName,
   getMultiRecipeTopology,
   type BoundaryMode,
+  type BreedingModel,
   type FlowerColorId,
   type FlowerFamilyId,
   type FlowerPlantCell,
   type FlowerRecipe,
   type QuantityMode,
   type SolveMultiRecipeParams,
+  type SolveMultiRecipeResult,
   type SolveObjective,
   type SpaceMode,
 } from './flowerHybrid';
@@ -24,6 +38,37 @@ export const MAX_MAX_FLOWER_COUNT = 999;
 
 export function exceedsPlacementLimit(rows: number, cols: number) {
   return rows > MAX_PLACEMENT_SIDE || cols > MAX_PLACEMENT_SIDE;
+}
+
+/** 只调整展示和摆放的矩形，保留原始搜索窗口及其逐格续算键。 */
+export function flowerPlacementLayout(
+  spaceMode: SpaceMode, layout: Pick<SolveMultiRecipeResult, 'rows' | 'cols' | 'cells' | 'obstacles' | 'boundaryMode'>,
+) {
+  const { rows, cols, cells, obstacles, boundaryMode } = layout;
+  if (!exceedsPlacementLimit(rows, cols) || spaceMode !== 'unbounded' ||
+      cells.length !== rows * cols || obstacles.length !== cells.length) return layout;
+
+  let top = rows, left = cols, bottom = -1, right = -1, obstacleCount = 0;
+  cells.forEach((cell, i) => {
+    if (obstacles[i]) obstacleCount++;
+    if (!cell) return;
+    const row = Math.floor(i / cols), col = i % cols;
+    top = Math.min(top, row);
+    bottom = Math.max(bottom, row);
+    left = Math.min(left, col);
+    right = Math.max(right, col);
+  });
+  const boundingBoxRows = bottom - top + 1, boundingBoxCols = right - left + 1;
+  if (!canTrimForPlacement(spaceMode, boundaryMode, { obstacleCount, boundingBoxRows, boundingBoxCols })) return layout;
+
+  // 窄阵尽量保留到手绘可恢复的最小边长，不扩大原阵。
+  const height = Math.min(rows, Math.max(CUSTOM_GARDEN_MIN_SIZE, boundingBoxRows));
+  const width = Math.min(cols, Math.max(CUSTOM_GARDEN_MIN_SIZE, boundingBoxCols));
+  top = Math.min(top, rows - height);
+  left = Math.min(left, cols - width);
+  const trimmed = Array.from({ length: height * width }, (_, i) =>
+    cells[(top + Math.floor(i / width)) * cols + left + i % width]);
+  return { rows: height, cols: width, cells: trimmed, obstacles: Array<boolean>(trimmed.length).fill(false), boundaryMode };
 }
 
 /** 转入手动微调时原样复制花位。尽量保留外围草地，不把可摆放的阵型扩成超限画布。 */
@@ -67,6 +112,7 @@ export interface FlowerPlan extends FlowerSelection {
   colorCounts: Partial<Record<FlowerColorId, number>>;
   totalCount: number;
   strictNoByproduct: boolean;
+  breedingModel: BreedingModel;
   objective: SolveObjective;
   guestWaterCount: number;
   npcWaterCount: number;
@@ -81,14 +127,22 @@ export interface FlowerPlan extends FlowerSelection {
   manualCells: Array<FlowerPlantCell | null> | null;
 }
 
-/** 只保存配方、优先级和地形。库存从看板读取，试算和手动摆花仅在本次使用。 */
+/** 只保存配方、优先级、杂交模型和地形。库存从看板读取，试算和手动摆花仅在本次使用。 */
 export function flowerPlanSettings({
-  simFamily, activeTargets, trialRoute, priorityMode, customOrder, otherFamilies, objective,
+  simFamily, activeTargets, trialRoute, priorityMode, customOrder, otherFamilies, breedingModel, objective,
   spaceMode, customRows, customCols, customObstacles, boundaryMode,
 }: FlowerPlan) {
   return {
-    simFamily, activeTargets, trialRoute, priorityMode, customOrder, otherFamilies, objective,
+    simFamily, activeTargets, trialRoute, priorityMode, customOrder, otherFamilies, breedingModel, objective,
     spaceMode, customRows, customCols, customObstacles, boundaryMode,
+  };
+}
+
+/** 切换杂交模型时同步填入对应模型的实测校准基础概率（保留当前浇水与手绘布局）。 */
+export function switchBreedingModel(breedingModel: BreedingModel): Pick<FlowerPlan, 'breedingModel' | 'baseRatePct'> {
+  return {
+    breedingModel,
+    baseRatePct: MODEL_DEFAULT_BASE_RATE_PCT[breedingModel],
   };
 }
 
@@ -126,10 +180,11 @@ export function defaultFlowerPlan(): FlowerPlan {
     otherFamilies: {},
     ...defaultFlowerTrial(first.brushColor),
     strictNoByproduct: false,
-    objective: 'max_judgments',
-    guestWaterCount: 0,
+    breedingModel: DEFAULT_BREEDING_MODEL,
+    objective: 'max_expected',
+    guestWaterCount: 4,
     npcWaterCount: 0,
-    baseRatePct: 8,
+    baseRatePct: MODEL_DEFAULT_BASE_RATE_PCT[DEFAULT_BREEDING_MODEL],
     spaceMode: 'unbounded',
     customRows: 7,
     customCols: 7,
@@ -238,10 +293,19 @@ export function loadFlowerPlan() {
       return fallback;
     }
 
+    const breedingModel: BreedingModel =
+      plan.breedingModel === 'm3' || plan.breedingModel === 'm1'
+        ? plan.breedingModel
+        : DEFAULT_BREEDING_MODEL;
+
     return {
       plan: {
-        ...fallback.plan, ...flowerPlanSettings(plan), trialRoute: undefined,
-        ...familySettings(plan.simFamily, current), otherFamilies,
+        ...fallback.plan,
+        ...flowerPlanSettings({ ...plan, breedingModel }),
+        baseRatePct: MODEL_DEFAULT_BASE_RATE_PCT[breedingModel],
+        trialRoute: undefined,
+        ...familySettings(plan.simFamily, current),
+        otherFamilies,
       },
       showSimulator: showSimulator === true,
     };

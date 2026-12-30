@@ -2,13 +2,17 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
-import { CropWorkbenchModal } from '@/components/CropWorkbenchModal';
+import { CropWorkbenchModal, type CropWorkbenchTab } from '@/components/CropWorkbenchModal';
+import { useAlbum } from '@/services/albumService';
+import * as hostClient from '@/services/hostClient';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
 import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
 import { StarseaWorkbenchModal } from '@/components/StarseaWorkbenchModal';
+import { planAlbumSync } from '@/utils/albumProgress';
 import { islets } from '@/utils/handbookStarsea';
 import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { MAX_FERTILIZER_INPUT_ITEMS } from '@/utils/cropPlanting';
 import { giftReactions } from '@/utils/cookingNeighborGifts';
 import { creatureById } from '@/utils/handbookCreatures';
 import { CROP_CATALOG } from '@/utils/cropPlantingData';
@@ -109,9 +113,8 @@ describe('workbench detail navigation', () => {
     const tab = buttons.find((entry) => text(entry) === i18n.t('cookingWorkbench.tabRecipes'));
     const sort = buttons.find((entry) => text(entry) === i18n.t('cookingWorkbench.sortDefault'));
     expect(tab?.className).toContain('text-choice');
-    expect(sort?.className).toContain('mp-seg-item');
-    expect(sort?.className).toContain('is-active');
-    expect(sort?.className).toContain('text-text-primary');
+    expect(sort?.getAttribute('role')).toBe('combobox');
+    expect(sort?.getAttribute('aria-label')).toContain(i18n.t('handbook.sortBy'));
     for (const label of [
       i18n.t('cookingWorkbench.category'),
     ]) {
@@ -145,6 +148,46 @@ describe('workbench detail navigation', () => {
       await escape();
       expectBackCount(0);
     }
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('only reopens the same flower page target on a new jump', async () => {
+    const page = (open: boolean, jumpSeq: number) => render(React.createElement(FlowerWorkbenchModal, {
+      open, onClose, variant: 'page', jumpSeq, initialTarget: { family: 'lily', color: 'white', openDetail: true },
+    }));
+    const detail = () => dom.document.body.elements('div').find(el => el.getAttribute('role') === 'dialog');
+    const search = () => dom.document.body.elements('input').find(el =>
+      el.getAttribute('placeholder') === i18n.t('flowerWorkbench.searchPlaceholder'))!;
+
+    await page(true, 1);
+    expect(detail()?.textContent).toContain('白百合');
+    await escape();
+    await React.act(async () => search().input('月季'));
+    await page(false, 1);
+    await page(true, 1);
+    expect(detail()).toBeUndefined();
+    expect(search().value).toBe('月季');
+    await page(true, 2);
+    expect(detail()?.textContent).toContain('白百合');
+    expect(search().value).toBe('');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('leaves flower detail before navigating back from a stacked modal', async () => {
+    const navigationBack = vi.fn();
+    const modal = (open: boolean) => render(React.createElement(FlowerWorkbenchModal, {
+      open, onClose, navigationBack, initialTarget: { family: 'lily', color: 'white', openDetail: true },
+    }));
+    await modal(true);
+    expectBackCount(1);
+    await escape();
+    expectBackCount(0);
+    expect(navigationBack).not.toHaveBeenCalled();
+    await modal(false);
+    await modal(true);
+    expectBackCount(0);
+    await escape();
+    expect(navigationBack).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -216,9 +259,9 @@ describe('workbench detail navigation', () => {
     expect(card.elements('button').some((entry) => entry.getAttribute('data-flower-stock') !== null)).toBe(false);
     // The search button sits right of the 「格连商店」 caption on the card itself; flowers not sold there have none.
     const mauve = dom.document.body.elements('article').find((entry) => entry.getAttribute('data-flower-card') === 'mauve')!;
-    expect(mauve.elements('button').some((entry) => entry.getAttribute('data-flower-shop-search') !== null)).toBe(false);
-    const search = card.elements('button').find((entry) => entry.getAttribute('data-flower-shop-search') !== null)!;
-    expect(search.getAttribute('data-flower-shop-search')).toBe('粉月季种子');
+    expect(mauve.elements('button').some((entry) => entry.getAttribute('data-shop-search') !== null)).toBe(false);
+    const search = card.elements('button').find((entry) => entry.getAttribute('data-shop-search') !== null)!;
+    expect(search.getAttribute('data-shop-search')).toBe('粉月季种子');
     await click(search);
     expect(onSearchAggregator).toHaveBeenCalledWith('粉月季种子');
     // The button replaces the 「格连商店」 caption on the card.
@@ -251,6 +294,67 @@ describe('workbench detail navigation', () => {
     let holder: WorkbenchElement = icon();
     while (holder.parentNode !== hint!.parentNode) holder = holder.parentNode as WorkbenchElement;
     expect(holder.elements('button').filter((entry) => entry.getAttribute('data-collect-icon') !== null).length).toBeGreaterThan(1);
+  });
+
+  it('renders legal 2+1 king, empty-4th-tile radiant, and alternating-row alien formations', async () => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose }));
+    const tooltipCells = () => dom.document.body.elements('div').filter((entry) =>
+      entry.getAttribute('data-mp-tooltip') === i18n.t('cropWorkbench.cellPendingTip'),
+    );
+
+    await click(button(i18n.t('cropWorkbench.formKing')));
+    const pendingCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellPending'));
+    expect(pendingCells).toHaveLength(1);
+    expect(tooltipCells().map(text)).toEqual([i18n.t('cropWorkbench.cellPending')]);
+    const giantCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellGiant'));
+    const alienCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellAlien'));
+    const emptyCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellEmpty'));
+    expect(giantCells).toHaveLength(1);
+    expect(alienCells).toHaveLength(1);
+    expect(emptyCells).toHaveLength(6);
+    expect([...giantCells, ...alienCells, ...emptyCells].every((entry) => entry.getAttribute('data-mp-tooltip') === null)).toBe(true);
+
+    await click(button(i18n.t('cropWorkbench.formRadiant')));
+    expect(tooltipCells().map(text)).toEqual([i18n.t('cropWorkbench.cellKingShort')]);
+    const radiantEmpty = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellEmpty'));
+    expect(radiantEmpty).toHaveLength(1);
+    const radiantGrid = radiantEmpty[0].parentNode as WorkbenchElement;
+    const radiantTexts = radiantGrid.elements('div').map(text);
+    expect(radiantTexts).toHaveLength(9);
+    expect(radiantTexts[4]).toBe(i18n.t('cropWorkbench.cellKingShort'));
+    expect(radiantTexts[5]).toBe(i18n.t('cropWorkbench.cellGiantShort'));
+    expect(radiantTexts[7]).toBe(i18n.t('cropWorkbench.cellAlienShort'));
+    expect(radiantTexts[8]).toBe(i18n.t('cropWorkbench.cellEmpty'));
+
+    await click(button(i18n.t('cropWorkbench.formAlien')));
+    const otherCells = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.otherCropShort'));
+    expect(otherCells).toHaveLength(6);
+    const alienGrid = otherCells[0].parentNode as WorkbenchElement;
+    const alienCellsText = alienGrid.elements('div').map(text);
+    expect(alienCellsText).toHaveLength(9);
+    expect(alienCellsText.slice(0, 3)).toEqual(Array(3).fill(i18n.t('cropWorkbench.otherCropShort')));
+    expect(alienCellsText.slice(6, 9)).toEqual(Array(3).fill(i18n.t('cropWorkbench.otherCropShort')));
+
+    await click(button(i18n.t('cropWorkbench.formGiant')));
+    const giantEmpty = dom.document.body.elements('div').filter((entry) => text(entry) === i18n.t('cropWorkbench.cellEmpty'));
+    expect(giantEmpty).toHaveLength(5);
+    const giantGrid = giantEmpty[0].parentNode as WorkbenchElement;
+    const giantCellsText = giantGrid.elements('div').map(text);
+    expect(giantCellsText).toHaveLength(9);
+    expect(giantCellsText.slice(0, 4)).toEqual(Array(4).fill(i18n.t('cropWorkbench.cellEmpty')));
+    expect(giantCellsText[6]).toBe(i18n.t('cropWorkbench.cellEmpty'));
+  });
+
+  it('shows a legal 2×2 layout with an empty 4th tile in CropHandbookDetail step 2', async () => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
+    await click(button(/^小麦$/));
+    const emptySlots = dom.document.body.elements('div').filter((entry) => entry.getAttribute('data-crop-empty-slot') === 'true');
+    expect(emptySlots).toHaveLength(1);
+    expect(text(emptySlots[0])).toBe(i18n.t('cropWorkbench.cellEmpty'));
+    expect(emptySlots[0].className).toContain('rounded-lg');
+    const grid = emptySlots[0].parentNode as WorkbenchElement;
+    expect(grid.className).toContain('w-fit');
+    expect(grid.className).toContain('grid-cols-2');
   });
 
   it('folds the fruit index and level roadmap into the crop page', async () => {
@@ -288,6 +392,471 @@ describe('workbench detail navigation', () => {
     expectBackCount(1);
     await escape();
     expectBackCount(0);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('crop workbench navigation', () => {
+  const tabs = () => buttons().filter(entry => entry.getAttribute('role') === 'tab');
+
+  function tab(id: CropWorkbenchTab) {
+    const target = tabs().find(entry => entry.getAttribute('data-mp-tab-id') === id);
+    expect(target, id).toBeDefined();
+    return target!;
+  }
+
+  function expectSelected(id: CropWorkbenchTab) {
+    const selected = tabs().filter(entry => entry.getAttribute('aria-selected') === 'true');
+    expect(selected.map(entry => entry.getAttribute('data-mp-tab-id'))).toEqual([id]);
+  }
+
+  it.each(['page', 'modal'] as const)('opens all four crop tools in the %s', async variant => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, variant, initialTab: 'handbook' }));
+    expect(tabs()).toHaveLength(4);
+    expectSelected('handbook');
+    const panels = [
+      ['radiant', 'cropWorkbench.pityTitle'],
+      ['fertilizer', 'cropWorkbench.customInputTitle'],
+      ['market', 'cropWorkbench.marketWindowLabel'],
+    ] as const;
+    for (const [id] of panels) {
+      await click(tab(id));
+      expectSelected(id);
+      expect(panels.filter(([, label]) => dom.document.body.textContent.includes(i18n.t(label)))
+        .map(([key]) => key)).toEqual([id]);
+    }
+    await click(tab('handbook'));
+    expectSelected('handbook');
+    expect(searchInput(i18n.t('chrome.crop.searchPlaceholder')).value).toBe('');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('uses host time and waits for host completion before offering one-click clearing', async () => {
+    const hostNow = Date.now() - 120_000;
+    const batch = {
+      id: 'batch', bags: 50, minutes: 800, hostNow, handled: false,
+      startedAt: hostNow - 47_940_000, dueAt: hostNow + 60_000,
+    };
+    const query = vi.spyOn(hostClient, 'query')
+      .mockResolvedValueOnce(batch)
+      .mockResolvedValueOnce({ ...batch, hostNow: batch.dueAt })
+      .mockResolvedValueOnce({ ...batch, hostNow: batch.dueAt, handled: true });
+    try {
+      await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'fertilizer' }));
+      expect(dom.document.body.textContent).toContain('00:01:00');
+      await React.act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(dom.document.body.textContent).toContain('00:00:00');
+      expect(button('取消计时')).toBeDefined();
+      await React.act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(button('清除记录')).toBeDefined();
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  it('retains the expanded codex section and shares the selected level with fertilizer', async () => {
+    const { openMenu, options } = setupCropDropdowns();
+    const page = (open: boolean) => React.createElement(CropWorkbenchModal, {
+      open, onClose, variant: 'page', initialTab: 'handbook', jumpSeq: 0,
+    });
+    const section = (attr: string) => dom.document.body.elements('div').find(entry => entry.getAttribute(attr) !== null);
+    const toggle = (attr: string) => buttons().find(entry => entry.getAttribute(attr) !== null)!;
+    await render(page(true));
+    await click(toggle('data-crop-levels-toggle'));
+    await click(button(/^Lv\.9\b/));
+    await click(tab('fertilizer'));
+    const level = buttons().find(entry => entry.getAttribute('role') === 'combobox'
+      && entry.getAttribute('aria-label')?.startsWith(i18n.t('cropWorkbench.plantingLevelLabel')));
+    expect(level?.textContent).toContain('Lv.9');
+    await openMenu();
+    await click(options().find(entry => text(entry).startsWith('Lv.10 '))!);
+    await click(tab('handbook'));
+    expect(section('data-crop-levels')).toBeDefined();
+    expect(text(toggle('data-crop-levels-toggle'))).toContain(i18n.t('cropWorkbench.levelsToggle', { lv: 10 }));
+    await click(toggle('data-crop-forms-toggle'));
+    await render(page(false));
+    await render(page(true));
+    expect(section('data-crop-levels')).toBeUndefined();
+    expect(section('data-crop-forms')).toBeDefined();
+  });
+
+  it('uses the first visible modal target and preserves the session while another workbench is on top', async () => {
+    const modal = (open: boolean, initialTab: CropWorkbenchTab) =>
+      React.createElement(CropWorkbenchModal, { open, onClose, initialTab });
+    await render(modal(false, 'radiant'));
+    expect(tabs()).toHaveLength(0);
+    await render(modal(true, 'handbook'));
+    expectSelected('handbook');
+    const search = () => searchInput(i18n.t('chrome.crop.searchPlaceholder'));
+    await React.act(async () => search().input('小麦'));
+    const dialogs = () => dom.document.body.elements('div').filter(entry => entry.getAttribute('role') === 'dialog');
+    expect(dialogs()).toHaveLength(1);
+    await render(modal(false, 'radiant'));
+    expect(dialogs()).toHaveLength(0);
+    await escape();
+    expect(onClose).not.toHaveBeenCalled();
+    await render(modal(true, 'radiant'));
+    expect(dialogs()).toHaveLength(1);
+    expectSelected('handbook');
+    expect(search().value).toBe('小麦');
+  });
+
+  it('keeps the handbook search, collection filter and list layout through detail and tab changes', async () => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
+    const search = () => searchInput(i18n.t('chrome.crop.searchPlaceholder'));
+    const rows = () => dom.document.body.elements('article')
+      .map(entry => entry.getAttribute('data-crop-list-row')).filter(Boolean);
+    const markLabel = `${i18n.t('handbook.markPlanted')} · 小麦`;
+    const mark = () => buttons().find(entry => entry.getAttribute('aria-label') === markLabel)!;
+    await click(mark());
+    await click(button(`${i18n.t('handbook.labels.owned')} 1`));
+    await click(buttons().find(entry => entry.getAttribute('aria-label') === i18n.t('handbook.list'))!);
+    expect(rows()).toEqual(['30212']);
+    await React.act(async () => search().input('番茄'));
+    expect(rows()).toHaveLength(0);
+    await React.act(async () => search().input('小麦'));
+    await click(button('小麦'));
+    expectBackCount(1);
+    await escape();
+    expectBackCount(0);
+    await click(tab('fertilizer'));
+    await click(tab('handbook'));
+    expect(search().value).toBe('小麦');
+    expect(rows()).toEqual(['30212']);
+    expect(mark().getAttribute('aria-pressed')).toBe('true');
+    await React.act(async () => search().input(''));
+    expect(rows()).toEqual(['30212']);
+    await click(mark());
+    expect(rows()).toHaveLength(0);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('dismisses the album sync portal when another page replaces the workbench', async () => {
+    setLanguage('en-US');
+    const page = (open: boolean) => React.createElement(CropWorkbenchModal, {
+      open, onClose, variant: 'page', initialTab: 'handbook', jumpSeq: 0,
+    });
+    const syncDialog = () => dom.document.body.elements('div')
+      .find(entry => entry.getAttribute('data-testid') === 'album-sync-dialog');
+    await render(page(true));
+    const trigger = buttons().find(entry => entry.getAttribute('data-testid') === 'album-sync-trigger')!;
+    const badges = () => dom.document.body.elements('span')
+      .filter(entry => entry.getAttribute('data-game-language') === 'required');
+    expect(badges()).toHaveLength(1);
+    expect(trigger.contains(badges()[0])).toBe(false);
+    await click(trigger);
+    expect(syncDialog()).toBeDefined();
+    expect(badges().some(entry => syncDialog()!.contains(entry))).toBe(true);
+    expect(buttons().find(entry => entry.getAttribute('data-testid') === 'album-sync-start')!
+      .getAttribute('disabled')).toBeNull();
+    await render(page(false));
+    expect(syncDialog()).toBeUndefined();
+    await escape();
+    expect(onClose).not.toHaveBeenCalled();
+    await render(page(true));
+    expect(syncDialog()).toBeUndefined();
+  });
+
+  it('lists the marks the game does not have in the album sync dialog, as the language does', async () => {
+    setLanguage('en-US');
+    useAlbum.setState({ pendingStale: { account: null, stale: [
+      { group: 'crop', ids: [30215], names: ['Wheat'] }, { group: 'creature', ids: ['1', '2'], names: ['Carp', 'Eel'] },
+    ] } });
+    try {
+      await render(React.createElement(CropWorkbenchModal, {
+        open: true, onClose, variant: 'page', initialTab: 'handbook', jumpSeq: 0,
+      }));
+      await click(buttons().find(entry => entry.getAttribute('data-testid') === 'album-sync-trigger')!);
+      const names = dom.document.body.elements('p').find(entry => entry.getAttribute('data-album-stale-names') !== null)!;
+      expect(text(names)).toBe('Wheat, Carp, Eel');
+      expect(text(names.parentNode as WorkbenchElement)).toContain(i18n.t('album.stale', { count: 3 }));
+    } finally {
+      useAlbum.setState({ pendingStale: null });
+    }
+  });
+
+  it('asks which account the dishes go to before it asks about marks, and does not show the whole UID', async () => {
+    const dishes = planAlbumSync({ dishes: { count: 1, names: [CUISINE_RECIPES[0].name] } });
+    useAlbum.setState({
+      pendingAccount: { account: 'CN:500000001', dishes },
+      pendingStale: { account: null, stale: [{ group: 'crop', ids: [30215], names: ['小麦'] }] },
+    });
+    const box = (id: string) => dom.document.body.elements('div').find(entry => entry.getAttribute('data-testid') === id);
+    const control = (id: string) => buttons().find(entry => entry.getAttribute('data-testid') === id)!;
+    try {
+      await render(React.createElement(CropWorkbenchModal, {
+        open: true, onClose, variant: 'page', initialTab: 'handbook', jumpSeq: 0,
+      }));
+      await click(control('album-sync-trigger'));
+      expect(text(box('album-account')!)).toContain('UID 500***001');
+      expect(text(box('album-sync-dialog')!)).not.toContain('500000001');
+      expect(box('album-stale')).toBeUndefined();
+      expect(control('album-sync-start').getAttribute('disabled')).not.toBeNull();
+      await click(button(i18n.t('album.accountSkip')));
+      expect(box('album-account')).toBeUndefined();
+      expect(box('album-stale')).toBeDefined();
+    } finally {
+      useAlbum.setState({ pendingAccount: null, pendingStale: null, lines: [] });
+    }
+  });
+
+  it('distinguishes the Radiant pool share from the chance given a King as pity changes', async () => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'radiant' }));
+    await click(button(/^小麦单日/));
+    await click(buttons().filter(b => text(b) === i18n.t('cropWorkbench.simulateInduce'))[1]);
+    expect(button('芝粉果王小麦').getAttribute('aria-pressed')).toBe('true');
+    const expectRow = (label: string, value: string) => {
+      const secondVariant = dom.document.body.elements('span').filter(span => text(span) === label)[1];
+      expect(secondVariant, label).toBeDefined();
+      expect((secondVariant.parentNode as WorkbenchElement).elements('span').map(text)).toEqual([label, value]);
+    };
+    const share = i18n.t('cropWorkbench.radiantShareLabel');
+    const givenKing = i18n.t('cropWorkbench.variantGivenKing');
+    expectRow(share, '50.0%');
+    expectRow(givenKing, '5.0%');
+    const streak = i18n.t('cropWorkbench.pityStreak', { count: 2 });
+    await click(buttons().find(b => b.getAttribute('aria-label')?.startsWith(streak))!);
+    expectRow(share, '50.0%');
+    expectRow(givenKing, '25.0%');
+  });
+
+  it('keeps the selected variant, formation and simulated colors when remounting the radiant tab', async () => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'radiant' }));
+    await click(button(/^小麦单日/));
+    await click(buttons().filter(b => text(b) === i18n.t('cropWorkbench.simulateInduce'))[1]);
+    await click(button(i18n.t('cropWorkbench.formKing')));
+    const red = () => buttons().find(b => b.getAttribute('aria-label') ===
+      i18n.t('cropWorkbench.decreaseCount', { name: '变异红' }))!;
+    expect(red().getAttribute('disabled')).toBeNull();
+    await click(tab('market'));
+    expect(red()).toBeUndefined();
+    await click(tab('radiant'));
+    expect(button('芝粉果王小麦').getAttribute('aria-pressed')).toBe('true');
+    expect(button(i18n.t('cropWorkbench.formKing')).getAttribute('aria-pressed')).toBe('true');
+    expect(red().getAttribute('disabled')).toBeNull();
+    await click(button(/^小麦单日/));
+    expect(button('湖青果王小麦').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  function setupCropDropdowns() {
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '0px' }));
+    Object.assign(dom.document.defaultView, { innerWidth: 390, innerHeight: 850 });
+    const create = dom.document.createElement.bind(dom.document);
+    dom.document.createElement = tag => {
+      const node = create(tag);
+      const originalMatches = node.matches.bind(node);
+      return Object.assign(node, {
+        offsetWidth: 390,
+        matches: (selector: string) => selector.split(',').some(part => {
+          const attr = /^\[([\w-]+)(?:="([^"]+)")?\]$/.exec(part.trim());
+          if (!attr) return originalMatches(part);
+          const value = node.getAttribute(attr[1]);
+          return value !== null && (attr[2] === undefined || attr[2] === value);
+        }),
+        querySelector: (selector: string) => node.elements().find(entry => entry.matches(selector)) ?? null,
+      });
+    };
+    const trigger = () => buttons().find(b => b.getAttribute('role') === 'combobox');
+    const options = () => buttons().filter(b => b.getAttribute('role') === 'option');
+    const openMenu = async (keyboard = false) => {
+      const select = trigger()!;
+      Object.assign(select, {
+        getBoundingClientRect: () => ({ top: 100, bottom: 132, left: 20, right: 180, width: 160 }),
+      });
+      select.focus();
+      if (keyboard) await React.act(async () => { select.dispatchEvent(new WorkbenchEvent('keydown', 'Enter')); });
+      else await click(select);
+      expect(options().length).toBeGreaterThan(0);
+    };
+
+    return { trigger, options, openMenu };
+  }
+
+  async function renderCompactRadiant() {
+    const observers = new Map<WorkbenchElement, () => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      private target?: WorkbenchElement;
+      constructor(private measure: () => void) {}
+      observe(node: WorkbenchElement) {
+        this.target = node;
+        observers.set(node, this.measure);
+      }
+      disconnect() {
+        if (this.target) observers.delete(this.target);
+      }
+    });
+    const { trigger, options, openMenu } = setupCropDropdowns();
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'radiant' }));
+    const picker = [...observers.keys()].find(node => node.contains(trigger()!))!;
+    const resize = async (width: number) => {
+      Object.assign(picker, { offsetWidth: width });
+      await React.act(async () => observers.get(picker)!());
+      dom.flushFrames();
+    };
+    return { trigger, options, openMenu, resize };
+  }
+
+  it('resets the variant on narrow reselect and removes menus on resize and tab changes', async () => {
+    const { trigger, options, openMenu, resize } = await renderCompactRadiant();
+    await openMenu();
+    await click(options()[0]);
+    await click(button('芝粉果王小麦'));
+    await openMenu();
+    await click(options()[0]);
+    expect(button('湖青果王小麦').getAttribute('aria-pressed')).toBe('true');
+
+    await openMenu();
+    await resize(600);
+    expect(trigger()).toBeUndefined();
+    expect(options()).toHaveLength(0);
+    expect(button(/^小麦单日/).getAttribute('aria-pressed')).toBe('true');
+    expect(dom.document.activeElement).toBe(button(/^小麦单日/));
+
+    await click(tab('fertilizer'));
+    await openMenu();
+    await click(tab('market'));
+    expect(options()).toHaveLength(0);
+    await click(tab('fertilizer'));
+    expect(trigger()!.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('resets the variant when Enter confirms the current crop in the narrow picker', async () => {
+    const { trigger, options, openMenu } = await renderCompactRadiant();
+    await click(button('瑰黄果王番茄'));
+    expect(button('瑰黄果王番茄').getAttribute('aria-pressed')).toBe('true');
+    await openMenu(true);
+    const current = options().find(entry => entry.getAttribute('id') === trigger()!.getAttribute('aria-activedescendant'));
+    expect(current?.textContent).toContain('番茄');
+    await React.act(async () => { trigger()!.dispatchEvent(new WorkbenchEvent('keydown', 'Enter')); });
+    expect(options()).toHaveLength(0);
+    expect(button('芝粉果王番茄').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('moves picker focus across 600px without stealing focus from the detail button', async () => {
+    const { trigger, resize } = await renderCompactRadiant();
+    trigger()!.focus();
+    await resize(600);
+    expect(dom.document.activeElement).toBe(button(/^番茄多茬/));
+    await resize(599);
+    expect(dom.document.activeElement).toBe(trigger());
+    const details = button(i18n.t('handbook.viewDetails'));
+    details.focus();
+    await resize(600);
+    expect(dom.document.activeElement).toBe(details);
+  });
+
+  it('preserves a full fertilizer blend and explains why its add buttons are disabled', async () => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'fertilizer' }));
+    const add = buttons().find(b => b.getAttribute('aria-label')?.startsWith('增加'))!;
+    expect(add.getAttribute('data-mp-tooltip')).toBe('');
+    await React.act(async () => {
+      for (let i = 0; i < MAX_FERTILIZER_INPUT_ITEMS; i++) add.click();
+    });
+    await click(tab('handbook'));
+    await click(tab('fertilizer'));
+    const full = buttons().filter(b => b.getAttribute('aria-label') ===
+      i18n.t('cropWorkbench.inputLimitReached', { max: MAX_FERTILIZER_INPUT_ITEMS }));
+    expect(full.length).toBeGreaterThan(0);
+    for (const entry of full) {
+      expect(entry.getAttribute('disabled')).not.toBeNull();
+      expect(entry.getAttribute('data-mp-tooltip')).toBe('');
+    }
+  });
+
+  function failFirstCodexSave() {
+    const ownedKey = 'maapetit-crop-owned-v1';
+    const storage = new Map([[ownedKey, '[30215]']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: vi.fn((key: string, value: string) => { storage.set(key, value); })
+        .mockImplementationOnce(() => { throw new Error('Storage unavailable'); }),
+    });
+    const clear = () => buttons().find(entry => entry.getAttribute('data-crop-codex-clear') !== null)!;
+    return { ownedKey, storage, clear };
+  }
+
+  it('keeps clear disabled if saving an unchecked last fruit fails without a confirmed clear', async () => {
+    const { ownedKey, storage, clear } = failFirstCodexSave();
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
+    const wheat = () => buttons().find(entry =>
+      entry.getAttribute('aria-label') === `${i18n.t('handbook.markPlanted')} · 小麦`)!;
+    expect(wheat().getAttribute('aria-pressed')).toBe('true');
+    expect(clear().getAttribute('disabled')).toBeNull();
+    await click(wheat());
+    expect(wheat().getAttribute('aria-pressed')).toBe('false');
+    expect(dom.document.body.textContent).toContain(i18n.t('common.workbenchSaveFailed'));
+    expect(storage.get(ownedKey)).toBe('[30215]');
+    expect(clear().getAttribute('disabled')).not.toBeNull();
+  });
+
+  it('retries clearing the fruit index after a failed save', async () => {
+    const { ownedKey, storage, clear } = failFirstCodexSave();
+    const dialog = () => dom.document.body.elements('div').find(entry =>
+      entry.getAttribute('role') === 'dialog' && text(entry).startsWith(i18n.t('cropWorkbench.codexClear')));
+    const warning = i18n.t('common.workbenchSaveFailed');
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
+
+    await click(clear());
+    expect(text(dialog()!)).toContain(i18n.t('cropWorkbench.codexClearConfirm', { count: 1 }));
+    await click(dialog()!.elements('button').find(entry => text(entry) === i18n.t('cropWorkbench.codexClear'))!);
+    expect(dialog()).toBeUndefined();
+    expect(storage.get(ownedKey)).toBe('[30215]');
+    expect(dom.document.body.textContent).toContain(warning);
+    expect(clear().getAttribute('disabled')).toBeNull();
+
+    await click(clear());
+    expect(dialog()).toBeUndefined();
+    expect(storage.get(ownedKey)).toBe('[]');
+    expect(dom.document.body.textContent).not.toContain(warning);
+    expect(clear().getAttribute('disabled')).not.toBeNull();
+  });
+
+  it('pauses the market clock when its tab or page is hidden and keeps the quantity', async () => {
+    const start = vi.spyOn(window, 'setInterval');
+    const stop = vi.spyOn(window, 'clearInterval');
+    const quantity = () => dom.document.body.elements('label')
+      .find(entry => text(entry) === i18n.t('cropWorkbench.marketInventoryQty'))!.elements('input')[0];
+    const page = (open: boolean) => React.createElement(CropWorkbenchModal, {
+      open, onClose, variant: 'page', initialTab: 'handbook', jumpSeq: 0,
+    });
+    await render(page(true));
+    expect(start).not.toHaveBeenCalled();
+    await click(tab('market'));
+    expect(start).toHaveBeenCalledOnce();
+    await React.act(async () => quantity().input('27'));
+    expect(stop).not.toHaveBeenCalled();
+    await click(tab('handbook'));
+    expect(stop).toHaveBeenCalledWith(start.mock.results[0].value);
+    await click(tab('market'));
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(quantity().value).toBe('27');
+    await render(page(false));
+    expect(stop).toHaveBeenCalledWith(start.mock.results[1].value);
+    await render(page(true));
+    expectSelected('market');
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(quantity().value).toBe('27');
+  });
+
+  it('only applies fresh page jumps and opens a requested crop over the handbook', async () => {
+    const page = (jumpSeq: number, initialTab: CropWorkbenchTab, initialCropSeedId?: number) =>
+      React.createElement(CropWorkbenchModal, { open: true, onClose, variant: 'page', jumpSeq, initialTab, initialCropSeedId });
+    const dialogs = () => dom.document.body.elements('div').filter(entry => entry.getAttribute('role') === 'dialog');
+    await render(page(0, 'handbook'));
+    await click(tab('market'));
+    await render(page(0, 'radiant'));
+    expectSelected('market');
+    await render(page(1, 'radiant'));
+    expectSelected('radiant');
+    await render(page(1, 'radiant', 30212));
+    expectSelected('radiant');
+    expect(dialogs()).toHaveLength(0);
+    await render(page(2, 'radiant', 30212));
+    expectSelected('handbook');
+    expect(dialogs().map(text)).toEqual([expect.stringContaining('小麦')]);
+    await escape();
+    expect(dialogs()).toHaveLength(0);
+    expectSelected('handbook');
     expect(onClose).not.toHaveBeenCalled();
   });
 });
@@ -375,6 +944,22 @@ describe('cooking handbook filter by neighbor', () => {
 });
 
 describe('starsea creature references', () => {
+  it('clears the previous creature highlight when a new islet jump omits it', async () => {
+    const page = (jumpSeq: number, initialIsletId: string, initialHighlightCreatureId?: string) =>
+      render(React.createElement(StarseaWorkbenchModal, {
+        open: true, onClose, variant: 'page', jumpSeq, initialIsletId, initialHighlightCreatureId,
+      }));
+    const clear = () => buttons().find(entry => text(entry) === i18n.t('handbook.clear'));
+    await page(1, 'lakebend-luca', '41001');
+    expect(clear()).toBeDefined();
+    await page(2, 'goldenfields');
+    expect(Boolean(clear())).toBe(false);
+    await page(3, 'lakebend-luca', '41001');
+    await click(clear()!);
+    await page(3, 'lakebend-luca', '41001');
+    expect(Boolean(clear())).toBe(false);
+  });
+
   const creatureSection = () => dom.document.body.elements('section').find((section) =>
     section.elements('h3').some((heading) => text(heading) === i18n.t('handbook.isletCreatures')))!;
 
@@ -485,7 +1070,18 @@ describe('starsea creature references', () => {
 });
 
 describe('creature planner workbench navigation', () => {
+  it('pins the full scenario even when the winter catalog hides targets', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose }));
+    expect(button('全部地区 (255)')).toBeDefined();
+    await click(button(i18n.t('handbook.pinCurrentScenario')));
+    await click(button(/^刷取规划/));
+    const metric = dom.document.body.elements('dt').find((el) => text(el) === i18n.t('handbook.compareMetricPool'));
+    expect(metric?.parentNode?.textContent).toContain('317');
+  });
+
   it('plans co-occurring bycatch from creature detail and pins plans in modal variant', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await render(React.createElement(CreatureWorkbenchModal, {
       open: true, onClose, initialCreatureId: '41009',
@@ -540,20 +1136,143 @@ describe('creature planner workbench navigation', () => {
 });
 
 describe('creature album layout', () => {
+  const view = (name: 'creatureAlbum' | 'list' | 'grid') =>
+    click(buttons().find((b) => b.getAttribute('aria-label') === i18n.t(`handbook.${name}`))!);
+  const pagination = () => dom.document.body.elements('nav')[0].textContent;
+
+  it('refreshes the local season and page at midnight and on reopen', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 1, 28, 23, 59, 58, 750).getTime());
+    const timer = vi.spyOn(window, 'setTimeout');
+    const page = (open: boolean) => render(React.createElement(CreatureWorkbenchModal, { open, onClose, variant: 'page' }));
+    await page(true);
+    const body = dom.document.body;
+    expect(body.textContent).toContain('当前季节：冬');
+    expect(buttons().some((item) => item.getAttribute('role') === 'switch' ||
+      /当前季节|活跃季节/.test(item.getAttribute('aria-label') ?? ''))).toBe(false);
+    await click(button(i18n.t('handbook.next')));
+    expect(pagination()).toContain('2 / 8');
+    clock.mockReturnValue(new Date(2026, 2, 1).getTime());
+    const tick = timer.mock.calls.find(([, delay]) => delay === 1_250)![0] as () => void;
+    await React.act(async () => tick());
+    expect(body.textContent).toContain('当前季节：春');
+    expect(button('全部地区 (282)')).toBeDefined();
+    expect(pagination()).toContain('1 / 8');
+    await page(false);
+    clock.mockReturnValue(new Date(2026, 6, 15).getTime());
+    await page(true);
+    expect(body.textContent).toContain('当前季节：夏');
+    expect(button('全部地区 (257)')).toBeDefined();
+    clock.mockReturnValue(new Date(2026, 8, 1).getTime());
+    await React.act(async () => { dom.document.dispatchEvent(new WorkbenchEvent('visibilitychange')); });
+    expect(body.textContent).toContain('当前季节：秋');
+    expect(button('全部地区 (210)')).toBeDefined();
+    expect(pagination()).toContain('1 / 6');
+  });
+
+  it('starts the new time pool at page one without resetting on each clock tick', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 28, 7, 58));
+    const tick = async (ms: number) => {
+      clock.mockReturnValue(ms);
+      await React.act(async () => { dom.document.dispatchEvent(new WorkbenchEvent('visibilitychange')); });
+    };
+    try {
+      await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
+      await click(button(/^当前时段可遇/));
+      await click(button(i18n.t('handbook.next')));
+      await tick(Date.UTC(2026, 11, 28, 7, 59));
+      expect(pagination()).toContain('2 /');
+      await tick(Date.UTC(2026, 11, 28, 8));
+      expect(text(button(/^当前时段可遇/))).toContain('夜晚');
+      expect(pagination()).toContain('1 /');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('updates collection links on rollover without changing full set progress', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 1, 28).getTime());
+    await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, initialCreatureId: '41059' }));
+    const progress = () => dom.document.body.elements('progress')
+      .find((el) => el.getAttribute('aria-label') === i18n.t('handbook.collection'));
+    expect(progress()?.getAttribute('max')).toBe('20');
+    expect(buttons().some((el) => text(el).includes('红钻吸鳅'))).toBe(false);
+    clock.mockReturnValue(new Date(2026, 2, 1).getTime());
+    await React.act(async () => { dom.document.dispatchEvent(new WorkbenchEvent('visibilitychange')); });
+    expect(buttons().some((el) => text(el).includes('红钻吸鳅'))).toBe(true);
+    expect(progress()?.getAttribute('max')).toBe('20');
+  });
+
+  it('updates the pool summary, paged layouts and original album slots together', { timeout: 20_000 }, async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
+    const body = dom.document.body;
+    expect(body.textContent).toContain(i18n.t('handbook.poolSummary', { total: 255, missing: 255, rare: 68, avgPrice: 75 }));
+    expect(body.elements('article')).toHaveLength(36);
+    expect(pagination()).toContain('1 / 8');
+    for (let i = 1; i < 8; i++) await click(button(i18n.t('handbook.next')));
+    expect(pagination()).toContain('8 / 8');
+    expect(body.elements('article')).toHaveLength(3);
+    await view('list');
+    expect(body.elements('article').filter((row) => row.getAttribute('data-creature-list-row'))).toHaveLength(3);
+    await click(button(/^当前时段可遇/));
+    await click(button(i18n.t('handbook.resetFilters')));
+    expect(pagination()).toContain('1 / 8');
+    expect(body.textContent).toContain('当前季节：冬');
+    await view('creatureAlbum');
+    expect(body.elements('nav')).toHaveLength(0);
+    expect(body.elements('details')).toHaveLength(24);
+    expect(body.elements('article')).toHaveLength(255);
+    expect(body.textContent).not.toContain('红钻吸鳅');
+    expect(button('13蛇仔鱼')).toBeDefined(); // slot 12 is rain-only
+    expect(body.elements('details').find((group) => text(group).includes('蛇仔鱼'))?.textContent).toContain('0 / 20');
+  });
+
+  it('follows the server clock only while the current-time filter is selected', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 28, 7, 59)); // 15:59 CN
+    const timer = vi.spyOn(window, 'setTimeout');
+    const current = () => button(/^当前时段可遇/);
+    const visibleTimes = () => new Set(dom.document.body.elements('article')
+      .map((card) => creatureById.get(card.getAttribute('data-creature-card')!)?.time));
+    try {
+      await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
+      expect(current().getAttribute('aria-pressed')).toBe('false');
+      await click(current());
+      expect(current().getAttribute('aria-pressed')).toBe('true');
+      expect(visibleTimes()).toEqual(new Set(['day', 'all']));
+
+      clock.mockReturnValue(Date.UTC(2026, 11, 28, 8));
+      const tick = timer.mock.calls.find(([, delay]) => delay === 60_000)![0] as () => void;
+      await React.act(async () => tick());
+      expect(visibleTimes()).toEqual(new Set(['night', 'all']));
+      expect(text(current())).toContain('夜晚');
+      await click(current());
+      expect(visibleTimes()).toEqual(new Set(['day', 'night', 'all']));
+      await click(current());
+      await click(button(i18n.t('handbook.resetFilters')));
+      expect(current().getAttribute('aria-pressed')).toBe('false');
+      expect(visibleTimes()).toEqual(new Set(['day', 'night', 'all']));
+    } finally {
+      clock.mockRestore();
+      timer.mockRestore();
+    }
+  });
+
   it('switches layouts, marks collection progress and opens details from a game slot', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
     await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
     await click(buttons().find((b) => b.getAttribute('aria-label') === i18n.t('handbook.creatureAlbum'))!);
-    expect(dom.document.body.elements('details')).toHaveLength(27);
+    expect(dom.document.body.elements('details')).toHaveLength(24);
     expect(dom.document.body.elements('nav')).toHaveLength(0);
     expect(button(i18n.t('handbook.albumDetailed')).getAttribute('aria-pressed')).toBe('true');
     const card = (id: string) => dom.document.body.elements('article').find((entry) => entry.getAttribute('data-creature-card') === id)!;
     expect(text(card('43070'))).toContain(`${i18n.t('handbook.labels.winter')} · ${i18n.t('handbook.labels.day')} · ${i18n.t('handbook.labels.snow')}`);
-    expect(text(card('41009'))).toContain(`${i18n.t('handbook.whereShort.home')} · ${i18n.t('handbook.labels.lowlake')}`);
+    expect(card('41009')).toBeUndefined();
+    expect(text(card('41013'))).toContain(`${i18n.t('handbook.whereShort.home')} · ${i18n.t('handbook.labels.lowlake')}`);
     expect(text(card('41104'))).toContain(i18n.t('handbook.labels.gold'));
     expect(text(card('41104'))).toContain(`${i18n.t('handbook.labels.yearRound')} · ${i18n.t('handbook.labels.allDay')}`);
     expect(text(card('41104'))).toContain(i18n.t('handbook.coinsAmount', { price: 152 }));
     await click(button(i18n.t('album.star')));
-    expect(dom.document.body.elements('details')).toHaveLength(7);
+    expect(dom.document.body.elements('details')).toHaveLength(6);
     const first = dom.document.body.elements('details')[0];
     expect(text(first)).toContain('浪潮涌岸·沐雪');
     const mark = buttons().find((b) => b.getAttribute('aria-label') === `${i18n.t('handbook.markOwned')} · 拟海螯虾`)!;
@@ -591,13 +1310,63 @@ describe('starsea creature progress', () => {
   });
 });
 
+describe('starsea bountiful chests', () => {
+  const KEY = 'maapetit-starsea-chest-v1';
+  let values: Map<string, string>;
+  beforeEach(() => {
+    values = new Map();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    });
+  });
+  const chestRow = () => dom.document.body.elements('div').find((entry) => entry.getAttribute('data-islet-chest'));
+  const filter = () => buttons().find((entry) => entry.getAttribute('data-islet-chest-filter') !== null);
+  const cards = () => dom.document.body.elements('article').map((entry) => entry.getAttribute('data-starsea-card')).filter(Boolean);
+  const page = (props = {}) => React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page', ...props });
+
+  it('are kept apart from visits', async () => {
+    await render(page({ initialIsletId: 'heartsea' }));
+    expect(chestRow()!.getAttribute('data-islet-chest')).toBe('unopened');
+    await click(chestRow()!.elements('button')[0]);
+    expect(chestRow()!.getAttribute('data-islet-chest')).toBe('opened');
+    expect(JSON.parse(values.get(KEY)!)).toEqual(['heartsea']);
+    expect(JSON.parse(values.get('maapetit-starsea-visited-v1') ?? '[]')).toEqual([]);
+  });
+
+  it('are not offered on islets without one', async () => {
+    const { chestIsletIds } = await import('@/utils/handbookStarsea');
+    expect(chestIsletIds.size).toBe(35);
+    for (const id of ['boardwalk-maze-luca', 'insect-chorus']) {
+      await render(page({ key: id, initialIsletId: id }));
+      expect(chestRow(), id).toBeUndefined();
+    }
+    expect(filter()).toBeUndefined();
+  });
+
+  it('filter the islets to those not opened yet', async () => {
+    const { filterIslets } = await import('@/utils/handbookStarsea');
+    values.set(KEY, JSON.stringify(['lakeheart']));
+    await render(page({ initialIsletId: 'lakeheart' }));
+    await click(buttons().find((entry) => text(entry) === '网格' || entry.getAttribute('aria-label') === '网格')!);
+    expect(cards()).toHaveLength(filterIslets('hexia-h84', '').length);
+    await click(filter()!);
+    expect(cards()).toHaveLength(filterIslets('hexia-h84', '').length - 2);
+    expect(cards()).not.toContain('lakeheart');
+    expect(cards()).not.toContain('boardwalk-maze-luca');
+  });
+});
+
 describe('neighbor gift tags', () => {
-  it('opens the full item list from a tag card and keeps plain cards for tags without a list', async () => {
+  it('opens the full item list from every tag card', async () => {
     await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose, initialNeighborId: 'manna' }));
     const tagButtons = buttons().filter((entry) => entry.getAttribute('data-gift-tag'));
-    expect(tagButtons.map((entry) => entry.getAttribute('data-gift-tag'))).toEqual(['黑色', '白色', '拖鞋']);
+    expect(tagButtons.map((entry) => entry.getAttribute('data-gift-tag'))).toEqual(['黑色', '白色', '含水果', '拖鞋', '辣椒']);
+    // The data gives no count for this one, and that is not zero.
+    expect(tagButtons[2].textContent).not.toMatch(/\d/);
 
-    await click(tagButtons[2]);
+    await click(tagButtons[3]);
     const peek = dom.document.body.elements('div').find((entry) => entry.getAttribute('data-gift-tag-peek') === '拖鞋');
     expect(peek).toBeDefined();
     expect(text(peek!)).toContain('简单人字拖');

@@ -2,6 +2,7 @@ import type { ConsiderFlowerGrid } from './flowerAnneal';
 import {
   createFastMultiEvalContext,
   CUSTOM_GARDEN_MAX_SIZE,
+  EMPIRICAL_NEW_COLOR_SHARE,
   EXPANDED_SEARCH_SIDE,
   fastEvaluateMultiGrid,
   getMultiRecipeTopology,
@@ -44,29 +45,33 @@ export function matchesFlowerInput(params: Params, field: Layout) {
       stock.parentColors.includes(cell.color)));
 }
 
-// 不依赖搜索窗口的必要条件。发起者至少要留一格出苗，每株至多配对 7 次，
-// 也不能超过其他亲本总数。即使所有落点互不竞争，目标期望也至多为判定数乘成功率。
+// 不依赖搜索窗口的必要条件。
+// - M1/M3 实测模型：每株每日至多成功配对 1 次，且目标新色占比为 EMPIRICAL_NEW_COLOR_SHARE。
 export function exceedsStockYield(params: Params, minimum: number) {
   if (!minimum || params.quantityMode === 'unlimited') return false;
   const { totalUnused: n, unusedByColor } = summarizeFlowerLayout(params, []);
   const rate = Math.max(0.005, Math.min(0.95, params.effectiveRate));
-  let checks = n * Math.min(7, Math.max(0, n - 1));
-  if (params.quantityMode === 'fixed_pair' && params.recipes.length === 1) {
-    const { parentA, parentB } = params.recipes[0];
-    if (parentA !== parentB) {
-      // 异色单配方每对至多双向判定。按任一色计，能出苗的一株至多涉及
-      // 7 对双向判定，完全受阻时只会被至多 8 株反向配对。
-      const a = unusedByColor[parentA]!;
-      const b = unusedByColor[parentB]!;
-      checks = Math.min(checks, 14 * Math.min(a, b), 2 * a * b);
+    let maxPairs = n / 2;
+    if (params.quantityMode === 'fixed_pair' && params.recipes.length === 1) {
+      const { parentA, parentB } = params.recipes[0];
+      if (parentA !== parentB) {
+        maxPairs = Math.min(maxPairs, unusedByColor[parentA]!, unusedByColor[parentB]!);
+      }
     }
-  }
-  return minimum > checks * rate + 1e-8;
+    const maxYield = params.breedingModel === 'm1'
+      ? maxPairs * rate * EMPIRICAL_NEW_COLOR_SHARE
+      : Math.min(maxPairs, n * rate) * EMPIRICAL_NEW_COLOR_SHARE;
+    return minimum > maxYield + 1e-8;
 }
 
-// 最高判定模式只有在总判定、副产物和优先级各档全部相同时才比较期望。
+const primaryAttempts = (score: CandidateScore) => score.effectiveAttempts ?? score.targetJudgments;
+
+// 最高判定模式只有在主判定（实测模型为等效有效尝试数）、副产物和优先级各档全部相同时才比较期望。
 function sameTier(a: CandidateScore, b: CandidateScore) {
-  return a.targetJudgments === b.targetJudgments && a.byproductJudgments === b.byproductJudgments &&
+  const samePrimary = a.effectiveAttempts !== undefined && b.effectiveAttempts !== undefined
+    ? Math.abs(a.effectiveAttempts - b.effectiveAttempts) <= TIE
+    : a.targetJudgments === b.targetJudgments;
+  return samePrimary && a.byproductJudgments === b.byproductJudgments &&
     (!a.checksByRank || a.checksByRank.every((n, i) => n === b.checksByRank?.[i]));
 }
 
@@ -80,26 +85,31 @@ export function flowerCandidates(
   const maxByproduct = params.strictNoByproduct ? 0 : reference.score.byproductJudgments;
   const baselineLegal = reference.score.byproductJudgments <= maxByproduct;
   const minChecks = baselineLegal
-    ? reference.checks.map(n => reference.checks.length === 1 ? Math.min(1, n) : n)
+    ? reference.checks.map(n => Math.min(1, n))
     : reference.checks.map(() => 0);
   const floors = targetColors.map(c => minimums[c] ?? 0);
   const minTotal = floors.reduce((a, b) => a + b, 0);
   const byYield = params.objective === 'max_expected';
   const original = initial === baseline ? reference : inspectFlowerLayout(params, initial);
-  const maxSide = Math.min(reference.side, Math.max(initial.rows, initial.cols)) <= MAX_PLACEMENT_SIDE
+  // 续算仍在原搜索窗口内进行。可裁边的当前阵型也要保护，但不能用 15 截断其搜索窗口。
+  const protectPlacement = reference.fitsPlacement || original.fitsPlacement;
+  const maxSide = Math.min(reference.side, original.side) <= MAX_PLACEMENT_SIDE
     ? MAX_PLACEMENT_SIDE : EXPANDED_SEARCH_SIDE;
   const yieldsEnough = (expected: number[]) => floors.every((n, i) => expected[i] + ROUNDING >= n);
   // DEEP 可能提高了某色的最低判定，却没有达到用户指定的期望。这时原阵即使
   // 不能入池，也仍是自动采用时的主目标下界。只有原阵本身未达标才允许降分换达标。
   const keepOriginal = minTotal > 0 && yieldsEnough(original.expected) &&
     ((baselineLegal && !preservesLayout(original, reference)) || original.score.byproductJudgments > maxByproduct);
+  const minPrimary = keepOriginal
+    ? (byYield ? original.score.expectedYield : primaryAttempts(original.score))
+    : 0;
   const protection = minTotal > 0 && baselineLegal ? {
     checks: minChecks, blocked: reference.blocked, isolated: reference.isolated.length,
     byproducts: maxByproduct, keepOriginal,
   } : undefined;
   const legalScore = (score: CandidateScore) => score.byproductJudgments <= maxByproduct &&
     (!keepOriginal || (byYield ? score.expectedYield + TIE >= original.score.expectedYield
-      : score.targetJudgments >= original.score.targetJudgments)) &&
+      : primaryAttempts(score) + TIE >= primaryAttempts(original.score))) &&
     score.expectedYield + ROUNDING * floors.length >= minTotal;
   let best: FlowerCandidate | undefined;
   let ties: FlowerCandidate[] = [];
@@ -117,6 +127,7 @@ export function flowerCandidates(
     const summary = summarizeFlowerLayout(params, cells);
     if (summary.totalUnused < 0 || parentColors.some(c => summary.unusedByColor[c]! < 0)) return;
     const checked = field === baseline ? reference : field === initial ? original : inspectFlowerLayout(params, field);
+    if (protectPlacement && !checked.fitsPlacement) return;
     if (!legalScore(checked.score) || (baselineLegal && !preservesLayout(checked, reference)) || !yieldsEnough(checked.expected)) return;
     return { layout: { ...field, ...summary }, ...checked };
   }
@@ -174,16 +185,15 @@ export function flowerCandidates(
     const { rows, cols, boundaryMode } = field;
     const ctx = minTotal > 0 ? createFastMultiEvalContext(
       rows, cols, boundaryMode === 'open_grass', params.family, parentColors, new Set(targetColors),
-      params.effectiveRate, params.targetRanks, params.recipes[0]?.id,
+      params.effectiveRate, params.targetRanks, params.recipes[0]?.id, params.breedingModel,
     ) : undefined;
     const expected: number[] = [];
     return (grid, score, checks, estimate) => {
       if (!legalScore(score) || !competitive(score)) return false;
       if (ctx) {
-        // 即使没有落点竞争，每色期望也至多为判定数乘成功率。复用试探时已有的
-        // 逐色判定，只有可能达标时才重算实际期望，不能用判定数代替验收。
         if (checks && floors.some((floor, i) =>
-          checks[i] < minChecks[i] || checks[i] * ctx.slots.rate + 1e-8 < floor)) return false;
+          checks[i] < minChecks[i] || (
+            floor > 0 && checks[i] === 0))) return false;
         if (estimate && floors.some((floor, i) => estimate[i] + 1e-8 < floor)) return false;
         fastEvaluateMultiGrid(grid, ctx, undefined, expected);
         if (!yieldsEnough(expected)) return false;
@@ -195,10 +205,10 @@ export function flowerCandidates(
   }
 
   return {
-    maxSide, minChecks, floors, minTotal, maxByproduct, protection, considerGrid, verify, save,
+    maxSide, minChecks, floors, minTotal, maxByproduct, minPrimary, protection, considerGrid, verify, save,
     get best() { return best; },
     get ties() { return ties.length ? ties.map(c => c.layout) : undefined; },
     get peak() { return peak; },
-    lowerBound: () => !best ? -Infinity : byYield ? peak : best.score.targetJudgments,
+    lowerBound: () => !best ? -Infinity : byYield ? peak : primaryAttempts(best.score),
   };
 }

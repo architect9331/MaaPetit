@@ -11,6 +11,7 @@ import cv2
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.game_view import clamp_hs
+from maapetit.agent.passive_poll import poll_passive_frame
 
 if TYPE_CHECKING:
     from maapetit.agent.protocols import RuntimeProtocol
@@ -200,6 +201,7 @@ def reacquire_nearby_fish(
         if runtime.stopped:
             return None
         frame = first_frame if attempt == 0 and first_frame is not None else runtime.capture()
+        poll_passive_frame(runtime, frame)
         nearest = match_fish_shadow(
             detect_candidates(frame), (target.cx, target.cy),
             max_distance=search_radius_px, is_gold=target.is_gold,

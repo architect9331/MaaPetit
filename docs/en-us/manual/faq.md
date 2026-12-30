@@ -46,6 +46,17 @@ Solutions for the most common startup, window capture, simulated input, HDR, fis
 - **Keep HUD overlays closed**: Before pressing `Z`, MaaPetit checks that no tool is mid-use and no map, dialogue, or popup covers the HUD so `Z` inputs are never swallowed.
 - **Batch-cook easy rations**: Open **Cooking Recipe Workbench**, turn on **Normal Ingredients Only** under **Advanced filters** on the Recipes tab and sort by Strength to pick a dish that uses no rare ingredients, then batch-cook it with [Auto-Cooking](features/cooking.md).
 
+## How to Benchmark Local AI Inference Performance
+
+To check whether fishing, tree chopping, or dialogue recognition is limited by this machine's compute, open **Settings → Privacy, Data & System → Inference Benchmark** in the app; no game window or task is required:
+
+1. Choose a backend: `CPU`, `DirectML (GPU)`, or `Compare CPU & DirectML` (DirectML is Windows-only). DirectML tests default to the inference device selected under Settings → Display & Recognition Engine, and you can also switch it in the dropdown on the benchmark page; Auto tries devices in automatic order.
+2. Adjust timed runs and warmup runs as needed, then click **Run benchmark**. The first DirectML session may take tens of seconds to initialize.
+3. Results show initialization time, mean / P50 / P95 / P99 latency, and operations per second for fish detection, line/coastal/chop segmentation, and reticle classification, plus typical pond and coastal vision pass times with a reference grade. The comparison mode computes speedups only for models that stayed on DirectML for the entire run, marks the rest as CPU fallback (not comparable), and shows the actual device.
+
+- The benchmark measures raw model inference only — no screen capture, OpenCV pre/post-processing, OCR, or key/bite waits — so the grade is not equal to in-game catch throughput. Run it once with the game closed and once with the game running to see CPU contention; if DirectML helps some models but hurts others, decide with the comparison measurements.
+- The last result is saved locally and remains visible when you reopen the settings page.
+
 ## Antivirus Alerts or Windows Smart App Control Blocks the Agent
 
 - MaaPetit is open-source under `AGPL-3.0-only`, with all source code and GitHub Actions release builds published in the official repository. Unsigned portable binaries and input-simulation libraries occasionally trigger heuristic false positives.
@@ -72,7 +83,7 @@ When a task fails, click **Report this failure** next to its status in the task 
 For other issues, follow the steps below. If the report page is already open, continue at step 2.
 
 1. Keep your logs, select the affected tab and open **Settings → Report a bug**. Describe what happened, when and where, how to reproduce it, the expected result and the stage of failure. Add the game resolution, window mode and system HDR status under **Game display**. `HDR capture` only describes the capture setting.
-2. Check the preview for your UID, nickname, island name and credentials, then click **Copy text**. On desktop, **Export Logs** creates a diagnostic archive up to `24.5 MB`. It may include up to three error or debug screenshots with the lower-right UID region masked. Check the logs and screenshots for personal information before sharing.
+2. Check the preview for your UID, nickname, island name and credentials, then click **Copy text**. On desktop, **Export Logs** creates a diagnostic archive up to `24.5 MB`. It may include up to three error or debug screenshots with the UID regions at the lower right and in the title of the in-game phone masked. Check the logs and screenshots for personal information before sharing.
 3. Click **Save as image** to save the preview as a PNG, even without screenshots. To include screenshots, add or paste them first and open each thumbnail to hide private details. The PNG combines the preview and screenshots. You can also use **Copy as image** to paste the result into QQ. For GitHub, attach individual files from **Save screenshot** or use **Export report ZIP** to include the preview, redacted screenshots and any selected logs. Only select **Include full diagnostics** on desktop if a developer asks for the logs. If the ZIP exceeds 25 MB, extract it and attach the diagnostic archive and screenshots separately.
 4. Click **Open GitHub form** to open the [bug report form](https://github.com/architect9331/MaaPetit/issues/new?template=bug_report.yml). Fill in the version, paste your report into **Steps & Behavior**, optionally attach the archive and submit. The client does not submit reports automatically. You can also share the report in user QQ groups 1 through 5 (`1131051992`, `1139251633`, `1129074063`, `1140330401`, `633120135`).
 

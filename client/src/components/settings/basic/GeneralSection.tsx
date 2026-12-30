@@ -9,12 +9,24 @@ import { isTauri } from '@/utils/paths';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
-import { AggregatorSection } from './AggregatorSection';
+import { InteractionCard } from './InteractionCard';
+
+const LANGUAGES = [
+  { value: 'system', labelKey: 'settings.languageSystem' },
+  { value: 'zh-CN', label: '简体中文' },
+  { value: 'zh-TW', label: '繁體中文' },
+  { value: 'en-US', label: 'English' },
+  { value: 'ja-JP', label: '日本語' },
+  { value: 'ko-KR', label: '한국어' },
+  { value: 'vi-VN', label: 'Tiếng Việt' },
+] as const;
 
 export function GeneralSection() {
   const show = useSettingMatch();
   const { t } = useTranslation();
   const {
+    language,
+    setLanguage,
     multiAccountStats,
     setMultiAccountStats,
     minimizeToTray,
@@ -28,6 +40,8 @@ export function GeneralSection() {
     projectInterface,
   } = useAppStore(
     useShallow((state) => ({
+      language: state.language,
+      setLanguage: state.setLanguage,
       multiAccountStats: state.multiAccountStats,
       setMultiAccountStats: state.setMultiAccountStats,
       minimizeToTray: state.minimizeToTray,
@@ -102,9 +116,49 @@ export function GeneralSection() {
     ...instances.map((inst) => ({ value: inst.id, label: inst.name })),
   ];
 
+  const languageOptions = LANGUAGES.map((item) => ({
+    value: item.value,
+    label: 'labelKey' in item ? t(item.labelKey) : item.label,
+  }));
+
   return (
     <section id="section-startup" className="space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.startup')}</h2>
+      <div hidden={!show('settings.language', 'settings.multiAccountStats')} className="mp-card">
+        <div hidden={!show('settings.language')} className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">{t('settings.language')}</div>
+          </div>
+          <div className="mp-set-row-right">
+            <SelectDropdown
+              ariaLabel={t('settings.language')}
+              className="w-40 max-w-full"
+              triggerClassName="mp-control-sm"
+              value={language}
+              options={languageOptions}
+              onChange={(val) => {
+                const option = LANGUAGES.find((item) => item.value === val);
+                if (option) setLanguage(option.value);
+              }}
+            />
+          </div>
+        </div>
+        <div hidden={!show('settings.multiAccountStats')} className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('settings.multiAccountStats')}</span>
+              <HelpTip alwaysVisible content={t('settings.multiAccountStatsHint')} />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              value={multiAccountStats}
+              onChange={(v) => setMultiAccountStats(v)}
+              ariaLabel={t('settings.multiAccountStats')}
+            />
+          </div>
+        </div>
+      </div>
       <div hidden={!show('settings.autoStart', 'settings.autoStartInstance', 'settings.autoRunOnLaunch', 'settings.minimizeToTray')} className="mp-card">
 
         <div>
@@ -189,24 +243,7 @@ export function GeneralSection() {
           )}
         </div>
       </div>
-      <div hidden={!show('settings.multiAccountStats')} className="mp-card">
-        <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">
-              <span>{t('settings.multiAccountStats')}</span>
-              <HelpTip alwaysVisible content={t('settings.multiAccountStatsHint')} />
-            </div>
-          </div>
-          <div className="mp-set-row-right">
-            <SwitchButton
-              value={multiAccountStats}
-              onChange={(v) => setMultiAccountStats(v)}
-              ariaLabel={t('settings.multiAccountStats')}
-            />
-          </div>
-        </div>
-      </div>
-      {show('settings.aggregatorSource.title') && <AggregatorSection embedded />}
+      <InteractionCard />
     </section>
   );
 }

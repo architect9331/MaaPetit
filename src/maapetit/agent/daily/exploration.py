@@ -350,7 +350,11 @@ class Exploration(Runtime):
         try:
             from maapetit.agent.rhythm_song_card import SongCardReader
 
-            reader = SongCardReader(charts, vertical_scale_fn=lambda: self.capture_vertical_scale)
+            reader = SongCardReader(
+                charts,
+                vertical_scale_fn=lambda: self.capture_vertical_scale,
+                horizontal_scale_fn=lambda: self.capture_horizontal_scale,
+            )
         except TaskStopped:
             raise
         except Exception as exc:
@@ -850,6 +854,7 @@ class Exploration(Runtime):
         footprints_on = self._feature_enabled("MaaPetit_Assist_Footprints", False)
         encyclopedia_on = self._feature_enabled("MaaPetit_Assist_Encyclopedia", False)
         harvest_stats_on = self._feature_enabled("MaaPetit_Assist_HarvestStats", True)
+        fertilizer_on = self._feature_enabled("MaaPetit_Assist_FertilizerReminder", False)
         if not any((
             dialogue_on,
             pickup_on,
@@ -865,6 +870,7 @@ class Exploration(Runtime):
             footprints_on,
             encyclopedia_on,
             harvest_stats_on,
+            fertilizer_on,
         )):
             self.log("未开启任何辅助功能，常驻助手已退出。")
             return True
@@ -923,7 +929,10 @@ class Exploration(Runtime):
                 auto_bug_on = False
         if rhythm_on:
             from maapetit.agent.rhythm_vision import RhythmVision, run_rhythm_session
-            self._rhythm_vision = RhythmVision(vertical_scale_fn=lambda: self.capture_vertical_scale)
+            self._rhythm_vision = RhythmVision(
+                vertical_scale_fn=lambda: self.capture_vertical_scale,
+                horizontal_scale_fn=lambda: self.capture_horizontal_scale,
+            )
             if not self._rhythm_vision.ready:
                 self.log("缺少节奏挑战识别模板（resource/image/rhythm/），自动节奏挑战将跳过。")
                 rhythm_on = False
@@ -1016,6 +1025,7 @@ class Exploration(Runtime):
             footprints_on,
             encyclopedia_on,
             harvest_stats_on,
+            fertilizer_on,
         )):
             return False
 
@@ -1091,6 +1101,11 @@ class Exploration(Runtime):
             enabled_desc.append("万象收藏自动领取（打开万象收藏或子页时自动领取橙色礼物角标奖励）")
         if harvest_stats_on:
             enabled_desc.append("常驻收获统计（被动记录钓鱼 / 赶海 / 捕虫与焕彩）")
+        fertilizer = None
+        if fertilizer_on:
+            from maapetit.agent.fertilizer import FertilizerWatcher
+            fertilizer = FertilizerWatcher(self)
+            enabled_desc.append("配肥提醒")
         self.log(f"常驻辅助已启动：{'、'.join(enabled_desc)}。")
 
         session = active_session()
@@ -1139,6 +1154,9 @@ class Exploration(Runtime):
         if harvest_stats_on:
             intervals["harvest_stats"] = self.HARVEST_STATS_INTERVAL
             cooldowns["harvest_stats"] = self.HARVEST_STATS_COOLDOWN
+        if fertilizer:
+            intervals["fertilizer"] = fertilizer.interval
+            cooldowns["fertilizer"] = fertilizer.interval
         schedule = PeriodicSchedule(intervals, cooldowns, now=now)
 
         advances = 0
@@ -1226,6 +1244,8 @@ class Exploration(Runtime):
                     dialogue_miss_since = None
                     dialogue_exit_latched = False
                     _reset_jump_prompt_missing_streak()
+                    if fertilizer:
+                        fertilizer.reset()
                     if cook_ctrl is not None:
                         cook_ctrl.reset()
                     if craft_ctrl is not None:
@@ -1235,6 +1255,9 @@ class Exploration(Runtime):
                     continue
 
                 foreground = adapter.foreground()
+                if fertilizer and not foreground:
+                    fertilizer.reset()
+                    schedule.intervals["fertilizer"] = 1.0
                 if not foreground:
                     # Covers the idle-no-due tick below too: losing focus while nothing is
                     # due yet would otherwise leave a pre-defocus miss sitting around until
@@ -1323,10 +1346,19 @@ class Exploration(Runtime):
                     _reset_jump_prompt_missing_streak()
                     continue
 
+                capture_started = wall_time.monotonic()
                 frame = self._capture_assist()
                 # The rhythm session clock: the clock of the game audio blocks, at 0.1 ms or
                 # better (``time.monotonic`` moves in 15.6 ms steps on Windows).
                 frame_ts = wall_time.perf_counter()
+                if fertilizer and ("fertilizer" in due or fertilizer.sampler is not None):
+                    if frame is None or not foreground or not adapter.foreground():
+                        fertilizer.reset()
+                    else:
+                        fertilizer.observe(frame, capture_started)
+                    schedule.intervals["fertilizer"] = fertilizer.interval
+                    if "fertilizer" in due:
+                        schedule.checked("fertilizer", wall_time.monotonic())
                 if frame is None:
                     # A failed capture skips auto_jump's prompt evaluation for this tick (if
                     # it is due at all), so clear the missing-prompt streak here regardless of
@@ -2397,6 +2429,8 @@ class Exploration(Runtime):
                     rhythm_audio.stop()
                 except Exception:
                     pass   # the keys below are released all the same
+            if fertilizer:
+                fertilizer.reset()
             harvest_coord.finish_all()
             try:
                 from maapetit.agent.telemetry import emit_event, record_task_metrics

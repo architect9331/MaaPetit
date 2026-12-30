@@ -33,11 +33,14 @@ use maapetit_maa::{
 
 mod account;
 mod aggregator;
+pub use aggregator::publication;
 mod assets;
 mod credentials;
 mod diagnostics;
 mod frontend;
+pub mod living_icons;
 mod logs;
+pub mod music_library;
 mod notifications;
 mod project;
 mod server;
@@ -697,6 +700,7 @@ macro_rules! protected_routes {
 mod maa;
 protected_routes! {
     fn business_routes;
+    post "/aggregator/prepare" => aggregator::aggregator_prepare,
     post "/aggregator/fetch" => aggregator::aggregator_fetch,
     get "/aggregator/icon" => aggregator::aggregator_icon,
     post "/aggregator/mutate" => aggregator::aggregator_mutate,
@@ -707,14 +711,28 @@ protected_routes! {
     get "/interface" => project::get_interface,
     get "/account-state" => account::get_account_state,
     get "/album-sync" => account::read_album_sync,
+    get "/bag-scan" => account::read_bag_scan,
+    get "/living-icons" => living_icons::get_status,
+    post "/living-icons/download" => living_icons::start,
+    post "/living-icons/stop" => living_icons::cancel,
+    get "/backpack" => account::get_backpack,
+    post "/backpack/scan" => account::save_backpack_scan,
     get "/redeem-codes" => account::get_redeem_codes_state,
     post "/redeem-codes/status" => account::set_redeem_code_status,
     get "/cuisine-record" => account::get_cuisine_record,
     post "/cuisine-record" => account::update_cuisine_record,
+    get "/fertilizer-timer" => account::get_fertilizer_timer,
+    post "/fertilizer-timer/clear" => account::clear_fertilizer_timer,
+    get "/ingredient-groups" => account::get_ingredient_groups,
+    post "/ingredient-groups" => account::update_ingredient_groups,
+    get "/wishlist" => account::get_wishlist,
+    post "/wishlist" => account::update_wishlist,
     get "/fishing-stats" => account::get_fishing_stats,
     post "/fishing-stats/clear" => account::clear_fishing_stats,
     post "/fishing/flick-calibration/reset" => account::reset_flick_calibration,
     post "/fishing/cast-aim-calibration/reset" => account::reset_cast_aim_calibration,
+    post "/neighbor-stats/update" => account::update_neighbor_stats,
+    get "/neighbor-stats" => account::get_neighbor_stats,
     get "/harvest-stats" => account::get_harvest_stats,
     post "/harvest-stats/clear" => account::clear_harvest_stats,
     post "/stats-accounts/delete" => account::delete_stats_account,
@@ -747,12 +765,14 @@ protected_routes! {
     get "/ws" => socket::ws_upgrade,
     get "/system/locked" => diagnostics::locked,
     get "/system/directml-adapters" => diagnostics::directml_adapters,
+    post "/system/inference-benchmark" => diagnostics::inference_benchmark,
     post "/maa/save-draw" => diagnostics::draw,
     get "/logs" => logs::get_all_logs,
     get "/feedback-nodes" => logs::feedback_nodes,
     post "/logs/:id" => logs::push_log,
     delete "/logs/:id" => logs::clear_instance_logs,
     get "/heartbeat" => session::browser_heartbeat,
+    get "/music/bugu-tunes/songs" => music_library::get_bugu_tunes_songs,
     get "/system/is-elevated" => handle_is_elevated,
     get "/assets/project" => assets::project_asset,
     get "/sessions" => session::list,

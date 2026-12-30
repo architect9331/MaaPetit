@@ -32,12 +32,12 @@ const projectInterface: ProjectInterface = {
   name: 'MaaPetit',
   controller: [{ name: 'petit_windows', type: 'Win32' }],
   resource: [{ name: 'default', path: ['./resource'] }],
-  task: cooking.task.filter((task) => task.name === 'auto_cook_next'),
+  task: cooking.task.filter((task) => task.name === 'auto_cook'),
   option: options,
 };
 const field = (key: string) => (options[key] as InputOption).inputs[0];
-const planInput = field('AutoCookNext_Plan');
-const reserveInput = field('AutoCookNext_Reserve');
+const planInput = field('AutoCook_Plan');
+const reserveInput = field('AutoCook_Reserve');
 const t = ((key: string, params?: Record<string, unknown>) =>
   params ? `${key}(${Object.entries(params).map(([name, value]) => `${name}=${String(value)}`).join(',')})` : key) as TFunction;
 
@@ -53,10 +53,10 @@ const plan = sanitizePlan({
 });
 
 function task(values: Record<string, OptionValue>): SelectedTask {
-  return { id: 't1', taskName: 'auto_cook_next', enabled: true, optionValues: values, expanded: false } as SelectedTask;
+  return { id: 't1', taskName: 'auto_cook', enabled: true, optionValues: values, expanded: false } as SelectedTask;
 }
 const input = (key: string, value: string): Record<string, OptionValue> => ({
-  [key]: { type: 'input', values: { [key === 'AutoCookNext_Plan' ? 'plan' : 'reserve']: value } },
+  [key]: { type: 'input', values: { [key === 'AutoCook_Plan' ? 'plan' : 'reserve']: value } },
 });
 
 describe('the task options store what the workbench tab sends', () => {
@@ -96,8 +96,11 @@ describe('option validation', () => {
       '[{"recipe": "时鱼汤"}]',
       '[{"recipe": "时鱼汤", "portions": "5"}]',
       '[{"recipe": "时鱼汤", "portions": 1000}]',
+      '[{"recipe":"时鱼汤","portions":-2}]',
+      '[{"recipe":"时鱼汤","portions":-1,"target":"unlock"}]',
       '[{"recipe": "时鱼汤", "portions": 1.5}]',
       '[{"recipe": "时鱼汤", "portions": 1, "materials": "鲑鱼"}]',
+      '[{"recipe": "时鱼汤", "portions": 1, "materials": [["41002", 7]]}]',
       '[{"recipe": "时鱼汤", "portions": 1, "target": "later"}]',
     ]) {
       expect(bad(planInput, value), value).toBe(true);
@@ -106,12 +109,13 @@ describe('option validation', () => {
     for (const value of [
       '鲑鱼*10', '[]', '{"41002": -1}', '{"41002": 1.5}', '{"41002": "3"}', '{"41002": 1000}',
       '{"41002": {"stars": []}}', '{"41002": {"stars": [4]}}', '{"41002": {"stars": ["1"]}}', '{"41002": {"stars": 1}}',
-      '{"41002": {"keep": {"4": 1}}}', '{"41002": {"keep": {"1": -1}}}', '{"41002": {"keep": {"1": 2.5}}}',
+      '{"41002": {"keep": {"4": 1}}}', '{"41002": {"keep": {"1": -2}}}', '{"41002": {"keep": {"1": 2.5}}}',
       '{"41002": {"keep": [1]}}', '{"41002": [1]}', '{"41002": null}',
     ]) {
       expect(bad(reserveInput, value), value).toBe(true);
     }
     for (const value of [
+      '{"all_fish": {"keep": {"1": -1, "2": 0}}}',
       '', '{}', reserveOptionValue(plan.reserve), '{"41002": 3}', '{"41002": {}}', '{"30161": {"keep": {"0": 5}}}',
       '{"41002": {"stars": [1, 3], "keep": {"1": 4, "2": 0, "3": 6}}}',
     ]) {
@@ -120,12 +124,12 @@ describe('option validation', () => {
   });
 
   it('blocks a start with a broken list only while the recipe list is chosen', () => {
-    const broken = { ...input('AutoCookNext_Plan', '时鱼汤*8'), ...input('AutoCookNext_Reserve', '[') };
-    const chosen = { AutoCookNext_Scope: { type: 'select', caseName: 'plan' } } as Record<string, OptionValue>;
+    const broken = { ...input('AutoCook_Plan', '时鱼汤*8'), ...input('AutoCook_Reserve', '[') };
+    const chosen = { AutoCook_Scope: { type: 'select', caseName: 'plan' } } as Record<string, OptionValue>;
     const violations = validateInstanceInputOptions([task({ ...broken, ...chosen })], projectInterface, 'petit_windows', 'default');
     expect(violations.map((violation) => [violation.optionKey, violation.patternMsg])).toEqual([
-      ['AutoCookNext_Plan', '$option.AutoCookNext_Plan.error'],
-      ['AutoCookNext_Reserve', '$option.AutoCookNext_Reserve.error'],
+      ['AutoCook_Plan', '$option.AutoCook_Plan.error'],
+      ['AutoCook_Reserve', '$option.AutoCook_Reserve.error'],
     ]);
     expect(validateInstanceInputOptions([task(broken)], projectInterface, 'petit_windows', 'default')).toEqual([]);
   });
@@ -133,7 +137,9 @@ describe('option validation', () => {
 
 describe('task list summary', () => {
   it('names the dishes and the reserve, and leaves an empty reserve out', () => {
-    expect(cookingOptionSummary(planInput, planOptionValue(plan.entries), t)).toBe('cookingPlanOption.summaryDishes(count=3)');
+    expect(cookingOptionSummary(planInput, planOptionValue(plan.entries), t)).toBe('cookingPlanOption.summaryDishes(count=2)');
+    expect(cookingOptionSummary(planInput, planOptionValue([plan.entries[1]]), t)).toBe('cookingPlanOption.summarySkipped');
+    expect(cookingOptionSummary(planInput, '[{"recipe":"时鱼汤","portions":0}]', t)).toBe('cookingPlanOption.summaryDishes(count=1)');
     expect(cookingOptionSummary(planInput, '[]', t)).toBe('cookingPlanOption.summaryEmpty');
     // An old explore-only entry (0 portions) runs no more, as the editor shows: it is not counted.
     const old = JSON.stringify([{ recipe: '时鱼汤', portions: 0, target: 'unlock' }, { recipe: '菌菇汤', portions: 2, target: 'unlock' }]);
@@ -164,11 +170,11 @@ describe('task list summary', () => {
   });
 
   it('follows the chosen case of the scope option', () => {
-    const nested = (options.AutoCookNext_Scope as { cases: { name: string; option?: string[] }[] }).cases
+    const nested = (options.AutoCook_Scope as { cases: { name: string; option?: string[] }[] }).cases
       .find((item) => item.name === 'plan')!.option!;
-    const values = { ...input('AutoCookNext_Plan', planOptionValue(plan.entries)), ...input('AutoCookNext_Reserve', '{"41002": 4}') };
+    const values = { ...input('AutoCook_Plan', planOptionValue(plan.entries)), ...input('AutoCook_Reserve', '{"41002": 4}') };
     expect(nestedCookingSummaries(nested, values, options, t)).toEqual([
-      'cookingPlanOption.summaryDishes(count=3)',
+      'cookingPlanOption.summaryDishes(count=2)',
       'cookingPlanOption.summaryReserve(count=1)',
     ]);
     // Not saved yet: the defaults, an empty list and no reserve.
@@ -180,16 +186,16 @@ describe('task list summary', () => {
 describe('the editor context', () => {
   it('reads the list, ranges and reserve the agent will get from the same task', () => {
     const values: Record<string, OptionValue> = {
-      AutoCookNext_Scope: { type: 'select', caseName: 'plan' },
-      AutoCookNext_MaxQuality: { type: 'select', caseName: 'purple' },
-      AutoCookNext_MaxStars: { type: 'select', caseName: '2' },
-      ...input('AutoCookNext_Plan', planOptionValue(plan.entries)),
-      ...input('AutoCookNext_Reserve', reserveOptionValue(plan.reserve)),
+      AutoCook_Scope: { type: 'select', caseName: 'plan' },
+      AutoCook_MaxQuality: { type: 'select', caseName: 'purple' },
+      AutoCook_MaxStars: { type: 'select', caseName: '2' },
+      ...input('AutoCook_Plan', planOptionValue(plan.entries)),
+      ...input('AutoCook_Reserve', reserveOptionValue(plan.reserve)),
     };
-    const params = cookingOptionParams(task(values), projectInterface, 'MaaPetit_AutoCookNext', 'petit_windows', 'default');
+    const params = cookingOptionParams(task(values), projectInterface, 'MaaPetit_AutoCook', 'petit_windows', 'default');
     expect(params).toMatchObject({ max_quality: 'purple', max_stars: 2 });
     expect(planFromOption(params.plan as string)).toEqual(plan.entries);
     expect(reserveFromOption(params.reserve as string)).toEqual(plan.reserve);
-    expect(cookingOptionParams(undefined, projectInterface, 'MaaPetit_AutoCookNext')).toEqual({});
+    expect(cookingOptionParams(undefined, projectInterface, 'MaaPetit_AutoCook')).toEqual({});
   });
 });

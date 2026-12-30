@@ -1,3 +1,4 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { History, Loader2, RefreshCw, ScrollText, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -77,6 +78,7 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
   const normalizedCurrent = normalizeChangelogVersion(currentVersion);
 
   const [tab, setTab] = useState<ChangelogTab>(initialTab);
+  const tabBody = useTabEntry(tab);
   const [selectedHistoryVersion, setSelectedHistoryVersion] = useState('');
   const [loadState, setLoadState] = useState<LoadState>({ status: 'loading', entries: [] });
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -135,7 +137,9 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+        data-mp-blocking-modal="true"
+        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center p-4"
+        style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onClose();
         }}
@@ -147,7 +151,7 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
           aria-modal="true"
           aria-labelledby={titleId}
           data-testid="changelog-modal"
-          className="mxu-overlay-surface relative w-full max-w-3xl max-h-[82vh] flex flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary text-text-primary shadow-2xl"
+          className="mxu-overlay-surface relative w-full max-w-3xl max-h-[82vh] flex flex-col overflow-hidden rounded-xl border border-border bg-bg-elevated text-text-primary shadow-[var(--mp-shadow-dialog)] outline-none"
         >
           {/* 标题栏 */}
           <header className="px-5 py-4 border-b border-border flex items-center justify-between gap-3 shrink-0">
@@ -217,7 +221,7 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
           )}
 
           {/* 主体内容 */}
-          <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
+          <div ref={tabBody} className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
             {loadState.status === 'loading' ? (
               <div className="flex-1 min-h-48 flex items-center justify-center gap-2 text-text-secondary p-6">
                 <Loader2 className="w-5 h-5 animate-spin text-accent" />

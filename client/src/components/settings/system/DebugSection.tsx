@@ -15,6 +15,7 @@ import { debugModes, isDebugMode, type DebugOverlayPosition } from '@/types/conf
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { DirectoryButton } from './DirectoryButton';
 import { Segmented } from '../../ui/Segmented';
+import { SettingsLinkBanner } from '../SettingsLinkBanner';
 const DEBUG_OVERLAY_POSITIONS: readonly DebugOverlayPosition[] = [
   'top-left',
   'top-center',
@@ -130,6 +131,13 @@ export function DebugSection() {
   return (
     <section id="section-debug" className="space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.debug')}</h2>
+      {show() && (
+        <SettingsLinkBanner
+          text={t('settings.banners.debugToLogs')}
+          actionLabel={t('settings.nav.logs')}
+          targetSection="logs"
+        />
+      )}
       <div hidden={!show('debug.devMode', 'debug.saveDraw', 'debug.videoPreview', 'debug.saveReplay')} className="mp-card">
         <div hidden={!show('debug.devMode')} className="mp-set-row">
           <div className="mp-set-row-left">
@@ -213,19 +221,6 @@ export function DebugSection() {
                 {desktop && <p className="text-text-secondary">{t('settings.fishingOverlayPlacementModeHint')}</p>}
                 <p className="text-text-secondary">{t('debug.islandHint')}</p>
               </>}
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-semibold text-text-primary">
-                    {t('settings.overlayAntiCapture')}
-                  </span>
-                  <HelpTip alwaysVisible content={t('settings.overlayAntiCaptureHint')} />
-                </div>
-                <SwitchButton
-                  ariaLabel={t('settings.overlayAntiCapture')}
-                  value={debugOverlay.antiCapture}
-                  onChange={(v) => setDebugOverlay({ antiCapture: v })}
-                />
-              </div>
 
               {/* 显示时机 */}
               <div className="flex flex-wrap items-center justify-between gap-3">

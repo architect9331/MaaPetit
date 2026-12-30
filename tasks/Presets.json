@@ -87,6 +87,10 @@
           "enabled": true
         },
         {
+          "name": "tree_chopping_pickup",
+          "enabled": false
+        },
+        {
           "name": "close_game",
           "enabled": false
         }

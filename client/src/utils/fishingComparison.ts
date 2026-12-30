@@ -1,3 +1,4 @@
+import { toServerDate, type GameServer } from '@/types/config';
 import type {
   FishingMode,
   FishingSessionEntry,
@@ -20,11 +21,6 @@ const VALID_MODES = new Set<FishingMode>([
   'assist',
 ]);
 
-const PETIT_SERVER_OFFSET_MS = 8 * 60 * 60 * 1000;
-
-function toServerDate(ms: number): Date {
-  return new Date(ms + PETIT_SERVER_OFFSET_MS);
-}
 
 export function normalizeAppVersionTag(raw?: string | null): string | null {
   if (typeof raw !== 'string') return null;
@@ -104,7 +100,7 @@ function normalizeFishingMode(raw: string): FishingMode {
   return VALID_MODES.has(raw as FishingMode) ? (raw as FishingMode) : 'spot';
 }
 
-function formatSessionStamp(startedAt: string, dayKey: string): {
+function formatSessionStamp(startedAt: string, dayKey: string, server?: GameServer): {
   startedMs: number;
   dateShort: string;
   timeShort: string;
@@ -116,7 +112,7 @@ function formatSessionStamp(startedAt: string, dayKey: string): {
     dayParts.length === 3 ? `${dayParts[1]}-${dayParts[2]}` : dayKey.slice(5, 10) || dayKey;
 
   if (Number.isFinite(parsedMs)) {
-    const dt = toServerDate(parsedMs);
+    const dt = toServerDate(parsedMs, server);
     const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
     const dd = String(dt.getUTCDate()).padStart(2, '0');
     const hh = String(dt.getUTCHours()).padStart(2, '0');
@@ -227,6 +223,7 @@ export interface ExtractComparableSessionsOptions {
 export function extractComparableSessions(
   response: FishingStatsResponse | null,
   options: ExtractComparableSessionsOptions = {},
+  server?: GameServer,
 ): ComparableFishingSession[] {
   const days = response?.stats?.days;
   if (!days) return [];
@@ -259,7 +256,7 @@ export function extractComparableSessions(
           ? Math.round(estimatedRevenue / (durationSecs / 3600))
           : 0;
       const rarity = computeSessionRarityCounts(s, dayDoc?.fish_rarity);
-      const stamp = formatSessionStamp(s.started_at || '', dayKey);
+      const stamp = formatSessionStamp(s.started_at || '', dayKey, server);
       const appVersion = normalizeAppVersionTag(s.app_version);
 
       rawList.push({

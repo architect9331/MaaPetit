@@ -11,7 +11,7 @@ import { SearchInput } from './ui/SearchInput';
 import type { CuisineInventory } from '@/services/cuisineRecordService';
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
 import { cookingItems } from '@/utils/handbookCooking';
-import { localizedItemName } from '@/utils/handbook';
+import { cookingMaterialName } from '@/utils/cookingMaterialName';
 import { getMaterialById, type MaterialCategory } from '@/utils/materialPrices';
 import { matchesPinyinQuery } from '@/utils/pinyinSearch';
 import { starSlots } from '@/utils/cuisineInventory';
@@ -128,7 +128,7 @@ function CountFields({
           ? t('cookingWorkbench.inventoryCountStars', { name, stars: index + 1 })
           : t('cookingWorkbench.inventoryCount', { name })
       }
-      className="h-5 w-[58px] rounded-xs border border-border-strong bg-bg-elevated px-1 text-right text-caption text-text-primary tabular-nums focus:border-accent focus:outline-none"
+      className="h-5 w-[58px] rounded-xs border border-border-strong bg-bg-elevated px-1 text-right text-caption text-text-primary tabular-nums focus:border-accent focus-visible:outline-2 focus-visible:outline-accent"
       data-stock-count={index + 1}
     />
   );
@@ -203,7 +203,7 @@ export function AddStockItem({ inventory, onAdded }: { inventory: CuisineInvento
         return {
           id,
           zhName: item.name,
-          name: localizedItemName(item.name, item.enName, language),
+          name: cookingMaterialName(id, item.name, language),
           category: material?.category ?? 'other',
         };
       }),
@@ -231,7 +231,7 @@ export function AddStockItem({ inventory, onAdded }: { inventory: CuisineInvento
 
   if (picked) {
     const item = cookingItems[picked.id];
-    const name = localizedItemName(item?.name ?? picked.id, item?.enName, language);
+    const name = cookingMaterialName(picked.id, item?.name ?? picked.id, language);
     return (
       <div
         className="mp-surface flex w-full flex-wrap items-center gap-2 px-2 py-1.5 sm:w-auto"

@@ -2,373 +2,381 @@
 
 from __future__ import annotations
 
-import sys
-from functools import lru_cache
+from dataclasses import dataclass
 
-import cv2
-import numpy as np
 from maa.custom_action import CustomAction
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent.action import visit_abilities as abilities
+from maapetit.agent.action import visit_matrix as matrix
+from maapetit.agent.action import visit_gifts as gifts
+from maapetit.agent.action.visit_requests import accept_request as accept_request
+from maapetit.agent.action.visit_controls import VisitRuntime, resolve_interruption as _pause_visit
+from maapetit.agent.action.visit_dialogue import NeedsUser
+from maapetit.agent.action.visit_exit import return_to_hud as _recover
+from maapetit.agent.action.visit_overlay import RUN_ACTIONS, SUBMITTED_ACTIONS, VisitOverlay
+from maapetit.agent.action.visit_inventory import give_gift, handbook_image
+from maapetit.agent.action.visit_actions import _result_status, execute
+from maapetit.agent.action.visit_navigation import _scan_neighbors, track_neighbor
+from maapetit.agent.action.visit_plan import BATCH_TARGETS, Visit, _enabled_tasks, _prepare_visits, _visit_config, pending
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.daily.catalog import KNOWN_RESIDENT_NAMES, resident_name_candidates
-from maapetit.agent.daily.runtime import RESOURCE
-from maapetit.agent.game_view import (
-    click_natural,
-    horizontal_scale_of,
-    scale_vertical_roi,
-)
 from maapetit.agent.navigation import beacon_nav as nav
 from maapetit.agent.navigation import map_session as maps
 from maapetit.agent.registration import agent_action
-from maapetit.agent.task_control import task_time
+from maapetit.agent.task_control import TaskStopped, task_time
 
-FENCE = "旷野木栅栏"
-EXCLUDED = frozenset(("墨尔斯", "格连", "艾莎莎尼", "莫白", "鹊可"))
-GIFT_CHOICES = (
-    "这礼物请收下",
-    "有礼物送你",
-    "送礼物请收下",
-    "礼物请收下",
-    "送礼物",
-    "送礼",
-    "赠礼",
-    "送你礼物",
-)
+EXCLUDED = matrix.EXCLUDED
+# The request switch is shared by all visits, never stored in individual rows.
+VISIT_LABELS = {"request": "委托", **matrix.TASKS, "invite": "邀请友邻同行"}
 
 
-@lru_cache(maxsize=24)
-def _template(key, scale):
-    path = RESOURCE / "image" / "npc_visit" / f"{key}.png"
-    gray = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
-    return cv2.resize(gray, None, fx=1, fy=scale, interpolation=cv2.INTER_AREA)
+@dataclass(frozen=True)
+class ActivityResult:
+    # None means a map check or a manual report edit already settled the activity.
+    status: str | None
+    reason: str = ""
+    keep_menu: bool = False
+
+    @property
+    def settled(self):
+        return self.status in (None, "完成", "已接受", "已达上限")
 
 
-def _match(frame, key, roi, minimum=0.84, *, scale=1.0):
-    anchor = 0 if key in ("panel", "category") else 360
-    x, y, w, h = scale_vertical_roi(roi, scale, anchor_y=anchor, pad_y=6)
-    crop = cv2.cvtColor(frame[y : y + h, x : x + w, :3], cv2.COLOR_BGR2GRAY)
-    ref = _template(key, scale)
-    _, score, _, pos = cv2.minMaxLoc(cv2.matchTemplate(crop, ref, cv2.TM_CCOEFF_NORMED))
-    if score >= minimum:
-        return (x + pos[0], y + pos[1], ref.shape[1], ref.shape[0])
-    return None
+def _track_neighbor(runtime, config, ledger, tasks=()):
+    return track_neighbor(runtime, config, ledger, handbook_image, tasks)
 
 
-def _scan_neighbors(runtime):
-    aliases = {}
-    for name in KNOWN_RESIDENT_NAMES:
-        if not EXCLUDED.isdisjoint(resident_name_candidates(name)):
-            continue
-        for spelling in resident_name_candidates(name):
-            aliases.setdefault(chat._compact_text(spelling), name)
-    targets = []
-    if not maps.open_map(runtime):
-        return []
-    try:
-        scale = horizontal_scale_of(runtime)
-        tab = maps.switch_map_category_tab(runtime, "友邻", horizontal_scale=scale)
-        if not tab.clicked or tab.detected_category not in (None, "友邻"):
-            return []
-        frame = runtime.capture()
-        for x in maps.MAP_PORTRAIT_XS:
-            if runtime.stopped:
-                return []
-            if not maps.slot_has_portrait(frame, x, horizontal_scale=scale):
-                continue
-            if not click_natural(runtime, x, maps.MAP_PORTRAIT_Y, post_delay=0.55):
-                continue
-            frame = runtime.capture()
-            hits = runtime.ocr(frame=frame, roi=maps.MAP_SELECTED_NAME_ROI)
-            names = {
-                aliases[chat._compact_text(h.text)] for h in hits if chat._compact_text(h.text) in aliases
-            }
-            if len(names) == 1:
-                name = names.pop()
-                if name not in targets:
-                    targets.append(name)
-    finally:
-        if not runtime.stopped:
-            maps.close_map_safe(runtime)
-    return targets
-
-
-def _visit(runtime, detector, navigator, config, mode):
+def _visit(runtime, detector, navigator, visit, ledger, tasks):
+    """Return whether it is safe to continue. Individual outcomes live in the ledger."""
+    config = visit.config
+    name = config.target_name
     clock = task_time.monotonic
 
-    def nearby():
-        return chat._try_open_nearby_dialogue(
-            runtime,
-            navigator,
-            detector,
-            config.target_candidates,
-            wait_s=config.reacquire_wait_s,
-            clock=clock,
+    def new_conversation():
+        nonlocal affinity_open
+        # A fresh interaction may start with a story reply that looks like daily chat.
+        affinity_open = False
+
+    def nearby(*, seeking_chat=False):
+        status = chat._try_open_nearby_dialogue(
+            runtime, navigator, detector, config.target_candidates,
+            wait_s=config.reacquire_wait_s, clock=clock,
+            visit_config=config, seeking_chat=seeking_chat, on_interact=new_conversation,
+            expected_nickname=visit.expected_nickname, call_name=visit.call_name,
         )
 
-    status = nearby()
-    if status == "not_found" and config.nav_mode == "auto" and not runtime.stopped:
-        if not chat._track_and_navigate(
-            runtime, navigator, nav.start_map_tracking, config, canceler=nav.cancel_map_tracking
-        ):
-            return False, "寻路失败"
-        status = nearby()
-    if status != "in_dialogue" or runtime.stopped:
-        return False, "未进入目标对话"
-    chatted = False
-    if mode != "gift":
-        progress = chat._run_dialogue_session(
-            runtime,
-            detector,
-            config,
-            completed_rounds=0,
-            consecutive_unavailable=0,
-            clock=clock,
-            hold_menu=mode == "both",
+        if config.nav_mode == "nearby_only" and status == "not_found" and not runtime.stopped:
+            raise NeedsUser(f"未确认「{name}」的互动提示，请靠近后重做")
+        return status
+
+    def record(key, status, reason, *, submitted=False):
+        if ledger.record(name, key, status, reason, submitted=submitted):
+            if key not in ("gift", "special") or status not in ("失败", "待核实"):
+                runtime.log(f"【{name}】{VISIT_LABELS[key]} · {status} · {reason}")
+        else:
+            runtime.log(f"【{name}】{VISIT_LABELS[key]} · 已有当日记录，保留原状态")
+
+    navigated = False
+    menu_open = False
+    affinity_open = False
+    overlay = runtime.overlay if isinstance(runtime, VisitRuntime) else None
+
+    if isinstance(runtime, VisitRuntime):
+        runtime.visit_ledger = ledger
+
+    def before_submit():
+        nonlocal submitted
+        if runtime.stopped or not ledger.valid():
+            return False
+        if submitted:
+            return ledger.owns_submission(name, key)
+        submitted = ledger.reserve(name, key)
+        if submitted and overlay and not runtime.stopped:
+            overlay.show(title, "提交中 · 不可重做", SUBMITTED_ACTIONS)
+        return submitted and not runtime.stopped
+
+    def attempt(key, remaining):
+        nonlocal navigated
+        def done_on_map():
+            return key in ("chat", "gift") and ledger.result(name, key).get("status") == "完成"
+
+        status = nearby(seeking_chat=key == "chat")
+        if status == "not_found" and config.nav_mode == "manual":
+            if not navigated:
+                if overlay:
+                    overlay.show(title, "正在地图上追踪友邻", RUN_ACTIONS)
+                tracked = _track_neighbor(runtime, config, ledger, [key, *remaining])
+                if done_on_map():
+                    navigated = tracked
+                    return ActivityResult(None)
+                if not tracked:
+                    raise NeedsUser("地图追踪失败，请手动靠近友邻后重做")
+                navigated = True
+            runtime.log(f"【{name}】请手动跑到友邻身边，出现目标互动提示后自动接手")
+            if overlay:
+                overlay.show(title, f"请手动走到{name}身边", RUN_ACTIONS)
+            while status == "not_found" and not runtime.stopped and ledger.valid():
+                status = nearby(seeking_chat=key == "chat")
+            if overlay and not runtime.stopped:
+                overlay.show(title, "执行中", RUN_ACTIONS)
+        if status == "not_found" and config.nav_mode == "auto" and not navigated:
+            navigated = True
+            def track(rt, target_name, **kwargs):
+                return _track_neighbor(rt, config, ledger, [key, *remaining])
+
+            arrived = chat._track_and_navigate(runtime, navigator, track, config,
+                                               canceler=nav.cancel_map_tracking)
+            if done_on_map():
+                navigated = arrived
+                return ActivityResult(None)
+            if arrived:
+                status = nearby(seeking_chat=key == "chat")
+        if runtime.stopped or not ledger.valid():
+            return None
+        # The map or a manual edit can settle the current or following activity
+        # while walking. Never enter a task based only on the original plan.
+        live = pending(visit, ledger, [key, *remaining])
+        if not live or live[0] != key:
+            return ActivityResult(None)
+        if status != "in_dialogue":
+            return ActivityResult("失败", "未进入目标对话")
+        remaining = live[1:]
+        if overlay and remaining:
+            overlay.show(title, f"执行中 · 下一项 {VISIT_LABELS[remaining[0]]}", RUN_ACTIONS)
+        value, reason, reuse = execute(
+            runtime, detector, visit, ledger, clock, key, remaining, nearby=nearby,
+            before_submit=before_submit, give_gift=give_gift, affinity_open=affinity_open,
         )
-        chatted = progress.completed_rounds == 1
-        if mode == "chat" or runtime.stopped or (progress.exit_reason and not chatted):
-            return chatted, progress.exit_reason or ("闲聊完成" if chatted else "无法闲聊")
-        # Some chats close the menu. Reacquire locally without another trip.
-        if nearby() != "in_dialogue":
-            return False, "原地未能重新对话，跳过送礼"
-    sent, reason = _give_gift(runtime, detector, config, FENCE, clock)
-    if mode == "both" and not chatted:
-        return False, "闲聊不可用，" + reason
-    return sent, reason
+        result = value if key == "request" else _result_status(key, value, reason, submitted)
+        if name == "热贝尔" and key == "special" and value:
+            count = ledger.result(name, key).get("stone_count")
+            if count is not None:
+                result = "完成" if count == 3 else "部分完成" if count else "跳过"
+        return ActivityResult(result, reason, keep_menu=reuse)
+
+    for index, key in enumerate(tasks):
+        title = f"{name} · {VISIT_LABELS[key]}"
+        while True:
+            if runtime.stopped or not ledger.valid():
+                return False
+            todo = pending(visit, ledger, tasks[index:])
+            if not todo or todo[0] != key:
+                break
+            if key == "gift" and not visit.candidates:
+                record(key, "跳过", "无匹配礼物")
+                break
+            submitted = False
+            outcome = None
+            problem = None
+            safe = False
+            if overlay:
+                overlay.show(title, "执行中", RUN_ACTIONS)
+            try:
+                outcome = attempt(key, todo[1:])
+                if outcome and not runtime.stopped and ledger.valid():
+                    menu_open = outcome.keep_menu and bool(pending(visit, ledger, todo[1:]))
+                    affinity_open = menu_open and key == "request" and outcome.status == "未刷新"
+                    safe = menu_open or _recover(
+                        runtime, detector, config, ledger=ledger, overlay=overlay, title=title,
+                    )
+                    failed = key in ("gift", "special") and outcome.status in ("失败", "待核实")
+                    if not safe and not failed and overlay and not runtime.stopped and ledger.valid():
+                        problem = NeedsUser("未能安全退出当前互动")
+            except NeedsUser as exc:
+                problem = exc
+            except TaskStopped:
+                if not isinstance(runtime, VisitRuntime) or not runtime.has_command:
+                    raise
+            # Poll once before retiring this panel, then disarm the pause input.
+            stopped = runtime.stopped
+            if overlay:
+                overlay.show(title, "正在处理…" if stopped else "正在核对本项结果…")
+            requested = runtime.take_command() if isinstance(runtime, VisitRuntime) else None
+            # A real stop has no user decision to apply. An existing reservation
+            # must remain pending, and a cancelled interaction is not a failure.
+            if not ledger.valid() or (stopped and not requested):
+                return False
+            if requested or problem:
+                # A late F6 may land while closing an otherwise successful chat.
+                # Only an unsubmitted activity can still be retried.
+                retrying = requested == "retry" and not submitted
+                finished = bool(outcome and outcome.settled and not retrying)
+                decision = _pause_visit(runtime, detector, ledger, title, problem,
+                                        protected=submitted, recovery=finished, requested=requested, config=config)
+                menu_open = affinity_open = False
+                if runtime.stopped or not ledger.valid():
+                    return False
+                if decision == "retry" and not submitted and not finished:
+                    navigated = False
+                    continue
+                if decision == "done":
+                    status = "已接受" if key == "request" else "完成"
+                    record(key, status, f"用户手动标记{status}", submitted=submitted)
+                elif outcome and outcome.settled:
+                    if outcome.status is not None:
+                        record(key, outcome.status, outcome.reason, submitted=submitted)
+                elif submitted:
+                    record(key, "待核实", "操作可能已提交，不重复执行", submitted=True)
+                else:
+                    record(key, "失败", f"{problem or '手动暂停'}，已停止")
+                if not decision:
+                    return False
+                break
+            if outcome and outcome.status is not None:
+                record(key, outcome.status, outcome.reason, submitted=submitted)
+            if not safe:
+                return False
+            break
+    # The user may have marked the next item complete after we kept a menu
+    # open. Close it exactly once before the next neighbor gains control.
+    return not menu_open or _recover(runtime, detector, config, ledger=ledger)
+
+
+def _run_visits(runtime, detector, navigator, ledger, visits, *, batch):
+    ledger.invitations.clear()
+    ledger.gift_positions.clear()
+    summary = {key: [] for key in VISIT_LABELS}
+    rows = []
+    issues = []
+    safe = True
+    needs_hud = batch
+    for visit in visits:
+        if runtime.stopped or not ledger.valid():
+            safe = False
+            break
+        name = visit.config.target_name
+        todo = pending(visit, ledger)
+        if "gift" in todo and "chat" in todo and visit.candidates:
+            runtime.log(f"【{name}】闲聊和送礼分别执行。闲聊失败时，确认安全退出后仍会尝试送礼。")
+        if todo:
+            # Every completed visit already verified the HUD before returning.
+            try:
+                safe = not needs_hud or visit.config.nav_mode == "nearby_only" or _recover(runtime, detector, visit.config, ledger=ledger)
+            except NeedsUser as exc:
+                safe = bool(_pause_visit(runtime, detector, ledger, name, exc, recovery=True, config=visit.config))
+            if safe:
+                safe = _visit(runtime, detector, navigator, visit, ledger, todo)
+            needs_hud = False
+        labels = []
+        row = {}
+        for key in visit.tasks:
+            entry = ledger.result(name, key)
+            result = entry.get("status", "未执行")
+            display = result
+            if name == "热贝尔" and key == "special" and "stone_count" in entry:
+                display = f"完成 {entry['stone_count']} 次"
+                if result in ("失败", "待核实"):
+                    display += f" · {result}"
+            row[key] = display if key in todo else f"{display}(今日记录)"
+            if result in ("失败", "待核实", "跳过") and entry.get("reason"):
+                row[key] += f"({entry['reason']})"
+            summary[key].append(result)
+            suffix = "（今日记录）" if key not in todo else ""
+            if key in todo and key in ("gift", "special") and result in ("失败", "待核实"):
+                issues.append(f"{name} · {VISIT_LABELS[key]} · {row[key]}")
+            else:
+                labels.append(f"{VISIT_LABELS[key]} {display}{suffix}")
+        rows.append((name, row))
+        if labels:
+            runtime.log(f"【友邻任务】{name} · " + "，".join(labels))
+        if not safe:
+            runtime.log("【友邻任务】停止后续访问，请查看上一条任务记录")
+            break
+    for unvisited in visits[len(rows):]:
+        row = {}
+        for key in unvisited.tasks:
+            status = ledger.result(unvisited.config.target_name, key).get("status")
+            if status in matrix.BLOCKED:
+                row[key] = f"{status}(今日记录)"
+            else:
+                status = row[key] = "未执行"
+            summary[key].append(status)
+        rows.append((unvisited.config.target_name, row))
+    columns = [key for key in ("chat", "gift", "special", "request", "invite") if summary[key]]
+    if columns:
+        runtime.log("【友邻汇总】友邻 | " + " | ".join(VISIT_LABELS[k] for k in columns))
+        for name, row in rows:
+            runtime.log(f"【友邻汇总】{name} | " + " | ".join(row.get(k, "—") for k in columns))
+    for key, states in summary.items():
+        if states:
+            counts = [f"{state} {states.count(state)}" for state in ("部分完成", "已达上限", "待核实", "失败", "跳过", "未刷新", "未执行")
+                      if state in states]
+            success = "已接受" if key == "request" else "完成"
+            label = "已接受" if key == "request" else "已完成"
+            detail = " · ".join([f"{label} {states.count(success)}/{len(states)}", *counts])
+            runtime.log(f"【友邻任务】{VISIT_LABELS[key]} {detail}")
+    if not any(summary.values()):
+        runtime.log("【友邻任务】没有匹配的友邻或友邻能力")
+    requests_only = not any(summary[k] for k in (*matrix.TASKS, "invite"))
+    succeeded = any(
+        result in ("完成", "部分完成", "已接受", "已达上限", "跳过") or (result == "未刷新" and requests_only)
+        for key, states in summary.items() for result in states
+    )
+
+
+    incomplete = any(value in ("失败", "待核实", "未执行") for states in summary.values() for value in states)
+    if not safe or runtime.stopped:
+        outcome = "已中止"
+    elif not succeeded:
+        outcome = "失败" if incomplete else "无可执行任务"
+    elif incomplete:
+        outcome = "部分完成"
+    else:
+        outcome = "执行完毕"
+    if issues:
+        runtime.log("【友邻异常汇总】待核实项可能已消耗物品，请勿重复提交。\n" + "\n".join(issues))
+    runtime.log(f"【友邻任务】{outcome}")
+    # Keep the existing scheduler contract so one failure cannot cancel later routines.
+    return safe and not runtime.stopped and succeeded
+
+
+def run_with_controls(runtime: VisitRuntime, ledger, visits, *, batch):
+    """Scope the panel, hotkeys and detector to one interactive visit run."""
+    from maapetit.agent.daily.exploration_detectors import DialogueDetector
+
+    if runtime.stopped or not ledger.valid():
+        return False
+    detector = DialogueDetector(vertical_scale_fn=lambda: runtime.capture_vertical_scale,
+                                horizontal_scale_fn=lambda: runtime.capture_horizontal_scale)
+    navigator = nav.BeaconNavigator(runtime)
+    info = runtime.controller.info
+    overlay = VisitOverlay(info.get("hwnd") if isinstance(info, dict) else None)
+    try:
+        if overlay.start():
+            runtime.overlay = overlay
+        else:
+            runtime.log(f"【友邻任务】悬浮窗不可用，快捷键已停用。{overlay.error}")
+        return _run_visits(runtime, detector, navigator, ledger, visits, batch=batch)
+    finally:
+        runtime.overlay = None
+        overlay.close()
 
 
 @agent_action("maapetit.npc_visit")
 class NpcVisitAction(CustomAction):
     def run(self, context, argv):
-        from maapetit.agent.daily.exploration import DialogueDetector
-        from maapetit.agent.daily.runtime import Runtime
-
-        runtime = Runtime(context, allow_background=False)
+        runtime = VisitRuntime(context, allow_background=False)
         try:
             params = dict(parse_custom_param(argv.custom_action_param), max_rounds=1)
-            mode = params.get("visit_mode", "chat")
-            if mode not in ("chat", "gift", "both"):
-                raise ValueError("未知友邻任务")
-            cfg = chat.parse_npc_chat_params(params)
-            batch = params.get("target_mode") == "all"
-            if batch and cfg.nav_mode != "auto":
-                raise ValueError("所有友邻需要自动定位")
-        except ValueError as err:
+            target = params.get("target_mode")
+            ledger = matrix.Ledger()
+            if target == "editor":
+                return matrix.editor(lambda: runtime.stopped, runtime.log)
+            if target == "sync_daily":
+                verified = set()
+                _scan_neighbors(runtime, ledger, verified=verified)
+                missing = sorted(set(ledger.roster) - verified)
+                runtime.log(f"【友邻日报】已核对 {len(verified)} 位" +
+                            ("，未完整识别：" + "、".join(missing) if missing else ""))
+                return (bool(verified) and not missing and not runtime.stopped and ledger.valid()
+                        and chat._is_main_hud_safe(runtime, runtime.capture()))
+            if target == "scan":
+                names = _scan_neighbors(runtime, ledger)
+                runtime.log(f"【友邻任务】已扫描 {len(names)} 位友邻，不执行互动")
+                return bool(names) and not runtime.stopped and chat._is_main_hud_safe(runtime, runtime.capture())
+            visits = _prepare_visits(runtime, ledger, params)
+        except (ValueError, OSError) as err:
             runtime.log(f"【友邻任务】{err}")
             return False
-        detector = DialogueDetector(
-            vertical_scale_fn=lambda: runtime.capture_vertical_scale,
-            horizontal_scale_fn=lambda: runtime.capture_horizontal_scale,
-        )
-        navigator = nav.BeaconNavigator(runtime)
-        targets = _scan_neighbors(runtime) if batch else [cfg.target_name]
-        if not targets:
-            runtime.log("【友邻任务】未识别到可访问的友邻")
-            return False
-        completed = 0
-        for i, name in enumerate(targets, 1):
-            if runtime.stopped or (batch and not chat._is_main_hud_safe(runtime, runtime.capture())):
-                return False
-            if batch:
-                cfg = chat.parse_npc_chat_params(dict(params, target_mode=name, custom_name=""))
-            ok, reason = _visit(runtime, detector, navigator, cfg, mode)
-            runtime.log(f"【友邻任务】{i}/{len(targets)} {name} · {reason}")
-            completed += int(ok)
-            if runtime.stopped:
-                return False
-            if not chat._is_main_hud_safe(runtime, runtime.capture()):
-                chat._wait_dialogue_exit(runtime, detector, clock=task_time.monotonic, timeout_s=12)
-        runtime.log(f"【友邻任务】完成 {completed}/{len(targets)}")
-        return completed > 0 and not runtime.stopped
 
-
-def _give_gift(runtime, detector, config, gift, clock) -> tuple[bool, str]:
-    """After submission, only advance dialogue or leave. Never return to item selection."""
-
-    if gift != FENCE:
-        return False, "不支持该礼物"
-    deadline = clock() + 90
-    stage = "入口"
-    verified = submenu = tab_clicked = selected = False
-    previous = last_grid = None
-    direction, still, scrolls = -120, 0, 0
-    menu_misses = advances = skips = exits = 0
-    confirmed = replied = False
-    select_until = 0.0
-    scale = 1.0
-
-    def match(key, roi, minimum=0.84):
-        return _match(frame, key, roi, minimum, scale=scale)
-
-    names = {chat._compact_text(n) for n in config.target_candidates}
-
-    def read(roi):
-        return "".join(
-            chat._compact_text(h.text)
-            for h in runtime.ocr(
-                frame=frame, roi=scale_vertical_roi(roi, scale, anchor_y=0 if roi[1] < 50 else 360, pad_y=5)
-            )
-        )
-
-    def tap(box):
-        return not runtime.stopped and runtime.click_box(box, post_delay=0.8) is not False
-
-    while not runtime.stopped and clock() < deadline:
-        runtime.sleep(0.28)
-        if runtime.stopped:
-            break
-        frame = runtime.capture()
-        scale, hs = chat._runtime_scales(runtime)
-        if frame.shape[:2] != (720, 1280) or hs < 0.999:
-            return False, "需要 1280×720 标准化画面"
-        if stage == "入口":
-            state = chat._inspect_frame(runtime, detector, frame)
-            status, _ = chat._check_dialogue_speaker(runtime, frame, config.target_candidates)
-            if status == "other":
-                return False, "友邻不匹配"
-            if not state.in_dialogue:
-                verified = False
-                continue
-            verified |= status == "match"
-            if not verified:
-                continue
-            choices = {
-                chat._reply_key(c.text).replace("，", "").replace(",", ""): c.box for c in state.choices
-            }
-            box = next((choices[t] for t in GIFT_CHOICES if t in choices), None)
-            box = box or match("second", (790, 55, 475, 430))
-            if box:
-                stage = "等待赠礼界面"
-                advances = 0
-            elif not submenu:
-                box = next((c.box for c in state.choices if chat._is_submenu_text(c.text)), None)
-                box = box or match("first", (790, 55, 475, 430))
-                submenu = bool(box)
-            if not box and choices and any(chat._is_exit_text(c.text) for c in state.choices):
-                menu_misses += 1
-                if menu_misses >= 4:
-                    return False, "当前菜单无送礼选项"
-            if box:
-                if not tap(box):
-                    break
-            elif (
-                state.has_bubble
-                and not state.waiting_dots
-                and not state.pills
-                and not state.choices
-                and not runtime.stopped
-            ):
-                runtime.press_key("skip", post_delay=chat.SKIP_POST_DELAY_S)
-            continue
-
-        panel = match("panel", (45, 0, 150, 80), 0.76)
-        if stage == "核验":
-            if panel:
-                continue
-            state = chat._inspect_frame(runtime, detector, frame)
-            if state.in_dialogue:
-                speaker, _ = chat._check_dialogue_speaker(runtime, frame, config.target_candidates)
-                if speaker == "other":
-                    return False, "赠送后对话对象改变，已停止"
-                replied |= speaker == "match"
-                if runtime.stopped:
-                    break
-                if state.pills or state.choices:
-                    leave = next((c for c in state.choices if chat._is_exit_text(c.text)), None)
-                    if leave and exits < 3:
-                        if not tap(leave.box):
-                            break
-                        exits += 1
-                elif state.has_bubble and not state.waiting_dots and skips < 8:
-                    runtime.press_key("skip", post_delay=0.85)
-                    skips += 1
-                continue
-            if not confirmed:
-                confirmed = any(k in read((230, 100, 820, 500)) for k in ("赠送成功", "送礼成功"))
-            if (confirmed or replied) and chat._is_main_hud_safe(runtime, frame):
-                return (
-                    True,
-                    "赠送成功，已返回大世界" if confirmed else "已完成赠送操作并退出对白，未检测到成功提示",
-                )
-            continue
-        if not panel:
-            previous = None
-            if "已达上限" in read((160, 120, 960, 500)):
-                return False, "今日送礼已达上限"
-            if stage == "等待赠礼界面" and advances < 3:
-                state = chat._inspect_frame(runtime, detector, frame)
-                if state.has_bubble and not state.waiting_dots and not state.pills and not state.choices:
-                    status, _ = chat._check_dialogue_speaker(runtime, frame, config.target_candidates)
-                    if status == "other":
-                        return False, "过渡对白的友邻不匹配"
-                    if not runtime.stopped:
-                        runtime.press_key("skip", post_delay=0.85)
-                        advances += 1
-            continue
-        if stage == "等待赠礼界面":
-            stage = "家具"
-            deadline = clock() + 90
-        header = read((72, 12, 345, 50)).replace("：", ":")
-        if not header.startswith("赠礼") or header[2:].lstrip(":") not in names:
-            return False, "无法核对赠礼对象"
-        if not match("category", (883, 0, 155, 50), 0.78):
-            previous = None
-            if not tab_clicked and not selected:
-                if not tap(scale_vertical_roi((1206, 432, 32, 30), scale, anchor_y=360)):
-                    break
-                tab_clicked = True
-            continue
-        stage = "选择旷野木栅栏"
-        button = match("give", (590, 415, 295, 120))
-        if button and match("preview", (590, 45, 300, 166), 0.91):
-            label = read((636, 199, 205, 49))
-            if label != gift:
-                return False, "详情名称不匹配，取消赠送"
-            if not match("title", (630, 190, 215, 65), 0.91):
-                previous = None
-                continue
-            if previous == button:
-                if not tap(button):
-                    break
-                stage = "核验"
-                deadline = clock() + 25
-                replied = confirmed = False
-                exits = skips = 0
-            previous = button
-            continue
-        previous = None
-        if selected:
-            if clock() > select_until:
-                return False, "物品详情未通过核验"
-            continue
-        icon = match("icon", (885, 53, 300, 590), 0.82)
-        if icon:
-            if not tap(icon):
-                break
-            selected = True
-            select_until = clock() + 5
-            continue
-        grid = frame[65:630:4, 901:1175:4, :3].astype("int16")
-        still = still + 1 if last_grid is not None and np.abs(grid - last_grid).mean() < 2 else 0
-        if (direction < 0 and scrolls >= 30) or (direction > 0 and still >= 4):
-            if direction > 0:
-                return False, "家具栏未找到旷野木栅栏"
-            direction, still = 120, 0
-        last_grid = grid
-        if scrolls >= 100 or runtime.stopped:
-            break
-
-        if sys.platform == "win32":
-            # Keep the pointer inside the item grid for each wheel tick.
-            if not runtime.scroll_in_place(1020, 365, dy=direction, steps=6 if direction < 0 else 2):
-                return False, "家具列表鼠标定位或滚动失败，已停止"
-            runtime.sleep(0.6)
-        elif (
-            runtime.scroll(1020, 365, dy=direction, steps=6 if direction < 0 else 2, post_delay=0.6) is False
-        ):
-            break
-        scrolls += 1
-    if stage == "核验":
-        return False, "已点击赠送，结果未确认，勿重复运行"
-    return False, stage + "未完成，已停止"
+        return run_with_controls(runtime, ledger, visits, batch=target in BATCH_TARGETS)

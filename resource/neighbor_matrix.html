@@ -1,0 +1,236 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>友邻访问表 · MaaPetit</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f3f6f2;color:#203e38;font:14px "Microsoft YaHei",sans-serif}
+main{max-width:1050px;margin:auto;padding:26px 20px 96px}header,footer,.bar,.who,label,.top,#all,.actions>div{display:flex;align-items:center;gap:8px}
+header,.bar,.top{justify-content:space-between}h1{font-size:24px;margin:0}
+p,#info{color:#617872}p{line-height:1.7;margin:12px 0}#list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:12px}
+section{border-radius:16px;padding:14px;background:white;border:1px solid #dae5de}
+.who{font-weight:bold;font-size:16px}img,.avatar{height:32px;width:32px;border-radius:50%;display:grid;place-items:center;background:#dcefe8;color:#246455}
+.top label{color:#607871;font-size:13px}input[type=text]{width:44px;text-align:center;border:1px solid #d4e1db;background:#f7faf8;border-radius:8px;padding:6px}
+button{font:inherit;border:1px solid #ceddd5;border-radius:10px;background:white;color:#235c50;padding:8px 14px;cursor:pointer}
+#save{background:#146657;color:white;border:none;padding:11px 22px}
+footer{position:fixed;bottom:0;left:0;right:0;justify-content:center;gap:24px;padding:14px;background:#fffffff5;border-top:1px solid #dae5de}
+.bar{margin:14px 0}#all{flex-wrap:wrap;margin:12px 0;gap:16px}
+.actions{margin-top:12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(min(55%,172px),2.1fr) minmax(82px,1.4fr);gap:6px}
+.actions>div,#all label{position:relative;min-width:0;border-radius:9px;background:#edf1ef;color:#62746e;font-size:13px;transition:background .15s,color .15s}
+.actions>div.active,#all label:has(:checked){color:white;background:#157962;font-weight:600;box-shadow:0 1px 3px #164d3926}
+.actions>div>div{display:flex;width:100%;min-width:0;align-items:center}
+.actions span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;padding:9px 5px;text-align:center}
+
+@media(max-width:420px){
+ main{padding-inline:10px}section{padding:10px}
+ .actions>div{font-size:12px}.actions span{padding-inline:2px}
+ .actions .gift-trigger span{white-space:normal;overflow-wrap:anywhere}
+}
+.actions .gift-trigger,.actions .gift-clear{color:inherit;border:0;background:none;padding:0;align-self:stretch}
+.actions .gift-trigger{flex:1;min-width:0;display:flex;align-items:center;padding-right:5px}
+.gift-trigger::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);margin:0 3px}
+.gift-trigger[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
+.actions .gift-clear{width:25px;margin-left:-8px;font-size:17px}
+.gift-clear::before{content:'';border-left:1px solid #ffffff66;margin-right:6px}
+.actions .gift-clear:hover{background:#0001}
+#gift-menu{position:fixed;inset:auto;margin:0;width:min(248px,calc(100vw - 16px));padding:0;border:1px solid #d1dad5;border-radius:11px;box-shadow:0 10px 28px -6px #0003;color:#20332d;background:white}
+#gift-menu:popover-open{display:flex;flex-direction:column}
+#gift-search{flex:none;min-width:0;font:inherit;margin:7px;padding:6px 9px;border:1px solid #ceddd5;border-radius:8px;outline-color:#157962}
+#gift-list{min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px;border-top:1px solid #e5eae7}
+#gift-list button{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;text-align:left;border:0;padding:6px 10px;color:inherit;border-radius:7px}
+#gift-list button span{flex:1}
+#gift-list .item{padding-left:22px}
+#gift-list .strategy{font-weight:600}
+#gift-list .strategy:not(:first-child){margin-top:8px;position:relative}
+#gift-list .strategy:not(:first-child)::before{content:'';position:absolute;left:10px;right:10px;top:-4px;border-top:1px solid #e5eae7}
+#gift-list button::after{content:'';width:14px;color:#157962}
+#gift-list [aria-selected=true]{font-weight:600;background:#dff0e9}
+#gift-list [aria-selected=true]::after{content:'✓'}
+#gift-list .current:not([aria-selected=true]){background:#f0f4f2}
+#gift-list small{color:#526963;font-variant-numeric:tabular-nums}
+#manual-gift{max-width:95vw;color:inherit;border:1px solid #d1dad5;border-radius:12px;padding:20px}
+#manual-gift::backdrop{background:#0006}
+#manual-gift input{display:block;width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid #ceddd5;margin:10px 0 16px}
+#manual-gift form{text-align:right}
+#manual-gift button[type=submit]{background:#157962;color:white}
+.actions .disabled{opacity:.42}
+input[type=checkbox]{position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:pointer;opacity:0}
+.actions input:disabled{cursor:not-allowed}
+.actions>div:focus-within,#all label:focus-within{outline:2px solid #41957f;outline-offset:1px}
+#all label{padding:7px 12px}
+#all label:has(:indeterminate){background:#d7efe6;color:#177059}
+[data-status="完成"]{box-shadow:inset 0 -2px #279673}
+[data-status="失败"],[data-status="待核实"]{box-shadow:inset 0 -2px #d98a36}
+</style>
+<main><header><h1>友邻访问表</h1><span id="info"></span></header>
+<p>闲聊、送礼和友邻能力独立执行，分别记录结果。开启送礼后，即使闲聊失败，仍会在确认安全后尝试送礼，可能消耗背包物品。<br>友邻能力优先，随后聊天、送礼。今日已完成、已达上限或待核实的项目会自动跳过。<br>头像来自地图扫描，好感度可手填，进入赠礼页面时会尝试更新。悬停在状态上可查看原因。</p>
+<div class="bar"><strong id="stats">正在读取今日进度…</strong><button id="clear">清空勾选</button></div>
+<div id="all"><strong>所有友邻</strong></div><div id="list"></div>
+<p>可为每位友邻单独选礼物。自动选择按图鉴售价从低到高查找，缺少售价的排在最后。帽子盲盒消耗碎钱，兑换玩偶消耗两张创想卡，猜石最多使用三块未知石料。</p>
+<footer><strong id="count"></strong><button id="save" disabled>保存访问方案</button></footer></main>
+<div id="gift-menu" popover>
+ <input id="gift-search" placeholder="搜索选项..." role="combobox" aria-controls="gift-list" aria-expanded="true" aria-label="搜索礼物" autocomplete="off">
+ <div id="gift-list" role="listbox"></div>
+</div>
+<dialog id="manual-gift">
+ <form><label for="gift-name"></label><input id="gift-name" maxlength="100" required autofocus>
+ <button type="button">取消</button> <button type="submit">确定</button></form>
+</dialog>
+<script>
+const $=s=>document.querySelector(s),tasks=['chat','gift','special'],cells=[],levels=[],heads=[];
+function add(parent,tag,text=''){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function update(){
+ for(const c of cells)c.sync();
+ const active=cells.filter(c=>c.box.checked);
+ $('#count').textContent=new Set(active.map(c=>c.name)).size+' 位友邻 · '+active.length+' 项已选 · '+active.filter(c=>!c.blocked).length+' 项待执行';
+ heads.forEach((h,i)=>{let a=cells.filter(c=>c.task===tasks[i]);h.checked=a.every(c=>c.box.checked);h.indeterminate=!h.checked&&a.some(c=>c.box.checked)})
+}
+const titles={budget:'任意低成本好感建筑',love:'任意喜爱',custom:'手动指定'};
+const menu=$('#gift-menu'),search=$('#gift-search'),list=$('#gift-list'),manual=$('#manual-gift');
+function openGifts(trigger,name,entries,picker,box){
+ const rect=trigger.getBoundingClientRect(),below=innerHeight-rect.bottom-12,above=rect.top-12;
+ const flip=below<Math.min(460,60+entries.length*34)&&above>below;
+ menu.style.top=flip?'auto':(rect.bottom+4)+'px';
+ menu.style.bottom=flip?(innerHeight-rect.top+4)+'px':'auto';
+ menu.style.maxHeight=Math.min(460,flip?above:below)+'px';
+ menu.style.left=Math.max(8,Math.min(innerWidth-256,rect.right<256?rect.left:rect.right-248))+'px';
+ function commit(id){
+  box.checked=true;
+  picker.choice=id;
+  update();
+ }
+ function select(id){
+  menu.hidePopover();
+  trigger.focus({preventScroll:true});
+  if(id!=='custom')return commit(id);
+  const input=$('#gift-name');
+  manual.querySelector('label').textContent=name+' · 物品完整名称';
+  input.value=picker.custom;
+  manual.querySelector('button').onclick=()=>manual.close();
+  manual.querySelector('form').onsubmit=e=>{
+   e.preventDefault();
+   if(!input.value.trim())return;
+   picker.custom=input.value.trim();
+   commit(id);
+   manual.close();
+  };
+  manual.showModal();
+ }
+ let current;
+ function highlight(button){
+  current?.classList.remove('current');
+  current=button;
+  if(!button)return search.removeAttribute('aria-activedescendant');
+  button.classList.add('current');
+  search.setAttribute('aria-activedescendant',button.id);
+  button.scrollIntoView({block:'nearest'});
+ }
+ function filter(){
+  list.replaceChildren();
+  const query=search.value.trim();
+  for(const entry of entries){
+   const label=titles[entry.id]||entry.label;
+   if(!label.includes(query))continue;
+   const b=add(list,'button');
+   b.type='button';b.tabIndex=-1;b.id='gift-'+list.childElementCount;
+   b.setAttribute('role','option');b.setAttribute('aria-label',label);
+   b.setAttribute('aria-selected',String(box.checked&&picker.choice===entry.id));
+   b.className=titles[entry.id]?'strategy':'item';
+   const price=/ · (\d+)$/.exec(label);
+   add(b,'span',price?label.slice(0,price.index):label);
+   if(price)add(b,'small',price[1]);
+   b.onmousedown=e=>e.preventDefault();
+   b.onmousemove=()=>{if(current!==b)highlight(b)};
+   b.onclick=()=>select(entry.id);
+  }
+  if(!list.childElementCount)list.textContent='无匹配选项';
+  highlight((!query&&list.querySelector('[aria-selected=true]'))||list.firstElementChild);
+ }
+ search.value='';search.oninput=filter;
+ search.onkeydown=e=>{
+  if(e.isComposing||e.keyCode===229)return;
+  if(e.key==='Tab')return menu.hidePopover();
+  if(!current)return;
+  if(e.key==='Enter'){e.preventDefault();current.click();return}
+  const next={ArrowDown:current.nextElementSibling,ArrowUp:current.previousElementSibling,
+              Home:list.firstElementChild,End:list.lastElementChild}[e.key];
+  if(next){e.preventDefault();highlight(next)}
+ };
+ const dismiss=()=>menu.hidePopover();
+ menu.onbeforetoggle=e=>{
+  if(e.newState==='closed'){
+   trigger.setAttribute('aria-expanded','false');
+   window.removeEventListener('scroll',dismiss);
+   window.removeEventListener('resize',dismiss);
+  }
+ };
+ trigger.setAttribute('aria-expanded','true');
+ menu.showPopover();filter();search.focus({preventScroll:true});
+ window.addEventListener('scroll',dismiss);
+ window.addEventListener('resize',dismiss);
+}
+function render(d){
+ $('#info').textContent=d.day+' · 服区 06:00 重置'+(d.default?' · 共用默认档案':'');
+ tasks.forEach((t,i)=>{
+  const l=add($('#all'),'label'),h=add(l,'input');h.type='checkbox';add(l,'span',['闲聊','送礼','友邻能力'][i]);heads.push(h);
+  h.onchange=()=>{cells.filter(c=>c.task===t).forEach(c=>c.box.checked=h.checked);update()}
+ });
+ for(const name of d.names){
+  const r=add($('#list'),'section'),p=d.people[name]||{},top=add(r,'div'),who=add(top,'div');
+  top.className='top';who.className='who';
+  if(p.avatar)add(who,'img').src='data:image/jpeg;base64,'+p.avatar;else add(who,'span',name[0]).className='avatar';
+  add(who,'span',name);const level=add(add(top,'label','好感度'),'input');level.type='text';level.inputMode='numeric';level.maxLength=2;level.placeholder='—';level.value=p.level||'';levels.push({name,level,old:level.value});
+  const actions=add(r,'div');actions.className='actions';
+  for(const task of tasks){
+   const slot=add(actions,'div'),special=task==='special',title={chat:'闲聊',gift:'送礼',special:d.specials[name]||'暂无'}[task];
+   const ctl=add(slot,'div'),txt=add(ctl,'span',title);
+   const box=add(slot,'input');box.type='checkbox';box.setAttribute('role','switch');box.setAttribute('aria-label',name+title);
+   if(special&&!d.specials[name]){box.disabled=true;slot.className='disabled';continue}
+   box.checked=d.plan[name]?.includes(task)||false;
+   const item=d.today[name]?.[task]||{},s=item.status,blocked=['完成','已达上限','待核实'].includes(s);
+   const detail=[s,item.reason].filter(Boolean).join(' · ');
+   let picker=null,trigger,clear;
+   if(task==='gift'){
+    const old=d.gifts[name]||{},entries=d.menus[name];
+    const prior=entries.find(e=>e.gift_strategy===old.gift_strategy&&(!e.gift_name||e.gift_name===old.gift_name));
+    picker={choice:prior?.id||'budget',custom:old.gift_strategy==='custom'?old.gift_name:''};
+    box.hidden=true;
+    trigger=add(slot,'button');trigger.className='gift-trigger';trigger.append(txt);ctl.remove();
+    trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');
+    trigger.setAttribute('aria-controls','gift-list');
+    trigger.onclick=()=>openGifts(trigger,name,entries,picker,box);
+    clear=add(slot,'button','×');clear.className='gift-clear';
+    clear.title=name+' · 关闭送礼';clear.setAttribute('aria-label',clear.title);
+    clear.onclick=()=>{box.checked=false;update();trigger.focus()};
+   }else{box.onchange=update}
+   const sync=()=>{
+    slot.classList.toggle('active',box.checked);
+    if(picker){
+     txt.textContent=box.checked?(picker.choice==='custom'?picker.custom:
+       titles[picker.choice]||picker.choice.replace(/^(building|love)_/,'')):'送礼';
+     trigger.setAttribute('aria-label',name+' · 礼物选择 · '+txt.textContent);
+     clear.hidden=!box.checked;
+    }
+    slot.title=[txt.textContent,detail].filter(Boolean).join(' · ')
+   };
+   if(s)slot.dataset.status=s;
+   cells.push({name,task,box,blocked,s,picker,sync})
+  }
+ }
+ $('#stats').textContent='今日完成　'+tasks.map((t,i)=>['闲聊','送礼','友邻能力'][i]+' '+cells.filter(c=>c.task===t&&c.s==='完成').length).join('  /  ');
+ $('#clear').onclick=()=>{cells.forEach(c=>c.box.checked=false);update()};
+ update();$('#save').disabled=false
+}
+$('#save').onclick=async()=>{
+ const plan=Object.create(null),changes=Object.create(null),gifts=Object.create(null);
+ for(const {name,box,picker} of cells)if(box.checked&&picker){
+  const {choice,custom}=picker;
+  if(choice==='custom'&&!custom){return alert('请填写'+name+'的礼物名称')}
+  gifts[name]={choice,custom}
+ }
+ for(const {name,task,box} of cells)if(box.checked)(plan[name]??=[]).push(task);
+ for(const {name,level,old} of levels)if(level.value!==old){if(!/^[0-9]{0,2}$/.test(level.value)){level.focus();return alert('请填写一至两位数字或留空')}changes[name]=level.value}
+ $('#save').disabled=true;
+ try{const res=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan,levels:changes,gifts})});
+ if(!res.ok)throw Error();$('#count').textContent='已保存 · 在 MaaPetit 选择「友邻表格 → 执行友邻表格」即可运行';$('#save').textContent='可关闭页面';
+ document.querySelectorAll('input,button,select').forEach(e=>e.disabled=true)
+ }catch{$('#count').textContent='保存失败，请重新打开表格';$('#save').disabled=false}
+};
+fetch(location.pathname+'/data').then(r=>r.json()).then(render).catch(()=>$('#stats').textContent='连接失效，请重新打开表格');
+</script></html>

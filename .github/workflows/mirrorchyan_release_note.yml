@@ -16,7 +16,9 @@ permissions:
 
 jobs:
   mirrorchyan:
-    if: ${{ github.repository_owner == 'architect9331' }}
+    if: >-
+      github.repository_owner == 'architect9331' &&
+      (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

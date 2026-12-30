@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { GameLanguageNotice } from '@/components/ui/GameLanguageNotice';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
@@ -11,12 +12,17 @@ import {
   Square,
 } from 'lucide-react';
 import {
+  accountName,
   applyAlbumChoices,
   type AlbumReview,
-  cancelPendingAlbumOverwrite,
-  confirmPendingAlbumOverwrite,
+  confirmAccount,
+  confirmStale,
+  declineAccount,
+  keepStale,
+  presetAlbumSections,
   retryAlbum,
-  setAlbumOverwrite,
+  staleCount,
+  staleNames,
   startAlbum,
   stopAlbum,
   toggleAlbumSection,
@@ -34,33 +40,39 @@ import { clearCorrections, correctionCount } from '@/utils/albumCorrections';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Button } from '../ui/Button';
 
-export function AlbumControls() {
-  const { t } = useTranslation();
+/** `section`：从家具页或服饰页打开，默认只同步那一类 */
+export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
+  const { t, i18n } = useTranslation();
+  const showLanguageNotice = i18n.language !== 'zh-CN';
   const [open, setOpen] = useState(false);
   const [memoryError, setMemoryError] = useState(false);
   const saved = open ? correctionCount() : 0;
-  const overwriteConfirmRef = useRef<HTMLDivElement>(null);
+  const questionRef = useRef<HTMLDivElement>(null);
   const {
     busy,
     retrying,
     stopping,
     speed,
-    overwrite,
     sections,
     creatureTabs,
     skipUnchanged,
     lines,
     lastPlan,
-    pendingPlan,
+    pendingAccount,
+    pendingStale,
     review,
     saving,
   } = useAlbum();
+  /** 等玩家回答的，一次问一件：先问存到哪个账号 */
+  const question = pendingAccount ?? pendingStale;
   const counts = open && sections.includes('creature') ? readCreatureCounts() : null;
   const choices = [t('album.safe'), t('album.normal'), t('album.fast'), t('album.turbo')];
   const sectionLabels: Record<AlbumSectionKey, string> = {
     creature: t('album.sectionCreature'),
     plant: t('album.sectionPlant'),
     dishes: t('album.sectionDishes'),
+    furniture: t('album.sectionFurniture'),
+    clothing: t('album.sectionClothing'),
   };
 
   useEffect(() => {
@@ -68,49 +80,52 @@ export function AlbumControls() {
   }, [open]);
 
   useEffect(() => {
-    if (open && pendingPlan) {
-      overwriteConfirmRef.current?.scrollIntoView?.({ block: 'nearest' });
-    }
-  }, [open, pendingPlan]);
+    if (open && question) questionRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, question]);
 
-  const summaryPlan = pendingPlan ?? lastPlan;
-  const allUnmatched = summaryPlan ? summaryPlan.summaries.flatMap((s) => s.unmatched) : [];
-  const missingCount = summaryPlan ? summaryPlan.totalMissing : 0;
-  const summaryIsWarning = Boolean(
-    pendingPlan || (summaryPlan && summaryPlan.totalMatched === 0 && missingCount > 0),
-  );
-  const controlsLocked = busy || saving || !!pendingPlan;
+  const allUnmatched = lastPlan ? lastPlan.summaries.flatMap((s) => s.unmatched) : [];
+  const missingCount = lastPlan ? lastPlan.totalMissing : 0;
+  const summaryIsWarning = Boolean(lastPlan && lastPlan.totalMatched === 0 && missingCount > 0);
+  const gameLanguageId = useId();
+  const controlsLocked = busy || saving || !!question;
 
   const triggerLabel = busy
     ? retrying
       ? t('album.retrying')
       : t('album.running')
-    : pendingPlan
+    : question
       ? t('album.pendingTrigger')
       : t('album.trigger');
 
   return (
     <>
-      <Button
-        variant={pendingPlan ? 'warning' : 'quiet'}
-        data-testid="album-sync-trigger"
-        className={clsx(busy && '!text-accent')}
-        tooltip={t('album.tip')}
-        ariaLabel={triggerLabel}
-        icon={
-          busy ? (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-          ) : pendingPlan ? (
-            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-          ) : (
-            <ScanLine className="w-3.5 h-3.5 shrink-0 text-accent" />
-          )
-        }
-        collapseLabel
-        onClick={() => setOpen(true)}
-      >
-        {triggerLabel}
-      </Button>
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <Button
+          variant={question ? 'warning' : 'quiet'}
+          data-testid="album-sync-trigger"
+          className={clsx(busy && '!text-accent')}
+          tooltip={t('album.tip')}
+          ariaLabel={triggerLabel}
+          aria-describedby={showLanguageNotice ? gameLanguageId : undefined}
+          icon={
+            busy ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : question ? (
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <ScanLine className="w-3.5 h-3.5 shrink-0 text-accent" />
+            )
+          }
+          collapseLabel
+          onClick={() => {
+            presetAlbumSections(section);
+            setOpen(true);
+          }}
+        >
+          {triggerLabel}
+        </Button>
+        <GameLanguageNotice evidence="required" id={gameLanguageId} />
+      </div>
 
       <DialogFrame
         open={open}
@@ -152,8 +167,9 @@ export function AlbumControls() {
                 <button
                   type="button"
                   data-testid="album-sync-start"
+                  aria-describedby={showLanguageNotice ? gameLanguageId + '-instructions' : undefined}
                   className="mp-btn mp-btn-sm mp-btn-primary"
-                  disabled={!sections.length || !!pendingPlan || saving}
+                  disabled={!sections.length || !!question || saving}
                   onClick={() => void startAlbum()}
                 >
                   <Play className="w-3.5 h-3.5" />
@@ -168,6 +184,12 @@ export function AlbumControls() {
         }
       >
         <div className="space-y-4 text-xs text-text-primary">
+          {showLanguageNotice && (
+            <div className="space-y-1">
+              <GameLanguageNotice evidence="required" />
+              <p id={gameLanguageId + '-instructions'}>{t('common.albumGameLanguageInstructions')}</p>
+            </div>
+          )}
           <div className="space-y-1.5">
             <div className="font-medium text-text-secondary">{t('album.scopeLabel')}</div>
             <div className="flex flex-wrap gap-2">
@@ -215,16 +237,13 @@ export function AlbumControls() {
                 <label className="flex items-center gap-1.5 select-none">
                   <input
                     type="checkbox"
-                    checked={!overwrite && skipUnchanged}
-                    disabled={controlsLocked || overwrite}
+                    checked={skipUnchanged}
+                    disabled={controlsLocked}
                     onChange={(event) => useAlbum.setState({ skipUnchanged: event.target.checked })}
                   />
                   {t('album.skipUnchanged')}
                 </label>
                 <p className="text-text-muted leading-relaxed">{t('album.skipHint')}</p>
-                {overwrite && creatureTabs.length < CREATURE_TABS.length && (
-                  <p className="text-warning">{t('album.partialHint')}</p>
-                )}
               </div>
             )}
           </div>
@@ -252,20 +271,6 @@ export function AlbumControls() {
             </div>
           </div>
 
-          <div className="rounded-md border border-border bg-bg-canvas p-3 space-y-1.5">
-            <label className="flex items-start gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={overwrite}
-                disabled={controlsLocked}
-                onChange={(event) => setAlbumOverwrite(event.target.checked)}
-                className="mt-0.5"
-              />
-              <span className="font-medium text-text-primary">{t('album.replace')}</span>
-            </label>
-            <p className="text-text-muted leading-relaxed pl-5">{t('album.warning')}</p>
-          </div>
-
           {saved > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-text-secondary">
               <span>{t('album.memoryCount', { count: saved })}</span>
@@ -285,42 +290,33 @@ export function AlbumControls() {
             </div>
           )}
 
-          {review && !busy && !pendingPlan && <AlbumReviewPanel review={review} />}
+          {review && !busy && !question && <AlbumReviewPanel review={review} />}
 
-          {pendingPlan && (
-            <div
-              ref={overwriteConfirmRef}
-              role="alert"
-              data-testid="album-overwrite-confirm"
-              className="rounded-md border border-warning/50 bg-warning/10 p-3 space-y-2.5"
+          {pendingAccount ? (
+            <AlbumQuestion
+              ref={questionRef}
+              testId="album-account"
+              text={t('album.account', { account: accountName(pendingAccount.account) })}
+              no={t('album.accountSkip')}
+              onNo={declineAccount}
+              yes={t('album.accountSave')}
+              onYes={() => void confirmAccount()}
+            />
+          ) : pendingStale && (
+            <AlbumQuestion
+              ref={questionRef}
+              testId="album-stale"
+              text={t('album.stale', { count: staleCount(pendingStale.stale) })}
+              no={t('album.staleKeep')}
+              onNo={keepStale}
+              yes={t('album.staleUnmark')}
+              onYes={() => void confirmStale()}
             >
-              <div className="flex items-start gap-2 text-warning font-semibold">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{t('album.confirm', { removed: pendingPlan.totalRemoved })}</span>
-              </div>
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  className="mp-btn mp-btn-sm"
-                  disabled={saving}
-                  onClick={cancelPendingAlbumOverwrite}
-                >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  type="button"
-                  data-testid="album-overwrite-confirm-btn"
-                  className="mp-btn mp-btn-sm mp-btn-warn font-semibold"
-                  disabled={saving}
-                  onClick={() => void confirmPendingAlbumOverwrite()}
-                >
-                  {t('album.confirmOverwrite')}
-                </button>
-              </div>
-            </div>
+              <p className="max-h-32 overflow-y-auto break-words leading-relaxed" data-album-stale-names>{staleNames(pendingStale.stale)}</p>
+            </AlbumQuestion>
           )}
 
-          {summaryPlan && summaryPlan.summaries.length > 0 && (
+          {lastPlan && lastPlan.summaries.length > 0 && (
             <div
               data-testid="album-sync-summary"
               className="rounded-md border border-border bg-bg-canvas p-3 space-y-2"
@@ -331,10 +327,10 @@ export function AlbumControls() {
                 ) : (
                   <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
                 )}
-                <span>{pendingPlan ? t('album.pendingSummaryTitle') : t('album.summaryTitle')}</span>
+                <span>{t('album.summaryTitle')}</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {summaryPlan.summaries.map((item) => (
+                {lastPlan.summaries.map((item) => (
                   <span
                     key={item.tab}
                     className={clsx(
@@ -381,6 +377,47 @@ export function AlbumControls() {
   );
 }
 
+function AlbumQuestion({ ref, testId, text, children, no, onNo, yes, onYes }: {
+  ref: Ref<HTMLDivElement>;
+  testId: string;
+  text: string;
+  children?: ReactNode;
+  no: string;
+  onNo: () => void;
+  yes: string;
+  onYes: () => void;
+}) {
+  const saving = useAlbum((state) => state.saving);
+  return (
+    <div
+      ref={ref}
+      role="alert"
+      data-testid={testId}
+      className="rounded-md border border-warning/50 bg-warning/10 p-3 space-y-2.5"
+    >
+      <div className="flex items-start gap-2 text-warning font-semibold">
+        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+        <span>{text}</span>
+      </div>
+      {children}
+      <div className="flex items-center justify-end gap-2">
+        <button type="button" className="mp-btn mp-btn-sm" disabled={saving} onClick={onNo}>
+          {no}
+        </button>
+        <button
+          type="button"
+          data-testid={`${testId}-confirm`}
+          className="mp-btn mp-btn-sm mp-btn-warn font-semibold"
+          disabled={saving}
+          onClick={onYes}
+        >
+          {yes}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function AlbumReviewPanel({ review }: { review: AlbumReview }) {
   const { t } = useTranslation();
   const saving = useAlbum((state) => state.saving);
@@ -407,7 +444,7 @@ function AlbumReviewPanel({ review }: { review: AlbumReview }) {
         </button>
       </div>
       <p className="text-text-muted leading-relaxed">{t(review.report.status === 'failed' ? 'album.reviewFailedHint' : 'album.reviewHint')}</p>
-      {!review.overwrite && review.report.status === 'succeeded' && (
+      {review.report.status === 'succeeded' && (
         <label className="flex items-start gap-2 cursor-pointer select-none">
           <input type="checkbox" className="mt-0.5" checked={remember}
             onChange={(event) => setRemember(event.target.checked)} />

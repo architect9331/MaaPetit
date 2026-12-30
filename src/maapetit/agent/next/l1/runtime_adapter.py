@@ -140,7 +140,7 @@ class RuntimeOps:
 
         return self._send(lambda: click_panel(self._rt, x, y, post_delay=post_delay), basis=basis)
 
-    def press(self, key: int, *, post_delay: float = 0.08) -> Command:
+    def press(self, key: int | str, *, post_delay: float = 0.08) -> Command:
         return self._send(lambda: self._rt.press_key(key, post_delay=post_delay))
 
     def _native(self, x: int, y: int, *, wheel: int = 0, basis: Observation | None = None) -> Command:
@@ -233,7 +233,8 @@ class RuntimeOps:
 
     def save_screenshot(self, observation: Observation, path: Path, *, mask_uid: bool = True) -> None:
         """Save the unscaled game picture behind ``observation`` (a fresh capture when the
-        controller has none), with the UID masked unless ``mask_uid`` is false."""
+        controller has none) for the player to keep, with the UID in the corner masked unless
+        ``mask_uid`` is false. The phone is closed then: the task has just read its own screen."""
         from maapetit.agent.daily.runtime import capture_original_frame
         from maapetit.agent.diagnostics import save_image
 
@@ -241,7 +242,7 @@ class RuntimeOps:
         if picture is None and not self.stopped:
             picture = self._rt.capture()
         if picture is not None and not self.stopped:
-            save_image(path, picture, full_frame=mask_uid)
+            save_image(path, picture, full_frame=mask_uid, phone_closed=True)
 
     @contextmanager
     def overlay(self) -> Generator[Callable[..., None], None, None]:

@@ -4,6 +4,7 @@ use log::{debug, info};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
+use super::notification_ipc_guard::{check_direct_notification_ipc, require_weixin_access, MAX_DIRECT_NOTIFICATION_TITLE_BYTES, MAX_DIRECT_NOTIFICATION_CONTENT_BYTES};
 use tauri::{Manager, State};
 
 use maapetit_aggregator::{
@@ -30,13 +31,18 @@ use maapetit_update::{ChangesJson, DownloadResult, GitHubFetchError, GitHubRelea
 // Aggregator
 // ============================================================================
 
+/// Read the public Bugu Tunes catalog through the fixed local proxy.
+#[tauri::command]
+pub async fn get_bugu_tunes_songs() -> Result<Value, String> {
+    maapetit_web::music_library::get_bugu_tunes_songs_impl().await
+}
+
 #[tauri::command]
 pub async fn aggregator_fetch(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorFetchRequest,
 ) -> Result<AggregatorFetchResponse, String> {
-    state
-        .fetch(request)
+    maapetit_web::publication::fetch(&state, "desktop", request)
         .await
         .map_err(|error| serde_json::json!({"error": error}).to_string())
 }
@@ -46,32 +52,12 @@ pub async fn aggregator_mutate(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorMutateRequest,
 ) -> Result<AggregatorMutateResponse, AggregatorError> {
-    state.mutate(request).await
-}
-
-/// JSON representation of an icon for the desktop IPC transport.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AggregatorIconResponse {
-    /// Media type reported by the icon provider.
-    mime_type: &'static str,
-    /// Raw bytes encoded for the WebView.
-    data_base64: Box<str>,
+    maapetit_web::publication::mutate(&state, "desktop", request, || true).await
 }
 
 #[tauri::command]
-pub async fn aggregator_get_icon(
-    state: State<'_, Arc<AggregatorState>>,
-    name: String,
-) -> Result<AggregatorIconResponse, String> {
-    use base64::Engine;
-    let icon = state.get_icon(&name).await.map_err(|error| error.message)?;
-    Ok(AggregatorIconResponse {
-        mime_type: icon.mime_type,
-        data_base64: base64::engine::general_purpose::STANDARD
-            .encode(&icon.bytes)
-            .into_boxed_str(),
-    })
+pub fn aggregator_prepare(legacy: maapetit_web::publication::Snapshot) -> Result<maapetit_web::publication::Snapshot, AggregatorError> {
+    maapetit_web::publication::prepare("desktop",legacy)
 }
 
 #[tauri::command]
@@ -103,6 +89,34 @@ pub async fn read_album_sync(session: String) -> Result<Option<Value>, String> {
     maapetit_account::read_album_sync(session)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn read_bag_scan(session: String) -> Result<Option<Value>, String> {
+    maapetit_account::read_bag_scan(session)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn living_icons_status(
+    aggregator: State<'_, Arc<AggregatorState>>,
+) -> Result<maapetit_web::living_icons::LivingIcons, String> {
+    maapetit_web::living_icons::status(&aggregator).await
+}
+
+#[tauri::command]
+pub async fn download_living_icons(
+    aggregator: State<'_, Arc<AggregatorState>>,
+    app_config: State<'_, Arc<AppConfigState>>,
+    source: maapetit_web::living_icons::IconSource,
+) -> Result<(), String> {
+    maapetit_web::living_icons::download(&aggregator, &app_config, source)
+}
+
+#[tauri::command]
+pub fn stop_living_icons() {
+    maapetit_web::living_icons::stop();
 }
 
 #[tauri::command]
@@ -153,6 +167,85 @@ pub async fn update_cuisine_record(
         },
         account_key,
         patch,
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn get_fertilizer_timer(
+    config: State<'_, Arc<AppConfigState>>,
+) -> Result<Option<maapetit_app::fertilizer::TimerView>, String> {
+    maapetit_app::fertilizer::get(&config)
+}
+
+#[tauri::command]
+pub fn clear_fertilizer_timer(
+    config: State<'_, Arc<AppConfigState>>,
+    events: State<'_, Arc<EventBus>>,
+    id: String,
+) -> Result<(), String> {
+    maapetit_app::fertilizer::clear(&config, &events, &id)
+}
+
+#[tauri::command]
+pub async fn get_backpack(account_key: Option<String>) -> Result<Value, String> {
+    maapetit_account::get_backpack(account_key).await
+}
+
+#[tauri::command]
+pub async fn save_backpack_scan(
+    events: State<'_, Arc<EventBus>>,
+    account_key: String,
+    sections: serde_json::Map<String, Value>,
+    ingredients: Option<Value>,
+) -> Result<Value, String> {
+    maapetit_account::save_backpack_scan(
+        || {
+            events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        account_key,
+        sections,
+        ingredients,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_ingredient_groups() -> Result<Value, String> {
+    maapetit_account::get_ingredient_groups().await
+}
+
+#[tauri::command]
+pub async fn update_ingredient_groups(
+    events: State<'_, Arc<EventBus>>,
+    groups: serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    maapetit_account::update_ingredient_groups(
+        || {
+            events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        groups,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_wishlist() -> Result<Value, String> {
+    maapetit_account::get_wishlist().await
+}
+
+#[tauri::command]
+pub async fn update_wishlist(
+    events: State<'_, Arc<EventBus>>,
+    account_key: String,
+    changes: serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    maapetit_account::update_wishlist(
+        || {
+            events.emit(maapetit_maa::CoreEvent::WishlistChanged);
+        },
+        account_key,
+        changes,
     )
     .await
 }
@@ -210,6 +303,16 @@ pub async fn clear_fishing_stats(
         account_key,
     )
     .await
+}
+
+#[tauri::command]
+pub async fn update_neighbor_stats(edit: maapetit_account::NeighborEdit) -> Result<Value, String> {
+    maapetit_account::update_neighbor_stats(edit)
+}
+
+#[tauri::command]
+pub async fn get_neighbor_stats() -> Result<Value, String> {
+    maapetit_account::get_neighbor_stats()
 }
 
 #[tauri::command]
@@ -1085,10 +1188,12 @@ pub async fn get_github_release_by_version(
     owner: String,
     repo: String,
     target_version: String,
-    proxy_url: Option<String>,
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Option<GitHubRelease>, GitHubFetchError> {
+    let proxy_url = state
+        .update_proxy()
+        .map_err(|message| GitHubFetchError::InvalidResponse { message })?;
     maapetit_update::get_github_release_by_version(
         &state,
         owner,
@@ -1106,10 +1211,12 @@ pub async fn get_github_releases(
     state: State<'_, Arc<AppConfigState>>,
     owner: String,
     repo: String,
-    proxy_url: Option<String>,
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
+    let proxy_url = state
+        .update_proxy()
+        .map_err(|message| GitHubFetchError::InvalidResponse { message })?;
     maapetit_update::get_github_releases(
         &state,
         owner,
@@ -1124,6 +1231,7 @@ pub async fn get_github_releases(
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn download_file(
+    state: State<'_, Arc<AppConfigState>>,
     app: tauri::AppHandle,
     url: String,
     save_path: String,
@@ -1133,6 +1241,7 @@ pub async fn download_file(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<DownloadResult, String> {
+    let proxy_url = state.desktop_update_proxy(proxy_url, maapetit_update::is_official_asset(&url))?;
     maapetit_update::download_file(
         move |progress| {
             use tauri::Emitter;
@@ -1162,33 +1271,6 @@ pub fn cancel_download(save_path: String) -> Result<(), String> {
 
 fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), weixin::Fault> {
     require_weixin_access(window.label(), option_env!("VITE_CLAWBOT_LAB") != Some("1"))
-}
-
-fn require_weixin_access(label: &str, live: bool) -> Result<(), weixin::Fault> {
-    if label != "main" || !live {
-        return Err(weixin::Fault::DesktopOnly);
-    }
-    Ok(())
-}
-
-fn check_notification_window(
-    window: &tauri::WebviewWindow,
-    configs: &[NotificationConfig],
-) -> Result<(), &'static str> {
-    if configs.iter().any(|c| c.kind == "systemNotification") {
-        return Err("Desktop command required");
-    }
-    if configs.iter().any(|c| c.kind == "clawbotLive") {
-        check_weixin(window).map_err(weixin::Fault::hint)?;
-    }
-    Ok(())
-}
-
-#[test]
-fn weixin_requires_main_window_and_rejects_lab() {
-    assert!(require_weixin_access("main", true).is_ok());
-    assert!(require_weixin_access("main", false).is_err());
-    assert!(require_weixin_access("overlay", true).is_err());
 }
 
 #[tauri::command]
@@ -1278,7 +1360,7 @@ pub async fn send_external_notifications(
     title: String,
     content: String,
 ) -> Result<Vec<NotificationChannelResult>, &'static str> {
-    check_notification_window(&window, &configs)?;
+    check_direct_notification_ipc(&window, &configs, &title, &content, false)?;
     Ok(maapetit_notification::send_external_notifications(configs, title, content).await)
 }
 
@@ -1289,7 +1371,7 @@ pub async fn send_external_notifications_v2(
     title: String,
     content: String,
 ) -> Result<Vec<ChannelDeliveryResult>, &'static str> {
-    check_notification_window(&window, &configs)?;
+    check_direct_notification_ipc(&window, &configs, &title, &content, false)?;
     Ok(maapetit_notification::send_external_notifications_v2(configs, title, content).await)
 }
 
@@ -1300,7 +1382,7 @@ pub async fn test_external_notification(
     title: String,
     content: String,
 ) -> Result<(), String> {
-    check_notification_window(&window, std::slice::from_ref(&config))?;
+    check_direct_notification_ipc(&window, std::slice::from_ref(&config), &title, &content, false)?;
     maapetit_notification::test_external_notification(config, title, content).await
 }
 
@@ -1311,7 +1393,7 @@ pub async fn test_external_notification_v2(
     config: NotificationConfig,
     locale: Option<String>,
 ) -> Result<ChannelDeliveryResult, &'static str> {
-    check_notification_window(&window, std::slice::from_ref(&config))?;
+    check_direct_notification_ipc(&window, std::slice::from_ref(&config), "", "", true)?;
     Ok(maapetit_app::test_notification(&state, config, locale).await)
 }
 
@@ -1610,6 +1692,11 @@ pub async fn submit_subscription_notification(
 ) -> Result<Vec<maapetit_notification::ChannelDeliveryResult>, String> {
     if window.label() != "main" {
         return Err("仅桌面主窗口可提交订阅提醒".into());
+    }
+    if title.len() > MAX_DIRECT_NOTIFICATION_TITLE_BYTES
+        || body.len() > MAX_DIRECT_NOTIFICATION_CONTENT_BYTES
+    {
+        return Err("Notification content too large".into());
     }
     Ok(maapetit_app::submit_subscription_notification(&state, &token, title, body).await)
 }

@@ -47,8 +47,8 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
 - **Theme engine**: supports dark and light modes with 8 accent presets (`quece` default, `petit`, `starlight`, `sakura`, `terracotta`, `violet`, `twilight`, `crimson`) under `client/src/themes/presets/accents/`.
 - **Offline planning workbenches**: pure client-side calculators requiring no game connection:
   - `client/src/utils/cropPlantingData.ts`: 17 crops, 68 radiant crop kings, 153 fruit entries, 6 mutation color tags, 5-tier `RADIANT_PITY_TABLE`, and 12 planting progression levels (`PLANTING_LEVELS`).
-  - `client/src/utils/flowerHybrid.ts` defines 14 flower families and scores layouts. Simulations allow up to 999 plants per color or in total for automatic splits. `flowerSolver.ts` provides quick layouts and the baseline search. In a Web Worker, `flowerSearch.ts` shares one deadline across the request and verifies each checkpoint before sending it. Each checkpoint binds the inputs to its verified layout. The workbench rechecks the request and yield minimums before applying results. Only quick search runs synchronously if the worker is unavailable.
-  - `flowerExact.ts` runs resumable branch and bound on fixed plots. For narrow open plots with no obstacles or blocked plants and a complete bipartite pairing graph, `flowerRowBound.ts` can merge parents on each side and bound checks row by row. It reports infeasibility only if the relaxed problem rules out every qualifying layout. Time and work limits return control to the regular search. `flowerRepair.ts` looks for a first feasible mixed layout. `flowerCandidates.ts` verifies it against the original constraints.
+  - `client/src/utils/flowerHybrid.ts` defines 14 flower families and re-exports empirical M3/M1 scoring and pair/multi-color solvers split across `flowerEmpiricalEval.ts`, `flowerPairSolver.ts`, and `flowerMultiSolver.ts`. Simulations allow up to 999 plants per color or in total for automatic splits. `flowerSolver.ts` provides quick layouts and the baseline search. In a Web Worker, `flowerSearch.ts` shares one deadline across the request and verifies each checkpoint before sending it. Each checkpoint binds the inputs to its verified layout. The workbench rechecks the request and yield minimums before applying results. Only quick search runs synchronously if the worker is unavailable.
+  - `flowerExact.ts` runs resumable branch and bound on fixed plots using active-initiator and pairing upper bounds. It reports infeasibility only if the relaxed problem rules out every qualifying layout. Time and work limits return control to the regular search. `flowerRepair.ts` looks for a first feasible mixed layout. `flowerCandidates.ts` verifies it against the original constraints.
   - `client/src/utils/cuisineRecipes.ts`: all 165 recipes (`simple`: 44, `signature`: 43, `banquet`: 32, `free`: 9, `secret`: 25, `miracle`: 8, `mysterious`: 4) across 4 cookware types and 8 buff categories.
 
   - The creature, neighbor and starsea views (`CreatureWorkbenchModal.tsx`, `NeighborWorkbenchModal.tsx`, `StarseaWorkbenchModal.tsx`) also live in `client/src/components/`.
@@ -56,21 +56,21 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
 
 ## Tauri 2 Rust Host (`client/src-tauri/`)
 
-`client/src-tauri/` is a 3-crate Cargo workspace: the desktop shell `mxu` (`src/`, renamed to `MaaPetit.exe`), shared core library `crates/maapetit-core/`, and headless daemon `crates/maapetit-daemon/`. Key modules include:
+`client/src-tauri/` is a multi-crate Cargo workspace. It contains the desktop shell `mxu` (`src/`, renamed to `MaaPetit.exe`), the headless daemon `crates/maapetit-daemon/`, and the other crates declared in `client/src-tauri/Cargo.toml`. Key modules include:
 
-- **`crates/maapetit-core/src/commands/`**: Core command handlers covering MaaFramework lifecycle (`maa_core.rs`, `maa_agent.rs`), fishing harvest aggregation (`fishing_stats.rs`), update mirror probing and delta patching (`update.rs`, `update_mirrors.rs`), diagnostic bundles (`task_diagnostics.rs`, `diagnostic_upload.rs`), and telemetry (`telemetry.rs`). Shell-only tray/window/overlay commands live in `src/commands/`.
-- **Host services**: `commands/aggregator.rs` shares a process-local cache between IPC and HTTP. `user_routes.rs` manages route files that the Agent validates again. `debug_overlay.rs` manages the debug HUD and local UDP receiver, while `storage_cleanup.rs` enforces age and size limits on caches and logs.
+- **Command handlers by crate**: MaaFramework lifecycle in `crates/maapetit-maa` (`crates/maapetit-maa/src/commands/maa_core.rs`, `crates/maapetit-maa/src/agent.rs`), fishing harvest aggregation in `crates/maapetit-account` (`crates/maapetit-account/src/fishing_stats.rs`), update mirror probing and delta patching in `crates/maapetit-update` (`crates/maapetit-update/src/update.rs`, `crates/maapetit-update/src/update_mirrors.rs`), diagnostic bundles and telemetry in `crates/maapetit-telemetry` (`crates/maapetit-telemetry/src/task_diagnostics.rs`, `crates/maapetit-telemetry/src/diagnostic_upload.rs`, `crates/maapetit-telemetry/src/telemetry.rs`). Shell-only tray/window/overlay commands live in `client/src-tauri/src/commands/`.
+- **Host services**: `crates/maapetit-aggregator/src/lib.rs` shares a process-local cache between IPC and HTTP. `crates/maapetit-routes/src/lib.rs` manages route files that the Agent validates again. `client/src-tauri/src/commands/overlay/debug.rs` manages the debug HUD and local UDP receiver, while `crates/maapetit-core/src/commands/storage_cleanup.rs` enforces age and size limits on caches and logs.
 - **`crates/maapetit-core/src/single_instance.rs`**: folder-scoped single-instance lock. The scope is a SHA-256 hash over the normalized data directory and current user identity; on Windows a named pipe (`FILE_FLAG_FIRST_PIPE_INSTANCE` + current-user SID DACL + Medium integrity label) serves as both the mutex and the wake channel, so an unelevated double-click wakes and focuses the elevated instance without another UAC prompt; on Unix it combines `flock`, a per-user runtime-directory Unix socket, and a `poll` self-pipe for shutdown. The probe runs before UAC self-elevation and WebView2 detection, and in-app restarts hand the lock over through `--replace-pid` / `MAAPETIT_REPLACE_PID`.
-- **`crates/maapetit-core/src/mouse_guard.rs`**: hosts a low-level Windows mouse hook (`WH_MOUSE_LL`) controlled over named shared memory (`"MPMG"`, magic `0x4D50_4D47`) so background synthetic clicks are never deflected by physical mouse movement.
-- **`src/webview2/`**: detects missing Microsoft Edge WebView2 runtimes on clean Windows installations (`detection.rs`, `dialog.rs`, `install.rs`) and guides bootstrap installation.
+- **`crates/system/platform/src/mouse_guard.rs`**: hosts a low-level Windows mouse hook (`WH_MOUSE_LL`) controlled over named shared memory (`"MPMG"`, magic `0x4D50_4D47`) so background synthetic clicks are never deflected by physical mouse movement.
+- **`client/src-tauri/src/webview2/`**: detects missing Microsoft Edge WebView2 runtimes on clean Windows installations (`detection.rs`, `dialog.rs`, `install.rs`) and guides bootstrap installation.
 
-### HDR WGC FP16 + GPU Tone Mapping (`crates/maapetit-core/src/hdr/`)
+### HDR WGC FP16 + GPU Tone Mapping (`crates/system/hdr/src/`)
 
-Standard 8-bit window capture blows out highlights and shifts UI template colors when Windows HDR is active. `crates/maapetit-core/src/hdr/` solves this inside Rust without external build tools:
+Standard 8-bit window capture blows out highlights and shifts UI template colors when Windows HDR is active. `crates/system/hdr/src/` solves this inside Rust without external build tools:
 
 | File | Role |
 | --- | --- |
-| `mod.rs` | Cross-platform `HdrCaptureMode` (`auto` / `force` / `off`), `HdrRuntimeConfig` atomics, brightness range (`50..=150%`, default `100%`), `TONEMAP_KNEE = 0.6`, and offline unit-test math |
+| `crates/system/hdr/src/lib.rs` | Cross-platform `HdrCaptureMode` (`auto` / `force` / `off`), `HdrRuntimeConfig` atomics, brightness range (`50..=150%`, default `100%`), `TONEMAP_KNEE = 0.6`, and offline unit-test math |
 | `display.rs` | Queries Windows `DisplayConfig` to detect true HDR output on the game window's monitor (excluding Windows 11 Auto Color Management) and reads the SDR white level (fallback `DEFAULT_SDR_WHITE_NITS = 203.0`, clamped `80..=1000` nit) |
 | `wgc_capture.rs` | Captures `R16G16B16A16_FLOAT` (scRGB FP16, `FP16_MAX = 65504.0`) frames via Windows Graphics Capture, crops client bounds within `CROP_ROUNDING_TOLERANCE_PX = 2`, and dispatches GPU tone mapping |
 | `shader.rs` & `hdr_tonemap.hlsl` | Dynamically loads Windows' built-in `d3dcompiler_47.dll` at runtime via `libloading` to compile the embedded `hdr_tonemap.hlsl` (`cs_5_0`) D3D11 Compute Shader. Adds **zero new Cargo crates** (`Cargo.lock` unchanged) and requires **no `fxc.exe`** on build hosts |
@@ -78,7 +78,7 @@ Standard 8-bit window capture blows out highlights and shifts UI template colors
 | `ffi.rs` | Raw C ABI declarations for MaaFramework custom controller callbacks and buffer setters |
 | `managed.rs` | `ManagedController`, `BoundTasker`, and `BoundAgentClient` (`ControllerBound` RAII wrappers) enforcing strict teardown order so native callbacks never outlive the proxy |
 
-`hdrCaptureMode` (`auto` by default, `force`, or `off`) is desktop-only (`isTauri()`); switching between `off` and `auto`/`force` requires reconnecting, whereas `hdrBrightness` (`50%` to `150%`, step `5%`) updates an atomic multiplier live without reconnecting. On the Python side, `coastal_samples.py`, `telemetry.py`, and `fishing_vision.py` recognize `custom+hwnd` controller metadata and exempt Windows Graphics Capture border pixels properly.
+`hdrCaptureMode` (`auto` by default, `force`, or `off`) is desktop-only (`isTauri()`); switching between `off` and `auto`/`force` requires reconnecting, whereas `hdrBrightness` (`50%` to `150%`, step `5%`) updates an atomic multiplier live without reconnecting. On the Python side, `coastal_samples.py`, `src/maapetit/agent/telemetry.py`, and `fishing_vision.py` recognize `custom+hwnd` controller metadata and exempt Windows Graphics Capture border pixels properly.
 
 ### Notification delivery
 
@@ -110,8 +110,8 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
 ### Navigation & Vision Subsystems
 
 - **`navigation/` (6 modules)**:
-  - `models.py`: shared coordinates, result structs, and `NavigationError` / `GameWindowClosed` exceptions.
-  - `controller.py`: keyboard/camera movement primitives integrated with `ForegroundSession`.
+  - `navigation/models.py`: shared coordinates, result structs, and `NavigationError` / `GameWindowClosed` exceptions.
+  - `navigation/controller.py`: keyboard/camera movement primitives integrated with `ForegroundSession`.
   - `beacon_nav.py`: 3D HUD tracking-beacon visual servoing.
   - `map_return.py`: opens the `M` map for multi-ring 2D position matching, computes 360-degree sea bearings to walk back to the coast when starting inland or drifting off course, clears temporary tracking pins, and emits an immediate in-place message if started inside town or beside freshwater.
   - `smooth_turn.py`: S-curve 180-degree camera turnaround servo written in pure Python (`ctypes` / math only, zero `cv2` or `numpy` dependency) for rock/dead-end reversals during coastal patrol.
@@ -123,10 +123,10 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
 ### Orchard map and route planner
 
 - `navigation/orchard_view.py` uses `GameViewport` on a normalized 1280×720 capture. Near the edges or with unusually sized labels, it uses `navigation/map_player_locator.py` to confirm the orange arrow for that label. White off-screen arrows only indicate a pan direction. The task layer coordinates map controls and recovery with `navigation/map_return.py`.
-- `Atlas` in `orchard_map.py` hides the UID and nameplates before stitching. Registration excludes fixed controls and mask boundaries. If the first frame fails to match, edge selections narrow the search. Matching views must agree on the measured position. The selection code includes a version digest of both images, crown coordinates and exclusions. Unknown terrain, water and exclusions remain impassable.
+- `Atlas` in `orchard/map.py` hides the UID and nameplates before stitching. Registration excludes fixed controls and mask boundaries. If the first frame fails to match, edge selections narrow the search. Matching views must agree on the measured position. The selection code includes a version digest of both images, crown coordinates and exclusions. Unknown terrain, water and exclusions remain impassable.
 - Manual tree selection and exclusions target irregular, single-level groves. Regular rows keep the existing blind and line-guided routes. The offline picker displays the map, selections and an optional legend from its caller. The caller owns task instructions and result semantics. Some plants do not appear on the map, so candidate counts cannot measure coverage.
-- `Route.approach` in `orchard_navigation.py` plans each leg using measured positions. Filtering the next goals preserves the full set of trunks and their spacing for avoidance and positioning. A return visit generates no facing input and preserves the outstanding targets. The planner has no window or input access and cannot infer elevation or maturity from the map.
-- `OrchardLocator.position` in `navigation/orchard_view.py` holds the reference image, atlas and edge hints for live positioning. Offline selections own the selection code and map data. `orchard.py` handles reference coordinates, registration and motion estimates.
+- `Route.approach` in `orchard/navigation.py` plans each leg using measured positions. Filtering the next goals preserves the full set of trunks and their spacing for avoidance and positioning. A return visit generates no facing input and preserves the outstanding targets. The planner has no window or input access and cannot infer elevation or maturity from the map.
+- `OrchardLocator.position` in `navigation/orchard_view.py` holds the reference image, atlas and edge hints for live positioning. Offline selections own the selection code and map data. `orchard/__init__.py` handles reference coordinates, registration and motion estimates.
 - `action/tree_chopping_controls.py` shares input release, walking and food checks across routes. Map selection runs inside `continuous_foreground()` so nested input stops on focus loss. The task supplies the verified account and game-day clock to the ledger. Reservations, wood receipts and pickup checks have independent lifetimes.
 
 ### DirectML and Humanized Mouse Motion
@@ -141,7 +141,7 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
 
 ### Redeem Codes
 
-`RedeemCodesPanel.tsx` and `redeemCodesStore.ts` manage the UI. Rust's `commands/redeem_codes.rs` and the Agent's `redeem_codes.py` handle the online catalog, cache and UID-scoped redemption records. When changing `action/claim_tasks.py`, keep account keys aligned across both implementations (`CN:<uid>` or `default`).
+`RedeemCodesPanel.tsx` and `redeemCodesStore.ts` manage the UI. Rust's `crates/maapetit-account/src/redeem_codes.rs` and the Agent's `redeem_codes.py` handle the online catalog, cache and UID-scoped redemption records. When changing `action/claim_tasks.py`, keep account keys aligned across both implementations (`CN:<uid>` or `default`).
 
 ## Managing credentials in the Web UI
 
@@ -155,11 +155,11 @@ Pairing codes are single-use. The browser cookie has a rolling one-year lifetime
 
 Telemetry endpoints are declared in `interface.json` (`telemetry.sentry`), subject to five strict code-level boundaries:
 
-1. **Blocked in dev/debug builds**: `telemetryService.ts` (`isTelemetryBlockedByBuild()`) disables reporting whenever `import.meta.env.DEV` is true or the build is non-production.
-2. **No default PII**: Rust initializes Sentry (`commands/telemetry.rs`) with `send_default_pii(false)` and identifies installations solely by a one-way hashed anonymous `MACHINE_ID`.
+1. **Blocked in dev/debug builds**: `services/telemetryService.ts` (`isTelemetryBlockedByBuild()`) disables reporting whenever `import.meta.env.DEV` is true or the build is non-production.
+2. **No default PII**: Rust initializes Sentry (`crates/maapetit-telemetry/src/telemetry.rs`) with `send_default_pii(false)` and identifies installations solely by a one-way hashed anonymous `MACHINE_ID`.
 3. **Three user opt-out switches**: users can independently toggle `helpImproveSoftware` (error & crash diagnostics, failure logs, and UID-masked failure bundles), `helpImproveUsageTelemetry` (PII-free usage & performance JSON stats, at most 40 events/day per device), and `helpImproveCoastalSamples` (UID-masked visual scene sampling for fishing and white-line route tasks, at most 8 frames/day per device, prioritizing failure and dark-lighting scenes).
-4. **Free-text redaction**: `summarizeInputValue()` in `telemetryService.ts` collapses every free-text input (`StartGameProgram`, `Redeem_Codes`, `Nav_CustomNpc`, pickup/dialogue keywords, webhook URLs) to `'filled'` or `'empty'`, never transmitting raw strings or local paths.
-5. **Mandatory UID masking on images**: `coastal_samples.py` passes fishing and white-line route frames through `diagnostics.diagnostic_image(frame, full_frame=True)` to black out the bottom-right player UID rectangle before JPEG encoding and upload.
+4. **Free-text redaction**: `summarizeInputValue()` in `services/telemetryService.ts` collapses every free-text input (`StartGameProgram`, `Redeem_Codes`, `Nav_CustomNpc`, pickup/dialogue keywords, webhook URLs) to `'filled'` or `'empty'`, never transmitting raw strings or local paths.
+5. **Mandatory UID masking on images**: `coastal_samples.py` passes fishing and white-line route frames through `diagnostics.diagnostic_image(frame, full_frame=True)` before JPEG encoding and upload. It blacks out the two places where the player UID shows: the bottom-right corner, and the line under the name in the title of the in-game phone. A screenshot alone does not tell whether the phone is open, so both are blacked out in every one. The game can also have black bars around it, which look like the scene at night. The function therefore ignores the pixels. It works out from the size of the screenshot where the game may be (all of it, or the middle at 16:10, 16:9 or 21:9 between bars) and blacks out both places in each position. Screenshots the host uploads or exports and the client's feedback screenshots follow the same rule with the numbers in `resource/data/diagnostic_images.json`. When a task fails, the host masks the PNG and JPEG files in `on_error/` again before uploading them. It leaves out files that do not decode or do not have the size of a whole game picture and records how many in `attachment.warnings` of the event.
 
 ## Aggregator publishing permissions
 
@@ -174,3 +174,9 @@ This is the migration contract for [#1437](https://github.com/architect9331/MaaP
 Identify each record by source, server region, channel, validity window and entry ID. The shop window changes daily at 06:00 UTC+8. Several entries can share a token. Removing one must preserve access to the others. Cached lists and previous windows cannot restore rights after closure or deletion. Names, UIDs, star codes, drafts and client identifiers grant no ownership. Combined results may offer only actions available to the caller.
 
 If the host is unavailable, the vault is locked or existing state cannot be read, keep the original and stop before posting. Verify a new copy by reading it back before removing the corresponding legacy value. If local storage fails after upstream acceptance, stop subsequent batches and prompt the user to check their posts. Only the local save may be retried automatically.
+
+### Migrating publication credentials
+
+On first opening the market, the desktop or paired browser hands its old client identifier and per-channel records to the host. Browsers send old values only in a secure context. A LAN HTTP page with old values leaves them intact and stops migration. Site storage belongs to its original origin. Changing the address does not move it. Keep the original site data. Like indexes use opaque references. Star codes, UIDs and names remain in the local profile manager, where you can remove them. Clear unsent drafts in the publish dialog.
+
+Start automatic tasks through a host. The host migrates `config/aggregator/publish_state.json` before the first post. A standalone Agent cannot publish directly. Encrypted files in `config/aggregator` are isolated by directory and source. OS key names start with `config-v2:MaaPetit-publication-` and bind to the directory and device. If migration fails, keep the original, resolve storage or keychain errors and reopen the page or task. After upstream acceptance check the post first.

@@ -1,3 +1,4 @@
+import type { GameServer } from '@/types/config';
 import { mark } from './islandTrace';
 import { petitServerDayKey } from '@/stores/accountStateStore';
 import { commitCursor, findRunLedger, runSession, sameSnapshot, withReadTimeout, type SessionCommit } from './harvestSnapshot';
@@ -18,6 +19,7 @@ export function createFishingOverlayLoader(
   read: (accountKey: string | null) => Promise<FishingStatsResponse>,
   publish: (response: FishingStatsResponse, owner?: string) => void,
   readCandidate: (key: string) => Promise<FishingStatsResponse> = read,
+  server?: GameServer,
 ) {
   let hint: string | null = null;
   let inFlight = false;
@@ -88,7 +90,7 @@ export function createFishingOverlayLoader(
   }
 
   async function scopedRead(id: string, current: () => boolean) {
-    const day = petitServerDayKey();
+    const day = petitServerDayKey(Date.now(), server);
     if (target?.day_key !== day) target = undefined;
     const wanted = target;
     const first = await read(hint);
@@ -127,7 +129,7 @@ export function createFishingOverlayLoader(
       return false;
     }, current);
     const found = matched ?? fallback;
-    if (!current() || day !== petitServerDayKey()) return;
+    if (!current() || day !== petitServerDayKey(Date.now(), server)) return;
     if (!found) {
       // The session view is filtered separately by run ID. Before the first
       // cast, keep today's totals only when the account is unambiguous.
@@ -182,7 +184,7 @@ export function createFishingOverlayLoader(
       if (!runId || event?.data?.scene !== 'fish') return;
       const data = event.data;
       if (settled && (data.day_key !== settled.day || (data.reason !== 'finish' && data.reason !== 'catch'))) return;
-      if (!accept(event, runId, petitServerDayKey())) return;
+      if (!accept(event, runId, petitServerDayKey(Date.now(), server))) return;
       // Corrections/finish can update this session but cannot select a different one.
       const shown = target?.session_id ?? runSession(previous?.stats.days[data.day_key]?.sessions, runId)?.session_id;
       if (data.reason !== 'catch' && data.reason !== 'progress' && shown !== data.session_id &&
@@ -196,7 +198,7 @@ export function createFishingOverlayLoader(
     start(fishingActive: boolean, nextRun: string | null = null) {
       clearTimeout(retry);
       settled = !fishingActive && runId
-        ? { day: petitServerDayKey(), preferred: previous ? preferredKey(previous) : undefined }
+        ? { day: petitServerDayKey(Date.now(), server), preferred: previous ? preferredKey(previous) : undefined }
         : undefined;
       if (settled) {
         retry = setTimeout(() => { mark('island', 'recovery'); notify(); }, 750);

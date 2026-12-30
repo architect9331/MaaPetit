@@ -1,8 +1,8 @@
 import { thumbnailProps } from '@/components/ui/thumbnail';
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ImageOff } from 'lucide-react';
 import clsx from 'clsx';
-import { aggregatorIconFallback, type AggregatorItemIcon } from '@/components/aggregator/aggregatorIcons';
+import { tryIconFallback, type AggregatorItemIcon } from '@/components/aggregator/aggregatorIcons';
 import { resolveHandbookIcon } from '@/utils/handbookIcons';
 
 interface HandbookItemIconProps {
@@ -19,23 +19,15 @@ function IconImage({ icon, placeholder, size }: {
   placeholder: ReactNode;
   size: number;
 }) {
-  const [source, setSource] = useState<string | null>(icon.url);
-  const triedFallback = useRef(false);
-
-  if (!source) return placeholder;
+  const [failed, setFailed] = useState(false);
+  if (failed) return placeholder;
   return (
     <img
       {...thumbnailProps}
-      key={source}
-      src={source} alt="" width={size} height={size} loading="lazy" decoding="async"
+      src={icon.url} alt="" width={size} height={size} loading="lazy" decoding="async"
       referrerPolicy="no-referrer" className="h-full w-full object-contain"
-      onError={() => {
-        if (triedFallback.current) {
-          setSource(null);
-          return;
-        }
-        triedFallback.current = true;
-        void aggregatorIconFallback(icon).then(setSource, () => setSource(null));
+      onError={({ currentTarget }) => {
+        if (!tryIconFallback(currentTarget, icon)) setFailed(true);
       }}
     />
   );

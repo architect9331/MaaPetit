@@ -77,6 +77,12 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Auto-Cooking",
     },
     BuiltinTask {
+        key: "value_cook",
+        entry: "MaaPetit_ValueCook",
+        zh: "性价比做饭",
+        en: "Best-Value Cooking",
+    },
+    BuiltinTask {
         key: "cooking_inventory_scan_next",
         entry: "MaaPetit_CookingInventoryScanNext",
         zh: "扫描料理库存（重构版）",
@@ -87,12 +93,6 @@ const ORDINARY: &[BuiltinTask] = &[
         entry: "MaaPetit_CookingRecipeScanNext",
         zh: "扫描料理菜谱（重构版）",
         en: "Scan Cooking Recipes (Refactored)",
-    },
-    BuiltinTask {
-        key: "auto_cook_next",
-        entry: "MaaPetit_AutoCookNext",
-        zh: "自动做菜（重构版）",
-        en: "Auto-Cooking (Refactored)",
     },
     BuiltinTask {
         key: "shop_bulk_buy",
@@ -149,6 +149,12 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Auto-Chat with Neighbor",
     },
     BuiltinTask {
+        key: "npc_visit",
+        entry: "MaaPetit_NpcVisit",
+        zh: "友邻任务",
+        en: "Neighbor visit",
+    },
+    BuiltinTask {
         key: "star_visit",
         entry: "MaaPetit_StarVisit",
         zh: "星空码拜访",
@@ -167,6 +173,18 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Scan Items at Glenn's Goods",
     },
     BuiltinTask {
+        key: "six_fishing",
+        entry: "MaaPetit_SixFishing",
+        zh: "双排六池钓鱼（顺时针）",
+        en: "Clockwise fishing in six ponds",
+    },
+    BuiltinTask {
+        key: "six_calibration",
+        entry: "MaaPetit_SixCalibration",
+        zh: "双排六池校准（一键 / 原地）",
+        en: "Six-pond calibration (automatic or stationary)",
+    },
+    BuiltinTask {
         key: "glen_auto_select_daily_fish",
         entry: "MaaPetit_GlenAutoSelectDailyFish",
         zh: "格连自动勾选当日钓获鱼",
@@ -177,6 +195,12 @@ const ORDINARY: &[BuiltinTask] = &[
         entry: "MaaPetit_TreeChopping",
         zh: "自动砍树",
         en: "Auto Tree Chopping",
+    },
+    BuiltinTask {
+        key: "tree_chopping_pickup",
+        entry: "MaaPetit_TreeChoppingPickup",
+        zh: "拾取砍树掉落物",
+        en: "Pick Up Tree Drops",
     },
     BuiltinTask {
         key: "beachcombing",

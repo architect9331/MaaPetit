@@ -41,7 +41,7 @@ from maapetit.agent.navigation.line_contour import (
     _check_overshot_side_arm,
     _geodesic_bfs,
 )
-from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY
+from maapetit.agent.tree_chopping.vision import PLAYER_TILE_CENTER_XY
 
 # Screen-space stand-off (1280x720 px) from the water/land boundary onto the bank.
 # 50 px keeps the character at the bank lip so fish near the shore stay within cast reach.

@@ -16,9 +16,13 @@ export function searchable(label: string) {
 }
 
 const groupRows: Record<string, string[]> = {
-  'settings.cards.storageAndLogs': [
-    'debug.storageLogs', 'debug.storageCache', 'debug.exportLogs', 'debug.clearLogFiles',
-    'debug.clearCache', 'debug.logRetention', 'settings.autoClearLogsOnLaunch',
+  'settings.cards.screenPrivacy': ['TaskUidMask', 'settings.overlayAntiCapture', 'settings.debugOverlayAntiCapture'],
+  'settings.cards.logsManagement': [
+    'debug.storageLogs', 'debug.exportLogs', 'debug.clearLogFiles',
+    'debug.logRetention', 'settings.autoClearLogsOnLaunch',
+  ],
+  'settings.cards.cacheCleanup': [
+    'debug.storageCache', 'debug.clearCache',
   ],
   'settings.cards.displayAndCapture': ['settings.hdrCapture', 'settings.hdrBrightness', 'settings.releaseWindowWhenIdle'],
   'settings.cards.downloadAcceleration': ['mirrorChyan.cdk', 'mirrorChyan.githubToken', 'extraSettings.customMirrorsTitle'],

@@ -26,11 +26,6 @@ export function useFlowerOptimization(params: SolveMultiRecipeParams, manual: bo
     }
     return selected;
   }, [params.recipes, limits]);
-  const setMinimum = (id: string, value: number) => {
-    const next = Number.isFinite(value) && value > 0 ? value : 0;
-    setLimits(prev => (prev[id] ?? 0) === next ? prev : { ...prev, [id]: next });
-  };
-
   const solver = useFlowerSolver(params, manual, { seconds, minimums });
   const { layout, previous, computing, optimizing, outcome } = solver;
   const ready = !manual && params.recipes.length > 0 && (!computing || optimizing);
@@ -40,7 +35,15 @@ export function useFlowerOptimization(params: SolveMultiRecipeParams, manual: bo
     [params, previous, outcome]);
   const unmet = current && !solver.unavailable && params.recipes.some(({ result }, i) =>
     current.expected[i] + 1e-10 < (minimums[result] ?? 0));
-  return { ...solver, seconds, setSeconds, saveFailed, minimums, setMinimum, current, before, unmet };
+  // 设置区跟随显示中的配方和期望值，不订阅搜索轮次、证明和续算状态。
+  const settings = useMemo(() => ({
+    seconds, setSeconds, current, params: solver.params, minimums, unavailable: solver.unavailable,
+    setMinimum(id: string, value: number) {
+      const next = Number.isFinite(value) && value > 0 ? value : 0;
+      setLimits(prev => (prev[id] ?? 0) === next ? prev : { ...prev, [id]: next });
+    },
+  }), [seconds, current, solver.params, minimums, solver.unavailable]);
+  return { ...solver, seconds, saveFailed, minimums, current, before, unmet, settings };
 }
 
 type Optimization = ReturnType<typeof useFlowerOptimization>;
@@ -61,9 +64,10 @@ function MinimumInput({ label, value, expected, onChange }: {
   );
 }
 
-export function FlowerOptimizationSettings({ solver }: { solver: Optimization }) {
+export function FlowerOptimizationSettings({
+  seconds, setSeconds, current, params, minimums, setMinimum, unavailable,
+}: Optimization['settings']) {
   const { t } = useTranslation();
-  const { seconds, setSeconds, current, params, minimums, setMinimum } = solver;
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <>
@@ -94,7 +98,7 @@ export function FlowerOptimizationSettings({ solver }: { solver: Optimization })
           {t('flowerWorkbench.deep.limitHint', { min: MIN_FLOWER_SECONDS, max: MAX_FLOWER_SECONDS })}
         </p>
       </div>
-      {current && !solver.unavailable && (
+      {current && !unavailable && (
         <fieldset className="min-w-0 space-y-1.5 text-xs">
           <legend className="font-semibold text-text-primary">{t('flowerWorkbench.deep.minimum')}</legend>
           <p className="text-caption leading-relaxed text-text-secondary">{t('flowerWorkbench.deep.minimumHint')}</p>
@@ -139,12 +143,14 @@ function Elapsed({ seconds }: { seconds: number }) {
   );
 }
 
-function Change({ from, to, expected = false }: { from: number; to: number; expected?: boolean }) {
-  const digits = expected ? (Math.abs(from - to) < 0.0001 && Math.abs(from - to) > 1e-10 ? 7 : 4) : 0;
+function Change({
+  from, to, expected = false, digits: fixedDigits, warnDrop = true,
+}: { from: number; to: number; expected?: boolean; digits?: number; warnDrop?: boolean }) {
+  const digits = fixedDigits ?? (expected ? (Math.abs(from - to) < 0.0001 && Math.abs(from - to) > 1e-10 ? 7 : 4) : 0);
   return (
     <td className="whitespace-nowrap py-1 ps-2 text-end tabular-nums">
       <span className="text-text-secondary">{from.toFixed(digits)} → </span>
-      <strong className={clsx(to < from - 1e-10 && 'text-warning', to > from + 1e-10 && 'text-accent')}>
+      <strong className={clsx(warnDrop && to < from - 1e-10 && 'text-warning', to > from + 1e-10 && 'text-accent')}>
         {to.toFixed(digits)}
       </strong>
     </td>
@@ -204,7 +210,9 @@ export function FlowerOptimizationStatus({ solver, needed }: { solver: Optimizat
             {protection.keepOriginal && originalScore && (
               <span className="whitespace-nowrap">
                 {params.objective === 'max_judgments'
-                  ? `${t('flowerWorkbench.targetJudgments')} ≥ ${originalScore.targetJudgments}`
+                  ? originalScore.effectiveAttempts !== undefined
+                    ? `${t('flowerWorkbench.effectiveAttemptsLabel')} ≥ ${originalScore.effectiveAttempts.toFixed(2)}`
+                    : `${t('flowerWorkbench.targetJudgments')} ≥ ${originalScore.targetJudgments}`
                   : `${t('flowerWorkbench.deep.daily')} ≥ ${originalScore.expectedYield.toFixed(4)}`}
               </span>
             )}
@@ -218,7 +226,7 @@ export function FlowerOptimizationStatus({ solver, needed }: { solver: Optimizat
               <tr>
                 <th className="text-start">{t('flowerWorkbench.deep.comparison')}</th>
                 <th className={clsx('text-end', params.objective === 'max_judgments' && 'text-accent')}>
-                  {t('flowerWorkbench.targetJudgments')}
+                  {t('flowerWorkbench.effectiveAttemptsLabel')}
                 </th>
                 <th className={clsx('text-end', params.objective === 'max_expected' && 'text-accent')}>
                   {t('flowerWorkbench.deep.daily')}
@@ -228,13 +236,17 @@ export function FlowerOptimizationStatus({ solver, needed }: { solver: Optimizat
             <tbody>
               <tr>
                 <th className="text-start">{t('flowerWorkbench.deep.total')}</th>
-                <Change from={before.score.targetJudgments} to={current.score.targetJudgments} />
+                {before.score.effectiveAttempts !== undefined && current.score.effectiveAttempts !== undefined ? (
+                  <Change from={before.score.effectiveAttempts} to={current.score.effectiveAttempts} digits={2} />
+                ) : (
+                  <Change from={before.score.targetJudgments} to={current.score.targetJudgments} />
+                )}
                 <Change from={before.score.expectedYield} to={current.score.expectedYield} expected />
               </tr>
               {params.recipes.length > 1 && params.recipes.map(({ id, family, result }, i) => (
                 <tr key={id} className="border-t border-border/60">
                   <th className="py-1 text-start"><ColorChip family={family} color={result} size="sm" /></th>
-                  <Change from={before.checks[i]} to={current.checks[i]} />
+                  <Change from={before.checks[i]} to={current.checks[i]} warnDrop={false} />
                   <Change from={before.expected[i]} to={current.expected[i]} expected />
                 </tr>
               ))}

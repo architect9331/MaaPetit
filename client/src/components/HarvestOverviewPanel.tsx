@@ -1,3 +1,5 @@
+import { useAppStore } from '@/stores/appStore';
+import { SortControl } from '@/components/ui/SortControl';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -76,6 +78,7 @@ export function HarvestOverviewPanel({
   onNavigateAssist,
 }: HarvestOverviewPanelProps) {
   const { t, i18n } = useTranslation();
+  const server = useAppStore(state => state.gameServer);
   const lang = uiLanguage(i18n.language);
   const meta = HARVEST_KIND_META[kind];
   const kt = (key: string, options?: Record<string, unknown>) => t(`stats.harvest.kinds.${kind}.${key}`, options);
@@ -331,8 +334,7 @@ export function HarvestOverviewPanel({
                     { value: 'radiant', label: t('stats.harvest.rarity.radiant') },
                   ] as const}
                 />
-                <Segmented
-                  semantic="toggle"
+                <SortControl
                   ariaLabel={t('stats.harvest.overview.sortLabel')}
                   value={speciesSort}
                   onChange={onSpeciesSortChange}
@@ -422,7 +424,7 @@ export function HarvestOverviewPanel({
                             </span>
                           </td>
                           <td className="r !pr-4 font-mono text-xs text-text-muted tabular-nums">
-                            {formatDateTime(row.lastCaughtAt)}
+                            {formatDateTime(row.lastCaughtAt, server)}
                           </td>
                         </tr>
                       );

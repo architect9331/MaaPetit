@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 148" fill="none">
+  <defs>
+    <path id="planet" d="M33 58C24 69 19 81 21 97C24 127 51 147 81 144C113 141 136 110 125 72C144 77 144 51 121 49C121 29 98 22 96 44C89 37 80 42 78 50Z"/>
+    <clipPath id="surface"><use href="#planet"/></clipPath>
+  </defs>
+  <use href="#planet" fill="#FFD456"/>
+  <g clip-path="url(#surface)">
+    <path fill="#EDAE22" d="M16 105C37 132 44 103 65 109C86 115 85 91 104 90C118 89 129 77 131 66V150H16Z"/>
+    <path fill="#FFF0B9" d="M29 137C48 132 46 123 60 128C78 134 86 128 96 115C105 103 117 117 130 86V150H29Z"/>
+  </g>
+  <g stroke="#935B33" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#planet"/>
+    <path fill="#EDBB64" d="M18 50L9 22L25 15L36 39Z"/>
+    <ellipse cx="17" cy="13" rx="12" ry="8" transform="rotate(-15 17 13)" fill="#FFF4BD"/>
+    <path fill="#FFE3A2" d="M26 56L40 17L74 30L84 54Q88 64 78 68L49 79Q38 83 33 72Z"/>
+    <path fill="#F4AB47" d="M14 53L30 15Q36 2 50 7L86 24C98 30 91 47 80 42L46 27L31 61C26 72 9 66 14 53Z"/>
+  </g>
+  <circle cx="53" cy="47" r="13" fill="#B5D95B" stroke="#FFF9CE" stroke-width="5"/>
+  <path d="M46 63L48 68" stroke="#E39038" stroke-width="5" stroke-linecap="round"/>
+</svg>

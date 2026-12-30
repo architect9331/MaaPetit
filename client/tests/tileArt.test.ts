@@ -1,48 +1,86 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pickDrawing, readDrop, saveDrawing } from '@/utils/tileArtDesktop';
+import { Beads } from '@/components/tileArt/engine';
+import { importDesign, TextureError, exportName } from '@/components/tileArt/files';
+import { Drawing } from '@/components/tileArt/render';
+import { tiles } from '@/components/tileArt/tiles';
+import { defaults, selectedLayer, toggleMaterial } from '@/components/tileArt/design';
 
-const publicRoot = new URL('../public/petitbeads/', import.meta.url);
-const read = (name: string) => readFileSync(new URL(name, publicRoot), 'utf8');
+describe('native tile art workbench', () => {
+  afterEach(() => vi.unstubAllGlobals());
 
-describe('embedded PetitBeads planner', () => {
-  it('ships the original entry point and all of its local scripts and styles', () => {
-    const html = read('index.html');
-    const references = [...html.matchAll(/(?:src|href)="([^":]+\.(?:css|js|svg))"/g)];
-    expect(references).toHaveLength(7);
-    for (const [, asset] of references) {
-      expect(read(asset).length).toBeGreaterThan(0);
-    }
-    expect(html).toContain('施工图纸 PNG');
-    expect(html).toContain('效果预览 PNG');
-    expect(html).toContain('逐格清单 CSV');
-    expect(html).toContain('type="button" class="primary" id="generate"');
-    expect(read('app.js')).toContain("$('#generate').onclick = refreshPreview");
-    expect(html).not.toContain('PetitBeads');
-    expect(html).not.toContain('落日双峰');
-    expect(html).toMatch(/id="width"[^>]+value="55"/);
-    expect(html).toMatch(/id="height"[^>]+value="55"/);
-    expect(html).toContain('value="both" checked');
-    expect(html).toContain('id="export" disabled');
-    expect([...html.matchAll(/data-light="([^"]+)"/g)].map(match => match[1])).toEqual(['sun', 'soft']);
-    expect(readdirSync(publicRoot)).not.toContain('example.js');
-    expect(statSync(new URL('../favicon.png', publicRoot)).size).toBeGreaterThan(0);
-    const bytes = readdirSync(publicRoot).reduce((n, name) => n + statSync(new URL(name, publicRoot)).size, 0);
-    expect(bytes).toBeLessThan(150 * 1024);
+  it('starts with the local 55 by 55 mixed example and all tile types', () => {
+    expect(defaults).toMatchObject({ w: 55, h: 55, mode: 'both', base: 26 });
+    expect(defaults.ids).toEqual(tiles.map((_, i) => i));
+    expect(tiles).toHaveLength(29);
+    expect(readFileSync(new URL('../public/favicon.png', import.meta.url)).length).toBeGreaterThan(0);
   });
 
-  it('keeps the stamp toggle outside the lighting menu and explains the size limits inline', () => {
-    const html = read('index.html');
-    expect(html).toMatch(/id="grid"[^]*id="prints"[^]*id="lighting"/);
-    expect(html).toContain('aria-describedby="sizeTip"');
-    expect(html).toMatch(/id="sizeTip"[^]*游戏内计划铺设的最大可用面积[^]*1–160/);
-    expect(html).toContain('游戏素材版权归游戏官方所有');
-    expect(html.match(/<dialog id="guide">[^]*?<\/dialog>/)?.[0]).not.toContain('<a ');
+  it('combines materials without replacing a selection and restores the remaining layer', () => {
+    const first = toggleMaterial(new Set(), 26);
+    const mixed = toggleMaterial(first, 'line');
+    expect([...first]).toEqual([26]);
+    expect(selectedLayer(mixed, 'tile')).toBe('all');
+    expect(selectedLayer(toggleMaterial(mixed, 26), 'all')).toBe('stamp');
+    expect(selectedLayer(toggleMaterial(mixed, 'line'), 'all')).toBe('tile');
+    expect(selectedLayer(new Set(), 'all')).toBe('tile');
+  });
+
+  it('reads the 68aa0332 fixture without changing tile IDs, oriented stamps or CSV vocabulary', () => {
+    const csv = readFileSync(new URL('./fixtures/tile-art-legacy.csv', import.meta.url), 'utf8')
+      .trimEnd().replace(/\r?\n/g, '\r\n');
+    const model = Beads.readCSV(csv, tiles, Beads.code);
+    expect(model).toMatchObject({ w: 8, h: 4, roads: 30, prints: 16 });
+    expect(model.cells.map(c => c.tile)).toEqual([-1, ...Array.from({ length: 15 }, (_, i) => i), -1,
+      ...Array.from({ length: 14 }, (_, i) => i + 15), 0]);
+    expect(model.cells.slice(16).map(c => c.stamp)).toEqual([0, ...Array.from({ length: 15 }, (_, i) => i)]);
+    expect(model.counts.get('line')).toBe(3);
+    expect(model.counts.get('arc')).toBe(4);
+    expect(Beads.writeCSV(model, tiles)).toBe(csv);
+  });
+
+  it('shares pending textures, retries failures and does not invalidate textures on bad input', async () => {
+    const load = vi.spyOn(Drawing, 'load').mockRejectedValueOnce(new Error('texture')).mockResolvedValue(undefined);
+    const decode = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('Image', class { decode = decode; });
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({ fillRect() {} }) }) });
+    try {
+      const failures = await Promise.allSettled([importDesign(), importDesign()]);
+      expect(failures.every(r => r.status === 'rejected' && r.reason instanceof TextureError)).toBe(true);
+      expect(load).toHaveBeenCalledTimes(1);
+      const csv = new File([Beads.csvHeader + '\n1,1,,草地,,'], 'valid.csv');
+      await expect(importDesign(csv)).resolves.toMatchObject({ model: { w: 1, h: 1 } });
+      decode.mockRejectedValueOnce(new Error('invalid image'));
+      await expect(importDesign()).rejects.toThrow('invalid image');
+      await expect(importDesign()).resolves.toMatchObject({ source: { kind: 'example' } });
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally { load.mockRestore(); }
+  });
+
+  it('round trips every placement mode with transparency and a restricted palette', () => {
+    for (const mode of ['tile', 'stamp', 'both'] as const) {
+      const pixels = Uint8ClampedArray.from({ length: 6 * 9 * 4 }, (_, i) => i % 4 === 3 ? 255 : (i * 79) % 256);
+      const model = Beads.build(pixels, Beads.fit(3, 2, 3, 4), { mode, ids: [6, 9], w: 3, h: 4, base: -1 });
+      expect(model.cells[0]).toMatchObject({ tile: -1, stamp: -1 });
+      expect(model.cells.every(c => [-1, 6, 9].includes(c.tile))).toBe(true);
+      const csv = Beads.writeCSV(model, tiles);
+      const loaded = Beads.readCSV(csv, tiles, Beads.code);
+      expect(loaded.counts).toEqual(model.counts);
+      expect(Beads.writeCSV(loaded, tiles)).toBe(csv);
+    }
+  });
+
+  it('rejects incomplete grids, duplicates, altered labels, HTML and invalid directions', () => {
+    const row = '1,1,AA,城市柏油路,绿茵交叉印花,上右下左';
+    for (const bad of [row + '\n' + row, row.replace('1,1', '2,2'), row.replace('AA', 'C'),
+      row.replace('城市柏油路', '<img>'), row.slice(0, -1), row.replace('1,1', '161,1')]) {
+      expect(() => Beads.readCSV(Beads.csvHeader + '\n' + bad, tiles, Beads.code)).toThrow();
+    }
   });
 
   it('rounds the other dimension from original pixels and leaves overflow detectable', () => {
-    const { proportionalSize } = runInNewContext(read('engine.js') + '\nBeads');
+    const { proportionalSize } = Beads;
     expect(proportionalSize(55, 1920, 1080)).toBe(31);
     expect(proportionalSize(55, 1080, 1920)).toBe(98);
     expect(proportionalSize(1, 200, 1)).toBe(1);
@@ -51,8 +89,7 @@ describe('embedded PetitBeads planner', () => {
   });
 
   it('keeps cells selectable in the fixed perspective preview', () => {
-    const code = ['tiles.js', 'engine.js', 'terrain.js', 'render.js'].map(read).join('\n');
-    const { project } = runInNewContext(code + '\nDrawing');
+    const { project } = Drawing;
     const screen = project({ w: 81, h: 52 }, 850, 500, true, 2.3, { x: 44, y: -85 });
     for (const [x, y] of [[0, 0], [81, 0], [0, 52], [81, 52], [39.5, 27.5]]) {
       const [col, row] = screen.inverse(...screen.point(x, y));
@@ -62,34 +99,30 @@ describe('embedded PetitBeads planner', () => {
   });
 
   it('highlights the union of selected tiles and stamps across orientations and layers', () => {
-    const masked: number[] = [];
     const context = {
-      fillStyle: '',
-      fillRect(x: number, _y: number, width: number) {
-        if (this.fillStyle === '#f2f7f2d9') masked.push(x / width);
-      },
-      fillText() {}, save() {}, translate() {}, scale() {}, beginPath() {},
-      moveTo() {}, lineTo() {}, stroke() {}, restore() {},
+      createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: vi.fn(),
     };
-    const document = { createElement: () => ({ getContext: () => context }) };
-    const code = ['engine.js', 'render.js'].map(read).join('\n');
-    const { raster } = runInNewContext(code + '\nDrawing', { document });
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => context }) });
     const model = { w: 5, h: 1, cells: [
       { tile: 0, stamp: -1 }, { tile: 1, stamp: -1 }, { tile: 2, stamp: 0 },
       { tile: 0, stamp: 1 }, { tile: 2, stamp: -1 },
     ] };
-    const selected = new Set<string | number>();
-    const dimmed = (layer = 'all') => {
-      masked.length = 0;
-      raster(model, true, selected, layer);
-      return masked;
+    const selected = new Set<number | 'line'>();
+    const dimmed = (layer: 'all' | 'tile' | 'stamp' = 'all', prints = true) => {
+      const mask = Drawing.selectionMask(model, selected, layer, prints);
+      if (!mask) return [];
+      expect([mask.width, mask.height]).toEqual([5, 1]);
+      const pixels = context.putImageData.mock.lastCall![0].data;
+      return model.cells.flatMap((_, i) => pixels[4 * i + 3] ? [i] : []);
     };
     expect(dimmed()).toEqual([]);
     selected.add(0).add(1);
     expect(dimmed()).toEqual([2, 4]);
-    selected.add('绿茵直线印花');
+    selected.add('line');
     expect(dimmed()).toEqual([4]);
     expect(dimmed('tile')).toEqual([2, 4]);
+    expect(dimmed('all', false)).toEqual([2, 4]);
     expect(dimmed('stamp')).toEqual([0, 1, 4]);
     selected.delete(0);
     expect(dimmed()).toEqual([0, 4]);
@@ -113,8 +146,9 @@ describe('embedded PetitBeads planner', () => {
       async decode() {}
     }
     const document = { createElement: () => ({ getContext: () => context }) };
-    const code = ['tiles.js', 'engine.js', 'terrain.js', 'render.js'].map(read).join('\n');
-    await runInNewContext(code + '\nDrawing.load()', { document, Image });
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('Image', Image);
+    await Drawing.load();
     expect(crops).toHaveLength(29);
     for (const [w, h, x, y, width, height] of crops) {
       expect(width + 2 * x).toBe(w);
@@ -123,23 +157,21 @@ describe('embedded PetitBeads planner', () => {
   });
 
   it('uses the square red brick texture for the sidebar entry between album and statistics', () => {
-    const sidebar = read('../../src/components/shell/DesktopSidebar.tsx');
+    const sidebar = readFileSync(new URL('../src/components/shell/DesktopSidebar.tsx', import.meta.url), 'utf8');
     expect(sidebar).toMatch(/page: 'album'[^]*page: 'tileArt'.*iconSrc: GAME_ICONS.tileArt[^]*page: 'statistics'/);
-    const icon = readFileSync(new URL('../../src/assets/icons/nav-tile-art.webp', publicRoot));
-    const texture = runInNewContext(read('tiles.js') + "\ntiles.find(tile => tile.name === '波纹红砖路').tex");
+    const icon = readFileSync(new URL('../src/assets/icons/nav-tile-art.webp', import.meta.url));
+    const texture = tiles.find(tile => tile.name === '波纹红砖路')?.tex;
     expect(texture).toBe('data:image/webp;base64,' + icon.toString('base64'));
   });
 
   it('exports the original coordinates, materials and stamp direction', () => {
-    const csv = runInNewContext(read('tiles.js') + '\n' + read('engine.js') + '\n' + `
-      const bounds = Beads.fit(2, 1, 2, 1);
-      const pixels = new Uint8ClampedArray(72);
-      for (let y = 0; y < 3; y++) {
-        for (let x = 0; x < 3; x++) pixels.set([255, 255, 255, 255], (y * 6 + x) * 4);
-      }
-      const plan = Beads.build(pixels, bounds, { w: 2, h: 1, mode: 'stamp', base: 26, ids: [] });
-      Beads.writeCSV(plan, tiles);
-    `);
+    const bounds = Beads.fit(2, 1, 2, 1);
+    const pixels = new Uint8ClampedArray(72);
+    for (let y = 0; y < 3; y++) {
+      for (let x = 0; x < 3; x++) pixels.set([255, 255, 255, 255], (y * 6 + x) * 4);
+    }
+    const plan = Beads.build(pixels, bounds, { w: 2, h: 1, mode: 'stamp', base: 26, ids: [] });
+    const csv = Beads.writeCSV(plan, tiles);
     expect(csv).toBe(
       '\ufeff行,列,地砖编号,地砖名称,印花,朝向（上右下左）\r\n1,1,AA,城市柏油路,绿茵交叉印花,上右下左\r\n1,2,,草地,,',
     );
@@ -214,9 +246,37 @@ describe('tile art desktop bridge', () => {
     expect(api.readFile).not.toHaveBeenCalled();
   });
 
+  it('accepts localized output names and keeps the save dialog in control of the destination', async () => {
+    const locales = import.meta.glob('../src/i18n/locales/??-??.ts');
+    for (const locale of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR']) {
+      const { default: { tileArt } } = await locales['../src/i18n/locales/' + locale + '.ts']() as typeof import('@/i18n/locales/zh-CN');
+      expect(Object.keys(tileArt.tiles)).toEqual(tiles.map((_, i) => Beads.code(i)));
+      expect(Object.keys(tileArt.patterns)).toEqual([...new Set(Beads.stamps.map(s => s.type))]);
+      for (const format of ['csv', 'preview', 'plan'] as const) {
+        const name = exportName({ w: 1, h: 160 }, format, k => k === 'title' ? tileArt.title : tileArt.filename[format]);
+        const blob = new Blob(['data'], { type: format === 'csv' ? 'text/csv' : 'image/png' });
+        api.save.mockResolvedValueOnce(null);
+        await expect(saveDrawing(name, blob)).resolves.toBe(false);
+      }
+    }
+    expect(api.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('rejects unsafe names, invalid dimensions, wrong MIME and incorrect extensions', async () => {
+    const blob = new Blob(['data'], { type: 'image/png' });
+    for (const name of ['../拼豆设计-1x1-预览.png', 'X:-1x1-Test.png', 'A-0x1-B.png',
+      'A-161x1-B.png', 'A-1x1-B.png.exe', 'A-1x1-B.csv']) {
+      await expect(saveDrawing(name, blob)).rejects.toThrow();
+    }
+    expect(api.save).not.toHaveBeenCalled();
+    api.save.mockResolvedValueOnce('/tmp/image.csv');
+    await expect(saveDrawing('拼豆设计-1x1-预览.png', blob)).rejects.toThrow('extension');
+    expect(api.writeFile).not.toHaveBeenCalled();
+  });
+
   it.each([['施工图.png', 'image/png'], ['预览.png', 'image/png'], ['清单.csv', 'text/csv;charset=utf-8']])(
     'writes %s only after the user chooses a destination', async (suffix, type) => {
-      const name = '地砖设计图-55x55-' + suffix;
+      const name = '拼豆设计-55x55-' + suffix;
       const blob = new Blob(['abc'], { type });
       api.save.mockResolvedValueOnce(null).mockResolvedValueOnce('/tmp/' + suffix);
       await expect(saveDrawing('../' + name, blob)).rejects.toThrow('export');

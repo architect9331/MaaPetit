@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+maapetit-game-time.workspace = true
 chrono.workspace = true
 flate2.workspace = true
 futures-util.workspace = true

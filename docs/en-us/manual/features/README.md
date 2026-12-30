@@ -12,7 +12,7 @@ Click `+` on the top bar to create a tab from a built-in preset:
 | **Pond Auto-Fishing** | `Pond Auto-Fishing` | Follow a [white line along the pond bank](pond-fishing.md) and cast at fish shadows |
 | **Auto-Cooking** | `Auto-Cooking` | Cook common ingredients in batches at a stove |
 | **Coastal Patrol Fishing** | `Coastal Patrol Auto-Fishing` | Hands-free shoreline patrol along home-planet or island beaches |
-| **Auto Tree Chopping** | `Auto Tree Chopping` | Follow a [white-line route](tree-chopping.md) and chop trees at marked spots |
+| **Auto Tree Chopping** | `Auto Tree Chopping`, plus `Pick Up Tree Drops` and `Close Game` (both unchecked by default) | Follow a [white-line route](tree-chopping.md) and chop trees at marked spots; with pickup checked, walk back for the drops afterwards |
 | **Bazaar Bridge Fishing** | `Galactic Bazaar Bridge Auto-Fishing` | Four-corner H-route patrol on the Galactic Bazaar canal arch bridge |
 
 Click `+` (**New Tab**) on the tab bar to create additional tabs for separate routines. Right-click any tab to rename, duplicate, reorder, or share it via **Export Config** and **Import Config** (clipboard text or `.txt` file).
@@ -72,6 +72,7 @@ Add these from **Add Task -> Game Control** and reorder them freely for unattend
 ## Schedules & Run Result Notifications
 
 - **Scheduled Tasks**: Click **Schedule** on the bottom bar to add one or more policies by **Repeat Days** and **Start Time** (evaluated in your PC's local timezone). Keep MaaPetit open or enable **Settings → Startup & General -> Minimize to tray on close**. To run tasks automatically after Windows boots, configure **Launch at startup** and **Auto-execute on startup** under **Settings → Startup & General**.
+- **Scheduled stop** — Choose **Add end time** below a start time. For example, a daily run starting at 00:00 can stop at 03:50. Only that run stops. The game and client stay open. If the run finishes early, later manual or scheduled runs continue independently. Each start time has its own optional end time. An earlier end time falls on the next day, so select only Monday for Monday 23:00 to Tuesday 01:00. Start and end times must differ. The cutoff is fixed at launch. Editing, disabling or deleting the policy affects future runs. If the computer sleeps past the cutoff, the host requests a stop as soon as it wakes if that run is still active.
 - Run reports, progress updates and subscriptions share the five targets in [Notifications](../notifications.md). Choose QQ, WeChat, ServerChan Max, a custom webhook or the Windows desktop. System notifications and Webhook GET actions in the task queue run independently at their queue positions.
 - **[Auto tree chopping interval notifications](tree-chopping.md)** are off by default. Enable automatic notifications and configure a channel, then set the interval in each task’s advanced options (default 30 minutes). Use **Open task** beside the numbered entry in notification settings to edit tasks with the same name. Reports show elapsed time and the task’s cumulative progress independently of fishing statistics.
 

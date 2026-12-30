@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import cached_property
 
 from maapetit.agent import ui_overlays
@@ -14,9 +15,21 @@ from .models import (
     EatFailure, EatMetrics, StaminaBlocked, StaminaDepleted, StaminaOutcome,
     StaminaReady, StaminaStopped, StaminaTrigger, ToolIdlePolicy,
 )
+from .portable import PortableGauge, read_digit
 from .recovery import recover_stamina
 from .vision import FoodVision
 from .resident import ResidentState, ResidentTick
+
+
+@dataclass(frozen=True)
+class _TaggedPendingCheck:
+    """Wrap a post-eat pending predicate with its originating trigger source."""
+
+    check: Callable[[Frame], bool]
+    trigger_source: str
+
+    def __call__(self, frame: Frame) -> bool:
+        return self.check(frame)
 
 
 class StaminaService:
@@ -35,6 +48,50 @@ class StaminaService:
         if backoff := getattr(self.vision, "bag_backoff", None):
             state.backoff = backoff
         return state
+
+    @cached_property
+    def portable(self) -> PortableGauge:
+        return PortableGauge()
+
+    def try_portable_food(
+        self, frame: Frame, *, policy: ToolIdlePolicy, allow_eat: bool = True,
+    ) -> StaminaOutcome | None:
+        """Sample while moving. Release controls before the shared recovery loop."""
+        now = task_time.monotonic()
+        vision = self.vision
+        if (not self.auto_eat or self.runtime.stopped or not isinstance(vision, FoodVision)
+                or not vision.ready or now < self.metrics.grace_until or vision.bag_backoff.paused):
+            self.portable.sample = None
+            return None
+        status, key = vision._inspect_with_key(frame)
+        if not key or not status.hud_visible or not status.food_configured:
+            self.portable.sample = None
+            return None
+        digit = read_digit(frame, key, vision.horizontal_scale(), status.hunger_zero)
+        if not self.portable.confirmed(frame, digit, now) or not allow_eat:
+            return None
+        self.portable.sample = None
+        policy.release_controls()
+
+        def still_low(img: Frame) -> bool:
+            current, anchor = vision._inspect_with_key(img)
+            if current.low_stamina_toast or current.hunger_zero:
+                return True
+            # A full gauge may hide the slot. The engine requires prior animation
+            # evidence and an idle HUD in that case.
+            if anchor is None:
+                return current.hud_visible
+            return not self.portable.restored(img, anchor, vision.horizontal_scale(), task_time.monotonic())
+
+        try:
+            return self._eat(
+                frame,
+                policy,
+                True,
+                recovery_pending=_TaggedPendingCheck(still_low, StaminaTrigger.PORTABLE.value),
+            )
+        finally:
+            self.portable.sample = None
 
     def low_signal(self, frame: Frame) -> bool:
         """A fresh tool toast overrides the grace period for a lingering zero."""
@@ -55,6 +112,9 @@ class StaminaService:
         if trigger == StaminaTrigger.VITALITY:
             policy.release_controls()
             return StaminaDepleted(frame, "联机生机值已耗尽")
+        if trigger == StaminaTrigger.PORTABLE:
+            outcome = self.try_portable_food(frame, policy=policy, allow_eat=True)
+            return outcome if outcome is not None else StaminaReady(frame)
         forced = force_eat or trigger == StaminaTrigger.TOAST
         if not forced:
             if not self.vision.ready or task_time.monotonic() < self.metrics.grace_until:
@@ -81,7 +141,8 @@ class StaminaService:
             return True
         return ui_overlays.has_no_stamina_toast(self.runtime, frame)
 
-    def _eat(self, frame: Frame, policy: ToolIdlePolicy, forced: bool) -> StaminaOutcome:
+    def _eat(self, frame: Frame, policy: ToolIdlePolicy, forced: bool, *,
+             recovery_pending: Callable[[Frame], bool] | None = None) -> StaminaOutcome:
         self.metrics.recovered_frames = 0
         if not self.auto_eat:
             self.metrics.record_stop(EatFailure.DISABLED)
@@ -89,7 +150,8 @@ class StaminaService:
             return StaminaDepleted(frame, "未开启自动吃食物")
         with timed("eat"):
             ok, eaten, latest, reason = recover_stamina(
-                self.runtime, self.vision, frame, policy, self.metrics, self._toast if forced else None,
+                self.runtime, self.vision, frame, policy, self.metrics,
+                recovery_pending or (self._toast if forced else None),
             )
         if self.runtime.stopped:
             return StaminaStopped(latest)

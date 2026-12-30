@@ -438,4 +438,4 @@ export function useOptionalShell(): ShellContextValue | null {
   return useContext(ShellContext);
 }
 
-type SubscriptionPanel = 'subscriptions' | 'priceSubscriptions';
+type SubscriptionPanel = 'shoppingList' | 'priceSubscriptions';

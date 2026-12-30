@@ -12,6 +12,7 @@ export interface SchedulePolicy {
   enabled: boolean; // 是否启用
   weekdays: number[]; // 重复日期 (0-6, 0=周日)
   times: string[]; // 开始时间点 ("HH:mm"，已排序去重)
+  endTimes?: Record<string, string>; // 开始时间 → 结束时间，较早的结束时间指次日
 }
 
 // 保存的任务配置
@@ -106,31 +107,35 @@ export interface RecentlyClosedInstance {
 // MirrorChyan 更新频道
 export type UpdateChannel = 'stable' | 'beta';
 
-// The game clock is independent of the Community Market data source.
+// Shared by the game clock, task statistics and community market.
 export const GAME_SERVERS = ['cn', 'asia', 'us', 'eu', 'cht'] as const;
 export type GameServer = typeof GAME_SERVERS[number];
+
+// Fixed UTC offsets from the in-game Weather Clock, independent of host DST.
+export const SERVER_UTC_HOURS: Record<GameServer, number> = {
+  cn: 8, asia: 8, us: -5, eu: 1, cht: 8,
+};
+
+// Use UTC accessors on this shifted date to read the game's wall clock.
+export function toServerDate(ms: number, server: GameServer = 'cn'): Date {
+  return new Date(ms + SERVER_UTC_HOURS[server] * 3_600_000);
+}
 
 export function parseGameServer(value: unknown): GameServer | undefined {
   return GAME_SERVERS.find((server) => server === value);
 }
 
-// 社区市场（聚合站）数据源
-export type AggregatorSource = 'cn' | 'gameta_asia' | 'gameta_us' | 'gameta_eu' | 'gameta_cht';
+// Market providers are a consequence of the game server, never a second preference.
+export type AggregatorSource = 'cn' | `gameta_${Exclude<GameServer, 'cn'>}`;
 
-export const AGGREGATOR_SOURCES: readonly AggregatorSource[] = [
-  'cn',
-  'gameta_asia',
-  'gameta_us',
-  'gameta_eu',
-  'gameta_cht',
-];
+export function marketSource(server: GameServer = 'cn'): AggregatorSource {
+  return server === 'cn' ? 'cn' : `gameta_${server}`;
+}
 
-export const defaultAggregatorSource: AggregatorSource = 'cn';
+export const AGGREGATOR_SOURCES = GAME_SERVERS.map(marketSource);
 
-export function normalizeAggregatorSource(value: unknown): AggregatorSource {
-  return typeof value === 'string' && AGGREGATOR_SOURCES.includes(value as AggregatorSource)
-    ? (value as AggregatorSource)
-    : defaultAggregatorSource;
+export function serverForSource(source: unknown): GameServer {
+  return GAME_SERVERS.find(server => marketSource(server) === source) ?? 'cn';
 }
 
 // 截图帧率类型
@@ -352,8 +357,24 @@ export interface TelegramNotificationConfig {
   messageThreadId: string;
 }
 
+export type BarkNotificationLevel = 'active' | 'timeSensitive' | 'passive' | 'critical';
+
+/**
+ * Bark：固定使用官方推送接口 https://api.day.app/push，Device Key 落盘加密，
+ * 支持可选分组与通知级别。
+ */
+export interface BarkNotificationConfig {
+  id: string;
+  enabled: boolean;
+  type: 'bark';
+  deviceKey: string;
+  group: string;
+  level: BarkNotificationLevel;
+}
+
 export type ExternalNotificationConfig =
   | TelegramNotificationConfig
+  | BarkNotificationConfig
   | CustomWebhookNotificationConfig
   | QqBotNotificationConfig
   | ServerChanMaxNotificationConfig;
@@ -474,7 +495,7 @@ export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   enabled: false,
   showMode: 'fishing',
   placementMode: 'game',
-  position: 'top-center',
+  position: 'top-right',
   collapsed: false,
   clickThroughLocked: false,
   antiCapture: true,
@@ -580,7 +601,7 @@ export interface AppSettings {
   helpImproveCoastalSamples?: boolean;
   /** 独立调试信息悬浮窗配置（默认关闭） */
   debugOverlay?: DebugOverlaySettings;
-  /** 社区市场（聚合站）数据源，默认 cn（中国服） */
+  /** Legacy import only. */
   aggregatorSource?: AggregatorSource;
   gameServer?: GameServer;
 }
@@ -672,7 +693,7 @@ export const defaultConfig: MxuConfig = {
     lastCacheCleanupAt: 0,
     windowSize: defaultWindowSize,
     mirrorChyan: defaultMirrorChyanSettings,
-    aggregatorSource: defaultAggregatorSource,
+    gameServer: 'cn',
     helpImproveSoftware: true,
     helpImproveUsageTelemetry: true,
     helpImproveCoastalSamples: true,

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { BackgroundOverlay } from '@/components/BackgroundOverlay';
@@ -10,6 +10,7 @@ import { TitleBar } from '@/components/TitleBar';
 import { Toolbar } from '@/components/Toolbar';
 import { ConnectionPanel } from '@/components/ConnectionPanel';
 import { ResidentAssistModal } from '@/components/ResidentAssistModal';
+import { MiniGamesPage } from '@/components/MiniGamesPage';
 import { detectPlatform, isTauri } from '@/utils/paths';
 import { playInterfaceEntry } from '@/utils/interfaceMotion';
 import { DesktopSidebar } from './DesktopSidebar';
@@ -72,7 +73,7 @@ export interface DesktopAppShellProps {
 }
 
 type WorkbenchKey =
-  | 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'furniture' | 'clothing' | 'starsea' | 'album' | 'tileArt';
+  | 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'furniture' | 'clothing' | 'starsea' | 'album' | 'tileArt' | 'minigames';
 
 export function DesktopAppShell({
   backgroundImageDataUrl,
@@ -149,12 +150,13 @@ export function DesktopAppShell({
       starsea: currentPage === 'starsea',
       album: currentPage === 'album',
       tileArt: currentPage === 'tileArt',
+      minigames: currentPage === 'minigames' || currentPage === 'music',
     }),
   );
   const mainRef = useRef<HTMLElement>(null);
   const previousPageRef = useRef(currentPage);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (previousPageRef.current === currentPage) return;
     previousPageRef.current = currentPage;
     const animation = playInterfaceEntry(mainRef.current, interfaceMotionEnabled);
@@ -176,6 +178,10 @@ export function DesktopAppShell({
     ) {
       setVisitedWorkbenches((prev) =>
         prev[currentPage] ? prev : { ...prev, [currentPage]: true },
+      );
+    } else if (currentPage === 'minigames' || currentPage === 'music') {
+      setVisitedWorkbenches((prev) =>
+        prev.minigames ? prev : { ...prev, minigames: true },
       );
     }
   }, [currentPage]);
@@ -226,6 +232,8 @@ export function DesktopAppShell({
       case 'starsea':
       case 'album':
       case 'tileArt':
+      case 'minigames':
+      case 'music':
         return null;
       case 'assist':
         return isTauri() ? (
@@ -298,7 +306,7 @@ export function DesktopAppShell({
           data-nav-collapsed={sidebarCollapsed ? 'true' : 'false'}
         >
           <DesktopSidebar dialogueHotkey={dialogueHotkey} />
-          <main ref={mainRef} className="flex-1 min-w-0 flex flex-col bg-bg-canvas overflow-hidden relative">
+          <main ref={mainRef} className="flex-1 min-w-0 flex flex-col bg-bg-canvas md:bg-transparent overflow-hidden relative">
             {renderMainRoute()}
             <Suspense fallback={currentPage === 'crop' ? loadingFallback : null}>
               {visitedWorkbenches.crop && (
@@ -388,6 +396,7 @@ export function DesktopAppShell({
                       { fromPage: 'neighbor', label: t('handbook.neighbors', '友邻手册') },
                     )
                   }
+                  onSearchAggregator={openAggregatorSearch}
                 />
               )}
             </Suspense>
@@ -474,6 +483,12 @@ export function DesktopAppShell({
             <Suspense fallback={currentPage === 'tileArt' ? loadingFallback : null}>
               {visitedWorkbenches.tileArt && <TileArtPage open={currentPage === 'tileArt'} />}
             </Suspense>
+            {visitedWorkbenches.minigames && (
+              <MiniGamesPage
+                open={currentPage === 'minigames' || currentPage === 'music'}
+                initialTab={currentPage === 'music' ? 'music' : undefined}
+              />
+            )}
           </main>
         </div>
       </div>

@@ -608,6 +608,22 @@
         "TreeChopping_Route",
         "TreeChopping_IntervalNotify"
       ]
+    },
+    {
+      "name": "tree_chopping_pickup",
+      "label": "$task.tree_chopping_pickup.label",
+      "description": "$task.tree_chopping_pickup.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_TreeChoppingPickup",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
+      ]
     }
   ]
 }

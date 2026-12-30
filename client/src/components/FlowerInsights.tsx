@@ -1,14 +1,18 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
-import { estimateYieldDistribution, FLOWER_RECIPES, getFamilyDef, type FlowerPlantCell,
+import { FLOWER_RECIPES, getFamilyDef, type BreedingModel, type FlowerPlantCell,
   type GardenEvaluationOptions, type YieldEstimate } from '@/utils/flowerHybrid';
-import { cappedYield, compactGarden, grades, JOURNAL_KEY, loadJournal, summarizeJournal, unlockStages,
-  type GardenSnapshot, type Observation } from '@/utils/flowerJournal';
+import {
+  COMMUNITY_DAILY_CAPS, cappedSharedYield, compactGarden, grades,
+  JOURNAL_KEY, loadJournal, summarizeJournal, unlockStages,
+  type GardenSnapshot, type Observation,
+} from '@/utils/flowerJournal';
 import type { FlowerInventory } from '@/utils/flowerBoard';
 import { getFlowerDetails } from '@/utils/handbookFlowers';
 import { getFlowerDisplayName } from '@/utils/flowerLabels';
 import { useFlowerCopy } from './FlowerStock';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 
 interface Props {
   input: GardenEvaluationOptions & {
@@ -35,7 +39,7 @@ export function FlowerInsights({ input, estimate, available, restore }: Props) {
   const l = useFlowerCopy();
   const { t } = useTranslation();
   const [mode, setMode] = useState('off');
-  const [limits, setLimits] = useState([0, 10, 8, 6]);
+  const [limits, setLimits] = useState<number[]>([...COMMUNITY_DAILY_CAPS]);
   const [used, setUsed] = useState([0, 0, 0, 0]);
   const [watered, setWatered] = useState(true);
   const [history, setHistory] = useState(loadJournal);
@@ -53,13 +57,12 @@ export function FlowerInsights({ input, estimate, available, restore }: Props) {
   const targets = input.targetColors;
   const grouped = useMemo(() => {
     if (!family || !targets || mode === 'off') return [];
-    return grades.flatMap((grade, index) => {
-      const colors = targets.filter(c => getFlowerDetails(family, c)?.quality === grade);
-      if (!colors.length) return [];
-      const dist = colors.length === targets.length ? estimate :
-        estimateYieldDistribution(input.rows, input.cols, input.cells, { ...input, targetColors: colors });
-      return [{ index, grade, dist }];
-    });
+      return grades.flatMap((grade, index) => {
+        const qualityEntry = estimate.byQuality![index];
+        const hasTargetGrade = targets.some(c => getFlowerDetails(family, c)?.quality === grade);
+        if (!hasTargetGrade && (!qualityEntry || qualityEntry.expectedTotal <= 1e-9)) return [];
+        return [{ index, grade, qualityEntry }];
+      });
   }, [input, estimate, family, targets, mode]);
   if (!family || !targets?.length) return null;
   const garden: GardenSnapshot = { family, rows: input.rows, cols: input.cols,
@@ -80,32 +83,57 @@ export function FlowerInsights({ input, estimate, available, restore }: Props) {
     try { setError(!restore(JSON.parse(raw))); } catch { setError(true); }
   };
   const renderGrade = (i: number) => t('handbook.labels.' + grades[i]);
+  const formatModelTag = (m?: BreedingModel) =>
+    m === 'm3' ? 'M3' : m === 'm1' ? 'M1' : '—';
+  const formatRatePct = (rate: number) => `${Number((rate * 100).toFixed(1))}%`;
   return <>
     <details className={panel}>
       <summary className={heading}>{l('daily_cap_simulation')}</summary>
       <p>{l('8_is_a_model_assumption_guest_and_npc_bonuses_add_before_multiplying_the_base_rate_above_values_remain_uncapped')}</p>
-      <select aria-label={l('caps')} className={field} value={mode} onChange={e => setMode(e.target.value)}>
-        <option value="off">{l('uncapped_default')}</option>
-        <option value="community">{l('taptap_assumption_blue_10_purple_8_gold_6')}</option>
-        <option value="custom">{l('custom_per_quality')}</option>
-      </select>
+      <SelectDropdown
+        ariaLabel={l('caps')}
+        value={mode}
+        onChange={setMode}
+        align="start"
+        className="w-full"
+        triggerClassName="mp-control-sm"
+        options={[
+          { value: 'off', label: l('uncapped_default') },
+          { value: 'community', label: l('taptap_assumption_blue_10_purple_8_gold_6') },
+          { value: 'custom', label: l('custom_per_quality') },
+        ]}
+      />
       {mode !== 'off' && <>
         <p>{l('same_quality_targets_share_a_cap_without_color_priority_enter_usage_elsewhere_presets_are_disputed_see_1037')}</p>
-        {grouped.map(({ index, grade, dist }) => {
-          if (mode === 'community' && !index) return <p key={grade}>{renderGrade(index)} · {l('uncapped')}</p>;
-          const cap = mode === 'community' ? [0, 10, 8, 6][index] : limits[index];
-          const result = cappedYield(dist.pmf, cap, used[index]);
-          return <div key={grade} className="space-y-2 rounded-xl bg-bg-tertiary p-3">
-            <div className="grid grid-cols-2 gap-2">
-              <label>{renderGrade(index)} · {l('cap')}<input className={field} type="number" min={0}
-                disabled={mode === 'community'} value={cap} onChange={e => setLimits(limits.map((n, i) => i === index ? qty(e.target.value) : n))} /></label>
-              <label>{l('used_elsewhere')}<input className={field} type="number" min={0}
-                value={used[index]} onChange={e => setUsed(used.map((n, i) => i === index ? qty(e.target.value) : n))} /></label>
-            </div>
-            <p>{l('uncapped_capped')} {dist.expectedTargetYield.toFixed(2)} → <b>{result.expected.toFixed(2)}</b>
-              {' · '}{l('cap_reached')} {(100 * result.hit).toFixed(1)}%</p>
-          </div>;
+        {grouped.map(({ index, grade, qualityEntry }) => {
+          const cap = mode === 'community' ? COMMUNITY_DAILY_CAPS[index] : limits[index];
+            const result = cappedSharedYield(qualityEntry.pmfTotal, qualityEntry.targetMassByTotal, cap, used[index]);
+            return <div key={grade} className="space-y-2 rounded-xl bg-bg-tertiary p-3">
+              <div className="grid grid-cols-2 gap-2">
+                <label>{renderGrade(index)} · {l('cap')}<input className={field} type="number" min={0}
+                  disabled={mode === 'community'} value={cap} onChange={e => setLimits(limits.map((n, i) => i === index ? qty(e.target.value) : n))} /></label>
+                <label>{l('used_elsewhere')}<input className={field} type="number" min={0}
+                  value={used[index]} onChange={e => setUsed(used.map((n, i) => i === index ? qty(e.target.value) : n))} /></label>
+              </div>
+              {qualityEntry.expectedTarget > 1e-9 && (
+                <p className="text-text-primary tabular-nums">
+                  {t('flowerWorkbench.sharedCapTargetSummary', {
+                    uncapped: qualityEntry.expectedTarget.toFixed(2),
+                    capped: result.cappedTarget.toFixed(2),
+                  })}
+                </p>
+              )}
+              <p className="tabular-nums">
+                {t('flowerWorkbench.sharedCapTierSummary', {
+                  clones: qualityEntry.expectedClone.toFixed(2),
+                  uncapped: qualityEntry.expectedTotal.toFixed(2),
+                  capped: result.cappedTotal.toFixed(2),
+                  hit: (100 * result.hit).toFixed(1),
+                })}
+              </p>
+            </div>;
         })}
+        <p className="text-caption text-text-secondary">{t('flowerWorkbench.sharedCapEstNote')}</p>
       </>}
     </details>
     <details className={panel}>
@@ -116,7 +144,7 @@ export function FlowerInsights({ input, estimate, available, restore }: Props) {
         const values = new FormData(e.currentTarget);
         const row: Observation = { day: String(values.get('day')), version: String(values.get('version')),
           stage: String(values.get('stage')), weather: String(values.get('weather')), watered: bonus || watered,
-          guest: input.guestWaterCount, npc: input.npcWaterCount, rate: input.baseRate,
+          guest: input.guestWaterCount, npc: input.npcWaterCount, rate: input.baseRate, model: input.breedingModel,
           id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
           garden, predicted: estimate.expectedTargetYield, actual: status === 'failed' ? null : actual.map(Number),
           byproducts: Number(values.get('other')), interference: values.has('interference') };
@@ -134,11 +162,19 @@ export function FlowerInsights({ input, estimate, available, restore }: Props) {
         </div>
         <label className="mr-4"><input type="checkbox" checked={bonus || watered} disabled={bonus} onChange={e => setWatered(e.target.checked)} /> {l('watered')}</label>
         <label><input type="checkbox" name="interference" /> {l('other_plot_interference')}</label>
-        <select className={field} aria-label={l('status')} value={status} onChange={e => setStatus(e.target.value)}>
-          <option value="none">{l('not_recorded')}</option>
-          <option value="actual">{l('observed')}</option>
-          <option value="failed">{l('scan_failed')}</option>
-        </select>
+        <SelectDropdown
+          ariaLabel={l('status')}
+          value={status}
+          onChange={setStatus}
+          align="start"
+          className="w-full"
+          triggerClassName="mp-control-sm"
+          options={[
+            { value: 'none', label: l('not_recorded') },
+            { value: 'actual', label: l('observed') },
+            { value: 'failed', label: l('scan_failed') },
+          ]}
+        />
         {status === 'actual' && <div className="grid grid-cols-3 gap-2">
           {grades.map((key, i) => <label key={key}>{renderGrade(i)}<input type="number" min={0} max={9999} required className={field}
             value={actual[i]} onChange={e => setActual(actual.map((n, j) => i === j ? e.target.value : n))} /></label>)}
@@ -151,14 +187,14 @@ export function FlowerInsights({ input, estimate, available, restore }: Props) {
         <p>{summary.totals.map((n, i) => renderGrade(i)+' '+n).join(' · ')}</p>
         {summary.days.slice(-14).map(([day, count]) => <div className="flex items-center gap-2" key={day}>
           {day}<progress className="min-w-0 flex-1 accent-accent" value={count} max={peak} />{count}</div>)}
-        {summary.groups.map(({ garden: g, n, delta }, i) => <p key={i}>#{i+1} {g.rows}×{g.cols} {g.targets.map(c => getFlowerDisplayName(g.family, c)).join('/')}
+        {summary.groups.map(({ garden: g, model, n, delta }, i) => <p key={i}>#{i+1} [{formatModelTag(model)}] {g.rows}×{g.cols} {g.targets.map(c => getFlowerDisplayName(g.family, c)).join('/')}
           {' · n='}{n} · {l('mean_actual_forecast')} {(delta/n).toFixed(2)}</p>)}
       </>}
       <div className="max-h-56 space-y-2 overflow-auto">
         {history.map((r, i) => <details key={r.id ?? `legacy-${i}`} className="rounded-lg bg-bg-tertiary p-2">
-          <summary className="cursor-pointer">{r.day} · {r.garden.rows}×{r.garden.cols} · {r.actual ? r.actual.reduce((a,b)=>a+b,0) : l('scan_failed')}
+          <summary className="cursor-pointer">{r.day} · {formatModelTag(r.model)} · {r.garden.rows}×{r.garden.cols} · {r.actual ? r.actual.reduce((a,b)=>a+b,0) : l('scan_failed')}
             {r.interference && l('interference')}</summary>
-          <p>{r.version} · {r.stage} · {r.weather} · {r.watered ? l('watered') : l('dry')} ({r.guest} + {r.npc}) · {Math.round(r.rate*100)}%</p>
+          <p>{r.version} · {r.stage} · {r.weather} · {r.watered ? l('watered') : l('dry')} ({r.guest} + {r.npc}) · {formatModelTag(r.model)} · {formatRatePct(r.rate)}</p>
           <p>{l('forecast')} {r.predicted.toFixed(2)} · {r.actual?.map((n,j)=>renderGrade(j)+' '+n).join(' / ')} · {l('byproducts')} {r.actual ? r.byproducts : '—'}</p>
           <button className={action} type="button" onClick={() => restoreText(JSON.stringify(r.garden))}>{l('load_layout')}</button>
           <button className={action} type="button" onClick={() => { if (window.confirm(l('delete_observation'))) setHistory(history.filter((_,j) => i !== j)); }}>{l('delete')}</button>

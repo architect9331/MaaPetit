@@ -10,9 +10,14 @@ from pathlib import Path
 import re
 from typing import Protocol
 
+import cv2
+
 from maapetit.agent.file_io import read_json
+from maapetit.agent.game_view import GameFrameSizeError, parse_game_frame
 from maapetit.agent.img_types import Frame, OCRHit
+from maapetit.agent.navigation.controller import desktop_captured_window
 from maapetit.agent.runtime_paths import data_directory
+from maapetit.agent.uid_cover import cover_shown, window_picture
 from maapetit.paths import app_root
 
 
@@ -97,6 +102,29 @@ def compute_uid_ocr_roi(frame_shape: tuple[int, ...]) -> tuple[int, int, int, in
     return (max(0, width - sw), max(0, height - sh), sw, sh)
 
 
+def uncovered_frame(runtime: object) -> Frame | None:
+    """The picture `Runtime.capture` would give if the app's UID cover were not on the screen.
+
+    For a second read after a failed one. `None` when the screenshots do not show the cover, no
+    cover is on the screen, or the game window gives no usable picture.
+    """
+    try:
+        info = getattr(getattr(runtime, "controller", None), "info", None)
+        hwnd = desktop_captured_window(info)
+        if hwnd is None or not cover_shown():
+            return None
+        picture = window_picture(hwnd)
+        if picture is None:
+            return None
+        viewport, content = parse_game_frame(picture)
+        frame = viewport.normalize(content)
+    except (OSError, RuntimeError, cv2.error, GameFrameSizeError):
+        return None
+    x, y, w, h = compute_uid_ocr_roi(frame.shape)
+    strip = frame[y:y + h, x:x + w]
+    return None if strip.min() == strip.max() else frame  # One flat colour: the window was not drawn.
+
+
 def extract_uid_from_texts(
     texts: Iterable[str],
     *,
@@ -164,6 +192,30 @@ def extract_uid_from_texts(
     return None
 
 
+def _read_uid(
+    runtime: UidOcrRuntime,
+    frame: Frame,
+    *,
+    min_score: float,
+    root: Path | None,
+) -> str | None:
+    hits = runtime.ocr(roi=compute_uid_ocr_roi(frame.shape), frame=frame)
+    ordered = sorted(
+        (
+            (int(hit.box[0]), text)
+            for hit in hits
+            if (text := hit.text.strip()) and float(hit.score) >= min_score
+        ),
+        key=lambda item: item[0],
+    )
+    if not ordered:
+        return None
+    return extract_uid_from_texts(
+        (text for _, text in ordered),
+        known_uids=list_known_account_uids(root),
+    )
+
+
 def detect_account_key(
     runtime: UidOcrRuntime,
     frame: Frame | None = None,
@@ -182,21 +234,9 @@ def detect_account_key(
         h, w = img.shape[:2]
         if h < 40 or w < 120:
             return None
-        roi = compute_uid_ocr_roi((h, w))
-        hits = runtime.ocr(roi=roi, frame=img)
-        ordered: list[tuple[int, str]] = []
-        for hit in hits:
-            text = hit.text.strip()
-            if not text or float(hit.score) < min_score:
-                continue
-            ordered.append((int(hit.box[0]), text))
-        if not ordered:
-            return None
-        ordered.sort(key=lambda item: item[0])
-        uid = extract_uid_from_texts(
-            (text for _, text in ordered),
-            known_uids=list_known_account_uids(root),
-        )
+        uid = _read_uid(runtime, img, min_score=min_score, root=root)
+        if uid is None and (uncovered := uncovered_frame(runtime)) is not None:
+            uid = _read_uid(runtime, uncovered, min_score=min_score, root=root)
         if uid:
             return normalize_account_key(f"CN:{uid}")
     except Exception:

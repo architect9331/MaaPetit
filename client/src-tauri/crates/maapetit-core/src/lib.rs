@@ -1,5 +1,6 @@
 //! Host integration and lifecycle for desktop and daemon.
 mod commands;
+pub mod benchmark;
 pub mod directml;
 pub mod integrity;
 pub mod single_instance;
@@ -14,6 +15,8 @@ pub use commands::storage_cleanup::{
     get_storage_usage, run_pre_window_cleanup, trim_log_budgets, CacheCleanupResult, CleanupStats,
     StorageUsageReport,
 };
+#[cfg(windows)]
+pub use commands::storage_cleanup::{set_webview_data_dir, webview_data_dir};
 #[cfg(windows)]
 pub use commands::system::migrate_legacy_autostart;
 pub use commands::system::{
