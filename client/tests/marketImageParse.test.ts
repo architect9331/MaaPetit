@@ -14,12 +14,15 @@ const toDto = (boxes: FixtureBox[]): OcrBoxDto[] =>
   boxes.map(b => ({ text: b.text, x: b.box[0], y: b.box[1], w: b.box[2], h: b.box[3], score: b.score }));
 const slotDtos = (slots: { slots: FixtureBox[][] }): OcrBoxDto[][] => slots.slots.map(toDto);
 
+// 夹具截止时刻为 2026-12-28 20:00(+08)；成功路径显式传历史 now，防真实时间推移致过期误判
+const NOW = Date.parse('2026-12-28T18:00:00+08:00');
+
 const vegBoxes = toDto(veg.boxes as FixtureBox[]);
 const shopBoxes = toDto(shop.boxes as FixtureBox[]);
 
 describe('parseMarketImage: 今日菜市', () => {
   it('菜市图：标题/身份/截止/3 菜价（含 ROI 补检个位数 9）', () => {
-    const r = parseMarketImage(vegBoxes, slotDtos(vegSlots), 'vegetable_price', veg.shape[1]);
+    const r = parseMarketImage(vegBoxes, slotDtos(vegSlots), 'vegetable_price', veg.shape[1], NOW);
     expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
     expect(r.payload?.identity).toEqual({ starCode: 'AB12CD34', uid: '100000001', nickname: '示例昵称' });
     expect(r.payload?.vegetables.items).toEqual([
@@ -28,7 +31,7 @@ describe('parseMarketImage: 今日菜市', () => {
     expect(r.payload?.vegetables.refresh_end_at).toBe(Date.parse('2026-12-28T20:00:00+08:00'));
   });
   it('无槽位补检时水稻价格缺失，仅两行', () => {
-    const r = parseMarketImage(vegBoxes, [], 'vegetable_price', veg.shape[1]);
+    const r = parseMarketImage(vegBoxes, [], 'vegetable_price', veg.shape[1], NOW);
     expect(r.payload?.vegetables.items.map(i => i.crop)).toEqual(['茄子', '菠萝']);
   });
   it('类型门禁：菜市图传商店对话框报 type_mismatch', () => {
@@ -40,7 +43,7 @@ describe('parseMarketImage: 今日菜市', () => {
 });
 
 describe('parseMarketImage: 格连商店', () => {
-  const r = parseMarketImage(shopBoxes, slotDtos(shopSlots), 'shop', shop.shape[1]);
+  const r = parseMarketImage(shopBoxes, slotDtos(shopSlots), 'shop', shop.shape[1], NOW);
   const names = r.payload?.shop.items.map(i => i.name) ?? [];
   it('商店图：26 件含 3 处多行拼接与尾字补检', () => {
     expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
@@ -56,7 +59,7 @@ describe('parseMarketImage: 格连商店', () => {
   });
   it('750 宽半尺寸夹具仍 26 组（SLOT_GAP 随宽度缩放）', () => {
     const half = shopBoxes.map(b => ({ ...b, x: Math.round(b.x / 2), y: Math.round(b.y / 2), w: Math.round(b.w / 2), h: Math.round(b.h / 2) }));
-    const r = parseMarketImage(half, [], 'shop', 750);
+    const r = parseMarketImage(half, [], 'shop', 750, NOW);
     const ns = r.payload?.shop.items.map(i => i.name) ?? [];
     expect(ns).toHaveLength(26);
     expect(ns).toContain('灰色长款羽绒服');
@@ -69,7 +72,7 @@ describe('parseMarketImage: 格连商店', () => {
   it('半角片假名中点 ･(U+FF65) 与 ・(U+30FB) 归一为目录规范名 ·(U+00B7)', () => {
     const variant: OcrBoxDto[] = shopBoxes.map(b => b.text === '塔法创想礼盒·' ? { ...b, text: '塔法创想礼盒･二' } : b);
     variant.push({ text: '塔法创想礼盒・三', x: 375, y: 3900, w: 200, h: 50, score: 0.99 });
-    const rr = parseMarketImage(variant, [], 'shop', shop.shape[1]);
+    const rr = parseMarketImage(variant, [], 'shop', shop.shape[1], NOW);
     const ns = rr.payload?.shop.items.map(i => i.name) ?? [];
     expect(ns).toContain('塔法创想礼盒·二');
     expect(ns).toContain('塔法创想礼盒·三');
@@ -78,7 +81,7 @@ describe('parseMarketImage: 格连商店', () => {
   it('杂散单字噪声槽被过滤：不产生错位与多出商品', () => {
     // 指挥会话 debug2 根因：末列带间距>120 的杂散「一」独立成槽 → 全图 27 槽 vs 槽位 26 → refine 错位双拼
     const withStray: OcrBoxDto[] = [...shopBoxes, { text: '一', x: 1182, y: 3900, w: 40, h: 50, score: 0.9 }];
-    const rr = parseMarketImage(withStray, slotDtos(shopSlots), 'shop', shop.shape[1]);
+    const rr = parseMarketImage(withStray, slotDtos(shopSlots), 'shop', shop.shape[1], NOW);
     const ns = rr.payload?.shop.items.map(i => i.name) ?? [];
     expect(ns).toHaveLength(26);
     expect(ns).not.toContain('一');
@@ -137,12 +140,12 @@ describe('parseMarketImage: 异常输入', () => {
     expect(r.issues.map(i => i.code)).toContain('truncated');
     expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
   });
-  it('过期图仅提示不拦截', () => {
+  it('过期图阻止导入：payload 为 null 且 expired 为致命', () => {
     const now = Date.parse('2026-12-28T21:00:00+08:00');
     const r = parseMarketImage(vegBoxes, slotDtos(vegSlots), 'vegetable_price', veg.shape[1], now);
-    expect(r.payload).not.toBeNull();
-    expect(r.issues.map(i => i.code)).toContain('expired_hint');
-    expect(r.issues.filter(i => isFatalMarketImageIssue(i.code))).toEqual([]);
+    expect(r.payload).toBeNull();
+    expect(r.issues.map(i => i.code)).toContain('expired');
+    expect(r.issues.filter(i => isFatalMarketImageIssue(i.code)).map(i => i.code)).toContain('expired');
   });
 });
 
@@ -167,6 +170,7 @@ describe('C4 精识别门槛', () => {
     expect(shouldRunRefinement([{ code: 'truncated' }])).toBe(true);
     expect(shouldRunRefinement([{ code: 'not_market_image' }])).toBe(false);
     expect(shouldRunRefinement([{ code: 'type_mismatch' }])).toBe(false);
+    expect(shouldRunRefinement([{ code: 'expired' }])).toBe(false);
   });
   it('全图价格全漏时经 slots 恢复 3 行菜价', () => {
     const noPrice = vegBoxes.filter(b => !/^\d+$/.test(b.text));
@@ -174,7 +178,7 @@ describe('C4 精识别门槛', () => {
     expect(first.payload).toBeNull();
     expect(first.issues.map(i => i.code)).toContain('no_data');
     expect(shouldRunRefinement(first.issues)).toBe(true);
-    const final = parseMarketImage(noPrice, slotDtos(vegSlots), 'vegetable_price', veg.shape[1]);
+    const final = parseMarketImage(noPrice, slotDtos(vegSlots), 'vegetable_price', veg.shape[1], NOW);
     expect(final.payload?.vegetables.items).toEqual([
       { id: '', crop: '水稻', price: 9 }, { id: '', crop: '茄子', price: 38 }, { id: '', crop: '菠萝', price: 16 },
     ]);
@@ -200,7 +204,7 @@ describe('computeSlotRois / refineWithSlots', () => {
     expect(computeSlotRois(shopBoxes, 'shop', 1500)).toHaveLength(26);
   });
   it('越界价格与未知作物由内核拒收', () => {
-    const p = parseMarketImage(vegBoxes, slotDtos(vegSlots), 'vegetable_price', veg.shape[1]).payload;
+    const p = parseMarketImage(vegBoxes, slotDtos(vegSlots), 'vegetable_price', veg.shape[1], NOW).payload;
     expect(p).not.toBeNull();
     if (!p) return;
     const rows = vegetableRowsFromPayload({
@@ -221,7 +225,7 @@ describe('computeSlotRois / refineWithSlots', () => {
     expect(rows.rows.map(x => `${x.cropName}:${x.price}`)).toEqual(['水稻:9', '茄子:38', '菠萝:16']);
   });
   it('商店超 15 字名称由内核拒收', () => {
-    const p = parseMarketImage(shopBoxes, slotDtos(shopSlots), 'shop', shop.shape[1]).payload;
+    const p = parseMarketImage(shopBoxes, slotDtos(shopSlots), 'shop', shop.shape[1], NOW).payload;
     if (!p) throw new Error('payload missing');
     const names = shopNamesFromPayload({
       ...p,

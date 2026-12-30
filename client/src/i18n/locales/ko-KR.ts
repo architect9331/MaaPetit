@@ -894,7 +894,7 @@ export default {
       "not_market_image": "스타 프렌즈 마켓 공유 이미지가 아닙니다",
       "type_mismatch": "이미지 유형이 현재 대화상자와 일치하지 않습니다 ({{expected}})",
       "no_data": "이미지에서 가져올 데이터를 인식하지 못했습니다",
-      "expired": "공유 이미지의 마감 시각이 지났습니다. 확인 후 게시하세요",
+      "expired": "공유 이미지의 기간이 만료되었습니다. 호성우 마켓에서 새 공유 이미지를 생성하세요",
       "truncated": "50개 제한을 초과하여 잘랐습니다",
       "copiedShop": "상점 상품 {{count}}개 가져옴",
       "copiedVegetable": "채소 가격 {{count}}건 가져옴",

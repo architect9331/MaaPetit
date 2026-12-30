@@ -25,7 +25,7 @@ MaaPetit receives nothing but the picture pixels: recognition uses the client's 
 - PNG / JPEG supported, at most 16 MiB per picture, with a pixel-count guard.
 - Crop prices cover only the 17 crops in the official price-range table; out-of-range prices and unknown crops are rejected without blocking the rest.
 - At most 50 entries per category; extras are truncated with a hint. Item names longer than 15 characters are rejected.
-- Each share picture carries a deadline; expired pictures can still be imported, but a "past its deadline" hint is shown — verify before publishing.
+- Each share picture carries a deadline; an expired picture shows "The share picture has expired" and its import is blocked — generate a fresh share picture.
 - Recognition is not assumed 100% correct: item names run through the existing catalog check that flags invalid entries in red, and prices are rejected when out of range. The form review step is the final authority.
 
 ## Troubleshooting

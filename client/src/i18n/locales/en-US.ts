@@ -894,7 +894,7 @@ export default {
       "not_market_image": "Not a Star Friends Market share picture",
       "type_mismatch": "Picture type does not match this dialog ({{expected}})",
       "no_data": "No importable data recognized in the picture",
-      "expired": "This share picture is past its deadline; verify before publishing",
+      "expired": "The share picture has expired; generate a fresh one on the Star Friends Market page",
       "truncated": "Over the 50-item limit; truncated",
       "copiedShop": "Imported {{count}} shop items",
       "copiedVegetable": "Imported {{count}} vegetable prices",

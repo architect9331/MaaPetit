@@ -25,7 +25,7 @@ export interface OcrBoxDto {
 }
 export type MarketImageChannel = 'shop' | 'vegetable_price';
 export type MarketImageIssueCode =
-  | 'not_market_image' | 'type_mismatch' | 'no_data' | 'expired_hint'
+  | 'not_market_image' | 'type_mismatch' | 'no_data' | 'expired'
   | 'invalid_json' | 'too_large' | 'unsupported_source' | 'unsupported_version'
   | 'unsupported_region' | 'empty_data' | 'truncated';
 export interface MarketImageIssue { code: MarketImageIssueCode; detail?: string }
@@ -46,7 +46,7 @@ const UID_RE = /^uid:\s*(\d{6,12})$/i;
 const STAR_RE = /^星空码:\s*([A-Z0-9]{8})$/i;
 
 // Anything below this severity set still yields a payload.
-const HINT_CODES: ReadonlySet<MarketImageIssueCode> = new Set(['expired_hint', 'truncated']);
+const HINT_CODES: ReadonlySet<MarketImageIssueCode> = new Set(['truncated']);
 export const isFatalMarketImageIssue = (code: MarketImageIssueCode): boolean => !HINT_CODES.has(code);
 
 /**
@@ -55,7 +55,7 @@ export const isFatalMarketImageIssue = (code: MarketImageIssueCode): boolean => 
  * what refinement recovers, so they must not skip it.
  */
 export const shouldRunRefinement = (issues: readonly MarketImageIssue[]): boolean =>
-  !issues.some(i => i.code === 'not_market_image' || i.code === 'type_mismatch');
+  !issues.some(i => i.code === 'not_market_image' || i.code === 'type_mismatch' || i.code === 'expired');
 
 /** True when the form was reset/closed/published while a recognition was in flight. */
 export const isStaleRequest = (startGen: number, currentGen: number): boolean => startGen !== currentGen;
@@ -311,6 +311,9 @@ export function parseMarketImage(
   if (!validated.payload) {
     return { payload: null, issues: [...issues, ...validated.issues] };
   }
-  if (header.deadlineMs > 0 && header.deadlineMs < now) issues.push({ code: 'expired_hint' });
+  // An expired picture is rejected outright (fresh data must be shared again).
+  if (header.deadlineMs > 0 && header.deadlineMs < now) {
+    return { payload: null, issues: [...issues, ...validated.issues, { code: 'expired' }] };
+  }
   return { payload: validated.payload, issues: [...issues, ...validated.issues] };
 }

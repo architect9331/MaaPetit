@@ -894,7 +894,7 @@ export default {
       "not_market_image": "非好星友市集分享图",
       "type_mismatch": "图片类型与当前对话框不符（{{expected}}）",
       "no_data": "图中未识别到可导入数据",
-      "expired": "分享图已过截止时刻，请核对后再发布",
+      "expired": "分享图已过期，请在好星友市集重新生成最新分享图",
       "truncated": "超出 50 件上限，已截断",
       "copiedShop": "已导入 {{count}} 件商品",
       "copiedVegetable": "已导入 {{count}} 条菜价",

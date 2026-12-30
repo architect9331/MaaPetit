@@ -770,7 +770,7 @@ export default {
       "not_market_image": "Không phải ảnh chia sẻ của Chợ Star Friends",
       "type_mismatch": "Loại ảnh không khớp với hộp thoại này ({{expected}})",
       "no_data": "Không nhận dạng được dữ liệu có thể nhập từ ảnh",
-      "expired": "Ảnh chia sẻ đã qua thời hạn; hãy kiểm tra trước khi đăng",
+      "expired": "Ảnh chia sẻ đã hết hạn; hãy tạo ảnh chia sẻ mới trên trang Chợ Star Friends",
       "truncated": "Vượt giới hạn 50 món; đã cắt ngắn",
       "copiedShop": "Đã nhập {{count}} món đồ cửa hàng",
       "copiedVegetable": "Đã nhập {{count}} giá rau củ",

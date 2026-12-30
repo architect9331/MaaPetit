@@ -82,7 +82,6 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
         }
         return;
       }
-      if (result.issues.some(i => i.code === 'expired_hint')) toast.warning(t('aggregator.marketImage.expired'));
       if (result.issues.some(i => i.code === 'truncated')) toast.warning(t('aggregator.marketImage.truncated'));
       if (stale()) return;
       const id = result.payload.identity;
