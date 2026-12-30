@@ -900,7 +900,8 @@ export default {
       "copiedVegetable": "{{count}} 件の野菜価格をインポートしました",
       "duplicates": "重複 {{count}} 件をスキップしました",
       "rejected": "ルールに適合しない {{count}} 件をスキップしました",
-      "capacityFull": "上限の 50 行に達したため、菜価行は追加されませんでした",
+      "capacityFullShop": "上限の 50 件に達したため、商品は追加されませんでした",
+      "capacityFullVeg": "上限の 50 行に達したため、菜価行は追加されませんでした",
       "capacityTruncated": "残り容量を超えたため {{count}} 行は追加されませんでした",
     },
     "validation": {

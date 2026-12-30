@@ -900,7 +900,8 @@ export default {
       "copiedVegetable": "已导入 {{count}} 条菜价",
       "duplicates": "{{count}} 件重复已跳过",
       "rejected": "{{count}} 项不符合规则已跳过",
-      "capacityFull": "已达 50 行上限，未新增菜价行",
+      "capacityFullShop": "已达 50 件上限，未新增商品",
+      "capacityFullVeg": "已达 50 行上限，未新增菜价行",
       "capacityTruncated": "超出剩余容量，{{count}} 行未导入",
     },
     "validation": {

@@ -900,7 +900,8 @@ export default {
       "copiedVegetable": "Imported {{count}} vegetable prices",
       "duplicates": "{{count}} duplicates skipped",
       "rejected": "Skipped {{count}} entries that do not meet the rules",
-      "capacityFull": "Row limit of 50 reached; no crop prices were added",
+      "capacityFullShop": "Item limit of 50 reached; no shop items were added",
+      "capacityFullVeg": "Row limit of 50 reached; no crop prices were added",
       "capacityTruncated": "Over the remaining capacity; {{count}} rows were not imported",
     },
     "validation": {

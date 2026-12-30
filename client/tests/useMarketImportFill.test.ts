@@ -79,13 +79,20 @@ describe('planShopFill 容量截断', () => {
     expect(p.added).toBe(1);
     expect(p.dropped).toBe(1);
   });
-  it('满 50 + 3 → added=0、capacityFull（不发 success）', () => {
+  it('满 50 + 3 → added=0、capacityFull，且草稿原样不裁', () => {
     const existing = Array.from({ length: 50 }, (_, i) => `旧物${i}`).join('\n');
     const p = planShopFill(existing, ['新物A', '新物B', '新物C']);
     expect(p.added).toBe(0);
+    expect(p.dropped).toBe(0);
     expect(p.capacityFull).toBe(true);
-    expect(namesOf(p.next)).toHaveLength(50);
-    expect(p.dropped).toBe(3);
+    expect(p.next).toBe(existing);
+  });
+  it('超额草稿 51 件 → 原样保留 + capacityFull', () => {
+    const existing = Array.from({ length: 51 }, (_, i) => `旧物${i}`).join('\n');
+    const p = planShopFill(existing, ['新物A']);
+    expect(p.next).toBe(existing);
+    expect(p.capacityFull).toBe(true);
+    expect(p.added).toBe(0);
   });
 });
 
@@ -98,5 +105,17 @@ describe('D1 表单代次失效', () => {
     const captured = gen;
     gen += 1; // resetDraft
     expect(isStaleRequest(captured, gen)).toBe(true);
+  });
+});
+
+describe('D4 capacity 提示文案键', () => {
+  it('六语言 capacityFullShop/capacityFullVeg 齐备且旧 capacityFull 已移除', async () => {
+    for (const loc of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN']) {
+      const mod = await import(`../src/i18n/locales/${loc}`);
+      const mi = (mod.default as { aggregator: { marketImage: Record<string, string> } }).aggregator.marketImage;
+      expect(mi.capacityFullShop, loc).toBeTruthy();
+      expect(mi.capacityFullVeg, loc).toBeTruthy();
+      expect(mi.capacityFull, loc).toBeUndefined();
+    }
   });
 });

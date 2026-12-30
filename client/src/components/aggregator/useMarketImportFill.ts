@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useRef, type Dispatch, type SetStateAction } from 'react';
 import { toast } from 'sonner';
 import type { TFunction } from 'i18next';
 import { normalizeStarCode } from '@/services/aggregatorService';
@@ -13,9 +13,9 @@ export const withRowId = <T extends object>(row: T): T & { rowId: string } => ({
 export type KeyedVegetableRow = VegetableRowInput & { rowId: string };
 
 /**
- * Shop merge + 50-entry capacity plan: lines past 50 are dropped (counted
- * post-dedup), success counts only real additions, and a full list flags
- * capacityFull instead of pretending entries landed.
+ * Shop merge + 50-entry capacity plan. A list already at (or past) the cap is
+ * returned untouched — the user's own draft lines are never trimmed. Imports
+ * only add up to the remaining slots; everything else is reported as dropped.
  */
 export function planShopFill(existingRaw: string, incoming: readonly string[]): {
   next: string; added: number; duplicates: number; dropped: number; capacityFull: boolean;
@@ -23,13 +23,14 @@ export function planShopFill(existingRaw: string, incoming: readonly string[]): 
   const res = mergeShopNames(existingRaw, incoming);
   const lines = res.next.split('\n');
   const beforeCount = lines.length - res.added;
-  const dropped = Math.max(lines.length - 50, 0);
+  if (beforeCount >= 50) return { next: existingRaw, added: 0, duplicates: res.duplicates, dropped: 0, capacityFull: true };
+  const added = Math.min(res.added, 50 - beforeCount);
   return {
-    next: dropped ? lines.slice(0, 50).join('\n') : res.next,
-    added: Math.max(Math.min(res.added, 50 - beforeCount), 0),
+    next: lines.slice(0, beforeCount + added).join('\n'),
+    added,
     duplicates: res.duplicates,
-    dropped,
-    capacityFull: beforeCount >= 50 && res.added > 0,
+    dropped: res.added - added,
+    capacityFull: false,
   };
 }
 
@@ -76,46 +77,39 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
     namesRef.current = plan.next;
     setNames(plan.next);
     fillIdentityIfEmpty(identity);
-    if (plan.capacityFull) toast.warning(t('aggregator.marketImage.capacityFull'));
+    if (plan.capacityFull) toast.warning(t('aggregator.marketImage.capacityFullShop'));
     if (plan.added) toast.success(t('aggregator.marketImage.copiedShop', { count: plan.added }));
     if (plan.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: plan.duplicates }));
     if (plan.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: plan.dropped }));
   }, [namesRef, setNames, fillIdentityIfEmpty, t]);
 
-  const fillToastRef = useRef<{ added: number; dropped: number } | null>(null);
-  const onRows = useCallback((rows: MarketImportVegRow[], identity: MarketImportIdentity) => {
-    // Latest-prev fill: the plan runs inside the functional updater against the
-    // freshest state (deterministic values, safe under StrictMode double-run);
-    // toasts are emitted after commit from the ref, never inside the updater.
-    setVegetables(prev => {
-      const plan = planVegetableFill(prev, rows, starterIdentity);
-      fillToastRef.current = { added: plan.added, dropped: plan.dropped };
-      if (!plan.added) return prev;
-      const starCode = normalizeStarCode(identity.starCode);
-      const authorName = Array.from(identity.nickname.trim()).slice(0, 15).join('');
-      const gameUid = identity.uid.trim();
-      const filled = plan.filled.map(r => withRowId({
-        starCode: starCode || plan.base[0]?.starCode || starterIdentity.starCode || '',
-        authorName: authorName || plan.base[0]?.authorName || starterIdentity.authorName || '',
-        gameUid: gameUid || plan.base[0]?.gameUid || starterIdentity.authorUid || '',
-        cropName: r.cropName,
-        price: r.price,
-        note: '',
-      }));
-      return [...plan.base, ...filled];
-    });
-  }, [starterIdentity, setVegetables]);
+  const vegetablesRef = useRef(vegetables);
+  vegetablesRef.current = vegetables;
+  const commitVegetables = useCallback((next: KeyedVegetableRow[]) => {
+    vegetablesRef.current = next;
+    setVegetables(next);
+  }, [setVegetables]);
 
-  useEffect(() => {
-    const st = fillToastRef.current;
-    if (!st) return;
-    fillToastRef.current = null;
-    if (st.added === 0) toast.warning(t('aggregator.marketImage.capacityFull'));
-    else {
-      if (st.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: st.dropped }));
-      toast.success(t('aggregator.marketImage.copiedVegetable', { count: st.added }));
-    }
-  }, [vegetables, t]);
+  const onRows = useCallback((rows: MarketImportVegRow[], identity: MarketImportIdentity) => {
+    // Plan from the freshest known rows; no updater side effects, toasts fire
+    // synchronously so a capacityFull is shown even when state does not change.
+    const plan = planVegetableFill(vegetablesRef.current, rows, starterIdentity);
+    if (plan.added === 0) { toast.warning(t('aggregator.marketImage.capacityFullVeg')); return; }
+    const starCode = normalizeStarCode(identity.starCode);
+    const authorName = Array.from(identity.nickname.trim()).slice(0, 15).join('');
+    const gameUid = identity.uid.trim();
+    const filled = plan.filled.map(r => withRowId({
+      starCode: starCode || plan.base[0]?.starCode || starterIdentity.starCode || '',
+      authorName: authorName || plan.base[0]?.authorName || starterIdentity.authorName || '',
+      gameUid: gameUid || plan.base[0]?.gameUid || starterIdentity.authorUid || '',
+      cropName: r.cropName,
+      price: r.price,
+      note: '',
+    }));
+    commitVegetables([...plan.base, ...filled]);
+    if (plan.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: plan.dropped }));
+    toast.success(t('aggregator.marketImage.copiedVegetable', { count: plan.added }));
+  }, [starterIdentity, commitVegetables, t]);
 
   return { onNames, onRows };
 }
