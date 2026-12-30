@@ -672,3 +672,88 @@ export function recommendFertilizerCombos(
       || a.evalResult.overflowScore - b.evalResult.overflowScore;
   });
 }
+
+export interface FertilizerDeadlineStatus {
+  /** 距离截止时间还有多少分钟（截止时刻取当前时间之后最近的一次） */
+  availableMinutes: number;
+  /** 预计完成时刻（当天分钟数 0-1439） */
+  finishMinuteOfDay: number;
+  /** 预计完成时刻 HH:MM */
+  finishClock: string;
+  /** 是否能赶在截止时间前完成 */
+  fits: boolean;
+  /** 超过截止时间多少分钟（能按时完成时为 0） */
+  overMinutes: number;
+}
+
+/** 解析 HH:MM 为当天分钟数，非法输入返回 null */
+export function parseClockMinutes(value: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/** 把当天分钟数格式化为 HH:MM（跨天自动回绕） */
+export function formatClockMinutes(minutes: number): string {
+  const normalized = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`;
+}
+
+/** 从 now 到下一次 deadline（HH:MM）还有多少分钟；deadline 不晚于当前时刻时按次日计算 */
+export function minutesUntilDeadline(now: Date, deadline: string): number | null {
+  const deadlineMinutes = parseClockMinutes(deadline);
+  if (deadlineMinutes === null) return null;
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const diff = deadlineMinutes - nowMinutes;
+  return diff > 0 ? diff : diff + 1440;
+}
+
+/** 评估从 now 开始发酵 fermentMinutes 分钟能否在 deadline 前完成 */
+export function evaluateFertilizerDeadline(
+  now: Date,
+  deadline: string,
+  fermentMinutes: number,
+): FertilizerDeadlineStatus | null {
+  const availableMinutes = minutesUntilDeadline(now, deadline);
+  if (availableMinutes === null) return null;
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const finishMinuteOfDay = (nowMinutes + Math.max(0, fermentMinutes)) % 1440;
+  return {
+    availableMinutes,
+    finishMinuteOfDay,
+    finishClock: formatClockMinutes(finishMinuteOfDay),
+    fits: fermentMinutes <= availableMinutes,
+    overMinutes: Math.max(0, fermentMinutes - availableMinutes),
+  };
+}
+
+export interface FertilizerTierDeadline extends FertilizerTier {
+  status: FertilizerDeadlineStatus;
+}
+
+/** 返回当前种植等级全部档位，并附带按 now/deadline 计算的完成时间与是否超时 */
+export function getFertilizerTiersWithDeadline(
+  plantingLevel: number,
+  now: Date,
+  deadline: string,
+): FertilizerTierDeadline[] {
+  return getFertilizerTiersForLevel(plantingLevel)
+    .map((tier) => {
+      const status = evaluateFertilizerDeadline(now, deadline, tier.minutes);
+      return status ? { ...tier, status } : null;
+    })
+    .filter((tier): tier is FertilizerTierDeadline => tier !== null);
+}
+
+/** 在截止前能完成的最高档位；一个都赶不上时返回 null */
+export function pickTierForDeadline(
+  plantingLevel: number,
+  now: Date,
+  deadline: string,
+): FertilizerTierDeadline | null {
+  const fitting = getFertilizerTiersWithDeadline(plantingLevel, now, deadline).filter((tier) => tier.status.fits);
+  return fitting.length ? fitting[fitting.length - 1] : null;
+}

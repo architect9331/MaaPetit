@@ -1,7 +1,7 @@
-import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
-import { AlertTriangle, Info, Minus, Plus, Trash2, Wand2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Clock, Info, Minus, Plus, Trash2, Wand2 } from 'lucide-react';
 import { FertilizerTimerCard } from '@/features/crop/FertilizerTimerCard';
 import { formatDuration } from '@/features/crop/duration';
 import { Button } from '@/components/ui/Button';
@@ -14,7 +14,10 @@ import {
   MAX_FERTILIZER_INPUT_ITEMS,
   PLANTING_LEVELS,
   evaluateFertilizerBlend,
+  evaluateFertilizerDeadline,
   getFertilizerTiersForLevel,
+  getFertilizerTiersWithDeadline,
+  minutesUntilDeadline,
   recommendFertilizerCombos,
   type FertilizerBlendEvaluation,
   type FertilizerId,
@@ -73,9 +76,21 @@ export function useFertilizerInputs() {
   return { targetFertilizer, setTargetFertilizer, targetBags, setTargetBags, blendInputs, setBlendInputs };
 }
 
+function useNow(intervalMs = 30000) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
 export function FertilizerPanel({ inputs, plantingLevel, onLevelChange, onClose, onOpenAssist }: FertilizerPanelProps) {
   const { t, fertName } = useFertilizerLabels();
   const { targetFertilizer, setTargetFertilizer, targetBags, setTargetBags, blendInputs, setBlendInputs } = inputs;
+  const now = useNow();
+  const [view, setView] = useState<'full' | 'wizard'>('full');
+  const [deadline, setDeadline] = useState('23:30');
 
   const fertilizerTiers = useMemo(
     () => getFertilizerTiersForLevel(plantingLevel),
@@ -98,76 +113,498 @@ export function FertilizerPanel({ inputs, plantingLevel, onLevelChange, onClose,
   return (
     <div className="@container space-y-4">
       <FertilizerTimerCard onClose={onClose} onOpenAssist={onOpenAssist} />
-      <div className="mp-surface flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-text-primary">
-            {t('cropWorkbench.plantingLevelLabel')}
-          </span>
-          <SelectDropdown
-            ariaLabel={t('cropWorkbench.plantingLevelLabel')}
-            value={String(plantingLevel)}
-            onChange={(val) => onLevelChange(Number(val))}
-            align="start"
-            minMenuWidth={180}
-            className="min-w-[152px]"
-            triggerClassName="!h-8 !rounded-lg !border-border !bg-bg-secondary !px-2.5 !text-xs !font-semibold !text-text-primary"
-            options={PLANTING_LEVELS.map((lv) => ({
-              value: String(lv.level),
-              label: `Lv.${lv.level} (${t('cropWorkbench.maxBagsCap', { bags: lv.maxFertilizerBags })})`,
-            }))}
+      <div className="flex justify-end">
+        <Segmented<'full' | 'wizard'>
+          ariaLabel={t('cropWorkbench.viewWizard')}
+          semantic="toggle"
+          size="sm"
+          options={[
+            { value: 'full', label: t('cropWorkbench.viewFull') },
+            { value: 'wizard', label: t('cropWorkbench.viewWizard') },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+      </div>
+      {view === 'wizard' ? (
+        <FertilizerWizard
+          plantingLevel={plantingLevel}
+          onLevelChange={onLevelChange}
+          targetFertilizer={targetFertilizer}
+          onTargetFertilizerChange={setTargetFertilizer}
+          now={now}
+          deadline={deadline}
+          onDeadlineChange={setDeadline}
+          onExit={() => setView('full')}
+          onApply={(items, bags) => {
+            setTargetBags(bags);
+            setBlendInputs(items);
+            setView('full');
+          }}
+        />
+      ) : (
+        <>
+          <div className="mp-surface flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-text-primary">
+                {t('cropWorkbench.plantingLevelLabel')}
+              </span>
+              <SelectDropdown
+                ariaLabel={t('cropWorkbench.plantingLevelLabel')}
+                value={String(plantingLevel)}
+                onChange={(val) => onLevelChange(Number(val))}
+                align="start"
+                minMenuWidth={180}
+                className="min-w-[152px]"
+                triggerClassName="!h-8 !rounded-lg !border-border !bg-bg-secondary !px-2.5 !text-xs !font-semibold !text-text-primary"
+                options={PLANTING_LEVELS.map((lv) => ({
+                  value: String(lv.level),
+                  label: `Lv.${lv.level} (${t('cropWorkbench.maxBagsCap', { bags: lv.maxFertilizerBags })})`,
+                }))}
+              />
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="font-semibold text-text-primary">{t('cropWorkbench.targetFertLabel')}</span>
+              <Segmented<FertilizerId>
+                ariaLabel={t('cropWorkbench.targetFertLabel')}
+                semantic="toggle"
+                size="sm"
+                className="max-w-full flex-wrap"
+                options={FERTILIZER_TYPES.map(ft => ({ value: ft.id, label: fertName(ft) }))}
+                value={targetFertilizer}
+                onChange={setTargetFertilizer}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-text-secondary">
+                {t('cropWorkbench.targetTierLabel')}
+              </span>
+              <SelectDropdown
+                ariaLabel={t('cropWorkbench.targetTierLabel')}
+                value={String(effectiveTargetBags)}
+                onChange={(val) => setTargetBags(Number(val))}
+                align="end"
+                minMenuWidth={210}
+                className="min-w-[180px]"
+                triggerClassName="!h-8 !rounded-lg !border-border !bg-bg-secondary !px-2.5 !text-xs !font-semibold !text-text-primary tabular-nums"
+                options={fertilizerTiers
+                  .filter((tr) => tr.bags >= 10)
+                  .map((tr) => ({
+                    value: String(tr.bags),
+                    label: t('cropWorkbench.tierOption', {
+                      bags: tr.bags,
+                      score: tr.scoreBar,
+                      time: formatDuration(tr.minutes, t),
+                    }),
+                  }))}
+              />
+            </div>
+          </div>
+          <DeadlinePlanner
+            plantingLevel={plantingLevel}
+            now={now}
+            deadline={deadline}
+            onDeadlineChange={setDeadline}
+            currentBags={effectiveTargetBags}
+            onPickBags={setTargetBags}
           />
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="font-semibold text-text-primary">{t('cropWorkbench.targetFertLabel')}</span>
-          <Segmented<FertilizerId>
-            ariaLabel={t('cropWorkbench.targetFertLabel')}
-            semantic="toggle"
-            size="sm"
-            className="max-w-full flex-wrap"
-            options={FERTILIZER_TYPES.map(ft => ({ value: ft.id, label: fertName(ft) }))}
-            value={targetFertilizer}
-            onChange={setTargetFertilizer}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-text-secondary">
-            {t('cropWorkbench.targetTierLabel')}
+          <div className="grid grid-cols-1 gap-4 @[920px]:grid-cols-12">
+            <div className="min-w-0 space-y-4 @[920px]:col-span-7">
+              <BlendSummary blendEval={blendEval} />
+              <MaterialList blendInputs={blendInputs} setBlendInputs={setBlendInputs} blendEval={blendEval} />
+            </div>
+            <div className="min-w-0 space-y-4 @[920px]:col-span-5">
+              <ComboList
+                recommendedCombos={recommendedCombos}
+                effectiveTargetBags={effectiveTargetBags}
+                onApply={setBlendInputs}
+              />
+              <FertilizerReference />
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function DeadlinePlanner({ plantingLevel, now, deadline, onDeadlineChange, currentBags, onPickBags }: {
+  plantingLevel: number;
+  now: Date;
+  deadline: string;
+  onDeadlineChange: (value: string) => void;
+  currentBags: number;
+  onPickBags: (bags: number) => void;
+}) {
+  const { t } = useFertilizerLabels();
+  const tiers = useMemo(
+    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline).filter((tier) => tier.bags >= 10),
+    [plantingLevel, now, deadline],
+  );
+  const available = minutesUntilDeadline(now, deadline);
+  const fitting = tiers.filter((tier) => tier.status.fits);
+  const recommended = fitting.length ? fitting[fitting.length - 1] : null;
+  const current = tiers.find((tier) => tier.bags === currentBags) ?? null;
+  const presets = ['23:30', '00:00', '08:00'];
+
+  return (
+    <div className="mp-surface space-y-3 p-4" data-fertilizer-deadline>
+      <div className="flex flex-wrap items-center gap-2">
+        <Clock className="h-4 w-4 text-accent" />
+        <h3 className="text-sm font-semibold text-text-primary">{t('cropWorkbench.deadlineTitle')}</h3>
+        <input
+          type="time"
+          aria-label={t('cropWorkbench.deadlineLabel')}
+          value={deadline}
+          onChange={(event) => onDeadlineChange(event.target.value)}
+          className="rounded-lg border border-border bg-bg-secondary px-2 py-1 text-xs font-semibold text-text-primary"
+        />
+        {presets.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            onClick={() => onDeadlineChange(preset)}
+            className={clsx(
+              'rounded-lg border px-2 py-1 text-xs font-mono tabular-nums transition-colors',
+              deadline === preset
+                ? 'border-accent bg-accent/15 font-semibold text-text-primary'
+                : 'border-border bg-bg-primary text-text-secondary hover:border-accent/60',
+            )}
+          >
+            {preset}
+          </button>
+        ))}
+        {available !== null && (
+          <span className="text-xs text-text-secondary">
+            {t('cropWorkbench.deadlineRemaining', { time: formatDuration(available, t) })}
           </span>
-          <SelectDropdown
-            ariaLabel={t('cropWorkbench.targetTierLabel')}
-            value={String(effectiveTargetBags)}
-            onChange={(val) => setTargetBags(Number(val))}
-            align="end"
-            minMenuWidth={210}
-            className="min-w-[180px]"
-            triggerClassName="!h-8 !rounded-lg !border-border !bg-bg-secondary !px-2.5 !text-xs !font-semibold !text-text-primary tabular-nums"
-            options={fertilizerTiers
-              .filter((tr) => tr.bags >= 10)
-              .map((tr) => ({
-                value: String(tr.bags),
-                label: t('cropWorkbench.tierOption', {
-                  bags: tr.bags,
-                  score: tr.scoreBar,
-                  time: formatDuration(tr.minutes, t),
-                }),
+        )}
+      </div>
+      <p className="text-xs text-text-secondary">{t('cropWorkbench.deadlineHint')}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {tiers.map((tier) => (
+          <button
+            key={tier.bags}
+            type="button"
+            onClick={() => onPickBags(tier.bags)}
+            className={clsx(
+              'rounded-lg border px-2 py-1 text-left text-xs transition-colors',
+              tier.bags === currentBags
+                ? 'border-accent bg-accent/15'
+                : 'border-border bg-bg-primary hover:border-accent/60',
+            )}
+          >
+            <span className="font-semibold text-text-primary">
+              {t('cropWorkbench.bagsCount', { count: tier.bags })}
+            </span>
+            <span className="mx-1 text-text-secondary">·</span>
+            <span className={tier.status.fits ? 'text-success' : 'text-warning'}>
+              {tier.status.fits
+                ? t('cropWorkbench.deadlineFinishBy', { time: tier.status.finishClock })
+                : t('cropWorkbench.deadlineMisses', { time: tier.status.finishClock })}
+            </span>
+            {recommended?.bags === tier.bags && (
+              <span className="ml-1 rounded bg-success/15 px-1 text-micro font-bold text-text-primary">
+                {t('cropWorkbench.deadlineRecommended')}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+      {current && !current.status.fits && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-text-primary">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>
+            {t('cropWorkbench.deadlineCurrentMisses', {
+              bags: currentBags,
+              time: current.status.finishClock,
+              deadline,
+            })}
+          </span>
+          {recommended && (
+            <Button size="sm" variant="secondary" onClick={() => onPickBags(recommended.bags)}>
+              {t('cropWorkbench.deadlineUseRecommended', { bags: recommended.bags })}
+            </Button>
+          )}
+        </div>
+      )}
+      {!recommended && (
+        <div className="flex items-start gap-2 rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-text-primary">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{t('cropWorkbench.deadlineNoFit')}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FertilizerWizard({ plantingLevel, onLevelChange, targetFertilizer, onTargetFertilizerChange, now, deadline, onDeadlineChange, onApply, onExit }: {
+  plantingLevel: number;
+  onLevelChange: (level: number) => void;
+  targetFertilizer: FertilizerId;
+  onTargetFertilizerChange: (id: FertilizerId) => void;
+  now: Date;
+  deadline: string;
+  onDeadlineChange: (value: string) => void;
+  onApply: (items: FertilizerInputItem[], bags: number) => void;
+  onExit: () => void;
+}) {
+  const { t, fertName, fertCond, matName, rankLabels } = useFertilizerLabels();
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [wizardBags, setWizardBags] = useState<number | null>(null);
+  const [selectedComboId, setSelectedComboId] = useState<string | null>(null);
+
+  const tiers = useMemo(
+    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline).filter((tier) => tier.bags >= 10),
+    [plantingLevel, now, deadline],
+  );
+  const fittingTiers = tiers.filter((tier) => tier.status.fits);
+  const recommendedTier = fittingTiers.length ? fittingTiers[fittingTiers.length - 1] : null;
+  const effectiveBags = wizardBags ?? recommendedTier?.bags ?? null;
+  const combos = useMemo(
+    () => (effectiveBags === null ? [] : recommendFertilizerCombos(plantingLevel, targetFertilizer, effectiveBags)),
+    [plantingLevel, targetFertilizer, effectiveBags],
+  );
+  const selectedCombo = combos.find((combo) => combo.id === selectedComboId) ?? null;
+  const selectedDeadline = selectedCombo
+    ? evaluateFertilizerDeadline(now, deadline, selectedCombo.evalResult.fermentMinutes)
+    : null;
+
+  const goStep2 = () => {
+    setSelectedComboId(null);
+    setStep(2);
+  };
+  const goStep3 = () => {
+    setWizardBags((prev) => prev ?? recommendedTier?.bags ?? null);
+    setSelectedComboId(null);
+    setStep(3);
+  };
+
+  return (
+    <div className="mp-surface space-y-4 p-4" data-fertilizer-wizard>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-text-secondary">
+          {t('cropWorkbench.wizardStepProgress', { current: step })}
+        </span>
+        <Button size="sm" variant="quiet" onClick={onExit}>
+          {t('cropWorkbench.wizardExit')}
+        </Button>
+      </div>
+
+      {step === 1 && (
+        <div className="space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-text-primary">{t('cropWorkbench.wizardStep1Title')}</h3>
+            <p className="mt-0.5 text-xs text-text-secondary">{t('cropWorkbench.wizardStep1Hint')}</p>
+          </div>
+          <div className="grid grid-cols-1 gap-2 @[620px]:grid-cols-3">
+            {FERTILIZER_TYPES.map((ft) => (
+              <button
+                key={ft.id}
+                type="button"
+                onClick={() => onTargetFertilizerChange(ft.id)}
+                aria-pressed={targetFertilizer === ft.id}
+                className={clsx(
+                  'rounded-xl border p-3 text-left transition-colors',
+                  targetFertilizer === ft.id
+                    ? 'border-accent bg-accent/15'
+                    : 'border-border bg-bg-secondary hover:border-accent/60',
+                )}
+              >
+                <span className="flex items-center gap-2 text-sm font-bold text-text-primary">
+                  {targetFertilizer === ft.id && <Check className="h-4 w-4 text-accent" />}
+                  {fertName(ft)}
+                </span>
+                <span className="mt-1 block text-xs leading-relaxed text-text-secondary">{fertCond(ft)}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex justify-end">
+            <Button onClick={goStep2} icon={<ArrowRight className="size-3.5" />}>
+              {t('cropWorkbench.wizardNext')}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-text-primary">{t('cropWorkbench.wizardStep2Title')}</h3>
+            <p className="mt-0.5 text-xs text-text-secondary">{t('cropWorkbench.wizardStep2Hint')}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-text-primary">{t('cropWorkbench.plantingLevelLabel')}</span>
+            <SelectDropdown
+              ariaLabel={t('cropWorkbench.plantingLevelLabel')}
+              value={String(plantingLevel)}
+              onChange={(val) => onLevelChange(Number(val))}
+              align="start"
+              minMenuWidth={180}
+              className="min-w-[152px]"
+              triggerClassName="!h-8 !rounded-lg !border-border !bg-bg-secondary !px-2.5 !text-xs !font-semibold !text-text-primary"
+              options={PLANTING_LEVELS.map((lv) => ({
+                value: String(lv.level),
+                label: `Lv.${lv.level} (${t('cropWorkbench.maxBagsCap', { bags: lv.maxFertilizerBags })})`,
               }))}
+            />
+          </div>
+          <DeadlinePlanner
+            plantingLevel={plantingLevel}
+            now={now}
+            deadline={deadline}
+            onDeadlineChange={onDeadlineChange}
+            currentBags={effectiveBags ?? -1}
+            onPickBags={setWizardBags}
           />
+          {effectiveBags === null && (
+            <div className="flex items-start gap-2 rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-text-primary">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{t('cropWorkbench.wizardNoTier')}</span>
+            </div>
+          )}
+          <div className="flex justify-between">
+            <Button variant="secondary" onClick={() => setStep(1)} icon={<ArrowLeft className="size-3.5" />}>
+              {t('cropWorkbench.wizardPrev')}
+            </Button>
+            <Button onClick={goStep3} disabled={effectiveBags === null} icon={<ArrowRight className="size-3.5" />}>
+              {t('cropWorkbench.wizardNext')}
+            </Button>
+          </div>
         </div>
-      </div>
-      <div className="grid grid-cols-1 gap-4 @[920px]:grid-cols-12">
-        <div className="min-w-0 space-y-4 @[920px]:col-span-7">
-          <BlendSummary blendEval={blendEval} />
-          <MaterialList blendInputs={blendInputs} setBlendInputs={setBlendInputs} blendEval={blendEval} />
+      )}
+
+      {step === 3 && (
+        <div className="space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-text-primary">{t('cropWorkbench.wizardStep3Title')}</h3>
+            <p className="mt-0.5 text-xs leading-relaxed text-text-secondary">{t('cropWorkbench.wizardStep3Hint')}</p>
+          </div>
+          {selectedCombo && selectedDeadline ? (
+            <div className="space-y-3 rounded-xl border border-accent/45 bg-accent/8 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Check className="h-4 w-4 text-accent" />
+                <h4 className="text-sm font-bold text-text-primary">{t('cropWorkbench.wizardFinalTitle')}</h4>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedCombo.items.map((it, i) => {
+                  const mat = FERTILIZER_MATERIALS.find((m) => m.id === it.materialId);
+                  return (
+                    <span key={i} className="rounded-lg border border-border bg-bg-primary px-2 py-0.5 text-xs font-medium text-text-primary">
+                      {mat ? matName(mat) : it.materialId} ({rankLabels[it.rank]}) ×{it.count}
+                    </span>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary tabular-nums">
+                <span>
+                  N:{selectedCombo.evalResult.totalN} P:{selectedCombo.evalResult.totalP} K:
+                  {selectedCombo.evalResult.totalK}
+                </span>
+                <span>·</span>
+                <span>
+                  {t('cropWorkbench.comboItemsCount', {
+                    count: selectedCombo.evalResult.totalItems,
+                    max: MAX_FERTILIZER_INPUT_ITEMS,
+                  })}
+                </span>
+                <span>·</span>
+                <span className="font-semibold text-text-primary">
+                  {t('cropWorkbench.wizardFinalSummary', {
+                    bags: selectedCombo.evalResult.outputBags,
+                    time: formatDuration(selectedCombo.evalResult.fermentMinutes, t),
+                    finish: selectedDeadline.finishClock,
+                  })}
+                </span>
+                <span
+                  className={clsx(
+                    'rounded px-1 font-semibold text-text-primary',
+                    selectedDeadline.fits ? 'bg-success/15' : 'bg-warning/15',
+                  )}
+                >
+                  {selectedDeadline.fits
+                    ? t('cropWorkbench.deadlineFits')
+                    : t('cropWorkbench.deadlineMisses', { time: selectedDeadline.finishClock })}
+                </span>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="secondary" onClick={() => setSelectedComboId(null)}>
+                  {t('cropWorkbench.wizardReselect')}
+                </Button>
+                <Button onClick={() => onApply(selectedCombo.items, selectedCombo.evalResult.outputBags)}>
+                  {t('cropWorkbench.wizardApply')}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {combos.map((combo) => (
+                <button
+                  key={combo.id}
+                  type="button"
+                  onClick={() => setSelectedComboId(combo.id)}
+                  className="block w-full space-y-2 rounded-xl border border-border bg-bg-secondary p-3 text-left transition-colors hover:border-accent/60"
+                >
+                  <span className="flex flex-wrap items-start justify-between gap-2">
+                    <span>
+                      <span className="block text-sm font-bold text-text-primary">
+                        {t(`chrome.crop.combo.${combo.titleKey}`)}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-text-secondary">
+                        {t(`chrome.crop.combo.${combo.noteKey}`)}
+                      </span>
+                    </span>
+                    <span className="rounded-lg border border-accent/45 bg-accent/10 px-2 py-1 text-xs font-semibold text-text-primary">
+                      {t('cropWorkbench.wizardChooseCombo')}
+                    </span>
+                  </span>
+                  <span className="flex flex-wrap gap-1.5">
+                    {combo.items.map((it, i) => {
+                      const mat = FERTILIZER_MATERIALS.find((m) => m.id === it.materialId);
+                      return (
+                        <span key={i} className="rounded-lg border border-border bg-bg-primary px-2 py-0.5 text-xs font-medium text-text-primary">
+                          {mat ? matName(mat) : it.materialId} ({rankLabels[it.rank]}) ×{it.count}
+                        </span>
+                      );
+                    })}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-2 text-caption font-mono text-text-secondary tabular-nums">
+                    <span>
+                      N:{combo.evalResult.totalN} P:{combo.evalResult.totalP} K:
+                      {combo.evalResult.totalK}
+                    </span>
+                    <span>·</span>
+                    <span>
+                      {t('cropWorkbench.comboItemsCount', {
+                        count: combo.evalResult.totalItems,
+                        max: MAX_FERTILIZER_INPUT_ITEMS,
+                      })}
+                    </span>
+                    <span>·</span>
+                    <span className="font-semibold text-text-primary">
+                      {t('cropWorkbench.bagsCount', { count: combo.evalResult.outputBags })}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!selectedCombo && (
+            <div className="flex justify-between">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setSelectedComboId(null);
+                  setStep(2);
+                }}
+                icon={<ArrowLeft className="size-3.5" />}
+              >
+                {t('cropWorkbench.wizardPrev')}
+              </Button>
+            </div>
+          )}
         </div>
-        <div className="min-w-0 space-y-4 @[920px]:col-span-5">
-          <ComboList
-            recommendedCombos={recommendedCombos}
-            effectiveTargetBags={effectiveTargetBags}
-            onApply={setBlendInputs}
-          />
-          <FertilizerReference />
-        </div>
-      </div>
+      )}
     </div>
   );
 }
