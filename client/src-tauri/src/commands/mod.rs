@@ -54,6 +54,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::clear_fishing_stats,
         core_bridge::reset_flick_calibration,
         core_bridge::reset_cast_aim_calibration,
+        core_bridge::get_neighbor_stats,
+        core_bridge::update_neighbor_stats,
         core_bridge::get_harvest_stats,
         core_bridge::clear_harvest_stats,
         core_bridge::delete_stats_account,

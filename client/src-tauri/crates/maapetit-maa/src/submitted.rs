@@ -149,6 +149,12 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Auto-Chat with Neighbor",
     },
     BuiltinTask {
+        key: "npc_visit",
+        entry: "MaaPetit_NpcVisit",
+        zh: "友邻任务",
+        en: "Neighbor visit",
+    },
+    BuiltinTask {
         key: "star_visit",
         entry: "MaaPetit_StarVisit",
         zh: "星空码拜访",

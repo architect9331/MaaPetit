@@ -32,7 +32,7 @@ from .models import GameWindowClosed
 # 基于 1280x720 实机《星布谷地》大地图截图校准的 ROI 常量。
 MAP_HEADER_ROI = (900, 12, 260, 72)  # "区域负荷显示"
 MAP_TABS_ROI = (50, 500, 440, 88)  # "友邻" | "设施" | "房屋"
-MAP_PORTRAITS_ROI = (30, 570, 1020, 125)
+MAP_PORTRAITS_ROI = (30, 570, 1240, 125)
 MAP_PORTRAIT_Y = 628
 MAP_PORTRAIT_XS = (107, 211, 315, 418, 521, 625, 729, 833, 937)
 # 覆盖有亲密度栏的友邻（名字被顶至 y≈315..365）与无亲密度栏的功能 NPC（y≈444..482）。
@@ -56,7 +56,7 @@ MAP_CATEGORY_TRACK_LABELS: dict[str, tuple[str, ...]] = {
 MAP_PORTRAIT_SWIPE_START_X = 880
 MAP_PORTRAIT_SWIPE_END_X = 180
 MAP_PORTRAIT_MAX_PAGES = 5
-MAP_PORTRAIT_DIFF_ROI = (30, MAP_PORTRAIT_Y - 28, 1020, 56)
+MAP_PORTRAIT_DIFF_ROI = (30, MAP_PORTRAIT_Y - 28, 1240, 56)
 MAP_PORTRAIT_SCROLL_MIN_DIFF = 2.5
 MAP_TAB_SWITCH_MAX_ATTEMPTS = 3
 MAP_TAB_RESWITCH_MAX_RETRIES = 2
@@ -341,6 +341,27 @@ def is_map_blocking(
         open_chk = is_map_open if is_map_open_fn is None else is_map_open_fn
         return bool(open_chk(runtime, frame))
     return True
+
+
+def portrait_centers(frame: Frame, horizontal_scale: float = 1.0) -> tuple[int, ...]:
+    """Estimate the strip offset from portrait bottoms on the solid footer."""
+    if not isinstance(frame, np.ndarray) or frame.shape[:2] != (720, 1280):
+        return MAP_PORTRAIT_XS
+    scale = min(1.0, max(0.4, horizontal_scale))
+    bg = np.median(frame[675:695:3, ::5], axis=(0, 1))
+    band = np.linalg.norm(frame[643:657] - bg, axis=2)
+    mask = (band > 30).sum(axis=0) > 3
+    edges = np.flatnonzero(np.diff(np.r_[False, mask, False]))
+    centers = [round(float(x + end) / (2 * scale)) for x, end in zip(edges[::2], edges[1::2])
+               if 20 * scale <= end - x <= 96 * scale]
+    # A partially swiped last page may start with a clipped left portrait.
+    if len(centers) >= 3:
+        return tuple(centers)
+    return MAP_PORTRAIT_XS
+
+
+def portrait_bar_full(occupied, horizontal_scale: float = 1.0) -> bool:
+    return any(x in MAP_PORTRAIT_XS[-2:] or x * horizontal_scale >= 1130 for x in occupied)
 
 
 def slot_has_portrait(
@@ -846,6 +867,8 @@ def select_map_target(
     slot_has_portrait_fn: Callable[[Any, int], bool] | None = None,
     load_bgr_fn: Callable[[str], Frame | None] | None = None,
     match_template_fn: Callable[..., tuple[int, int, float] | None] | None = None,
+    portrait_only: bool = False,
+    on_portrait: Callable[[Frame, int, str], None] | None = None,
     npc_templates: dict[str, str] | None = None,
     dedupe_names_fn: Callable[[str, tuple[str, ...]], tuple[str, ...]] | None = None,
     prescale_template: bool = True,
@@ -886,7 +909,7 @@ def select_map_target(
     tpl_rel = next((tpl_map[n] for n in names if n in tpl_map), None)
     tpl_use: Frame | None = None
     matcher = _default_match_template if match_template_fn is None else match_template_fn
-    portrait_roi = MAP_PORTRAITS_ROI if hs >= 0.999 else left_scaled_roi(MAP_PORTRAITS_ROI, hs)
+    portrait_roi = MAP_PORTRAITS_ROI
     if tpl_rel:
         loader = _default_load_bgr if load_bgr_fn is None else load_bgr_fn
         tpl = loader(tpl_rel)
@@ -1001,6 +1024,8 @@ def select_map_target(
                         runtime, check, names, category=category,
                     )
                     if matched:
+                        if on_portrait:
+                            on_portrait(frame, round(hit[0] / hs), target_name)
                         tab_confirmed = True
                         return (True, _build_diag(found=True))
                     template_rejected = True
@@ -1028,11 +1053,11 @@ def select_map_target(
                             break
 
             scan_frame = runtime.capture() if (tpl_clicked_on_page or frame is None) else frame
-            occupied = [sx for sx in MAP_PORTRAIT_XS if portrait_chk(scan_frame, sx)]
+            occupied = [sx for sx in portrait_centers(scan_frame, hs) if portrait_chk(scan_frame, sx)]
             page_names: list[str] = []
             last_check: Any = None
 
-            for sx in occupied:
+            for sx in (() if portrait_only else occupied):
                 if getattr(runtime, "stopped", False):
                     stop_reason = "stopped"
                     break
@@ -1047,6 +1072,8 @@ def select_map_target(
                 matched, disp_name, name_cat = _read_selected_card(
                     runtime, check, names, category=category,
                 )
+                if on_portrait and disp_name and name_cat in (None, category):
+                    on_portrait(scan_frame, sx, disp_name)
                 if disp_name:
                     page_names.append(disp_name)
                     if disp_name not in seen_names_set:
@@ -1085,7 +1112,7 @@ def select_map_target(
                 break
             page_seen_set.update(page_names)
 
-            has_tail_portrait = any(sx in occupied for sx in MAP_PORTRAIT_XS[-2:])
+            has_tail_portrait = portrait_bar_full(occupied, hs)
             if not has_tail_portrait:
                 stop_reason = (
                     "tab_not_found"
@@ -1185,6 +1212,9 @@ def start_map_tracking(
     already_tracking_fn: Callable[[Any, Any, str], bool] | None = None,
     load_bgr_fn: Callable[[str], Frame | None] | None = None,
     match_template_fn: Callable[..., tuple[int, int, float] | None] | None = None,
+    portrait_only: bool = False,
+    before_tracking: Callable[[Frame], bool] | None = None,
+    on_portrait: Callable[[Frame, int, str], None] | None = None,
     npc_templates: dict[str, str] | None = None,
     dedupe_names_fn: Callable[[str, tuple[str, ...]], tuple[str, ...]] | None = None,
 ) -> bool:
@@ -1218,6 +1248,8 @@ def start_map_tracking(
         slot_has_portrait_fn=slot_has_portrait_fn,
         load_bgr_fn=load_bgr_fn,
         match_template_fn=match_template_fn,
+        portrait_only=portrait_only,
+        on_portrait=on_portrait,
         npc_templates=npc_templates,
         dedupe_names_fn=deduper,
     )
@@ -1234,6 +1266,9 @@ def start_map_tracking(
 
     # 若目标已在追踪中，按钮文字为「取消寻找」——严禁误点取消。
     btn_frame = runtime.capture()
+    if before_tracking is not None and not before_tracking(btn_frame):
+        close_map_safe(runtime, prefer_vk_m=prefer_vk_m_close, is_map_open_fn=open_chk, overlay_fn=overlay_fn)
+        return False
     jp_tracking = japanese_tracking_start(runtime, btn_frame)
     if jp_tracking is False:
         close_map_safe(runtime, prefer_vk_m=prefer_vk_m_close, is_map_open_fn=open_chk, overlay_fn=overlay_fn)

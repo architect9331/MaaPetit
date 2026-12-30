@@ -5,6 +5,112 @@ use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
 use serde_json::{json, Value};
 use std::path::Path;
 
+/// Expose only the active account's daily entries, never plans or portrait data.
+fn current_neighbor_uid(config: &Path) -> Result<String, String> {
+    let state = read_json(&config.join("account_state.json"))?.unwrap_or_default();
+    Ok(match &state["current_uid"] {
+        Value::String(s) if !s.is_empty() => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => "default".into(),
+    })
+}
+
+fn neighbor_snapshot(store: &Value, uid: &str) -> Value {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut days = store[uid]["days"].clone();
+    if !days.is_object() {
+        days = json!({});
+    }
+    let mut revision = DefaultHasher::new();
+    uid.hash(&mut revision);
+    days.to_string().hash(&mut revision);
+    json!({"days": days, "revision": revision.finish().to_string()})
+}
+
+pub fn get_neighbor_stats() -> Result<Value, String> {
+    let config = get_app_data_dir()?.join("config");
+    let uid = current_neighbor_uid(&config)?;
+    let store = read_json(&config.join("neighbor_visits.json"))?.unwrap_or_default();
+    Ok(neighbor_snapshot(&store, &uid))
+}
+
+#[derive(serde::Deserialize)]
+pub struct NeighborEdit {
+    revision: String,
+    day: String,
+    name: String,
+    task: String,
+    status: String,
+}
+
+pub fn update_neighbor_stats(edit: NeighborEdit) -> Result<Value, String> {
+    edit_neighbor_in(&get_app_data_dir()?.join("config"), edit)
+}
+
+fn edit_neighbor_in(config: &Path, edit: NeighborEdit) -> Result<Value, String> {
+    let stones = edit.name == "热贝尔" && edit.task == "special";
+    let count = match edit.status.as_str() {
+        "完成0次" => Some(0),
+        "完成1次" => Some(1),
+        "完成2次" => Some(2),
+        "完成3次" => Some(3),
+        _ => None,
+    };
+    if !matches!(edit.task.as_str(), "request" | "special" | "chat" | "gift" | "invite")
+        || !(matches!(edit.status.as_str(), "完成" | "未执行") || (stones && count.is_some()))
+    {
+        return Err("无效的互动或状态".into());
+    }
+    // Coordinate with Python's Ledger.update and check the displayed snapshot under lock.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(config.join("neighbor_visits.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.try_lock().map_err(|e| e.to_string())?;
+    let path = config.join("neighbor_visits.json");
+    let uid = current_neighbor_uid(config)?;
+    let mut store = read_json(&path)?.ok_or("找不到日报")?;
+    if neighbor_snapshot(&store, &uid)["revision"] != edit.revision {
+        return Err("记录已变化，请刷新".into());
+    }
+    let row = store.get_mut(&uid)
+        .and_then(|account| account["days"].get_mut(&edit.day))
+        .and_then(|day| day.get_mut(&edit.name))
+        .and_then(Value::as_object_mut)
+        .ok_or("找不到该友邻记录")?;
+    if edit.task == "special" && !row.contains_key("special") {
+        row.insert("special".to_owned(), json!({"status": "未执行"}));
+    }
+    let item = row.get_mut(&edit.task)
+        .filter(|item| item["status"].is_string())
+        .ok_or("找不到该互动记录")?;
+    let (status, reason) = match (edit.task.as_str(), edit.status.as_str()) {
+        ("request", "完成") => ("已接受", "手动标记已接受"),
+        (_, "完成") => ("完成", "手动标记完成"),
+        _ => ("未执行", "手动重置为未执行"),
+    };
+    item["status"] = json!(status);
+    item["reason"] = json!(reason);
+    if stones {
+        if let Some(n) = count {
+            let state = match n {
+                0 => "未执行",
+                3 => "完成",
+                _ => "部分完成",
+            };
+            *item = json!({"status": state, "stone_count": n, "reason": format!("手动标记完成 {n} 次")});
+        } else {
+            *item = json!({"status": status, "reason": reason});
+        }
+    }
+    let bytes = serde_json::to_vec_pretty(&store).map_err(|e| e.to_string())?;
+    write_atomic(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(neighbor_snapshot(&store, &uid))
+}
+
 /// 删除指定 `CN:<uid>` 的钓鱼与收获统计账本，并重置 `account_state.json` 中匹配的当前 UID 记录。
 /// 保留非统计资产（如兑换码记录、衣柜/祈愿存档），避免误删无关数据。
 fn delete_stats_account_in(root: &Path, account_key: &str) -> Result<Value, String> {
@@ -90,6 +196,33 @@ pub async fn delete_stats_account(
 mod tests {
     use super::*;
     use crate::make_temp_root;
+
+    #[test]
+    fn neighbor_edit_is_scoped_and_rejects_stale_updates() {
+        let root = make_temp_root("neighbor_edit");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("neighbor_visits.json");
+        let original = json!({"default":{"days":{"2026-12-30":{"云果":{
+            "gift":{"status":"待核实"},"chat":{"status":"完成"}}}},"plan":{"keep":true}}});
+        std::fs::write(&path, original.to_string()).unwrap();
+        let change = |snapshot: &Value, status: &str| NeighborEdit {
+            revision: snapshot["revision"].as_str().unwrap().into(),
+            day: "2026-12-30".into(),
+            name: "云果".into(),
+            task: "gift".into(),
+            status: status.into(),
+        };
+        let old = neighbor_snapshot(&original, "default");
+        let done = edit_neighbor_in(&root, change(&old, "完成")).unwrap();
+        assert_eq!(done["days"]["2026-12-30"]["云果"]["gift"]["status"], "完成");
+        assert!(edit_neighbor_in(&root, change(&old, "未执行")).is_err());
+        edit_neighbor_in(&root, change(&done, "未执行")).unwrap();
+        let saved = read_json(&path).unwrap().unwrap();
+        let row = &saved["default"]["days"]["2026-12-30"]["云果"];
+        assert_eq!(row["gift"]["status"], "未执行");
+        assert_eq!(row["chat"]["status"], "完成");
+        assert_eq!(saved["default"]["plan"], original["default"]["plan"]);
+    }
 
     #[test]
     fn delete_stats_account_removes_ledgers_resets_current_uid_and_keeps_unrelated_state() {

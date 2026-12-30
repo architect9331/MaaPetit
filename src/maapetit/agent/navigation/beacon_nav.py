@@ -796,7 +796,7 @@ class BeaconNavigator:
             scale_x=hs,
         )
 
-    def detect_target_interact(self, frame: Frame, target_name: str) -> bool:
+    def detect_target_interact(self, frame: Frame, target_name: str, *, exact: bool = False) -> bool:
         """True when `[F] <target_name>` interaction capsule is visible."""
         if self._f_tpl is None:
             return False
@@ -819,6 +819,10 @@ class BeaconNavigator:
             return True
         # Match full name or 2-char slice for mild OCR noise tolerance (e.g. 艾莎莎尼 -> 莎莎尼).
         keywords: list[str] = list(resident_name_candidates(target_name))
+        if exact:
+            return self.runtime.find_text(
+                tuple(keywords), roi=pill_roi, frame=frame, anchor="world", exact=True,
+            ) is not None
         if len(target_name) >= 3:
             keywords.append(target_name[:2])
             keywords.append(target_name[-2:])

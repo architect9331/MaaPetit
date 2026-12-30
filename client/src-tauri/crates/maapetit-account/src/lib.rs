@@ -36,7 +36,7 @@ pub use ingredient_groups::{get_ingredient_groups, update_ingredient_groups};
 pub use redeem_codes::{get_redeem_codes_state, set_redeem_code_status};
 pub use report_stats::{FishingMetric, FishingReportStats, FishingStop};
 pub use sessions::{FishingRun, track_fishing_run};
-pub use stats_query::delete_stats_account;
+pub use stats_query::{delete_stats_account, get_neighbor_stats, update_neighbor_stats, NeighborEdit};
 pub use wishlist::{get_wishlist, update_wishlist};
 
 /// Reserve a new directory atomically even when tests share a process or a PID is reused.
