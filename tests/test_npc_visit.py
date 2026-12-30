@@ -178,13 +178,19 @@ def test_visit_options_are_opt_in():
     options = data["option"]
     assert len(choices) == len(names) == 10
     assert {c["name"] for c in choices} == {k.removeprefix("NpcVisit_Row_") for k in options if k.startswith("NpcVisit_Row_")}
+    zh = json.loads((root / "resource/i18n/zh_cn.json").read_text("utf8"))
     for case in choices:
         call_key = "NpcVisit_Call_" + case["name"]
         assert call_key not in case["option"]
         assert all(m["option"].count(call_key) == 1 for m in options["NpcVisit_EditMatrix"]["cases"])
         assert options[call_key]["default_case"] == "unset"
         _, real_name, nickname = options[call_key]["cases"]
-        assert RESIDENT_ADDRESS[real_name["label"]][0] == nickname["label"]
+        assert real_name["label"] == case["label"]
+        name, alias = (zh[c["label"].removeprefix("$")] for c in (real_name, nickname))
+        assert RESIDENT_ADDRESS[name][0] == alias
+        for entry, expected in ((real_name, name), (nickname, alias)):
+            params = entry["pipeline_override"]["MaaPetit_NpcVisit"]["custom_action_param"]
+            assert params["visit_call_names"] == {case["name"]: expected}
         row = options["NpcVisit_Row_" + case["name"]]
         available = any(c["name"] == "special" for c in row["cases"])
         assert ("NpcVisit_Special" in case["option"]) == available

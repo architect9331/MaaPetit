@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { SearchableSelect } from './ui/SearchableSelect';
 import type { OptionDefinition, OptionValue } from '@/types/interface';
@@ -71,6 +72,7 @@ export function NeighborGiftSelect({ options, ...props }: GiftSelectProps) {
 }
 
 function Gift({ id, name, options, values, put, text, disabled }: Props & { id: string; name: string }) {
+  const { t } = useTranslation();
   const send = 'NpcVisit_Send_' + id;
   const pick = 'NpcVisit_Pick_' + id;
   const manual = 'NpcVisit_Name_' + id;
@@ -138,10 +140,10 @@ function Gift({ id, name, options, values, put, text, disabled }: Props & { id: 
           </label>
           <div className="flex justify-end gap-2">
             <button type="button" className="mp-btn" onClick={() => dialog.current?.close()}>
-              {text('$option.NpcVisit_Cancel')}
+              {t('neighborVisit.cancel')}
             </button>
             <button type="submit" className="mp-btn mp-btn-primary" disabled={!draft.trim() || disabled}>
-              {text('$option.NpcVisit_Confirm')}
+              {t('neighborVisit.confirm')}
             </button>
           </div>
         </form>
@@ -151,6 +153,7 @@ function Gift({ id, name, options, values, put, text, disabled }: Props & { id: 
 }
 
 export function NeighborVisitEditor(props: Props) {
+  const { t } = useTranslation();
   const {options, values, put, text, disabled, basePath, single} = props;
   const mode = values.NpcVisit_EditMatrix;
   const matrix = mode?.type === 'switch' && mode.value;
@@ -177,8 +180,14 @@ export function NeighborVisitEditor(props: Props) {
 
   // The visit runner reads this same ordered array, not JSON object key order.
   const targets = options.NpcVisit_Target;
-  const rowKeys = targets && (!targets.type || targets.type === 'select')
-    ? targets.cases.map(c => 'NpcVisit_Row_' + c.name).filter(key => options[key]?.type === 'checkbox')
+  const rows = targets && (!targets.type || targets.type === 'select')
+    ? targets.cases.flatMap(c => {
+        const key = 'NpcVisit_Row_' + c.name;
+        if (options[key]?.type !== 'checkbox') return [];
+        const visit = c.pipeline_override?.MaaPetit_NpcVisit as
+          { custom_action_param?: { target_mode?: string } } | undefined;
+        return [{ key, id: c.name, targetName: visit?.custom_action_param?.target_mode ?? c.name }];
+      })
     : [];
   const target = values.NpcVisit_Target;
   const selectedId = target?.type === 'select' ? target.caseName : 'yunguo';
@@ -217,19 +226,18 @@ export function NeighborVisitEditor(props: Props) {
           (matrix===flag ? 'bg-bg-primary text-accent shadow-sm' : 'text-text-secondary')}
         onClick={()=>{
           put('NpcVisit_EditMatrix',{type:'switch',value:flag});
-          if (!flag && target?.type==='select' && !rowKeys.includes('NpcVisit_Row_'+target.caseName))
+          if (!flag && target?.type==='select' && !rows.some(row => row.id === target.caseName))
             put('NpcVisit_Target',{type:'select',caseName:'yunguo'});
-        }}>{text(flag?'$option.NpcVisit_Table':'$option.NpcVisit_Single')}</button>)}
+        }}>{flag ? text('$option.NpcVisit_Table') : t('neighborVisit.single')}</button>)}
     </div>
     <p className="text-xs leading-relaxed text-text-secondary">
-      {text('$option.NpcVisit_Independent')}
+      {t('neighborVisit.independent')}
     </p>
     {options.NpcVisit_Nicknames &&
-      <p className="text-xs leading-relaxed text-text-muted">{text('$option.NpcVisit_Nicknames.hint')}</p>}
+      <p className="text-xs leading-relaxed text-text-muted">{t('neighborVisit.nicknameHint')}</p>}
     {!matrix ? <>{single}{addressFields(selectedId)}</> : <>
       <p className="text-xs text-text-muted">{text('$option.NpcVisit_EditMatrix.description')}</p>
-      {rowKeys.map(key=>{
-        const id=key.slice('NpcVisit_Row_'.length);
+      {rows.map(({key, id, targetName}) => {
         const row=options[key], state=values[key];
         if(row.type!=='checkbox') return null;
         const name=text(row.label || id);
@@ -237,13 +245,15 @@ export function NeighborVisitEditor(props: Props) {
         const special=row.cases.find(c=>c.name==='special');
         const toggle=(task:string, enabled:boolean)=>put(key,{type:'checkbox',caseNames:
           enabled?[...selected,task]:selected.filter(k=>k!==task)});
-        const person=people[name];
+        const abilityName = special?.label ? text(special.label) : t('neighborVisit.noActivity');
+        // The ledger uses the in-game target, independent of the UI language.
+        const person = people[id] ?? people[targetName];
         return <section key={key} aria-label={name} className="space-y-2 rounded-xl border border-border bg-bg-secondary p-2.5">
           <div className="flex items-center gap-2 text-sm">
             {person?.avatar && <img className="size-7 rounded-full" alt="" src={'data:image/jpeg;base64,'+person.avatar}/>}
             <strong className="font-semibold">{name}</strong>
-            <label className="ml-auto flex items-center gap-1.5 text-xs text-text-secondary">{text('$option.NpcVisit_Bond')}
-              <input aria-label={name+' '+text('$option.NpcVisit_Bond')} className="w-10 rounded-md bg-bg-tertiary py-1 text-center"
+            <label className="ml-auto flex items-center gap-1.5 text-xs text-text-secondary">{t('neighborVisit.bond')}
+              <input aria-label={name+' '+t('neighborVisit.bond')} className="w-10 rounded-md bg-bg-tertiary py-1 text-center"
                 disabled={disabled} inputMode="numeric" maxLength={2} placeholder={person?.level || '—'}
                 value={edits[id] || ''} onChange={e=>{
                   if(!/^[0-9]{0,2}$/.test(e.target.value)) return;
@@ -257,8 +267,8 @@ export function NeighborVisitEditor(props: Props) {
             <Toggle title={text('$option.NpcVisit_Mode.chat')} active={selected.includes('chat')}
               change={v=>toggle('chat',v)} disabled={disabled}/>
             <Gift {...props} id={id} name={name}/>
-            <div className="grid" title={text('$option.NpcVisit_Special.label') + ' · ' + text(special?.label || '$option.NpcVisit_NoActivity')}>
-              <Toggle title={text(special?.label || '$option.NpcVisit_NoActivity')} active={!!special && selected.includes('special')}
+            <div className="grid" title={text('$option.NpcVisit_Special.label') + ' · ' + abilityName}>
+              <Toggle title={abilityName} active={!!special && selected.includes('special')}
                 change={v=>toggle('special',v)} disabled={disabled || !special}/>
             </div>
           </div>

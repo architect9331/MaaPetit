@@ -1,6 +1,7 @@
 """One exit boundary for ordinary completion and explicit retry/advance."""
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent.action import visit_menu
 from maapetit.agent.action.visit_dialogue import NeedsUser
 from maapetit.agent.action.visit_overlay import EXITING_ACTIONS
 from maapetit.agent.task_control import task_time
@@ -13,7 +14,7 @@ def _visit_panel_open(runtime, frame):
 
 def _leave_reply(runtime, frame, state, config):
     """Leaving never starts another activity or guesses an unrecognized reply."""
-    leave = chat._visit_exit_choice(state)
+    leave = visit_menu._visit_exit_choice(state)
     if leave or config is None or config.visit_pause_replies:
         return leave
     if not state.choices or len(state.choices) != len(state.pills) or not all(c.is_pill for c in state.choices):
@@ -61,7 +62,7 @@ def return_to_hud(runtime, detector, config=None, *, ledger=None, overlay=None, 
         modal = chat._find_text_input_cancel_box(runtime, frame) is not None
         if not active():
             return False
-        if chat._stale_frame(runtime):
+        if visit_menu._stale_frame(runtime):
             stable = 0
             continue
         if not modal and not state.in_dialogue and chat._is_main_hud_safe(runtime, frame):
@@ -69,7 +70,7 @@ def return_to_hud(runtime, detector, config=None, *, ledger=None, overlay=None, 
             if stable >= 2:
                 if not active():
                     return False
-                if not chat._stale_frame(runtime):
+                if not visit_menu._stale_frame(runtime):
                     return True
                 stable = 0
             runtime.sleep(0.08)
@@ -111,7 +112,7 @@ def return_to_hud(runtime, detector, config=None, *, ledger=None, overlay=None, 
             deadline = task_time.monotonic() + 18
         if task_time.monotonic() >= deadline:
             return False
-        if chat._stale_frame(runtime):
+        if visit_menu._stale_frame(runtime):
             continue
         if not state.in_dialogue:
             # No dialogue is not sufficient evidence of the overworld. Only
@@ -119,7 +120,7 @@ def return_to_hud(runtime, detector, config=None, *, ledger=None, overlay=None, 
             misses += 1
             if misses >= 8:
                 return False
-            if closes < 2 and _visit_panel_open(runtime, frame) and active() and not chat._stale_frame(runtime):
+            if closes < 2 and _visit_panel_open(runtime, frame) and active() and not visit_menu._stale_frame(runtime):
                 runtime.click(1222, 39, post_delay=0.7)
                 closes += 1
             else:
@@ -129,7 +130,7 @@ def return_to_hud(runtime, detector, config=None, *, ledger=None, overlay=None, 
         if choice:
             signature = chat.visit_dialogue.label(choice.text)
             now = task_time.monotonic()
-            if signature == last_choice and (now - last_click_at < 1 or not chat._visit_exit_choice(state)):
+            if signature == last_choice and (now - last_click_at < 1 or not visit_menu._visit_exit_choice(state)):
                 runtime.sleep(chat.POLL_INTERVAL_S)
                 continue
             attempts = attempts + 1 if signature == last_choice else 1

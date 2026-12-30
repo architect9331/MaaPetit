@@ -6,6 +6,8 @@ import cv2
 import numpy as np
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent.action import visit_menu
+from maapetit.agent.action.visit_controls import click_verified
 from maapetit.agent.action.visit_result import AbilityResult
 from maapetit.agent.action.visit_quiz import run_quiz
 from maapetit.agent.action.visit_stones import run_stones
@@ -86,10 +88,11 @@ def _exchange_doll(runtime, detector, clock, before_submit, config=None, *, on_m
                 continue
             if not before_submit():
                 return False, "已停止兑换"
-            if chat._stale_frame(runtime):
+            clicked = click_verified(runtime, confirm, post_delay=0.8)
+            if clicked is None:
                 ready_frames = 0
                 continue
-            if runtime.click_box(confirm, post_delay=0.8) is False:
+            if not clicked:
                 return False, "兑换提交状态未知，不重复确认"
             break
         elif slots == (True, False) and not enabled and attempts == 1:
@@ -127,7 +130,7 @@ def _advance_doll_dialogue(runtime, detector, frame, config, clock):
 
 SPECIAL_STEPS = {
     name: (words[0], "我来选一个") if name == "多杰朗" else (words[0],)
-    for name, words in chat.ABILITY_KEYWORDS.items()
+    for name, words in visit_menu.ABILITY_KEYWORDS.items()
 }
 
 
@@ -165,17 +168,17 @@ def _icon_entry(runtime, frame, state, target):
         labels = [chat.visit_dialogue.label(c.text) for c in state.choices
                   if y <= c.box[1] + c.box[3] // 2 <= y + h]
         fragments = ("帽", "买") if target == "多杰朗" else ("猜", "石")
-        if any(label and (any(w in label for w in chat._ENTRY_BLOCKERS)
+        if any(label and (any(w in label for w in visit_menu._ENTRY_BLOCKERS)
                           or not any(w in label for w in fragments)) for label in labels):
             continue
-        matches.append(chat.ChoiceItem(chat.ABILITY_KEYWORDS[target][0], box))
+        matches.append(chat.ChoiceItem(visit_menu.ABILITY_KEYWORDS[target][0], box))
     return matches[0] if len(matches) == 1 else None
 
 
 def _open_special(runtime, detector, config, clock, target, before_submit):
     """Select each dialogue choice once, after verifying the speaker."""
     verified = False
-    keywords = chat.ABILITY_KEYWORDS[target]
+    keywords = visit_menu.ABILITY_KEYWORDS[target]
 
     def entry_icon(frame, state):
         return _icon_entry(runtime, frame, state, target)
@@ -203,7 +206,7 @@ def _open_special(runtime, detector, config, clock, target, before_submit):
                 return False, "任务已停止"
             entry = None
             if verified and step in ("我有事找你", keywords[0]):
-                entry = chat._unique_entry(state.choices, keywords) or _icon_entry(runtime, frame, state, target)
+                entry = visit_menu._unique_entry(state.choices, keywords) or _icon_entry(runtime, frame, state, target)
             if step == "我有事找你":
                 if entry:
                     # Already in the submenu. Recheck the entry on a fresh frame.
@@ -216,10 +219,12 @@ def _open_special(runtime, detector, config, clock, target, before_submit):
             if verified and len(choices) == 1:
                 if step == "我来选一个" and not before_submit():
                     return False, "已停止购买"
-                if chat._stale_frame(runtime):
+                clicked = click_verified(runtime, choices[0].box, post_delay=chat.CHOICE_CLICK_DELAY_S)
+                if clicked is None:
+                    verified = False
                     continue
                 runtime.log(f"【{target}】{choices[0].text}")
-                if runtime.click_box(choices[0].box, post_delay=chat.CHOICE_CLICK_DELAY_S) is False:
+                if not clicked:
                     return False, f"未确认点击「{step}」，停止友邻能力"
                 break
             runtime.sleep(chat.POLL_INTERVAL_S)

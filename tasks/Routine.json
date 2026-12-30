@@ -589,7 +589,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -601,7 +601,7 @@
         },
         {
           "name": "building_暖黄新草盆栽",
-          "label": "暖黄新草盆栽（不分类） · 12",
+          "label": "$option.NpcVisit_Gift.item_1680",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -624,7 +624,7 @@
         },
         {
           "name": "love_苹果",
-          "label": "苹果 · 2",
+          "label": "$option.NpcVisit_Gift.item_30161",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -636,7 +636,7 @@
         },
         {
           "name": "love_竹子",
-          "label": "竹子 · 5",
+          "label": "$option.NpcVisit_Gift.item_30109",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -648,7 +648,7 @@
         },
         {
           "name": "love_竹香苹果冰",
-          "label": "竹香苹果冰 · 估算 32.4",
+          "label": "$option.NpcVisit_Gift.item_2010056",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -660,7 +660,7 @@
         },
         {
           "name": "love_外婆菜饭",
-          "label": "外婆菜饭 · 估算 73.2",
+          "label": "$option.NpcVisit_Gift.item_2010062",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -736,7 +736,7 @@
         },
         {
           "name": "building_朱顶红盆栽",
-          "label": "朱顶红盆栽 · 12",
+          "label": "$option.NpcVisit_Gift.item_1925",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -748,7 +748,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -771,7 +771,7 @@
         },
         {
           "name": "love_杂草",
-          "label": "杂草 · 1",
+          "label": "$option.NpcVisit_Gift.item_50000",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -783,7 +783,7 @@
         },
         {
           "name": "love_云朵小饼干",
-          "label": "云朵小饼干 · 估算 32.4",
+          "label": "$option.NpcVisit_Gift.item_2010322",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -795,7 +795,7 @@
         },
         {
           "name": "love_毛绒天空玩偶",
-          "label": "毛绒天空玩偶 · 84",
+          "label": "$option.NpcVisit_Gift.item_1861",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -807,7 +807,7 @@
         },
         {
           "name": "love_眠月睡袍",
-          "label": "眠月睡袍",
+          "label": "$option.NpcVisit_Gift.item_1160515",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -883,7 +883,7 @@
         },
         {
           "name": "building_旷野木栅栏",
-          "label": "旷野木栅栏 · 4",
+          "label": "$option.NpcVisit_Gift.item_1836",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -895,7 +895,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -918,7 +918,7 @@
         },
         {
           "name": "love_独角仙米面包",
-          "label": "独角仙米面包 · 估算 32.4",
+          "label": "$option.NpcVisit_Gift.item_2010057",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -930,7 +930,7 @@
         },
         {
           "name": "love_独角仙",
-          "label": "独角仙 · 36",
+          "label": "$option.NpcVisit_Gift.item_44052",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -942,7 +942,7 @@
         },
         {
           "name": "love_黄金大兜丸雕像",
-          "label": "黄金大兜丸雕像 · 42",
+          "label": "$option.NpcVisit_Gift.item_1599",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -954,7 +954,7 @@
         },
         {
           "name": "love_野趣犬屋",
-          "label": "野趣犬屋 · 84",
+          "label": "$option.NpcVisit_Gift.item_1413",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1030,7 +1030,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1042,7 +1042,7 @@
         },
         {
           "name": "building_暖黄新草盆栽",
-          "label": "暖黄新草盆栽（不分类） · 12",
+          "label": "$option.NpcVisit_Gift.item_1680",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1065,7 +1065,7 @@
         },
         {
           "name": "love_冬虫夏草煲",
-          "label": "冬虫夏草煲 · 估算 34.8",
+          "label": "$option.NpcVisit_Gift.item_2010059",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1077,7 +1077,7 @@
         },
         {
           "name": "love_牧流云制帽箱",
-          "label": "牧流云制帽箱 · 108",
+          "label": "$option.NpcVisit_Gift.item_1629",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1153,7 +1153,7 @@
         },
         {
           "name": "building_朱顶红盆栽",
-          "label": "朱顶红盆栽 · 12",
+          "label": "$option.NpcVisit_Gift.item_1925",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1165,7 +1165,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1188,7 +1188,7 @@
         },
         {
           "name": "love_专业放映机",
-          "label": "专业放映机 · 78",
+          "label": "$option.NpcVisit_Gift.item_2532",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1200,7 +1200,7 @@
         },
         {
           "name": "love_桃林侠风木人桩",
-          "label": "桃林侠风木人桩 · 96",
+          "label": "$option.NpcVisit_Gift.item_2235",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1212,7 +1212,7 @@
         },
         {
           "name": "love_桃林侠风梅花桩",
-          "label": "桃林侠风梅花桩 · 96",
+          "label": "$option.NpcVisit_Gift.item_2236",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1288,7 +1288,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1300,7 +1300,7 @@
         },
         {
           "name": "building_暖黄新草盆栽",
-          "label": "暖黄新草盆栽（不分类） · 12",
+          "label": "$option.NpcVisit_Gift.item_1680",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1323,7 +1323,7 @@
         },
         {
           "name": "love_轰炸大菇肉",
-          "label": "轰炸大菇肉 · 估算 63.6",
+          "label": "$option.NpcVisit_Gift.item_2010058",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1335,7 +1335,7 @@
         },
         {
           "name": "love_流金石",
-          "label": "流金石 · 150",
+          "label": "$option.NpcVisit_Gift.item_30131",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1411,7 +1411,7 @@
         },
         {
           "name": "building_朱顶红盆栽",
-          "label": "朱顶红盆栽 · 12",
+          "label": "$option.NpcVisit_Gift.item_1925",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1423,7 +1423,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1446,7 +1446,7 @@
         },
         {
           "name": "love_得闲茶炉",
-          "label": "得闲茶炉 · 60",
+          "label": "$option.NpcVisit_Gift.item_2289",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1458,7 +1458,7 @@
         },
         {
           "name": "love_地三鲜",
-          "label": "地三鲜 · 估算 81.6",
+          "label": "$option.NpcVisit_Gift.item_2010075",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1470,7 +1470,7 @@
         },
         {
           "name": "love_鹤长生书法组",
-          "label": "鹤长生书法组 · 84",
+          "label": "$option.NpcVisit_Gift.item_2417",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1482,7 +1482,7 @@
         },
         {
           "name": "love_迎客松种子",
-          "label": "迎客松种子",
+          "label": "$option.NpcVisit_Gift.item_50367",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1558,7 +1558,7 @@
         },
         {
           "name": "building_旷野木栅栏",
-          "label": "旷野木栅栏 · 4",
+          "label": "$option.NpcVisit_Gift.item_1836",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1570,7 +1570,7 @@
         },
         {
           "name": "building_朱顶红盆栽",
-          "label": "朱顶红盆栽 · 12",
+          "label": "$option.NpcVisit_Gift.item_1925",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1582,7 +1582,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1605,7 +1605,7 @@
         },
         {
           "name": "love_手作虎斑猫玩偶",
-          "label": "手作虎斑猫玩偶 · 58",
+          "label": "$option.NpcVisit_Gift.item_1666",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1617,7 +1617,7 @@
         },
         {
           "name": "love_黄花仙人球盆栽",
-          "label": "黄花仙人球盆栽 · 70",
+          "label": "$option.NpcVisit_Gift.item_1528",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1629,7 +1629,7 @@
         },
         {
           "name": "love_落日原风滚草",
-          "label": "落日原风滚草 · 78",
+          "label": "$option.NpcVisit_Gift.item_2121",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1641,7 +1641,7 @@
         },
         {
           "name": "love_拾穗麦草垛",
-          "label": "拾穗麦草垛 · 139",
+          "label": "$option.NpcVisit_Gift.item_1584",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1653,7 +1653,7 @@
         },
         {
           "name": "love_骄阳橙运动鞋",
-          "label": "骄阳橙运动鞋",
+          "label": "$option.NpcVisit_Gift.item_1160371",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1729,7 +1729,7 @@
         },
         {
           "name": "building_旷野木栅栏",
-          "label": "旷野木栅栏 · 4",
+          "label": "$option.NpcVisit_Gift.item_1836",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1741,7 +1741,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1764,7 +1764,7 @@
         },
         {
           "name": "love_卡拉红汁炖肉",
-          "label": "卡拉红汁炖肉 · 估算 43.2",
+          "label": "$option.NpcVisit_Gift.item_2010068",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1776,7 +1776,7 @@
         },
         {
           "name": "love_有电充电桩",
-          "label": "有电充电桩 · 46",
+          "label": "$option.NpcVisit_Gift.item_1829",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1788,7 +1788,7 @@
         },
         {
           "name": "love_泊光充能书柜",
-          "label": "泊光充能书柜 · 96",
+          "label": "$option.NpcVisit_Gift.item_2128",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1800,7 +1800,7 @@
         },
         {
           "name": "love_泊光启航氛围灯",
-          "label": "泊光启航氛围灯 · 252",
+          "label": "$option.NpcVisit_Gift.item_2129",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1876,7 +1876,7 @@
         },
         {
           "name": "building_旷野木栅栏",
-          "label": "旷野木栅栏 · 4",
+          "label": "$option.NpcVisit_Gift.item_1836",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1888,7 +1888,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1900,7 +1900,7 @@
         },
         {
           "name": "building_暖黄新草盆栽",
-          "label": "暖黄新草盆栽（不分类） · 12",
+          "label": "$option.NpcVisit_Gift.item_1680",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1923,7 +1923,7 @@
         },
         {
           "name": "love_牛油果",
-          "label": "牛油果 · 2",
+          "label": "$option.NpcVisit_Gift.item_30265",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1935,7 +1935,7 @@
         },
         {
           "name": "love_百果甜甜圈",
-          "label": "百果甜甜圈 · 估算 37.2",
+          "label": "$option.NpcVisit_Gift.item_2010323",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1947,7 +1947,7 @@
         },
         {
           "name": "love_果果乐实验箱",
-          "label": "果果乐实验箱 · 108",
+          "label": "$option.NpcVisit_Gift.item_2244",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -1959,7 +1959,7 @@
         },
         {
           "name": "love_时尚黑猫眼墨镜",
-          "label": "时尚黑猫眼墨镜",
+          "label": "$option.NpcVisit_Gift.item_1160575",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2294,7 +2294,7 @@
         },
         {
           "name": "name",
-          "label": "云果",
+          "label": "$option.NpcChat_Target.case.yunguo",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2307,7 +2307,7 @@
         },
         {
           "name": "nickname",
-          "label": "闷果儿",
+          "label": "$option.NpcVisit_Call.nickname.yunguo",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2331,7 +2331,7 @@
         },
         {
           "name": "name",
-          "label": "绵朵莉",
+          "label": "$option.NpcChat_Target.case.mianduoli",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2344,7 +2344,7 @@
         },
         {
           "name": "nickname",
-          "label": "卷卷儿",
+          "label": "$option.NpcVisit_Call.nickname.mianduoli",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2368,7 +2368,7 @@
         },
         {
           "name": "name",
-          "label": "伊佐奇",
+          "label": "$option.NpcChat_Target.case.yizuoqi",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2381,7 +2381,7 @@
         },
         {
           "name": "nickname",
-          "label": "小虎郎",
+          "label": "$option.NpcVisit_Call.nickname.yizuoqi",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2405,7 +2405,7 @@
         },
         {
           "name": "name",
-          "label": "多杰朗",
+          "label": "$option.NpcChat_Target.case.duojielang",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2418,7 +2418,7 @@
         },
         {
           "name": "nickname",
-          "label": "阿朗",
+          "label": "$option.NpcVisit_Call.nickname.duojielang",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2442,7 +2442,7 @@
         },
         {
           "name": "name",
-          "label": "蛮蛮",
+          "label": "$option.NpcChat_Target.case.manman",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2455,7 +2455,7 @@
         },
         {
           "name": "nickname",
-          "label": "阿蛮",
+          "label": "$option.NpcVisit_Call.nickname.manman",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2479,7 +2479,7 @@
         },
         {
           "name": "name",
-          "label": "热贝尔",
+          "label": "$option.NpcChat_Target.case.rebeier",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2492,7 +2492,7 @@
         },
         {
           "name": "nickname",
-          "label": "叛逆小石头",
+          "label": "$option.NpcVisit_Call.nickname.rebeier",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2516,7 +2516,7 @@
         },
         {
           "name": "name",
-          "label": "鹤玉",
+          "label": "$option.NpcChat_Target.case.heyu",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2529,7 +2529,7 @@
         },
         {
           "name": "nickname",
-          "label": "小鹤儿",
+          "label": "$option.NpcVisit_Call.nickname.heyu",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2553,7 +2553,7 @@
         },
         {
           "name": "name",
-          "label": "萨飞里",
+          "label": "$option.NpcChat_Target.case.safeili",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2566,7 +2566,7 @@
         },
         {
           "name": "nickname",
-          "label": "飞耳多",
+          "label": "$option.NpcVisit_Call.nickname.safeili",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2590,7 +2590,7 @@
         },
         {
           "name": "name",
-          "label": "哈佩诺",
+          "label": "$option.NpcChat_Target.case.hapeinuo",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2603,7 +2603,7 @@
         },
         {
           "name": "nickname",
-          "label": "哈尔",
+          "label": "$option.NpcVisit_Call.nickname.hapeinuo",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2627,7 +2627,7 @@
         },
         {
           "name": "name",
-          "label": "缇卡",
+          "label": "$option.NpcChat_Target.case.tika",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2640,7 +2640,7 @@
         },
         {
           "name": "nickname",
-          "label": "毛坨坨",
+          "label": "$option.NpcVisit_Call.nickname.tika",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2941,7 +2941,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2956,7 +2956,7 @@
         },
         {
           "name": "building_暖黄新草盆栽",
-          "label": "暖黄新草盆栽（不分类） · 12",
+          "label": "$option.NpcVisit_Gift.item_1680",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -2986,7 +2986,7 @@
         },
         {
           "name": "love_苹果",
-          "label": "苹果 · 2",
+          "label": "$option.NpcVisit_Gift.item_30161",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3001,7 +3001,7 @@
         },
         {
           "name": "love_竹子",
-          "label": "竹子 · 5",
+          "label": "$option.NpcVisit_Gift.item_30109",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3016,7 +3016,7 @@
         },
         {
           "name": "love_竹香苹果冰",
-          "label": "竹香苹果冰 · 估算 32.4",
+          "label": "$option.NpcVisit_Gift.item_2010056",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3031,7 +3031,7 @@
         },
         {
           "name": "love_外婆菜饭",
-          "label": "外婆菜饭 · 估算 73.2",
+          "label": "$option.NpcVisit_Gift.item_2010062",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3137,7 +3137,7 @@
         },
         {
           "name": "building_朱顶红盆栽",
-          "label": "朱顶红盆栽 · 12",
+          "label": "$option.NpcVisit_Gift.item_1925",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3152,7 +3152,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3182,7 +3182,7 @@
         },
         {
           "name": "love_杂草",
-          "label": "杂草 · 1",
+          "label": "$option.NpcVisit_Gift.item_50000",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3197,7 +3197,7 @@
         },
         {
           "name": "love_云朵小饼干",
-          "label": "云朵小饼干 · 估算 32.4",
+          "label": "$option.NpcVisit_Gift.item_2010322",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3212,7 +3212,7 @@
         },
         {
           "name": "love_毛绒天空玩偶",
-          "label": "毛绒天空玩偶 · 84",
+          "label": "$option.NpcVisit_Gift.item_1861",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3227,7 +3227,7 @@
         },
         {
           "name": "love_眠月睡袍",
-          "label": "眠月睡袍",
+          "label": "$option.NpcVisit_Gift.item_1160515",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3333,7 +3333,7 @@
         },
         {
           "name": "building_旷野木栅栏",
-          "label": "旷野木栅栏 · 4",
+          "label": "$option.NpcVisit_Gift.item_1836",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3348,7 +3348,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3378,7 +3378,7 @@
         },
         {
           "name": "love_独角仙米面包",
-          "label": "独角仙米面包 · 估算 32.4",
+          "label": "$option.NpcVisit_Gift.item_2010057",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3393,7 +3393,7 @@
         },
         {
           "name": "love_独角仙",
-          "label": "独角仙 · 36",
+          "label": "$option.NpcVisit_Gift.item_44052",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3408,7 +3408,7 @@
         },
         {
           "name": "love_黄金大兜丸雕像",
-          "label": "黄金大兜丸雕像 · 42",
+          "label": "$option.NpcVisit_Gift.item_1599",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3423,7 +3423,7 @@
         },
         {
           "name": "love_野趣犬屋",
-          "label": "野趣犬屋 · 84",
+          "label": "$option.NpcVisit_Gift.item_1413",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3529,7 +3529,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3544,7 +3544,7 @@
         },
         {
           "name": "building_暖黄新草盆栽",
-          "label": "暖黄新草盆栽（不分类） · 12",
+          "label": "$option.NpcVisit_Gift.item_1680",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3574,7 +3574,7 @@
         },
         {
           "name": "love_冬虫夏草煲",
-          "label": "冬虫夏草煲 · 估算 34.8",
+          "label": "$option.NpcVisit_Gift.item_2010059",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3589,7 +3589,7 @@
         },
         {
           "name": "love_牧流云制帽箱",
-          "label": "牧流云制帽箱 · 108",
+          "label": "$option.NpcVisit_Gift.item_1629",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3695,7 +3695,7 @@
         },
         {
           "name": "building_朱顶红盆栽",
-          "label": "朱顶红盆栽 · 12",
+          "label": "$option.NpcVisit_Gift.item_1925",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3710,7 +3710,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3740,7 +3740,7 @@
         },
         {
           "name": "love_专业放映机",
-          "label": "专业放映机 · 78",
+          "label": "$option.NpcVisit_Gift.item_2532",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3755,7 +3755,7 @@
         },
         {
           "name": "love_桃林侠风木人桩",
-          "label": "桃林侠风木人桩 · 96",
+          "label": "$option.NpcVisit_Gift.item_2235",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3770,7 +3770,7 @@
         },
         {
           "name": "love_桃林侠风梅花桩",
-          "label": "桃林侠风梅花桩 · 96",
+          "label": "$option.NpcVisit_Gift.item_2236",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3876,7 +3876,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3891,7 +3891,7 @@
         },
         {
           "name": "building_暖黄新草盆栽",
-          "label": "暖黄新草盆栽（不分类） · 12",
+          "label": "$option.NpcVisit_Gift.item_1680",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3921,7 +3921,7 @@
         },
         {
           "name": "love_轰炸大菇肉",
-          "label": "轰炸大菇肉 · 估算 63.6",
+          "label": "$option.NpcVisit_Gift.item_2010058",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -3936,7 +3936,7 @@
         },
         {
           "name": "love_流金石",
-          "label": "流金石 · 150",
+          "label": "$option.NpcVisit_Gift.item_30131",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4042,7 +4042,7 @@
         },
         {
           "name": "building_朱顶红盆栽",
-          "label": "朱顶红盆栽 · 12",
+          "label": "$option.NpcVisit_Gift.item_1925",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4057,7 +4057,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4087,7 +4087,7 @@
         },
         {
           "name": "love_得闲茶炉",
-          "label": "得闲茶炉 · 60",
+          "label": "$option.NpcVisit_Gift.item_2289",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4102,7 +4102,7 @@
         },
         {
           "name": "love_地三鲜",
-          "label": "地三鲜 · 估算 81.6",
+          "label": "$option.NpcVisit_Gift.item_2010075",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4117,7 +4117,7 @@
         },
         {
           "name": "love_鹤长生书法组",
-          "label": "鹤长生书法组 · 84",
+          "label": "$option.NpcVisit_Gift.item_2417",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4132,7 +4132,7 @@
         },
         {
           "name": "love_迎客松种子",
-          "label": "迎客松种子",
+          "label": "$option.NpcVisit_Gift.item_50367",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4238,7 +4238,7 @@
         },
         {
           "name": "building_旷野木栅栏",
-          "label": "旷野木栅栏 · 4",
+          "label": "$option.NpcVisit_Gift.item_1836",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4253,7 +4253,7 @@
         },
         {
           "name": "building_朱顶红盆栽",
-          "label": "朱顶红盆栽 · 12",
+          "label": "$option.NpcVisit_Gift.item_1925",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4268,7 +4268,7 @@
         },
         {
           "name": "building_凉草编织地板",
-          "label": "凉草编织地板 · 12",
+          "label": "$option.NpcVisit_Gift.item_1815",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4298,7 +4298,7 @@
         },
         {
           "name": "love_手作虎斑猫玩偶",
-          "label": "手作虎斑猫玩偶 · 58",
+          "label": "$option.NpcVisit_Gift.item_1666",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4313,7 +4313,7 @@
         },
         {
           "name": "love_黄花仙人球盆栽",
-          "label": "黄花仙人球盆栽 · 70",
+          "label": "$option.NpcVisit_Gift.item_1528",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4328,7 +4328,7 @@
         },
         {
           "name": "love_落日原风滚草",
-          "label": "落日原风滚草 · 78",
+          "label": "$option.NpcVisit_Gift.item_2121",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4343,7 +4343,7 @@
         },
         {
           "name": "love_拾穗麦草垛",
-          "label": "拾穗麦草垛 · 139",
+          "label": "$option.NpcVisit_Gift.item_1584",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4358,7 +4358,7 @@
         },
         {
           "name": "love_骄阳橙运动鞋",
-          "label": "骄阳橙运动鞋",
+          "label": "$option.NpcVisit_Gift.item_1160371",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4464,7 +4464,7 @@
         },
         {
           "name": "building_旷野木栅栏",
-          "label": "旷野木栅栏 · 4",
+          "label": "$option.NpcVisit_Gift.item_1836",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4479,7 +4479,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4509,7 +4509,7 @@
         },
         {
           "name": "love_卡拉红汁炖肉",
-          "label": "卡拉红汁炖肉 · 估算 43.2",
+          "label": "$option.NpcVisit_Gift.item_2010068",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4524,7 +4524,7 @@
         },
         {
           "name": "love_有电充电桩",
-          "label": "有电充电桩 · 46",
+          "label": "$option.NpcVisit_Gift.item_1829",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4539,7 +4539,7 @@
         },
         {
           "name": "love_泊光充能书柜",
-          "label": "泊光充能书柜 · 96",
+          "label": "$option.NpcVisit_Gift.item_2128",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4554,7 +4554,7 @@
         },
         {
           "name": "love_泊光启航氛围灯",
-          "label": "泊光启航氛围灯 · 252",
+          "label": "$option.NpcVisit_Gift.item_2129",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4660,7 +4660,7 @@
         },
         {
           "name": "building_旷野木栅栏",
-          "label": "旷野木栅栏 · 4",
+          "label": "$option.NpcVisit_Gift.item_1836",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4675,7 +4675,7 @@
         },
         {
           "name": "building_裁荷长凳",
-          "label": "裁荷长凳 · 10",
+          "label": "$option.NpcVisit_Gift.item_1969",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4690,7 +4690,7 @@
         },
         {
           "name": "building_暖黄新草盆栽",
-          "label": "暖黄新草盆栽（不分类） · 12",
+          "label": "$option.NpcVisit_Gift.item_1680",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4720,7 +4720,7 @@
         },
         {
           "name": "love_牛油果",
-          "label": "牛油果 · 2",
+          "label": "$option.NpcVisit_Gift.item_30265",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4735,7 +4735,7 @@
         },
         {
           "name": "love_百果甜甜圈",
-          "label": "百果甜甜圈 · 估算 37.2",
+          "label": "$option.NpcVisit_Gift.item_2010323",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4750,7 +4750,7 @@
         },
         {
           "name": "love_果果乐实验箱",
-          "label": "果果乐实验箱 · 108",
+          "label": "$option.NpcVisit_Gift.item_2244",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {
@@ -4765,7 +4765,7 @@
         },
         {
           "name": "love_时尚黑猫眼墨镜",
-          "label": "时尚黑猫眼墨镜",
+          "label": "$option.NpcVisit_Gift.item_1160575",
           "pipeline_override": {
             "MaaPetit_NpcVisit": {
               "custom_action_param": {

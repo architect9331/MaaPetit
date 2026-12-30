@@ -5,6 +5,15 @@ import notifications from './notifications/vi-VN';
 import chromeBundle from './chrome/vi-VN';
 
 export default {
+  neighborVisit: {
+    single: "Một người",
+    cancel: "Hủy",
+    confirm: "OK",
+    bond: "Thân mật",
+    independent: "Trò chuyện, tặng quà và năng lực hàng xóm được thực hiện và ghi kết quả riêng. Nếu bật tặng quà, sau khi trò chuyện thất bại, hệ thống vẫn thử tặng khi an toàn và có thể tiêu hao vật phẩm trong túi.",
+    nicknameHint: "Chỉ giữ cách họ gọi bạn khi khớp với tên đã nhập. Đổi cách gọi họ theo tên thật hoặc biệt danh đã chọn. Nếu tên chưa đặt, khó đọc hoặc lựa chọn lạ, hãy xử lý thủ công. Dùng cửa sổ nổi Windows để thử lại hoặc đánh dấu hoàn tất.",
+    noActivity: "Chưa có",
+  },
   tileArt: {
     title: "Thiết kế gạch",
     admin: "Không thể kéo thả tệp ở chế độ quản trị viên",

@@ -2,6 +2,15 @@ import notifications from './notifications/ja-JP';
 import chromeBundle from './chrome/ja-JP';
 
 export default {
+  neighborVisit: {
+    single: "個別訪問",
+    cancel: "キャンセル",
+    confirm: "決定",
+    bond: "親密度",
+    independent: "会話、プレゼント、ご近所さんの能力は個別に実行し、結果を別々に記録します。プレゼントが有効な場合、会話に失敗しても安全を確認してから贈るため、所持品を消費することがあります。",
+    nicknameHint: "友人があなたを呼ぶ名前は入力と一致する場合のみ維持します。友人を呼ぶときは選択した本名か愛称に切り替えます。該当の呼び名が未設定、読み取り不能、または選択肢が不明な場合、手動対応が必要です。Windows のフローティング画面で再試行または完了を選べます。",
+    noActivity: "なし",
+  },
   tileArt: {
     title: "ビーズアート設計",
     textureError: "タイルの模様を読み込めません。画像または CSV を再度読み込んでください。",

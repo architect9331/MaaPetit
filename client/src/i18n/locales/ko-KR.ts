@@ -2,6 +2,15 @@ import notifications from './notifications/ko-KR';
 import chromeBundle from './chrome/ko-KR';
 
 export default {
+  neighborVisit: {
+    single: "개별 방문",
+    cancel: "취소",
+    confirm: "확인",
+    bond: "친밀도",
+    independent: "대화, 선물, 이웃 능력은 각각 실행하고 결과를 따로 기록합니다. 선물을 켜면 대화에 실패해도 안전을 확인한 후 선물을 시도하며 가방 속 아이템이 소모될 수 있습니다.",
+    nicknameHint: "이웃이 나를 부르는 이름은 입력과 일치할 때만 유지합니다. 이웃의 이름은 선택한 본명이나 별명으로 바꿉니다. 해당 호칭이 없거나 읽을 수 없거나 모르는 선택지가 나오면 직접 처리하세요. Windows 플로팅 창에서 다시 시도하거나 완료로 표시할 수 있습니다.",
+    noActivity: "없음",
+  },
   tileArt: {
     title: "비즈 아트 디자인",
     textureError: "타일 무늬를 불러오지 못했습니다. 이미지나 CSV를 다시 가져오세요.",

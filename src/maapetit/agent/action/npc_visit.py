@@ -23,6 +23,7 @@ from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.navigation import beacon_nav as nav
 from maapetit.agent.navigation import map_session as maps
 from maapetit.agent.registration import agent_action
+from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.task_control import TaskStopped, task_time
 
 EXCLUDED = matrix.EXCLUDED
@@ -375,6 +376,8 @@ class NpcVisitAction(CustomAction):
                 runtime.log(f"【友邻任务】已扫描 {len(names)} 位友邻，不执行互动")
                 return bool(names) and not runtime.stopped and chat._is_main_hud_safe(runtime, runtime.capture())
             visits = _prepare_visits(runtime, ledger, params)
+        except (TaskStopped, GameWindowClosed):
+            raise
         except (ValueError, OSError) as err:
             runtime.log(f"【友邻任务】{err}")
             return False

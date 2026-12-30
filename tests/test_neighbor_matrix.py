@@ -178,6 +178,16 @@ def test_unknown_quiz_image_masks_uid_before_crop(tmp_path, monkeypatch):
 
     monkeypatch.setattr(visit_quiz, "RESOURCE", tmp_path / "resource")
     frame = np.full((720, 1280, 3), 255, np.uint8)
+    mask = visit_quiz.diagnostic_image
+
+    def check_mask(*args, **kwargs):
+        safe, info = mask(*args, **kwargs)
+        # The phone title is outside the quiz crop, so check the full image first.
+        assert not safe[148:196, 96:280].any()
+        assert frame[148:196, 96:280].all()
+        return safe, info
+
+    monkeypatch.setattr(visit_quiz, "diagnostic_image", check_mask)
     visit_quiz._save_unknown(Mock(), frame)
     path, = (tmp_path / "debug/traffic_quiz").glob("*.png")
     image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
@@ -433,3 +443,66 @@ def test_visit_panel_released_on_return_or_stop(monkeypatch, stopped):
     factory.assert_called_once_with(42)
     panel.start.assert_called_once()
     assert panel.closed.is_set() and rt.overlay is None
+
+
+def test_report_reset_releases_map_sync_but_invalidates_old_submission(tmp_path, monkeypatch):
+    from maapetit.agent.action.visit_map_status import sync_card
+
+    monkeypatch.setattr(matrix, "account_state_path", lambda: tmp_path / "account.json")
+    monkeypatch.setattr(matrix, "account", lambda: "test")
+    owner, report = matrix.Ledger(), matrix.Ledger()
+    rt = Mock(stopped=False)
+    assert owner.reserve("云果", "gift")
+    card = ("云果", {"gift": "完成"})
+    sync_card(rt, report, card)
+    assert owner.owns_submission("云果", "gift")
+
+    def manual_reset(data):
+        # Same row as the Rust stats_query manual edit, with reservation cleared.
+        row = data["days"][report.day]["云果"]["gift"]
+        row.update(status="未执行", reason="手动重置为未执行")
+        row.pop("reservation")
+
+    assert report.update(manual_reset)
+    assert not owner.record("云果", "gift", "完成", "old", submitted=True)
+    sync_card(rt, report, card)
+    assert matrix.Ledger().result("云果", "gift") == {"status": "完成", "reason": "地图友邻卡片"}
+
+
+@pytest.mark.parametrize("mode", ["sync_daily", "scan"])
+@pytest.mark.parametrize("error", [visit.TaskStopped, visit.GameWindowClosed])
+def test_neighbor_scan_propagates_cancellation(monkeypatch, mode, error):
+    monkeypatch.setattr(visit, "VisitRuntime", Mock())
+    monkeypatch.setattr(matrix, "Ledger", Mock())
+    monkeypatch.setattr(visit, "_scan_neighbors", Mock(side_effect=error("stop")))
+    with pytest.raises(error, match="stop"):
+        # Test the action boundary before the framework translates cancellation.
+        action = visit.NpcVisitAction()
+        action.run.__wrapped__(action, None, NS(custom_action_param='{"target_mode":"' + mode + '"}'))
+
+
+def test_cannot_open_map_skips_other_portrait_strategies(monkeypatch):
+    from maapetit.agent.action import visit_navigation as nav
+
+    rt = Mock(stopped=False, capture_vertical_scale=1.0, capture_horizontal_scale=1.0)
+    ledger = NS(roster=("云果",), data={}, valid=lambda: True)
+    config = NS(target_name="云果", target_candidates=("云果",))
+    opener = Mock(return_value=False)
+    monkeypatch.setattr(nav.maps, "is_already_tracking_on_hud", lambda *a, **kw: False)
+    monkeypatch.setattr(nav.maps, "open_map", opener)
+    assert not nav.track_neighbor(rt, config, ledger, lambda _: np.zeros((68, 68, 4), np.uint8))
+    opener.assert_called_once_with(rt)
+    rt.sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("reason, attempts", [("map_unavailable", 1), ("portrait_miss", 2)])
+def test_only_retry_map_search_when_map_available(monkeypatch, reason, attempts):
+    from maapetit.agent.action import visit_navigation as nav
+
+    rt = Mock(stopped=False, capture_vertical_scale=1.0, capture_horizontal_scale=1.0)
+    ledger = NS(roster=("云果",), data={}, valid=lambda: True)
+    config = NS(target_name="云果", target_candidates=("云果",))
+    tracker = Mock(return_value=False, last_failure_reason=reason)
+    monkeypatch.setattr(nav.maps, "start_map_tracking", tracker)
+    assert not nav.track_neighbor(rt, config, ledger, lambda _: np.zeros((68, 68, 4), np.uint8))
+    assert tracker.call_count == attempts

@@ -132,6 +132,13 @@ def track_neighbor(runtime, config, ledger, handbook_image, tasks=()):
         yield None, None, "回退地图名牌识别"
 
     unnecessary = False
+    open_failed = False
+
+    def open_once(rt):
+        # The shared opener already handles loading, dialogue and map-key retries.
+        nonlocal open_failed
+        open_failed = not maps.open_map(rt)
+        return not open_failed
 
     def check_daily(frame):
         nonlocal unnecessary
@@ -158,13 +165,17 @@ def track_neighbor(runtime, config, ledger, handbook_image, tasks=()):
             if runtime.stopped or not ledger.valid():
                 return False
             runtime.log(f"【{target}】{message}")
+            chat._clear_tracker_failure_reason(maps.start_map_tracking)
             tracked = maps.start_map_tracking(
                 runtime, config.target_name, aliases=tuple(config.target_candidates), category="友邻",
+                open_map_fn=open_once,
                 npc_templates={config.target_name: target} if template is not None else None,
                 load_bgr_fn=(lambda _: template) if template is not None else None,
                 before_tracking=check_daily, on_portrait=remember, portrait_only=template is not None, match_template_fn=matcher,
             )
-            if tracked or unnecessary or template is None or runtime.stopped:
+            if tracked or unnecessary or open_failed or template is None or runtime.stopped:
+                break
+            if chat._read_tracker_failure_reason(maps.start_map_tracking) in chat.MAP_OPEN_FAILED_REASONS:
                 break
             runtime.sleep(0.6)
     except (TaskStopped, chat.GameWindowClosed):

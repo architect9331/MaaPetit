@@ -7,6 +7,8 @@ from functools import lru_cache
 import cv2
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent.action import visit_menu
+from maapetit.agent.action.visit_controls import click_verified
 from maapetit.agent.action.visit_result import AbilityResult
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.diagnostics import diagnostic_image
@@ -93,7 +95,7 @@ def run_quiz(runtime, detector, clock, before_submit, config=None, *, on_menu=No
         hits = runtime.ocr(frame=frame, roi=(760, 40, 520, 610), anchor="natural")
         if runtime.stopped:
             break
-        if chat._stale_frame(runtime):
+        if visit_menu._stale_frame(runtime):
             continue
         learned = _panel_button(hits, "我学会了")
         if learned:
@@ -103,7 +105,7 @@ def run_quiz(runtime, detector, clock, before_submit, config=None, *, on_menu=No
             result.observe(frame, roi=(165, 20, 580, 210))
             if dismiss_attempts >= 2 or clock() < dismiss_after:
                 continue
-            if runtime.stopped or chat._stale_frame(runtime):
+            if runtime.stopped or visit_menu._stale_frame(runtime):
                 continue
             dismiss_attempts += 1
             runtime.click_box(learned, post_delay=0.6)
@@ -121,7 +123,7 @@ def run_quiz(runtime, detector, clock, before_submit, config=None, *, on_menu=No
             if answer and previous == (answer[0], answer[2]):
                 if not before_submit():
                     return False, "已停止答题"
-                if chat._stale_frame(runtime):
+                if visit_menu._stale_frame(runtime):
                     previous = None
                     continue
                 box = answer[1]
@@ -133,7 +135,11 @@ def run_quiz(runtime, detector, clock, before_submit, config=None, *, on_menu=No
             else:
                 previous = (answer[0], answer[2]) if answer else None
                 continue
-            if not runtime.click_box(box, post_delay=0.8):
+            clicked = click_verified(runtime, box, post_delay=0.8)
+            if clicked is None:
+                previous = seen_at = submitted = None
+                continue
+            if not clicked:
                 return False, "问答点击状态未知，不重复提交"
             runtime.log(f"【哈佩诺】{submitted}")
             deadline = clock() + 35

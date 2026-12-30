@@ -121,6 +121,10 @@ def build():
 def gift_options(targets, data):
     """Generate native nested controls for each named recipient."""
     options = {}
+    # The case names and action parameters are persisted in user settings.
+    # Only labels use the handbook IDs and the interface language dictionary.
+    ids = {g["name"]: g["itemId"] for npc in load("neighbors") for g in npc["gifts"]["love"]}
+    ids.update({i["name"]: i["id"] for i in load("furniture")["items"] if i["name"] in PRIORITY})
     priority = data["priority"]
 
     def override(**params):
@@ -146,12 +150,9 @@ def gift_options(targets, data):
             "cases": [enabled, choice("No", "$option.common.off", visit_gift=False)],
         }
         cases = [choice("budget", "$option.NpcVisit_Strategy.budget", gift_strategy="budget")]
+
         def label(item):
-            price = prefs.get("prices", {}).get(item)
-            title = f"{item}（不分类）" if item in data["unfiltered_furniture"] else item
-            if item in prefs.get("estimated", {}):
-                return f"{title} · 估算 {price:g}"
-            return title if price is None else f"{title} · {price}"
+            return f"$option.NpcVisit_Gift.item_{ids[item]}"
 
         for item in buildings:
             cases.append(choice("building_" + item, label(item), gift_strategy="building", gift_name=item))
@@ -179,6 +180,11 @@ def configure_matrix(options):
     children = []
     for target in options["NpcVisit_Target"]["cases"]:
         key = target["name"]
+        for case in options["NpcVisit_Call_" + key]["cases"]:
+            if case["name"] == "name":
+                case["label"] = target["label"]
+            elif case["name"] == "nickname":
+                case["label"] = "$option.NpcVisit_Call.nickname." + key
         row = "NpcVisit_Row_" + key
         if row not in options:
             continue
@@ -214,11 +220,47 @@ def update_tasks(data):
     options = document["option"]
     options.update(gift_options(options["NpcVisit_Target"]["cases"], data))
     configure_matrix(options)
-    path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+    # Preserve hand-formatted tasks and options outside the generated visit block.
+    original = path.read_text(encoding="utf8")
+    start = original.index('    "NpcVisit_Target": {')
+    end = original.index('    "NpcChat_Target": {', start)
+    generated = json.dumps(document, ensure_ascii=False, indent=2)
+    block = generated[generated.index('    "NpcVisit_Target": {'):generated.index('    "NpcChat_Target": {')]
+    updated = original[:start] + block + original[end:]
+    if json.loads(updated) != document:
+        raise ValueError("Neighbor options must form a single block before NpcChat_Target")
+    path.write_text(updated, encoding="utf8", newline="\n")
+    update_prices(options, data)
+
+
+def update_prices(options, data):
+    """Retain translated titles, refreshing the displayed price from the same catalog as sorting."""
+    prices = {}
+    for target in options["NpcVisit_Target"]["cases"]:
+        name = target["pipeline_override"]["MaaPetit_NpcVisit"]["custom_action_param"]["target_mode"]
+        profile = data["preferences"][name]
+        for case in options["NpcVisit_Strategy_" + target["name"]]["cases"]:
+            params = case["pipeline_override"]["MaaPetit_NpcVisit"]["custom_action_param"]
+            item = params.get("gift_name")
+            if item:
+                prices[case["label"][1:]] = profile["prices"].get(item), item in profile.get("estimated", {})
+
+    estimates = {"zh_cn": "估算", "zh_tw": "估算", "en_us": "est.", "ja_jp": "推定",
+                 "ko_kr": "예상", "vi_vn": "ước tính"}
+    for code, estimate in estimates.items():
+        path = Path("resource/i18n") / f"{code}.json"
+        source = path.read_text(encoding="utf8")
+        labels = json.loads(source)
+        for key, (price, estimated) in prices.items():
+            title = labels[key].partition(" · ")[0]
+            value = title if price is None else f"{title} · {estimate + ' ' if estimated else ''}{price:g}"
+            if labels[key] != value:
+                source = source.replace(f'"{key}": "{labels[key]}"', f'"{key}": "{value}"')
+        path.write_text(source, encoding="utf8", newline="\n")
 
 
 if __name__ == "__main__":
     output = Path("resource/neighbor_gifts.json")
     data = build()
     update_tasks(data)
-    output.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf8")
+    output.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf8", newline="\n")

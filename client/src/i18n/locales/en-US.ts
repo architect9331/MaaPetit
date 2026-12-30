@@ -2,6 +2,15 @@ import notifications from './notifications/en-US';
 import chromeBundle from './chrome/en-US';
 
 export default {
+  neighborVisit: {
+    single: "One neighbor",
+    cancel: "Cancel",
+    confirm: "OK",
+    bond: "Bond",
+    independent: "Chat, gifts and abilities run independently and have separate results. If gifting is on, a failed chat will not prevent a gift attempt once it is safe to continue. This may consume an inventory item.",
+    nicknameHint: "Keep what a neighbor calls you only if it matches your entry. Switch what you call them to the name or nickname you select. Unset or unreadable names and unknown choices require manual input. Use the Windows overlay to retry or mark the activity complete.",
+    noActivity: "None",
+  },
   tileArt: {
     title: "Bead Art Designer",
     textureError: "Could not load tile textures. Import the image or CSV again to retry.",

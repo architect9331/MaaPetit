@@ -96,15 +96,15 @@ Unavailable abilities are dimmed. Neighbor abilities for Isaki and Manna are not
 
 A temporary always-on-top panel shows the current neighbor and activity. Drag the title to reposition it. The panel closes when visits stop or finish.
 
-The agent checks the daily report on arrival and between activities. For example, if the map shows that you already gave a gift today, the agent skips gifting after chat. Chat and gifting can share one conversation and still have separate results.
+The agent checks the daily report on arrival and between activities. For example, if the map shows that you already gave a gift today, the agent skips gifting after chat. After a successful chat, gifting may continue in the same conversation. If chat fails, the agent must exit safely and verify the neighbor again before attempting a scheduled gift. Turn off gifting to test chat alone.
 
-Under **Dialogue choices**, the default selects known replies automatically and waits for you to choose unfamiliar replies in the game. Once the choices disappear, the same interaction resumes without returning to the overworld. **Pause for all replies** keeps friendship, chat and gift menus automatic. Choose each story or chat reply in the game. The task resumes when the choices disappear or a task menu returns. Time spent choosing a reply does not count toward the dialogue timeout.
+Under **Dialogue choices**, the default selects known replies automatically and waits for you to choose unfamiliar replies in the game. Once the choices disappear, the same interaction resumes without returning to the overworld. If you select the last-option policy, the agent chooses the bottom reply only for fully readable, unfamiliar ordinary choices. Unverified names, incomplete options and minigames still require your input. **Pause for all replies** keeps friendship, chat and gift menus automatic. Choose each story or chat reply in the game. The task resumes when the choices disappear or a task menu returns. Time spent choosing a reply does not count toward the dialogue timeout.
 
 During a visit, lines without choices advance automatically even when another neighbor speaks. This includes lines after a manual reply while the task awaits a decision. F5 still stops input, and unreadable buttons do not count as plain dialogue. Only a chat selected from the friendship menu and followed by dialogue progress and a return to the menu or overworld counts as a completed chat. If an opening event ends in the overworld, the agent tries to talk again once. Map sync and manual edits still work independently.
 
 With the game in focus, use **F5** to pause, **F6** to retry or **F7** to mark the activity complete and advance. You can retry or advance without pausing first. Only available shortcuts appear on the buttons. Click a button if its shortcut is unavailable.
 
-1. **Continue in place.** Press F5 or click Pause. Wait for the panel to show that the activity is paused before taking over. Stay in the same conversation and press F5 again or click Continue. The agent reads the current screen and resumes the same step. A manual pause lasts until you resume, even if the choices disappear. Paused time does not count toward the activity timeout.
+1. **Continue in place.** Press F5 or click Pause. Wait for the panel to show that the activity is paused before taking over. Stay in the same conversation and press F5 again or click Continue. The agent reads the current screen and resumes the same step. If you pause just before a purchase, exchange or gift, the agent checks the button again before clicking. It never repeats a click already sent. A manual pause lasts until you resume, even if the choices disappear. Paused time does not count toward the activity timeout.
 2. **Retry or move on.** During a conversation, press F6 to retry the current activity or F7 to mark it complete and proceed. The agent advances plain dialogue, selects the exit at each menu and confirms the main screen twice before carrying out your command. For example, pressing F7 during a chat automatically leaves the conversation and starts the scheduled gift for that neighbor. Marking complete updates only MaaPetit records.
 3. **If submission may have occurred**, F6 is disabled. After pausing with F5, you can continue checking the result or click Pending verification to leave it unverified and move on. Use F7 if you gave the gift yourself. For requests, the F7 button reads Accepted.
 
@@ -115,6 +115,12 @@ You can leave automatic dialogue enabled. The resident assistant pauses while th
 ### Results and retries
 
 Open Statistics → Daily → Neighbor report to review the current account’s visits. The report opens on today, refreshes every 10 seconds and shows reasons for failed and unverified actions. The calendar shows how many neighbors have records each day. Select a date to see its entries.
+
+Use **Sync now** from the overworld when no other task is using the game window. The report switches to today. MaaPetit opens the map, pages through the neighbor portraits, checks daily chat and gift status, then closes the map. It does not travel, start conversations or send gifts. Click **Stop sync** to cancel. The log lists any neighbors it could not fully verify.
+
+Visits also check these two statuses before tracking a neighbor on the map. A yellow check marks the activity complete. A white icon adds a “not run” entry only if there is no record. Unreadable icons and active submissions keep their current status. Nearby-only visits never open the map automatically.
+
+On an existing row, click the dash in the ability column to add a missing result, including after map sync. For Rebella, set the number of stones opened today to **0, 1, 2 or 3**. With fewer than three, later visits can try again. Older entries with no reliable count are marked for verification.
 
 Click a recorded status to mark it complete or reset it to not run. This changes only that local entry. Today’s completed tasks are skipped on the next visit except companion invitations. Resetting neither runs the task nor refunds items. Check the in-game result first to avoid spending twice.
 

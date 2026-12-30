@@ -2,6 +2,15 @@ import notifications from './notifications/zh-CN';
 import chromeBundle from './chrome/zh-CN';
 
 export default {
+  neighborVisit: {
+    single: "单独友邻",
+    cancel: "取消",
+    confirm: "确定",
+    bond: "好感度",
+    independent: "闲聊、送礼和友邻能力独立执行，分别记录结果。开启送礼后，即使闲聊失败，仍会在确认安全后尝试送礼，可能消耗背包物品。",
+    nicknameHint: "友邻叫我时，只保留与输入一致的称呼。我叫友邻时，按所选本名或小名切换。遇到对应称呼未设置、看不清或陌生选项时，等待手动处理。Windows 悬浮窗可重做当前项或标记完成。",
+    noActivity: "暂无",
+  },
   tileArt: {
     title: "拼豆设计",
     textureError: "地砖纹理加载失败，请重新导入图片或清单以重试。",

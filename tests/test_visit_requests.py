@@ -127,19 +127,30 @@ def test_absent_offer_continues_in_place_through_gift(monkeypatch, with_ability)
     rt.press_key.assert_not_called()
 
 
-def test_gift_still_runs_when_chat_entry_missing_without_crediting_chat(monkeypatch):
+@pytest.mark.parametrize("safe", [True, False])
+def test_chat_entry_missing_requires_safe_exit_and_reentry_before_gift(monkeypatch, safe):
     gifts = menu("这礼物，请收下！", "回见。")
-    rt = simulate(monkeypatch, NORMAL, NORMAL, gifts, gifts, gifts)
+    rt = simulate(monkeypatch, NORMAL, NORMAL, gifts, gifts, gifts, NORMAL)
     ledger = Mock()
     config = chat.parse_npc_chat_params(dict(target_mode="缇卡", max_rounds=1))
     job = visit.Visit(config, ("request", "chat", "gift"), "budget", ("旷野木栅栏",))
     gift = Mock(return_value=(True, "赠送成功"))
     monkeypatch.setattr(visit, "give_gift", gift)
-    monkeypatch.setattr(visit, "_recover", lambda *a, **kw: gift.called)
-    assert visit._visit(rt, None, None, job, ledger, job.tasks)
-    assert [c.args[2] for c in ledger.record.call_args_list] == ["未刷新", "失败", "完成"]
-    rt.click_box.assert_called_once_with(NORMAL.pills[0], post_delay=chat.CHOICE_CLICK_DELAY_S)
-    gift.assert_called_once()
+    events = []
+    original = chat._try_open_nearby_dialogue
+
+    def enter(*args, **kwargs):
+        events.append("enter")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(chat, "_try_open_nearby_dialogue", enter)
+    monkeypatch.setattr(visit, "_recover", lambda *a, **kw: events.append("exit") or safe)
+    gift.side_effect = lambda *a, **kw: events.append("gift") or (True, "赠送成功")
+    assert visit._visit(rt, None, None, job, ledger, job.tasks) is safe
+    # The request and chat share the initial dialogue. Only after recovery
+    # may a new check of the target lead to an independent gift attempt.
+    assert events == ["enter", "enter", "exit"] + (["enter", "gift", "exit"] if safe else [])
+    assert [c.args[2] for c in ledger.record.call_args_list] == ["未刷新", "失败"] + (["完成"] if safe else [])
 
 
 @pytest.mark.parametrize("seeking_chat", [False, True])

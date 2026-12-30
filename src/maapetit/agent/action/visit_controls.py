@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent.action import visit_menu
 from maapetit.agent.action import visit_matrix as matrix
 from maapetit.agent.action.visit_exit import return_to_hud
 from maapetit.agent.action.visit_overlay import (
@@ -10,6 +11,10 @@ from maapetit.agent.action.visit_overlay import (
 )
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.task_control import TaskStopped, active_session, task_time
+
+
+class _RecheckFrame(Exception):
+    """No input was sent. The button must be located again on a fresh frame."""
 
 
 class VisitRuntime(Runtime):
@@ -20,6 +25,7 @@ class VisitRuntime(Runtime):
 
     visit_ledger: matrix.Ledger | None = None
     refresh_after_pause = False
+    _checking_click = False
     verify_after_pause = False
     last_visit_frame = None
 
@@ -110,6 +116,27 @@ class VisitRuntime(Runtime):
         self.check_stopped()
         super()._foreground_guard(require_foreground=require_foreground)
         self.check_stopped()
+        # Runtime.click polls us one last time before dispatching input. A pause
+        # here invalidates the caller's coordinates even after its own checks.
+        if self._checking_click:
+            self._checking_click = False
+            if self.refresh_after_pause:
+                raise _RecheckFrame
+
+
+def click_verified(runtime, box, *, post_delay) -> bool | None:
+    """None only before dispatch. Never retry on a pause during the post-click delay."""
+    if visit_menu._stale_frame(runtime):
+        return None
+    if isinstance(runtime, VisitRuntime):
+        runtime._checking_click = True
+    try:
+        return runtime.click_box(box, post_delay=post_delay) is not False
+    except _RecheckFrame:
+        return None
+    finally:
+        if isinstance(runtime, VisitRuntime):
+            runtime._checking_click = False
 
 
 def _save_dialogue(runtime, detector, title, exc):

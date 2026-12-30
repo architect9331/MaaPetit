@@ -4,6 +4,8 @@ import cv2
 import numpy as np
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent.action import visit_menu
+from maapetit.agent.action.visit_controls import click_verified
 from maapetit.agent.game_view import scale_bottom_anchored_roi
 
 
@@ -79,7 +81,7 @@ def _advance_after_prediction(runtime, detector, config, clock, *, on_menu=None)
             if speaker == "other":
                 raise chat.visit_dialogue.NeedsUser("猜石对话对象已改变")
             # Never apply the first-reply rule to a returning friendship menu.
-            if chat._friendship_entries(state):
+            if visit_menu._friendship_entries(state):
                 if not chose_open:
                     return None
                 if on_menu:
@@ -87,7 +89,12 @@ def _advance_after_prediction(runtime, detector, config, clock, *, on_menu=None)
                 return "menu"
             boxes = state.pills or [c.box for c in state.choices]
             first = min(boxes, key=lambda box: (box[1], box[0]))
-            if runtime.stopped or runtime.click_box(first, post_delay=0.75) is False:
+            if runtime.stopped:
+                break
+            clicked = click_verified(runtime, first, post_delay=0.75)
+            if clicked is None:
+                continue
+            if not clicked:
                 break
             chose_open = True
         else:
@@ -155,9 +162,10 @@ def run_stones(runtime, detector, config, clock, before_submit, reopen, *, progr
                 runtime.log(f"【热贝尔】今日剩余 {left} 次，预猜未知石料")
                 if not before_submit():
                     return False, "已停止预猜"
-                if chat._stale_frame(runtime):
+                clicked = click_verified(runtime, button, post_delay=0.9)
+                if clicked is None:
                     continue
-                if not runtime.click_box(button, post_delay=0.9):
+                if not clicked:
                     return False, "预猜提交状态未知，不重复点击"
                 result = _advance_after_prediction(runtime, detector, config, clock,
                                                    on_menu=on_menu if left == 1 else None)

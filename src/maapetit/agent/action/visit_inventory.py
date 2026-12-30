@@ -10,6 +10,8 @@ import cv2
 import numpy as np
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent.action import visit_menu
+from maapetit.agent.action.visit_controls import click_verified
 from maapetit.agent.action import visit_gifts as gifts
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.diagnostics import diagnostic_image, save_image
@@ -553,7 +555,7 @@ def give_gift(runtime, detector, config, candidates, clock, strategy, *, before_
         roi = (790, 55, 475, 430)
         if not submenu and _match(image, "first", roi, scale=scale):
             return True
-        if any(word in chat.visit_dialogue.label(c.text) for c in state.choices for word in chat.GIFT_KEYWORDS):
+        if any(word in chat.visit_dialogue.label(c.text) for c in state.choices for word in visit_menu.GIFT_KEYWORDS):
             return False
         return _match(image, "second", roi, scale=scale) is not None
 
@@ -579,7 +581,7 @@ def give_gift(runtime, detector, config, candidates, clock, strategy, *, before_
                 chat._advance_bubble(runtime, state)
                 continue
             status, _ = chat._check_dialogue_speaker(runtime, frame, config.target_candidates)
-            if chat._stale_frame(runtime):
+            if visit_menu._stale_frame(runtime):
                 continue
             if status == "other":
                 return False, "友邻不匹配"
@@ -590,11 +592,11 @@ def give_gift(runtime, detector, config, candidates, clock, strategy, *, before_
             if not verified:
                 continue
             choices = state.choices
-            entry = chat._unique_entry(choices, chat.GIFT_KEYWORDS)
+            entry = visit_menu._unique_entry(choices, visit_menu.GIFT_KEYWORDS)
             box = entry.box if entry else None
             # A picture must not override an explicit refusal recognized by OCR.
             if not box and not any(
-                word in chat.visit_dialogue.label(c.text) for c in choices for word in chat.GIFT_KEYWORDS
+                word in chat.visit_dialogue.label(c.text) for c in choices for word in visit_menu.GIFT_KEYWORDS
             ):
                 box = match("second", (790, 55, 475, 430))
             if box:
@@ -643,7 +645,7 @@ def give_gift(runtime, detector, config, candidates, clock, strategy, *, before_
                 return False, "明确失败 · 赠送失败"
             if "已达上限" in message and ("送礼" in message or "赠送" in message):
                 return False, "今日送礼已达上限"
-            if chat._is_main_hud_safe(runtime, frame) and not runtime.stopped and not chat._stale_frame(runtime):
+            if chat._is_main_hud_safe(runtime, frame) and not runtime.stopped and not visit_menu._stale_frame(runtime):
                 return True, "赠送成功，已返回大世界"
             continue
         if not panel:
@@ -681,10 +683,11 @@ def give_gift(runtime, detector, config, candidates, clock, strategy, *, before_
             if previous == button:
                 if not before_submit() or runtime.stopped:
                     return False, "已取消赠送"
-                if chat._stale_frame(runtime):
+                clicked = click_verified(runtime, button, post_delay=0.8)
+                if clicked is None:
                     previous = None
                     continue
-                if runtime.click_box(button, post_delay=0.8) is False:
+                if not clicked:
                     return False, "赠送点击状态未知，不重复提交"
                 stage = "核验"
                 deadline = clock() + 25

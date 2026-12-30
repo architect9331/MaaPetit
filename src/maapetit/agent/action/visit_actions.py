@@ -4,6 +4,8 @@ from maapetit.agent.action import visit_abilities as abilities
 from maapetit.agent.action.visit_dialogue import NeedsUser
 from maapetit.agent.action.visit_requests import accept_request
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent.action import visit_menu
+from maapetit.agent.action.visit_controls import click_verified
 from maapetit.agent.action import visit_matrix as matrix
 
 
@@ -50,7 +52,7 @@ def _invite(runtime, detector, config, clock, valid):
         verified |= speaker == "match"
         if runtime.stopped or not valid():
             break
-        if chat._stale_frame(runtime):
+        if visit_menu._stale_frame(runtime):
             continue
         if not verified:
             runtime.sleep(chat.WAITING_DOTS_SLEEP_S)
@@ -65,20 +67,23 @@ def _invite(runtime, detector, config, clock, valid):
         if any(t in ("原地等我", "跟紧我", "自由活动", "退出邀约", "先玩到这") for t in labels):
             return True, "该友邻已在同行"
         if phase == "confirmed":
-            if chat._visit_menu(state):
+            if visit_menu._visit_menu(state):
                 return False, "已点击邀请，未确认同行"
             raise NeedsUser("邀请后出现未知选项")
         wanted = {"跟我一起来"} if phase == "invite" else {"走一起去玩吧", "一起去玩吧", "一起去玩", "邀你同行"}
         next_phase = "confirmed" if phase == "invite" else "invite"
         matches = [item for item, key in zip(state.choices, labels) if key in wanted]
         if not matches and phase == "menu":
-            matches = [item for item, key in zip(state.choices, labels) if key in chat._VISIT_SUBMENU]
+            matches = [item for item, key in zip(state.choices, labels) if key in visit_menu._VISIT_SUBMENU]
             next_phase = "submenu"
         if len(matches) != 1:
-            if chat._visit_menu(state):
+            if visit_menu._visit_menu(state):
                 return False, "当前菜单没有可用的同行邀请"
             raise NeedsUser("未识别到唯一的同行邀请选项")
-        if runtime.click_box(matches[0].box, post_delay=chat.CHOICE_CLICK_DELAY_S) is False:
+        clicked = click_verified(runtime, matches[0].box, post_delay=chat.CHOICE_CLICK_DELAY_S)
+        if clicked is None:
+            continue
+        if not clicked:
             raise NeedsUser("未确认邀约点击")
         previous, phase = labels, next_phase
     return False, "邀请同行超时或已停止"
@@ -109,11 +114,11 @@ def execute(runtime, detector, visit, ledger, clock, key, remaining, *, nearby, 
             nonlocal reuse_dialogue
             if not state.choices or state.waiting_dots:
                 return False
-            if not chat._friendship_entries(state):
+            if not visit_menu._friendship_entries(state):
                 return False
             if chat._check_dialogue_speaker(runtime, frame, config.target_candidates)[0] != "match":
                 return False
-            reuse_dialogue = not runtime.stopped and ledger.valid() and not chat._stale_frame(runtime)
+            reuse_dialogue = not runtime.stopped and ledger.valid() and not visit_menu._stale_frame(runtime)
             return reuse_dialogue
 
         ok, reason = abilities.run_special(
@@ -136,7 +141,8 @@ def execute(runtime, detector, visit, ledger, clock, key, remaining, *, nearby, 
             if nearby(seeking_chat=True) != "in_dialogue":
                 break
         ok = progress.completed_rounds == 1
-        reuse_dialogue = keep_menu and (ok or getattr(progress, "gift_menu_available", False) is True)
+        # Never reuse a failed chat's submenu, even if its gift button is visible.
+        reuse_dialogue = keep_menu and ok
         reason = progress.exit_reason or ("闲聊完成" if ok else "无法闲聊")
     else:
         ok, reason = give_gift(

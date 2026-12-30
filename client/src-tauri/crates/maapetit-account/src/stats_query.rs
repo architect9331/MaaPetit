@@ -92,6 +92,9 @@ fn edit_neighbor_in(config: &Path, edit: NeighborEdit) -> Result<Value, String> 
         (_, "完成") => ("完成", "手动标记完成"),
         _ => ("未执行", "手动重置为未执行"),
     };
+    // Invalidate the Python submitter's token under the same lock as the revision check.
+    // A delayed completion must not overwrite this edit or block a later map sync.
+    item.as_object_mut().ok_or("无效的互动记录")?.remove("reservation");
     item["status"] = json!(status);
     item["reason"] = json!(reason);
     if stones {
@@ -203,7 +206,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("neighbor_visits.json");
         let original = json!({"default":{"days":{"2026-12-30":{"云果":{
-            "gift":{"status":"待核实"},"chat":{"status":"完成"}}}},"plan":{"keep":true}}});
+            "gift":{"status":"待核实","reservation":"previous-submit"},"chat":{"status":"完成"}}}},"plan":{"keep":true}}});
         std::fs::write(&path, original.to_string()).unwrap();
         let change = |snapshot: &Value, status: &str| NeighborEdit {
             revision: snapshot["revision"].as_str().unwrap().into(),
@@ -215,8 +218,14 @@ mod tests {
         let old = neighbor_snapshot(&original, "default");
         let done = edit_neighbor_in(&root, change(&old, "完成")).unwrap();
         assert_eq!(done["days"]["2026-12-30"]["云果"]["gift"]["status"], "完成");
+        assert!(done["days"]["2026-12-30"]["云果"]["gift"].get("reservation").is_none());
         assert!(edit_neighbor_in(&root, change(&old, "未执行")).is_err());
-        edit_neighbor_in(&root, change(&done, "未执行")).unwrap();
+        // Reset a pending operation directly, without an intervening completion.
+        std::fs::write(&path, original.to_string()).unwrap();
+        let reset = edit_neighbor_in(&root, change(&old, "未执行")).unwrap();
+        assert!(reset["days"]["2026-12-30"]["云果"]["gift"].get("reservation").is_none());
+        assert!(edit_neighbor_in(&root, change(&old, "完成")).is_err());
+        assert!(edit_neighbor_in(&root, change(&done, "未执行")).is_err());
         let saved = read_json(&path).unwrap().unwrap();
         let row = &saved["default"]["days"]["2026-12-30"]["云果"];
         assert_eq!(row["gift"]["status"], "未执行");

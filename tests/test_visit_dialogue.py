@@ -8,6 +8,7 @@ import pytest
 from maapetit.agent.action import npc_chat as chat
 from maapetit.agent.action import npc_visit as visits
 from maapetit.agent.action import visit_controls as controls
+from maapetit.agent.action import visit_menu
 from maapetit.agent.action import visit_overlay as panels
 from maapetit.agent.action import visit_quiz as quiz
 from maapetit.agent.action.visit_exit import return_to_hud
@@ -150,8 +151,8 @@ def test_yunguo_chat_menu_with_outing_invitation(monkeypatch):
     assert progress.completed_rounds == 1
     runtime.click_box.assert_called_once_with(options.pills[0], post_delay=chat.CHOICE_CLICK_DELAY_S)
     mixed = menu(*labels[:4], "陌生选项", labels[-1])
-    assert chat._visit_menu(mixed) == (mixed.choices[0],)
-    assert chat._visit_menu(mixed, include_exit=True) == (mixed.choices[0], mixed.choices[-1])
+    assert visit_menu._visit_menu(mixed) == (mixed.choices[0],)
+    assert visit_menu._visit_menu(mixed, include_exit=True) == (mixed.choices[0], mixed.choices[-1])
 
 
 def test_chat_entry_skips_other_ocr_and_unknown_followup_resumes(monkeypatch):
@@ -165,7 +166,7 @@ def test_chat_entry_skips_other_ocr_and_unknown_followup_resumes(monkeypatch):
     frame = chat._inspect_frame(rt, detector, object(), stop_on_chat=True)
     assert rt.ocr.call_count == 2
     assert frame.choices == (first.choices[1],)
-    assert chat._visit_menu(frame) == frame.choices
+    assert visit_menu._visit_menu(frame) == frame.choices
 
     parent = menu("陌生功能", "找你有点事。")
     reply = menu("没见过的回复", "回见。")
@@ -185,8 +186,8 @@ def test_chat_entry_skips_other_ocr_and_unknown_followup_resumes(monkeypatch):
 
 def test_minigame_needs_manual_input():
     with pytest.raises(dialogue.NeedsUser, match="小游戏"):
-        chat._visit_menu(menu("玩一局吧", "不了"))
-    assert chat._visit_menu(menu("聊点什么吗", "小游戏"))[0].text == "聊点什么吗"
+        visit_menu._visit_menu(menu("玩一局吧", "不了"))
+    assert visit_menu._visit_menu(menu("聊点什么吗", "小游戏"))[0].text == "聊点什么吗"
 
 
 def test_resume_needs_current_click_and_safe_hud(monkeypatch):
@@ -293,7 +294,7 @@ def test_goals_and_game_menu(monkeypatch):
     with pytest.raises(dialogue.NeedsUser):
         dialogue.event_reply(None, None, goals.choices)
     with pytest.raises(dialogue.NeedsUser, match="小游戏"):
-        chat._visit_menu(menu("比大小", "记忆考验", "异步制胜", "下次吧！"))
+        visit_menu._visit_menu(menu("比大小", "记忆考验", "异步制胜", "下次吧！"))
 
 
 @pytest.mark.parametrize("command", ["retry", "done"])
@@ -387,16 +388,16 @@ def test_hat_menu_variants(monkeypatch, entry, direct):
 
 @pytest.mark.parametrize("text", ["今天不买帽子了", "下次再买帽子吧", "确定买帽子？", "怎么买帽子？"])
 def test_rejected_hat_entries(text):
-    assert not chat._entry_matches(text, chat.ABILITY_KEYWORDS["多杰朗"])
+    assert not visit_menu._entry_matches(text, visit_menu.ABILITY_KEYWORDS["多杰朗"])
 
 
 def test_keyword_entries():
     for name, text in [("绵朵莉", "今天想兑换玩偶。"), ("热贝尔", "来猜个石吧！"), ("哈佩诺", "来试试星海交通问答吧")]:
-        assert chat._entry_matches(text, chat.ABILITY_KEYWORDS[name])
-    assert chat._entry_matches("我想送你一份礼物！", chat.GIFT_KEYWORDS)
-    assert not chat._entry_matches("这次不送礼了。", chat.GIFT_KEYWORDS)
+        assert visit_menu._entry_matches(text, visit_menu.ABILITY_KEYWORDS[name])
+    assert visit_menu._entry_matches("我想送你一份礼物！", visit_menu.GIFT_KEYWORDS)
+    assert not visit_menu._entry_matches("这次不送礼了。", visit_menu.GIFT_KEYWORDS)
     with pytest.raises(dialogue.NeedsUser):
-        chat._unique_entry(menu("买帽子", "我想买帽子").choices, chat.ABILITY_KEYWORDS["多杰朗"])
+        visit_menu._unique_entry(menu("买帽子", "我想买帽子").choices, visit_menu.ABILITY_KEYWORDS["多杰朗"])
 
 
 def test_plain_dialogue_click_only():
@@ -568,7 +569,7 @@ def test_chat_retry_after_story_only_once(monkeypatch):
 
 @pytest.mark.parametrize("command", ["我有事找你！", "这礼物，请收下！", "我能帮你做什么？", "我要买帽子。"])
 def test_task_entries_stay_automatic(command):
-    assert not chat._manual_reply(menu(command, "回见。"))
+    assert not visit_menu._manual_reply(menu(command, "回见。"))
 
 
 def test_rejected_chat_click_not_counted(monkeypatch):
@@ -870,3 +871,61 @@ def test_real_stop_never_counts_as_success_or_failure(monkeypatch):
     assert not visits._visit(rt, None, None, job, ledger, job.tasks)
     execute.assert_called_once()
     ledger.record.assert_not_called()
+
+
+def test_f5_at_purchase_dispatch_rechecks_screen_and_cancels_old_button(monkeypatch):
+    from maapetit.agent.action import visit_abilities
+
+    rt = visits.VisitRuntime.__new__(visits.VisitRuntime)
+    rt.context = NS(tasker=NS(stopping=False))
+    rt.overlay = visits.VisitOverlay()
+    rt.overlay.show("多杰朗", "友邻能力", panels.SUBMITTED_ACTIONS)
+    rt.log = Mock()
+    cfg = chat.parse_npc_chat_params(dict(target_mode="多杰朗"))
+    frames = iter([menu("我要买帽子"), menu("我要买帽子"), menu("我来选一个"), menu("我来选一个")])
+    monkeypatch.setattr(controls.Runtime, "capture", lambda *a, **kw: next(frames))
+    monkeypatch.setattr(chat, "_inspect_frame", lambda runtime, detector, frame, **kw: frame)
+    changed = False
+
+    def guard(runtime, **kw):
+        nonlocal changed
+        if runtime.last_visit_frame.choices[0].text == "我来选一个":
+            _pause_then(runtime, "continue")
+            changed = True
+
+    monkeypatch.setattr(controls.Runtime, "_foreground_guard", guard)
+    monkeypatch.setattr(chat, "_check_dialogue_speaker",
+                        lambda *_: ("other", "缇卡") if changed else ("match", "多杰朗"))
+    sent = []
+
+    def click(box, **kwargs):
+        rt._foreground_guard()
+        sent.append(rt.last_visit_frame.choices[0].text)
+        return True
+
+    rt.click_box = click
+    with pytest.raises(dialogue.NeedsUser, match="对话对象改变"):
+        visit_abilities._open_special(rt, None, cfg, lambda: 0, "多杰朗", lambda: True)
+    assert changed and sent == ["我要买帽子"]
+
+
+def test_pause_during_post_click_delay_does_not_replay(monkeypatch):
+    rt = visits.VisitRuntime.__new__(visits.VisitRuntime)
+    rt.context = NS(tasker=NS(stopping=False))
+    rt.overlay = visits.VisitOverlay()
+    rt.overlay.show("云果", "送礼", panels.SUBMITTED_ACTIONS)
+    monkeypatch.setattr(controls.Runtime, "_foreground_guard", lambda *a, **kw: None)
+    sent = []
+
+    def click(box, **kwargs):
+        rt._foreground_guard()
+        sent.append(box)
+        _pause_then(rt, "continue")
+        rt.check_stopped()
+        return True
+
+    rt.click_box = click
+    box = (725, 460, 30, 20)
+    assert controls.click_verified(rt, box, post_delay=0.8) is True
+    assert controls.click_verified(rt, box, post_delay=0.8) is None
+    assert rt.refresh_after_pause and sent == [box]

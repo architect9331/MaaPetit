@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent.action import visit_menu
+from maapetit.agent.action.visit_controls import click_verified
 
 # These actions can appear when a quest is already active or the normal menu
 # has returned. They are not replies to the offer, even in the top position.
@@ -21,8 +23,8 @@ def _first_reply(state):
 def _normal_menu(text):
     return (chat._is_submenu_text(text) or chat._is_chat_text(text)
             or chat._matches_any(text, _OTHER_MENU)
-            or chat._entry_matches(text, chat.GIFT_KEYWORDS)
-            or any(chat._entry_matches(text, words) for words in chat.ABILITY_KEYWORDS.values()))
+            or visit_menu._entry_matches(text, visit_menu.GIFT_KEYWORDS)
+            or any(visit_menu._entry_matches(text, words) for words in visit_menu.ABILITY_KEYWORDS.values()))
 
 
 def accept_request(runtime, detector, config, clock, reserve, valid, *, expected="", call_name="", enter_affinity=False):
@@ -57,7 +59,7 @@ def accept_request(runtime, detector, config, clock, reserve, valid, *, expected
 
         if runtime.stopped or not valid():
             return interrupted("访问已停止或账号、游戏日已变化")
-        if chat._stale_frame(runtime):
+        if visit_menu._stale_frame(runtime):
             continue
         if state.waiting_dots:
             runtime.sleep(chat.WAITING_DOTS_SLEEP_S)
@@ -73,22 +75,22 @@ def accept_request(runtime, detector, config, clock, reserve, valid, *, expected
         speaker, _ = chat._check_dialogue_speaker(runtime, frame, config.target_candidates)
         if speaker == "other":
             return interrupted("对话对象不匹配")
-        if runtime.stopped or chat._stale_frame(runtime):
+        if runtime.stopped or visit_menu._stale_frame(runtime):
             continue
         keys = tuple(chat._reply_key(item.text) for item in state.choices)
         if not entered:
             # Only the parent menu can prove a request is available or absent.
             # A greeting, a chat reply and the inner activity menu cannot.
             parents = [item for item in state.choices
-                       if chat.visit_dialogue.label(item.text) in chat._VISIT_SUBMENU]
+                       if chat.visit_dialogue.label(item.text) in visit_menu._VISIT_SUBMENU]
             if not parents:
                 if len(keys) < len(state.pills) or chat.REQUEST_OFFER in keys:
                     runtime.sleep(chat.POLL_INTERVAL_S)
                     continue
                 # A story can also contain a chat-like reply. Keep the configured
                 # reply policy unless other actions identify the activity menu.
-                inside = chat._affinity_menu(state)
-                if chat._visit_menu(state, allow_chat=inside or chat._visit_exit_choice(state) is not None):
+                inside = visit_menu._affinity_menu(state)
+                if visit_menu._visit_menu(state, allow_chat=inside or visit_menu._visit_exit_choice(state) is not None):
                     if keys == last_choices and inside:
                         return None, "已在互动菜单内，未核对委托", True
                     last_choices = keys
@@ -106,9 +108,10 @@ def accept_request(runtime, detector, config, clock, reserve, valid, *, expected
                 )
                 if runtime.stopped or not valid():
                     return interrupted("未能确认开场对话操作")
-                if chat._stale_frame(runtime):
+                clicked = click_verified(runtime, reply.box, post_delay=chat.CHOICE_CLICK_DELAY_S)
+                if clicked is None:
                     continue
-                if runtime.click_box(reply.box, post_delay=chat.CHOICE_CLICK_DELAY_S) is False:
+                if not clicked:
                     return interrupted("未能确认开场对话操作")
                 runtime.log(f"【{name}】{reason}")
                 last_choices = keys
@@ -125,8 +128,11 @@ def accept_request(runtime, detector, config, clock, reserve, valid, *, expected
                 continue
             offers = [item for item in above if chat._reply_key(item.text) == chat.REQUEST_OFFER]
             if not offers:
-                if enter_affinity and valid() and not runtime.stopped and not chat._stale_frame(runtime):
-                    if runtime.click_box(parents[0].box, post_delay=chat.CHOICE_CLICK_DELAY_S) is False:
+                if enter_affinity and valid() and not runtime.stopped:
+                    clicked = click_verified(runtime, parents[0].box, post_delay=chat.CHOICE_CLICK_DELAY_S)
+                    if clicked is None:
+                        continue
+                    if not clicked:
                         return "未刷新", "未确认好感入口点击，下一项重新核对菜单", False
                     runtime.log(f"【{name}】今日委托未刷新，直接进入好感菜单")
                     return "未刷新", "好感入口上方没有委托入口", True
@@ -157,9 +163,10 @@ def accept_request(runtime, detector, config, clock, reserve, valid, *, expected
                 return interrupted("首项为退出、交付或其他功能，已停止接取")
         if runtime.stopped:
             return interrupted("未确认点击，已停止接取")
-        if chat._stale_frame(runtime):
+        clicked = click_verified(runtime, choice.box, post_delay=chat.CHOICE_CLICK_DELAY_S)
+        if clicked is None:
             continue
-        if runtime.click_box(choice.box, post_delay=chat.CHOICE_CLICK_DELAY_S) is False:
+        if not clicked:
             return interrupted("未确认点击，已停止接取")
         if entered:
             replies += 1

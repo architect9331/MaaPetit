@@ -11,7 +11,7 @@ Pure vision / OCR state machine reusing existing repository primitives:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 import math
 import sys
 from typing import Any, Callable, Literal, Sequence
@@ -20,10 +20,17 @@ from maa.custom_action import CustomAction
 
 from maapetit.agent import video_annotations
 from maapetit.agent.action import visit_dialogue
-from maapetit.agent.action.visit_overlay import VisitOverlay
+from maapetit.agent.action.dialogue_choices import (
+    ChoiceItem, _FrameState, CHAT_CHOICE_KEYWORDS, REQUEST_OFFER,
+    _SUBMENU_CHAT_FALLBACK_BLOCKLIST, _SUBMENU_CHAT_FALLBACK_KEYWORDS,
+    _compact_text, _matches_any, _is_exit_text, _is_skip_text, _is_submenu_text,
+)
+from maapetit.agent.action.visit_menu import (
+    _VISIT_CHAT, _activity_entry, _affinity_menu, _stale_frame, _visit_exit_choice,
+    _visit_menu, observe_dialogue,
+)
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.catalog import (
-    DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
     DIALOGUE_SPEAKER_ROI,
     KNOWN_RESIDENT_NAMES,
     check_dialogue_speaker,
@@ -33,7 +40,6 @@ from maapetit.agent.daily.catalog import (
 from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import TaskStopped, task_time
-from maapetit.agent.zh_text import normalize_zh_ocr
 
 
 # 覆盖 `daily/exploration.py:40` 与 `beacon_nav.py:50` 下边界（y=60..520）的 1280×720 右侧选项列 ROI。
@@ -54,57 +60,6 @@ MAX_EMPTY_PILL_OCR_RETRIES = 3
 
 _KNOWN_RESIDENT_NAMES = KNOWN_RESIDENT_NAMES
 
-# 一级对话菜单中继入口（公测文案会随机轮换，如「找你有点事。」「有点事找你。」，不计作完成轮次）。
-SUBMENU_CHOICE_KEYWORDS: tuple[str, ...] = (
-    "找你有点事", "有点事找你", "有事找你", "找你有事", "有事想找你", "有点事",
-    "他にも用があるんだけど",
-)
-# 二级聊天入口（公测文案会随机轮换，如「找你聊天。」「聊点什么吗？」「闲聊一下。」「和你聊聊。」「我们聊天吧？」）。
-CHAT_CHOICE_KEYWORDS: tuple[str, ...] = (
-    "找你聊天", "我们聊天吧", "聊天吧", "和你聊聊", "陪我聊聊", "找你聊聊",
-    "聊一聊", "闲聊", "聊点什么", "聊聊吗", "聊聊天",
-    "随便聊聊", "再聊聊", "陪你聊聊", "一起聊聊", "聊会儿", "聊两句", "说说话", "唠唠",
-    "おしゃべりでもしない",
-)
-# 二级菜单未知随机聊天变体兜底词组（避免裸单字「谈/说」误中「谈钱吧」等议价或功能项）。
-_SUBMENU_CHAT_FALLBACK_KEYWORDS: tuple[str, ...] = (
-    "聊", "谈天", "谈心", "谈谈", "谈点", "说说话", "说说近况", "说说趣事",
-)
-_SUBMENU_CHAT_FALLBACK_BLOCKLIST: tuple[str, ...] = (
-    "谈钱", "谈价", "价格", "买", "卖",
-)
-EXIT_CHOICE_KEYWORDS: tuple[str, ...] = (
-    "现在没事了", "没事了", "没什么事", "暂时没事",
-    "晚点再聊", "待会再聊", "一会儿再聊",
-    "下次再聊", "下次聊", "下次再说", "下次再来", "改天再聊", "回头再聊", "有空再聊",
-    "我想好再找你", "想好再找你", "想好了再",
-    "先不聊了", "先不了", "先不玩", "我随便逛逛", "我再想想", "让我再想想", "晚点再出发",
-    "不打扰了", "再见", "先走了", "回见", "离开", "取消",
-    "もう大丈夫、またね", "もう大丈夫,またね", "もう大丈夫またね",
-)
-# 自动同步 daily/catalog.py 中的全量友邻/功能 NPC 黑名单，排除聊天入口、一级入口与退出项后全部拦截。
-_CHAT_AND_SUBMENU_EXCLUSIONS: frozenset[str] = frozenset((
-    *SUBMENU_CHOICE_KEYWORDS,
-    *CHAT_CHOICE_KEYWORDS,
-    "聊天",
-))
-# Only the opt-in request flow may select this, never an ordinary chat reply.
-REQUEST_OFFER = "我能帮你做什么"
-_EXTRA_SKIP_CHOICE_KEYWORDS: tuple[str, ...] = (
-    REQUEST_OFFER,
-    "送礼", "赠礼", "赠送", "去星空街市", "传送", "购买", "商店", "充值", "兑换",
-    "委托", "帮忙", "拍照", "合影", "邀约", "装扮", "搬家", "管理", "浇水",
-    "星の海の旅", "スターマーケット", "おすすめコーデ",
-)
-SKIP_CHOICE_KEYWORDS: tuple[str, ...] = tuple(dict.fromkeys((
-    *_EXTRA_SKIP_CHOICE_KEYWORDS,
-    *(
-        kw
-        for kw in DEFAULT_DIALOGUE_CHOICE_BLACKLIST
-        if kw not in _CHAT_AND_SUBMENU_EXCLUSIONS
-        and not any(exit_kw in kw for exit_kw in EXIT_CHOICE_KEYWORDS)
-    ),
-)))
 # 触发「请输入」自由文本弹窗的回复选项关键词（PaddleOCR 常丢弃末尾「……」，需同时匹配无省略号前缀）。
 INPUT_TRIGGER_REPLY_KEYWORDS: tuple[str, ...] = (
     # 家族 A：首次询问个人偏好（通常为第 1 项，实机已确认书籍/动画/电影均为「最近看过……」）。
@@ -180,14 +135,6 @@ class NpcChatConfig:
     visit_pause_replies: bool = False
 
 
-@dataclass(frozen=True)
-class ChoiceItem:
-    text: str
-    box: tuple[int, int, int, int]
-    is_pill: bool = True
-    video_score: float | None = field(default=None, repr=False, compare=False)
-
-
 ChoiceAction = Literal[
     "enter_submenu", "complete_and_enter_submenu",
     "click_chat", "complete_and_click_chat", "complete_and_exit",
@@ -211,31 +158,8 @@ class NpcChatResult:
     nav_attempts: int = 0
 
 
-def _compact_text(text: str) -> str:
-    return "".join(normalize_zh_ocr(str(text or "")).split())
-
-
-def _matches_any(text: str, keywords: Sequence[str]) -> bool:
-    compact = _compact_text(text)
-    if not compact:
-        return False
-    return any(kw in compact for kw in keywords)
-
-
-def _is_exit_text(text: str) -> bool:
-    return _matches_any(text, EXIT_CHOICE_KEYWORDS)
-
-
-def _is_skip_text(text: str) -> bool:
-    return _matches_any(text, SKIP_CHOICE_KEYWORDS)
-
-
 def _is_chat_text(text: str) -> bool:
     return _matches_any(text, CHAT_CHOICE_KEYWORDS) and not _is_exit_text(text) and not _is_skip_text(text)
-
-
-def _is_submenu_text(text: str) -> bool:
-    return _matches_any(text, SUBMENU_CHOICE_KEYWORDS) and not _is_exit_text(text) and not _is_skip_text(text)
 
 
 def _reply_key(text: str) -> str:
@@ -666,21 +590,6 @@ def collect_dialogue_choices(
     return items
 
 
-@dataclass(frozen=True)
-class _FrameState:
-    has_bubble: bool
-    pills: tuple[tuple[int, int, int, int], ...]
-    waiting_dots: bool
-    hit: object | None
-    choices: tuple[ChoiceItem, ...]
-    # A verified automatic reply belongs only to this exact frame.
-    reply: tuple[ChoiceItem, str] | None = None
-
-    @property
-    def in_dialogue(self) -> bool:
-        return bool(self.has_bubble or self.pills or self.waiting_dots or self.hit is not None or self.choices)
-
-
 def _inspect_frame(
     runtime, detector, frame, *, allow_choice_ocr: bool = True, stop_on_chat: bool = False,
 ) -> _FrameState:
@@ -705,211 +614,11 @@ def _inspect_frame(
     return _FrameState(has_bubble=True, pills=pills, waiting_dots=waiting_dots, hit=hit, choices=choices)
 
 
-# Only a verified navigation entry can bypass OCR of the other buttons.
-_VISIT_CHAT = frozenset(map(visit_dialogue.label, (
-    *CHAT_CHOICE_KEYWORDS, "闲聊一下", "聊点什么吗", "和你聊聊天",
-)))
-_VISIT_SUBMENU = frozenset(map(visit_dialogue.label, (
-    *SUBMENU_CHOICE_KEYWORDS, "我有事找你", "我有点事找你", "我找你有点事", "我找你有事", "我有事想找你",
-)))
-_VISIT_EXITS = frozenset(map(visit_dialogue.label, (
-    *EXIT_CHOICE_KEYWORDS, "还是下次再说吧", "我先走了", "下次再说吧", "下次吧", "先不玩了", "再见啦",
-)))
-# Match only menu entries, never the following purchase or submission prompts.
-ABILITY_KEYWORDS = {
-    "多杰朗": ("买帽子",),
-    "绵朵莉": ("兑换玩偶", "换个玩偶", "换玩偶"),
-    "热贝尔": ("猜猜石", "猜个石"),
-    "哈佩诺": ("星海交通问答",),
-}
-GIFT_KEYWORDS = ("送礼", "赠礼", "送你礼物", "送份礼物", "礼物送你", "礼物请收下", "送你一份礼物", "送你个礼物")
-_ENTRY_BLOCKERS = ("不", "别", "没", "算了", "下次", "改天", "以后", "暂缓", "放弃", "取消",
-                   "拒绝", "已经", "确认", "确定", "扣除", "支付", "花费", "消耗", "为什么", "怎么", "如何")
-
-
-def _entry_matches(text, keywords):
-    key = visit_dialogue.label(text)
-    return (any(word in key for word in keywords) and not _is_exit_text(text)
-            and not any(word in key for word in _ENTRY_BLOCKERS))
-
-
-def _unique_entry(choices, keywords):
-    matches = [item for item in choices if _entry_matches(item.text, keywords)]
-    if len(matches) > 1:
-        raise visit_dialogue.NeedsUser(f"多个选项匹配「{keywords[0]}」，请手动选择")
-    return matches[0] if matches else None
-
-
-_VISIT_MENU = _VISIT_EXITS | frozenset(map(visit_dialogue.label, (
-    REQUEST_OFFER, "聚餐", "推荐穿搭", "推荐新衣服", "推荐你一套新衣服",
-    "原地等我", "跟紧我", "自由活动", "先玩到这", "下次再一起玩", "退出邀约",
-    "一起去玩", "走！一起去玩吧。", "一起散步", "邀你同行", "合影", "友邻衣橱", "友邻服饰",
-    "占卜一下", "过两招", "探险整备", "探险计划", "换个玩偶",
-    "一起聚餐吧",
-)))
-
-
-def _activity_entry(text):
-    return _entry_matches(text, GIFT_KEYWORDS) or any(
-        _entry_matches(text, words) for words in ABILITY_KEYWORDS.values()
+def _visit_frame(runtime, detector, frame, config, clock, **options) -> tuple[Any, _FrameState, float]:
+    return observe_dialogue(
+        runtime, detector, frame, config, clock,
+        inspect_frame=_inspect_frame, check_speaker=_check_dialogue_speaker, **options,
     )
-
-
-def _affinity_menu(state):
-    """Recognize an already open friendship menu between consecutive activities."""
-    return any(
-        visit_dialogue.label(c.text) in {"一起聚餐吧", "推荐穿搭", "推荐新衣服"}
-        or _activity_entry(c.text)
-        for c in state.choices
-    )
-
-
-def _friendship_entries(state):
-    """A parent entry or an identifiable friendship submenu, never a lone story reply."""
-    return _affinity_menu(state) or any(visit_dialogue.label(c.text) in _VISIT_SUBMENU for c in state.choices)
-
-
-def _visit_exit_choice(state: _FrameState) -> ChoiceItem | None:
-    """A verified exit can coexist with unknown options, offers and minigames."""
-    if state.waiting_dots:
-        return None
-    for item in reversed(state.choices):
-        if visit_dialogue.label(item.text) in _VISIT_EXITS and (item.is_pill or not state.pills):
-            return item
-    return None
-
-
-def _manual_reply(state, *, affinity=False, commands=()):
-    """Task entries stay automatic. A blank OCR result with visible buttons is not a plain line."""
-    if not state.choices:
-        return bool(state.pills)
-    labels = {visit_dialogue.label(c.text) for c in state.choices}
-    if (labels & _VISIT_SUBMENU or REQUEST_OFFER in labels or labels.intersection(commands)
-            or any(_is_submenu_text(c.text) for c in state.choices)):
-        return False
-    if _affinity_menu(state) or (affinity and labels & _VISIT_CHAT):
-        return False
-    return len(state.choices) < len(state.pills) or not labels.issubset(_VISIT_MENU)
-
-
-def _stale_frame(runtime) -> bool:
-    """F5 can interrupt OCR after the player has already chosen a reply."""
-    return getattr(runtime, "refresh_after_pause", False) is True
-
-
-def _visit_frame(
-    runtime, detector, frame, config, clock, *, affinity=False, commands=(), reply_names=None,
-    events_only=False, entry_icon=None, **inspection,
-) -> tuple[Any, _FrameState, float]:
-    """Keep the current step alive during manual replies, including unknown-only pauses."""
-    all_manual = getattr(config, "visit_pause_replies", False) is True
-
-    def classify(image, observation):
-        if (config is None or runtime.stopped or _stale_frame(runtime)
-                or getattr(config, "visit_unknown_last", False) is True
-                or not _manual_reply(observation, affinity=affinity, commands=commands)):
-            return observation, False
-        if events_only and _visit_exit_choice(observation) is not None:
-            return observation, False
-        if entry_icon is not None and entry_icon(image, observation):
-            return observation, False
-        if all_manual:
-            return observation, True
-        choices = observation.choices
-        visit_dialogue.check_minigame(choices)
-        if not choices or any(not any(c.is_pill and c.box == box for c in choices) for box in observation.pills):
-            return observation, True
-        if events_only:
-            return observation, visit_dialogue.event_reply(runtime, image, choices) is None
-        if reply_names is None:
-            # Task-specific screens handle only their own commands and exits.
-            return observation, True
-        expected, call_name = reply_names
-        try:
-            reply = visit_dialogue.choose_reply(runtime, image, config, choices, expected, call_name=call_name)
-        except visit_dialogue.UnknownChoices:
-            return observation, True
-        # Other NeedsUser errors (identity, nickname checks, minigames) still stop safely.
-        return replace(observation, reply=reply), False
-
-    def observe(image, **options):
-        while True:
-            state = _inspect_frame(runtime, detector, image, **options)
-            if (config is not None and (state.choices or state.pills)
-                    and getattr(runtime, "verify_after_pause", False) is True):
-                if not _stale_frame(runtime):
-                    if _check_dialogue_speaker(runtime, image, config.target_candidates)[0] == "other":
-                        raise visit_dialogue.NeedsUser("暂停后对话对象改变")
-                    runtime.verify_after_pause = False
-            state, waiting = classify(image, state)
-            if not _stale_frame(runtime) or runtime.stopped:
-                return image, state, waiting
-            image = runtime.capture()
-
-    frame, state, waiting = observe(frame, **inspection)
-    if not waiting:
-        return frame, state, 0.0
-
-    start = clock()
-    overlay = getattr(runtime, "overlay", None)
-    panel = None
-    if isinstance(overlay, VisitOverlay):
-        panel = overlay.panel
-        overlay.show(panel.title, "请在游戏中选择回复\n选项消失后自动继续", panel.actions)
-    runtime.log("【友邻任务】请在游戏中选择回复，选项消失后自动继续")
-    try:
-        if not all_manual:
-            title = panel.title if panel else f"{config.target_candidates[0]} · 友邻互动"
-            visit_dialogue.save_dialogue(runtime, frame, title, "未识别的对话选项", lambda: state.choices)
-        clear = 0
-        while not runtime.stopped:
-            runtime.sleep(0.25)
-            if runtime.stopped:
-                break
-            frame = runtime.capture()
-            frame, state, waiting = observe(frame)
-            if waiting:
-                clear = 0
-                continue
-            # A task menu may follow a reply immediately. For empty frames debounce
-            # the gap between two consecutive prompts before sending any input.
-            clear += 1
-            if state.choices or clear >= 2:
-                if state.choices or state.pills:
-                    if _check_dialogue_speaker(runtime, frame, config.target_candidates)[0] == "other":
-                        raise visit_dialogue.NeedsUser("手动回复后对话对象改变")
-                elif state.in_dialogue:
-                    # A different speaker may interject. Recheck at the next choice.
-                    runtime.verify_after_pause = True
-                runtime.log("【友邻任务】手动回复结束，继续当前互动")
-                break
-    finally:
-        if panel and isinstance(overlay, VisitOverlay) and not runtime.stopped:
-            overlay.show(panel.title, panel.detail, panel.actions)
-    return frame, state, max(0.001, clock() - start)
-
-
-def _visit_menu(state: _FrameState, *, include_exit: bool = False, allow_chat=True) -> tuple[ChoiceItem, ...]:
-    """Prefer chat over the parent menu. Never send unrelated buttons to the reply picker."""
-    entries = (_VISIT_CHAT, _VISIT_SUBMENU) if allow_chat else (_VISIT_SUBMENU,)
-    for labels in entries:
-        entry = next((c for c in state.choices if visit_dialogue.label(c.text) in labels), None)
-        if entry is not None:
-            if include_exit:
-                leave = _visit_exit_choice(state)
-                if leave is not None:
-                    return entry, leave
-            return (entry,)
-
-    visit_dialogue.check_minigame(state.choices)
-    # Inside a conversation, choices still have to match a complete, known group.
-    if state.pills and not all(any(c.is_pill and c.box == box for c in state.choices) for box in state.pills):
-        raise visit_dialogue.UnknownChoices("有选项未能完整识别")
-    return state.choices if all(
-        visit_dialogue.label(c.text) in _VISIT_MENU
-        or _activity_entry(c.text)
-        for c in state.choices
-    ) else ()
 
 
 def _is_main_hud_safe(runtime, frame) -> bool:
@@ -1489,7 +1198,6 @@ class _SessionProgress:
     succeeded: bool = False
     exit_reason: str = ""
     ended_before_chat: bool = False
-    gift_menu_available: bool = False
 
 
 def _run_dialogue_session(
@@ -1713,9 +1421,6 @@ def _run_dialogue_session(
                     prog.completed_rounds += 1
                 else:
                     prog.exit_reason = "当前对话无闲聊入口"
-                    prog.gift_menu_available = submenu_entered and any(
-                        _entry_matches(c.text, GIFT_KEYWORDS) for c in state.choices
-                    )
                 prog.stop = True
                 return prog
 
