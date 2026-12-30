@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from maapetit.agent import rhythm_vision as rv
+from maapetit.agent.daily import exploration as exp_mod
 from maapetit.agent.daily.exploration import Exploration
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.rhythm_free_press import RhythmFreePress
@@ -238,6 +239,33 @@ class TestTapRhythmKey(unittest.TestCase):
         ))
         self.assertEqual(controller.events, [])
 
+    def test_background_fallback_stays_available_by_default(self) -> None:
+        controller = _Controller()
+        clicks: list[int] = []
+
+        class _BackgroundAdapter:
+            capture_requires_foreground = False
+
+            def foreground(self) -> bool:
+                return False
+
+            def capturable(self) -> bool:
+                return True
+
+            def click_window_key(self, vk: int, sleep_fn: object, seconds: float = 0.0) -> bool:
+                clicks.append(vk)
+                return True
+
+        self.assertTrue(rv.tap_rhythm_key(
+            "A",
+            controller=controller,
+            adapter=_BackgroundAdapter(),
+            now_fn=lambda: 0.0,
+            sleep_fn=lambda seconds: True,
+            is_stopped=lambda: False,
+        ))
+        self.assertEqual(clicks, [ord("A")])
+
 
 class _FreePressVision:
     def __init__(self, hit: bool = True) -> None:
@@ -308,6 +336,85 @@ class TestExplorationFreePressPoll(unittest.TestCase):
             vision.hit = True
             Exploration._rhythm_free_press_poll(owner, frame, 0.2, adapter)
         tap.assert_called_once()
+
+    def test_poll_does_not_tap_into_background_when_focus_is_lost_between_checks(self) -> None:
+        fp = RhythmFreePress(
+            random.Random(6),
+            interval=(0.1, 0.1),
+            first_delay=(0.1, 0.1),
+            combo_gap=(0.1, 0.1),
+            confirm_polls=1,
+        )
+
+        class _FocusLosingAdapter:
+            capture_requires_foreground = False
+
+            def __init__(self) -> None:
+                self.foreground_calls = 0
+                self.background_taps: list[int] = []
+
+            def foreground(self) -> bool:
+                self.foreground_calls += 1
+                return self.foreground_calls <= 1
+
+            def capturable(self) -> bool:
+                return True
+
+            def click_window_key(self, vk: int, *args: object, **kwargs: object) -> bool:
+                self.background_taps.append(vk)
+                return True
+
+        adapter = _FocusLosingAdapter()
+        controller = _Controller()
+        owner = SimpleNamespace(
+            _rhythm_free_press=fp,
+            _rhythm_vision=_FreePressVision(True),
+            controller=controller,
+            _assist_pause=lambda seconds: True,
+            stopped=False,
+            log=lambda message, detail=False: None,
+        )
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with mock.patch.object(exp_mod, "active_session", return_value=None):
+            Exploration._rhythm_free_press_poll(owner, frame, 0.0, adapter)
+            Exploration._rhythm_free_press_poll(owner, frame, 0.1, adapter)
+        self.assertEqual(adapter.foreground_calls, 2)
+        self.assertEqual(adapter.background_taps, [])
+        self.assertEqual(controller.events, [])
+
+    def test_poll_checks_fresh_stop_state_before_tapping(self) -> None:
+        fp = RhythmFreePress(
+            random.Random(7),
+            interval=(0.1, 0.1),
+            first_delay=(0.1, 0.1),
+            combo_gap=(0.1, 0.1),
+            confirm_polls=1,
+        )
+        owner = SimpleNamespace(
+            _rhythm_free_press=fp,
+            _rhythm_vision=_FreePressVision(True),
+            controller=object(),
+            _assist_pause=lambda seconds: True,
+            stopped=False,
+            log=lambda message, detail=False: None,
+        )
+        adapter = SimpleNamespace(foreground=lambda: True)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fresh_queries: list[bool] = []
+
+        class _StaleStopSession:
+            def stopped(self, *, fresh: bool = False) -> bool:
+                fresh_queries.append(fresh)
+                return fresh
+
+        with (
+            mock.patch.object(exp_mod, "active_session", return_value=_StaleStopSession()),
+            mock.patch.object(rv, "tap_rhythm_key", return_value=True) as tap,
+        ):
+            Exploration._rhythm_free_press_poll(owner, frame, 0.0, adapter)
+            Exploration._rhythm_free_press_poll(owner, frame, 0.1, adapter)
+        self.assertEqual(fresh_queries, [True])
+        tap.assert_not_called()
 
     def test_poll_skips_tap_when_not_foreground(self) -> None:
         fp = RhythmFreePress(

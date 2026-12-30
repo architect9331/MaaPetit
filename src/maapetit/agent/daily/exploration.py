@@ -415,6 +415,9 @@ class Exploration(Runtime):
             return
         if self.stopped or not adapter.foreground():
             return
+        session = active_session()
+        if session is not None and session.stopped(fresh=True):
+            return
 
         key = fp.pick_key()
         ok = rhythm_vision.tap_rhythm_key(
@@ -424,6 +427,7 @@ class Exploration(Runtime):
             now_fn=wall_time.perf_counter,
             sleep_fn=self._assist_pause,
             is_stopped=lambda: self.stopped,
+            allow_background=False,
         )
         fp.mark_tapped(frame_ts, key)
         if ok:

@@ -184,7 +184,7 @@ whoosh 或倒数给出的起点精确到几毫秒，但 banner 看得晚时，�
 - 模板与阈值：只匹配居中的 W 提示条。`free_press_w.png` 是 1280×720 参考尺度的 184×51 RGBA 图，alpha 遮罩只保留圆角提示条和文字，透明背景不参与匹配。在参考坐标 ROI（x 520–760、y 495–590）里做 masked `TM_CCOEFF_NORMED`，不低于 `FREE_PRESS_MATCH_THRESHOLD = 0.85` 算命中。实机 16:9 窗口截图命中 0.987–0.990，21:9 超宽屏 0.996；W 模板匹配 A/D 提示条最高 0.74，提示行以外最高 0.40。提示条有上下/左右浮动动画，匹配本身按平移处理，ROI 留了余量。模板目前只适配简体中文提示条，其他语言界面不识别该阶段。
 - 显示比例：提示条居中，横向按 `panel_roi` 映射（21:9 压缩 0.75，模板同步按 `horizontal_scale` 缩放），纵向按底部锚定 `scale_bottom_anchored_roi` 映射（16:10 用 `vertical_scale`）。
 - 状态与去抖：先看 `detect_banner_fast`，有 LISTEN/PLAY 相位时直接不命中，正式阶段让位给 banner。连续 2 次轮询命中才进入自由按键阶段；连续 `FREE_PRESS_EXIT_SEC = 1.5 s` 不命中退出；动画过渡帧不会让状态抖动。banner 命中启动会话时立即复位。
-- 试按：阶段确认后先等 `0.2–0.5 s`（`FREE_PRESS_FIRST_DELAY_SEC`）按第一下，之后每次手势间隔随机 `0.6–1.4 s`（`FREE_PRESS_INTERVAL_SEC`）。每次手势是 1–3 个键的随机组合：单键、同键连按（如 A-A）或短连招（如 W-A-D），连招内相邻两键间隔 `0.10–0.18 s`（`FREE_PRESS_COMBO_GAP_SEC`）。手势首键从洗牌袋里抽，每 3 次手势内 A/W/D 各出现一次，W 不会被长期跳过；连招内后续键一半概率重复上一键，其余随机。按键用 `tap_rhythm_key` 做 22 ms 短按，只在游戏窗口处于前台时按；试按不置 `rhythm_acted`，避免 `RHYTHM_COOLDOWN = 2.0 s` 拖慢下一次 banner 检测和下一次试按。
+- 试按：阶段确认后先等 `0.2–0.5 s`（`FREE_PRESS_FIRST_DELAY_SEC`）按第一下，之后每次手势间隔随机 `0.6–1.4 s`（`FREE_PRESS_INTERVAL_SEC`）。每次手势是 1–3 个键的随机组合：单键、同键连按（如 A-A）或短连招（如 W-A-D），连招内相邻两键间隔 `0.10–0.18 s`（`FREE_PRESS_COMBO_GAP_SEC`）。手势首键从洗牌袋里抽，每 3 次手势内 A/W/D 各出现一次，W 不会被长期跳过；连招内后续键一半概率重复上一键，其余随机。按键用 `tap_rhythm_key` 做 22 ms 短按，只在游戏窗口处于前台时按，且显式禁用后台回退（外层检查后瞬间切窗也不会用 `click_window_key` 向后台发键）；发键前再用 `session.stopped(fresh=True)` 做一次新鲜停止核验，避开常驻循环 0.2 s 的停止查询缓存。试按不置 `rhythm_acted`，避免 `RHYTHM_COOLDOWN = 2.0 s` 拖慢下一次 banner 检测和下一次试按。
 - 音频与视觉模式都用这套检测：音频模式下常驻辅助在会话外仍每 0.1 s 截屏，试按的玩家键音与主持人示范音模板不匹配，不会影响随后 `begin_session` 的预卷。缺少 `free_press_w.png` 时只记录日志并跳过试按，不影响自动节奏挑战本身。
 
 ## 视觉对齐谱面

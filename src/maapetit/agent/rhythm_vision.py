@@ -1845,12 +1845,15 @@ def tap_rhythm_key(
     sleep_fn: Callable[[float], bool],
     is_stopped: Callable[[], bool],
     on_down: Callable[[float, float], None] | None = None,
+    allow_background: bool = True,
 ) -> bool:
     """Tap one rhythm key (A/W/D) with a short hold.
 
     ``on_down(down_at, posted_at)`` is called for a foreground press, for the session's
     press-timing report. Returns False when the key is unknown, stopped, or could not
-    be delivered.
+    be delivered. ``allow_background=False`` keeps the tap strictly foreground: if
+    focus is lost between the caller's check and this call, it returns False instead of
+    falling back to ``adapter.click_window_key`` (the formal session keeps the fallback).
     """
     vk = VK_MAP.get(key)
     if vk is None or is_stopped():
@@ -1874,7 +1877,7 @@ def tap_rhythm_key(
         finally:
             controller.post_key_up(vk).wait()
         return True
-    if not adapter.capture_requires_foreground and adapter.capturable():
+    if allow_background and not adapter.capture_requires_foreground and adapter.capturable():
         return bool(adapter.click_window_key(vk, sleep_fn, seconds=RHYTHM_KEY_HOLD_SEC))
     return False
 
