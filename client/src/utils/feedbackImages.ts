@@ -5,18 +5,50 @@ export const maxShotBytes = 10 * 1024 * 1024;
 export type Mask = { x: number; y: number; width: number; height: number };
 export type Shot = { source: HTMLCanvasElement; masks: Mask[] };
 
-// 与 Agent 使用相同的参考画面，以右下角为锚点。向外取整，避免缩放后边缘漏出。
-export function uidMask(width: number, height: number): Mask {
-  const [w, h] = policy.reference_size;
-  const [x, y, rw, rh] = policy.uid_roi;
-  const scale = Math.min(width / w, height / h);
-  const left = width - Math.ceil((w - x) * scale);
-  const top = height - Math.ceil((h - y) * scale);
-  return {
-    x: left, y: top,
-    width: width - Math.floor((w - x - rw) * scale) - left,
-    height: height - Math.floor((h - y - rh) * scale) - top,
-  };
+/**
+ * 游戏可能占着图里的哪一块，每块是 [左, 上, 宽, 高]：先是整张，再是夹在黑边中间的几种。
+ * 只看宽高，不看像素：夜景和黑边一样黑，黑边上也可能盖着别的窗口，认错就会漏遮。
+ */
+function gameAreas(width: number, height: number) {
+  const areas = [[0, 0, width, height]];
+  for (const [across, down] of policy.pillarbox_shapes) {
+    const inner = Math.floor(height * across / down);
+    if (inner < width) areas.push([Math.floor((width - inner) / 2), 0, inner, height]);
+  }
+  for (const [across, down] of policy.letterbox_shapes) {
+    const inner = Math.floor(width * down / across);
+    if (inner < height) areas.push([0, Math.floor((height - inner) / 2), width, inner]);
+  }
+  return areas;
+}
+
+/**
+ * 参考画面里从 start 起、长 length 的一段，在长 size 的画面里是哪几个像素：[起点, 长度]。
+ * 界面缩放是 n / d。这一段和一处保持距离，anchor 为 0 是左或上边缘，1 是正中，2 是右或下边缘。
+ * 向外取整，只用整数乘完再除，和 Agent、主机端一个像素都不差。
+ */
+function span(anchor: number, start: number, length: number, size: number, reference: number, [n, d]: number[]) {
+  const at = (value: number) => (anchor * size * d + (2 * value - anchor * reference) * n) / (2 * d);
+  const first = Math.floor(at(start));
+  return [first, Math.ceil(at(start + length)) - first];
+}
+
+/**
+ * 图里可能出现 UID 的地方。游戏可能占的每一块里都有两处：右下角，以及手机标题里名字下面那一行。
+ * 截图看不出手机开没开、有没有黑边，所以每一处都遮。
+ */
+export function uidMasks(width: number, height: number): Mask[] {
+  const [rw, rh] = policy.reference_size;
+  return gameAreas(width, height).flatMap(([left, top, w, h]) => {
+    const scale = w * rh <= h * rw ? [w, rw] : [h, rh];
+    const place = ([x, y, across, down]: number[], horizontal: number, vertical: number): Mask => {
+      const [dx, boxWidth] = span(horizontal, x, across, w, rw, scale);
+      const [dy, boxHeight] = span(vertical, y, down, h, rh, scale);
+      return { x: left + dx, y: top + dy, width: boxWidth, height: boxHeight };
+    };
+    // 手机贴画面左边，上下居中。
+    return [place(policy.uid_roi, 2, 2), place(policy.phone_uid_roi, 0, 1)];
+  });
 }
 
 function surface(width: number, height: number) {
@@ -89,7 +121,7 @@ export async function readShot(file: Blob): Promise<Shot> {
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(image, 0, 0, width, height);
-    cover(ctx, uidMask(width, height));
+    for (const mask of uidMasks(width, height)) cover(ctx, mask);
     return { source: ctx.canvas, masks: [] };
   } finally {
     URL.revokeObjectURL(url);

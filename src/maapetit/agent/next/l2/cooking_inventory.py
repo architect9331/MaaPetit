@@ -580,9 +580,10 @@ CROP = 40  # half-size of a stack crop
 
 
 def stack_crop(panel: Frame, center: tuple[int, int]) -> Frame:
-    """An 80x80 crop around a stack, cut after the UID mask (the list never reaches it)."""
+    """An 80x80 crop around a stack. Nothing is masked: the list shows no UID, and the scan
+    reads the counts from these crops."""
     x, y = center
-    image, _ = diagnostic_image(panel, roi=(x - CROP, y - CROP, 2 * CROP, 2 * CROP), full_frame=True)
+    image, _ = diagnostic_image(panel, roi=(x - CROP, y - CROP, 2 * CROP, 2 * CROP), full_frame=False)
     return image
 
 

@@ -1,3 +1,4 @@
+import { creatureCollection } from '@/modules/creature/collection';
 import { describe, expect, it } from 'vitest';
 import {
   creatureById,
@@ -48,4 +49,18 @@ describe('creature browsing by local season', () => {
     expect(filterCreatures({ ...defaults, season: 'winter', weather: 'rain' }, owned)
       .some((item) => item.id === '41058')).toBe(true);
   });
+});
+
+it('keeps the full set and planning links when a rainy member disappears in December', () => {
+  const rainy = creatureById.get('41058')!;
+  const owned = new Set([rainy.id]);
+  const before = creatureSeasonAt(new Date(2026, 10, 30, 23, 59).getTime());
+  const after = creatureSeasonAt(new Date(2026, 11, 1).getTime());
+  const autumn = creatureCollection(rainy, owned, true, before);
+  const winter = creatureCollection(rainy, owned, true, after);
+  expect(autumn.linkedMembers).toContain(rainy);
+  expect(winter.linkedMembers).not.toContain(rainy);
+  expect(winter.total).toBe(autumn.total);
+  expect(winter.collected).toBe(1);
+  expect(creatureCollection(rainy, owned, false, null).linkedMembers).toContain(rainy);
 });

@@ -42,6 +42,10 @@ vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () 
 import { LivingCard } from '@/components/living/LivingCard';
 import { LivingHandbook } from '@/components/living/LivingHandbook';
 import { LivingDetail } from '@/components/living/LivingDetail';
+import { BagControls } from '@/components/living/BagControls';
+import { CreatureCard } from '@/components/handbook/CreatureCard';
+import { useBag } from '@/services/bagService';
+import { creatures } from '@/utils/handbookCreatures';
 
 const byName = (catalog: LivingCatalog, name: string) => catalog.items.find((item) => item.name === name)!;
 let dom: ReturnType<typeof makeWorkbenchDom>;
@@ -177,4 +181,34 @@ it('says on the card and in the detail how many are in the backpack', async () =
   expect(dom.document.body.textContent).not.toContain('bag.oldNote');
   expect(await shown({})).toEqual([undefined, undefined]);
   expect(await shown()).toEqual([undefined, undefined]);
+});
+
+describe('the backpack on the creature page', () => {
+  const shelf = (counts: Record<string, number | null>) => ({ at: 0, unknown: 0, counts });
+  const pill = () => elements().find((element) => element.getAttribute('data-bag-count') !== null)?.textContent;
+  afterEach(() => useBag.setState({ shelves: {}, sections: ['furniture'] }));
+
+  it('shows how many there are, for a fish from the cooking inventory and for an insect from its tab', async () => {
+    const card = (name: string, compact = false) => {
+      const item = creatures.find(({ names }) => names['zh-CN'] === name)!;
+      return render(React.createElement(CreatureCard, { item, checked: true, onOpen: vi.fn(), onToggle: vi.fn(), slot: 1, compact }));
+    };
+    useBag.setState({ shelves: { ingredients: shelf({ 41001: 115 }), creatures: shelf({ 44062: 3 }) } });
+    await card('三色锦鲤');
+    expect(pill()).toBe('bag.count(count=115)');
+    await card('萤火虫', true);
+    expect(pill()).toBe('bag.count(count=3)');
+    await card('太阳鱼');
+    expect(pill()).toBeUndefined();
+  });
+
+  it('offers all six tabs of the game, starting with the creatures', async () => {
+    await render(React.createElement(BagControls, { section: 'creatures' }));
+    await click(elements().find((element) => element.getAttribute('data-testid') === 'bag-scan-trigger')!);
+    const chosen = buttons().filter((element) => element.getAttribute('aria-pressed') !== null);
+    expect(chosen.map((element) => [element.textContent, element.getAttribute('aria-pressed')])).toEqual([
+      ['bag.tabConsumables', 'false'], ['bag.tabPlanting', 'false'], ['bag.tabCreatures', 'true'],
+      ['bag.tabClothing', 'false'], ['bag.tabFurniture', 'false'], ['bag.tabOthers', 'false'],
+    ]);
+  });
 });

@@ -29,6 +29,32 @@ fn fixture(scene: &str, theme: &str) -> FishingOverlayOptions {
 }
 
 #[test]
+fn resident_harvest_keeps_assist_on_waiting_and_catch_panels() {
+    for scene in ["insect", "shore"] {
+        let mut options = fixture(scene, "light");
+        options.native_summary.as_mut().unwrap()["residentAssist"] =
+            json!({"status":"enabled", "text":"常驻辅助已开启"});
+        for (caught, height) in [(true, 102), (false, 62)] {
+            if !caught {
+                options.harvest = Some(json!({"scene":scene, "caught":false}));
+                options.native_summary.as_mut().unwrap()["attempt"] = json!("等待中");
+            }
+            let base = business::frame(&options).unwrap();
+            let frame = business::compose_for_test(
+                &mut Host::default(),
+                &options,
+                base,
+                options.native_summary.as_ref().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(frame.height, height);
+            assert_eq!(frame.resident_assist.as_ref().unwrap().text, "常驻辅助已开启");
+            assert!(native::render(&frame).is_ok());
+        }
+    }
+}
+
+#[test]
 fn wrong_scene_never_reuses_previous_counters() {
     let mut o = fixture("insect", "dark");
     assert!(business::frame(&o).is_some());
@@ -886,6 +912,12 @@ fn tiny_anchor_and_hidpi_200_percent_drawer_do_not_suspend_host() {
         .is_ok());
     assert!(host.retry_at.is_none() && !host.rebuild_attempted);
 
+    let short = ScreenRect { right: 800, bottom: 70, ..tiny };
+    let mut drawer = business::frame(&fixture("fish", "light")).unwrap();
+    drawer.height = 542;
+    assert!(host.show(drawer, short, None, false, false, |_, _, _| (0, 0)).is_ok());
+    assert!(host.popup.is_none() && host.retry_at.is_none());
+
     // 200% HiDPI expanded drawer (484*2 = 968, 520*2 = 1040) must remain valid.
     let mut hidpi = business::frame(&fixture("fish", "aurora")).unwrap();
     hidpi.width = 968;
@@ -917,4 +949,53 @@ fn shimmer_stops_when_idle_full_compact_expanded_or_basic() {
     assert!(frame.drawer.is_none());
     assert!(frame.locked);
     assert_eq!(frame.shimmer, 0.0);
+}
+
+#[test]
+fn repositioning_clears_open_menu_selection_and_pending_actions() {
+    use maapetit_island::input::Action;
+
+    let mut host = Host::default();
+    let mut o = fixture("fish", "dark");
+    o.click_through_locked = false;
+    o.island_collapse_mode = "never".into();
+    o.position = "top-left".into();
+    o.placement_mode = "game".into();
+    o.preview = true;
+    o.preview_reset_nonce = Some(1);
+    host.switch_scene("fish");
+    host.sync_placement(&o);
+
+    let open_transient = |host: &mut Host, o: &FishingOverlayOptions| {
+        host.input.expanded = true;
+        host.input.update(Action::More);
+        host.input.point = Some(2);
+        host.input.selection = Some(("selected".into(), String::new()));
+        host.input.pending = Some(Action::More);
+        host.last = Some((business::frame(o).unwrap(), (10, 20)));
+        assert!(host.input.menu);
+    };
+
+    // 1. Switching preset closes the menu and clears transient selection before composing.
+    open_transient(&mut host, &o);
+    o.position = "top-right".into();
+    assert!(host.sync_placement(&o));
+    assert!(!host.input.menu && host.input.point.is_none() && host.input.selection.is_none());
+    assert!(host.input.pending.is_none() && host.last.is_none());
+    let base = business::frame(&o).unwrap();
+    let composed = business::compose_for_test(&mut host, &o, base, o.native_summary.as_ref().unwrap()).unwrap();
+    let drawer = composed.drawer.as_ref().unwrap();
+    assert!(!drawer.menu && drawer.point.is_none() && drawer.selection.is_none());
+
+    // 2. Resetting preview clears transient UI state.
+    open_transient(&mut host, &o);
+    o.preview_reset_nonce = Some(2);
+    assert!(host.sync_placement(&o));
+    assert!(!host.input.menu && host.input.point.is_none() && host.input.selection.is_none());
+
+    // 3. Switching placement area (game -> desktop) clears transient UI state.
+    open_transient(&mut host, &o);
+    o.placement_mode = "desktop".into();
+    assert!(host.sync_placement(&o));
+    assert!(!host.input.menu && host.input.point.is_none() && host.input.selection.is_none());
 }

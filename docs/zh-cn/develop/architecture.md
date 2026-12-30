@@ -47,8 +47,8 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
 
 - **桌面与远程同源**：在 Tauri 窗口（Windows 使用 WebView2，Linux 使用 WebKitGTK）内运行时直接调用 `@tauri-apps/api` IPC 命令；在外部浏览器打开局域网地址时，自动切换为请求 Rust Axum 暴露的 REST 接口与 `/ws` WebSocket 实时流，两套入口共用同一份前端组件与状态机。
 - **纯前端离线规划工作台**包括农作物与堆肥（`cropPlantingData.ts`，17 种作物、153 种果实条目、5 档保底表、12 级路线）、花朵杂交（`flowerHybrid.ts`，常驻 7、星海 6、赛季限定 1 个花系）和料理食谱（`cuisineRecipes.ts`，165 道料理、4 类厨具、8 类 Buff）。它们全部在前端本地解算，无需连接游戏即可独立使用。
-  - 花田每色试算数量或自动配比总数上限为 999 株。`flowerSolver.ts` 提供快速排阵和完整基础搜索。`flowerSearch.ts` 在 Web Worker 中共用一次请求的截止时间，复核候选后才回传阶段结果。断点同时绑定输入和已复核的布局。工作台在提交结果前再次检查任务和下限，后台不可用时仅同步快速求解。
-  - 固定花田由 `flowerExact.ts` 执行可续算的分支定界。开放、无障碍且不允许受阻的窄田若配对关系为完全二部图，`flowerRowBound.ts` 可合并同侧亲本，逐行计算判定上界。只有放宽条件后仍能排除全部达标布局时才报告不可行。超时或分支过多时回到常规搜索。`flowerRepair.ts` 帮助混种寻找第一个达标阵，最终仍由 `flowerCandidates.ts` 按原约束复核。
+  - 花田每色试算数量或自动配比总数上限为 999 株。`flowerEmpiricalEval.ts`、`flowerPairSolver.ts` 与 `flowerMultiSolver.ts` 按职责拆分实测 M3/M1 评分与双色/多色排阵，由 `flowerHybrid.ts` 汇总导出；`flowerSolver.ts` 提供快速排阵和完整基础搜索。`flowerSearch.ts` 在 Web Worker 中共用一次请求的截止时间，复核候选后才回传阶段结果。断点同时绑定输入和已复核的布局。工作台在提交结果前再次检查任务和下限，后台不可用时仅同步快速求解。
+  - 固定花田由 `flowerExact.ts` 执行可续算的分支定界（结合有效发起上限与邻接配对上界剪枝）；只有放宽条件后仍能排除全部达标布局时才报告不可行。超时或分支过多时回到常规搜索。`flowerRepair.ts` 帮助混种寻找第一个达标阵，最终仍由 `flowerCandidates.ts` 按原约束复核。
 - **其余工作台**：生物、邻居与星海分别由 `CreatureWorkbenchModal.tsx`、`NeighborWorkbenchModal.tsx` 和 `StarseaWorkbenchModal.tsx` 实现。工作台组件位于 `client/src/components/`。
 - **移动端布局**：`hooks/useIsMobile.ts` 监听视口变化，在宽度小于 768 px 时切换为窄屏布局。导航栏在任何宽度都常驻：低于 1080 px 时自动收起为 56 px 图标栏（图标 + 分组细线），达到 1080 px 及以上时重新展开，展开态始终在当前布局内推开主内容而不使用浮层；手动切换可覆盖当前状态，直到再次跨过断点。收起与展开由 `mp-nav-shell` 上的 `data-nav-collapsed` 驱动一段共享过渡（`maapetit.css` 中的 `.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed`）：导轨宽度按同一曲线插值，展开态文字先淡出、图标栏标记后淡入，反之亦然；关闭「界面轻动效」或系统开启减少动态效果时立即切换。收起/展开按钮本身是导轨底部的一条常规行，与设置行共用 `mp-nav-row` 的行高与内边距，因此它直接长在导航栏表面上：不需要独立的底色变量、边框、阴影或显隐动画，也不会在插值期间离开指针或留下残影。窄屏弹层复用 `components/shell/` 下的 `MobileSheet.tsx`。
 - **主题系统**：`client/src/themes/` 内置 8 套强调色预设（默认 `quece`，以及 `petit`、`starlight`、`sakura`、`terracotta`、`violet`、`twilight`、`crimson`），统一适配亮色与暗色高对比度色板。
@@ -227,7 +227,7 @@ MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码�
 2. **剔除系统身份信息**：Rust 端初始化 Sentry 时固定设置 `send_default_pii(false)`，仅使用由本机硬件标识单向哈希生成的匿名 `MACHINE_ID`，不采集操作系统登录名、计算机名、IP 或账号信息。
 3. **三项独立用户开关**：用户在设置中可随时分别开关 `helpImproveSoftware`（错误与崩溃诊断，含失败日志与遮罩 UID 的失败现场截图包）、`helpImproveUsageTelemetry`（匿名功能与性能统计，每日最多 40 条结构化 JSON，不含 UID 与路径）和 `helpImproveCoastalSamples`（视觉场景采样，覆盖钓鱼与白线路线任务，每日最多 8 张，优先异常与暗光场景）。
 4. **自由文本折叠脱敏**：前端 `summarizeInputValue` 在上报任务配置摘要时，会将所有自由文本输入字段（如官方启动器本地路径、自定义兑换码、过滤关键词、Webhook 地址）统一脱敏为 `'filled'` 或 `'empty'` 两个枚举状态，原始字符串绝不出本机。
-5. **游戏截图遮黑 UID**：无论是开发者采图（`InspectUIAction`）、失败现场诊断附件，还是 `coastal_samples.py` 的钓鱼与白线路线视觉采样，都会在编码 JPEG/PNG 前先调用 `diagnostics.diagnostic_image(frame, full_frame=True)` 将画面右下角玩家 UID 区域涂黑遮挡。
+5. **游戏截图遮黑 UID**：无论是开发者采图（`InspectUIAction`）、失败现场诊断附件，还是 `coastal_samples.py` 的钓鱼与白线路线视觉采样，都会在编码 JPEG/PNG 前先调用 `diagnostics.diagnostic_image(frame, full_frame=True)`，把玩家 UID 会出现的两处涂黑：画面右下角，以及游戏内手机标题里名字下面的一行。仅凭截图无法判断手机是否打开，因此两处每张都涂。游戏四周也可能有黑边，夜里和画面分不清，因此不看像素，只按截图的宽高列出游戏可能占的位置（整张，以及夹在黑边中间的 16:10、16:9 和 21:9），每个位置都涂这两处。宿主上传和导出的截图、客户端的反馈截图都按 `resource/data/diagnostic_images.json` 里的数，用同一套算法。任务失败时，宿主上传 `on_error/` 里的 PNG 和 JPEG 前会再涂一次，无法解码或尺寸不像整张游戏画面的不上传，张数记在事件的 `attachment.warnings`。
 
 ## 聚合站发布的授权边界
 

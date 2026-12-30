@@ -86,6 +86,7 @@ jobs:
               - 'resource/data/living_items.json'
               - 'src/maapetit/agent/no_catch_minutes.json'
               - 'client/src/data/aggregatorWikiIcons.json'
+              - 'client/src/data/bagWikiIcons.json'
               - '.github/workflows/ci.yml'
             docs:
               - 'docs/**'

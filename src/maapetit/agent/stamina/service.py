@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import cached_property
 
 from maapetit.agent import ui_overlays
@@ -19,6 +19,17 @@ from .portable import PortableGauge, read_digit
 from .recovery import recover_stamina
 from .vision import FoodVision
 from .resident import ResidentState, ResidentTick
+
+
+@dataclass(frozen=True)
+class _TaggedPendingCheck:
+    """Wrap a post-eat pending predicate with its originating trigger source."""
+
+    check: Callable[[Frame], bool]
+    trigger_source: str
+
+    def __call__(self, frame: Frame) -> bool:
+        return self.check(frame)
 
 
 class StaminaService:
@@ -105,6 +116,7 @@ class StaminaService:
         # A flickering HUD can hide the digit for a frame. Retry only the
         # observation. On a tracked crossing a skipped meal must not stop travel.
         fresh = frame
+        optional = False
         for delay in (0.08, 0.09, 0.10):
             self.runtime.sleep(delay)
             if self.runtime.stopped:
@@ -125,9 +137,14 @@ class StaminaService:
             if fresh_digit is not None:
                 if fresh_digit > 6:
                     return None if moving else StaminaReady(fresh, released=True)
+                optional = fresh_digit > 0 and not current.hunger_zero and not current.low_stamina_toast
                 break
         else:
-            return None if moving else StaminaReady(fresh, released=True)
+            if moving is not None:
+                return None
+            if vision.is_hud_visible(fresh):
+                return StaminaReady(fresh, released=True)
+            # At rest, keep the shared hidden-slot recovery and HUD diagnostics.
 
         def still_low(img: Frame) -> bool:
             current, anchor = vision._inspect_with_key(img)
@@ -141,8 +158,9 @@ class StaminaService:
 
         try:
             result = self._eat(
-                fresh, policy, False, recovery_pending=still_low,
-                optional=fresh_digit > 0 and not current.hunger_zero and not current.low_stamina_toast,
+                fresh, policy, True,
+                recovery_pending=_TaggedPendingCheck(still_low, StaminaTrigger.PORTABLE.value),
+                optional=optional,
             )
             if isinstance(result, StaminaReady):
                 return replace(result, released=released)
@@ -169,6 +187,9 @@ class StaminaService:
         if trigger == StaminaTrigger.VITALITY:
             policy.release_controls()
             return StaminaDepleted(frame, "联机生机值已耗尽")
+        if trigger == StaminaTrigger.PORTABLE:
+            outcome = self.try_portable_food(frame, policy=policy, allow_eat=True)
+            return outcome if outcome is not None else StaminaReady(frame)
         forced = force_eat or trigger == StaminaTrigger.TOAST
         if not forced:
             if not self.vision.ready or task_time.monotonic() < self.metrics.grace_until:

@@ -11,6 +11,7 @@ from maapetit.agent.action import inland_lake_fishing as lake
 from maapetit.agent.action.pond_aim import aim_options
 from maapetit.agent.action.pond_route import Lost, PondAborted
 from maapetit.agent.action.pond_scan import marginal, shadow
+from maapetit.agent.coastal_samples import CoastalSampleCollector
 from maapetit.agent.inland_ai import DEFAULT_INLAND_LINE_MODEL
 from maapetit.agent.task_control import TaskStopped
 
@@ -30,6 +31,7 @@ class HookVision(lake.FishingVision):
 
 class PondFishing(ABC):
     patrol_name = "six_ponds"
+    sample_mode = "inland_lake"
     label = "双排六池钓鱼"
     fixed_pond = True
     food_watch = None
@@ -122,6 +124,10 @@ class PondFishing(ABC):
                 target_quality=self.quality,
             ),
             clock=lake.active_clock(),
+        )
+        self.sampler = CoastalSampleCollector(
+            mode=self.sample_mode,
+            controller=getattr(rt, "controller", None),
         )
 
     def equip(self):
@@ -373,6 +379,7 @@ class PondFishing(ABC):
             record_harvest=self.record_harvest,
             footprints_vision=None,
             footprints_state=self.footprints,
+            sampler=self.sampler,
             cast_strategy_key=self.strategy.key,
         )
 

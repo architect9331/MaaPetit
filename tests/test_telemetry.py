@@ -1,41 +1,165 @@
 """Offline regression tests for lightweight PII-free structured JSON telemetry."""
 from __future__ import annotations
 
+from contextvars import Context
+import json
+import math
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
+from maapetit.agent import coastal_samples, diagnostics, task_video
 from maapetit.agent import fishing_shared as fs_mod
 from maapetit.agent import telemetry as tm
-from maapetit.agent.diagnostics import diagnostic_image
+from maapetit.agent.diagnostics import diagnostic_image, game_areas
+from maapetit.agent.game_view import parse_game_frame
+from maapetit.agent.task_control import task_session
+
+# A picture (width, height) and the part of it the game fills (left, top, width, height).
+BARS = (
+    ((1280, 800), (0, 40, 1280, 720)),  # bars above and below
+    ((2560, 1600), (0, 80, 2560, 1440)),
+    ((1720, 720), (220, 0, 1280, 720)),  # bars at the sides
+    ((3440, 1440), (440, 0, 2560, 1440)),
+    ((3440, 1440), (568, 0, 2304, 1440)),
+    ((1920, 1080), (96, 0, 1728, 1080)),
+    ((1280, 748), (0, 28, 1280, 720)),  # the title bar of a macOS window
+)
+
+
+def screen(width, height, *, uid):
+    """A drawn game screen with the phone open, with or without the UID in its two places.
+
+    Distances are in 1280x720 pixels, measured on recordings of the game at 16:9, 16:10 and 21:9.
+    """
+    scale = min(width / 1280, height / 720)
+    frame = np.full((height, width, 3), (90, 140, 70), dtype=np.uint8)
+
+    def fill(left, top, right, bottom, colour):
+        frame[math.floor(top):math.ceil(bottom), math.floor(left):math.ceil(right)] = colour
+
+    middle = height / 2
+    fill(96 * scale, middle - 303 * scale, 502 * scale, middle + 303 * scale, (212, 234, 236))
+    fill(124 * scale, middle - 235 * scale, 193 * scale, middle - 213 * scale, (60, 80, 90))  # the name
+    if uid:
+        aside = 12 if width / height < 1.7 else 0  # the phone sits a little further right at 16:10
+        fill((147 + aside) * scale, middle - 209.5 * scale, (253 + aside) * scale, middle - 194.5 * scale, (0, 0, 255))
+        fill(width - 133 * scale, height - 13 * scale, width - 36 * scale, height - 4 * scale, (0, 0, 255))
+    return frame
+
+
+def barred(size, area, *, uid, over_bar=0):
+    """The game in one ``area`` of a picture, black around it. ``over_bar`` is the brightness of
+    another window that lies over the first of the bars."""
+    (width, height), (left, top, w, h) = size, area
+    picture = np.zeros((height, width, 3), dtype=np.uint8)
+    picture[:, :max(0, left - 6)] = over_bar
+    picture[:max(0, top - 3), :] = over_bar
+    picture[top:top+h, left:left+w] = screen(w, h, uid=uid)
+    return picture
 
 
 class TestDiagnosticUidMask(unittest.TestCase):
-    def test_full_frame_masks_only_the_bottom_right_corner(self) -> None:
-        for width, height, expected in (
-            (1280, 720, [1140, 700, 140, 20]),
-            (1280, 800, [1140, 780, 140, 20]),
-            (1920, 1200, [1710, 1170, 210, 30]),
-            (2560, 1080, [2350, 1050, 210, 30]),
-            (1280, 5120, [1140, 5100, 140, 20]),
-        ):
+    def test_full_frame_masks_only_the_places_of_the_uid(self) -> None:
+        # The host (`diagnostic_images.rs`) and the client (`feedbackImages.test.ts`) read the same table.
+        table = Path(__file__).with_name("fixtures") / "uid_boxes.json"
+        for case in json.loads(table.read_text(encoding="utf-8")):
+            width, height = case["size"]
             with self.subTest(width=width, height=height):
+                self.assertEqual([list(area) for area in game_areas(width, height)], [part["area"] for part in case["parts"]])
                 frame = np.full((height, width, 3), 255, dtype=np.uint8)
-                image, box = diagnostic_image(frame)
-                self.assertEqual(box, expected)
-                x, y, w, h = expected
-                self.assertTrue((image[y:y+h, x:x+w] == 0).all())
-                self.assertEqual(np.count_nonzero(image == 0), w * h * 3)
+                image, boxes = diagnostic_image(frame)
+                self.assertEqual(boxes, [part[place] for part in case["parts"] for place in ("corner", "phone")])
+                expected = frame.copy()
+                for x, y, w, h in boxes:
+                    expected[y:y+h, x:x+w] = 0
+                np.testing.assert_array_equal(image, expected)
                 self.assertTrue((frame == 255).all())
+
+    def test_no_trace_of_the_uid_is_left_with_the_phone_open(self) -> None:
+        for width, height in (
+            (1280, 720), (1920, 1080), (1152, 720), (1920, 1200), (2560, 1600), (2560, 1080), (3440, 1440), (3840, 1600),
+        ):
+            shown, hidden = screen(width, height, uid=True), screen(width, height, uid=False)
+            view = parse_game_frame(shown)[0]
+            # Tasks see the picture squeezed to 1280x720; MaaFramework and the player save it as it is.
+            for kind, squeeze in (("as captured", lambda frame: frame), ("squeezed", view.normalize)):
+                with self.subTest(width=width, height=height, kind=kind):
+                    self.assertTrue((squeeze(shown) != squeeze(hidden)).any())
+                    np.testing.assert_array_equal(
+                        diagnostic_image(squeeze(shown))[0], diagnostic_image(squeeze(hidden))[0])
+
+    def test_no_trace_of_the_uid_is_left_between_bars(self) -> None:
+        for size, area in BARS:
+            with self.subTest(size=size, area=area):
+                shown, hidden = barred(size, area, uid=True), barred(size, area, uid=False)
+                view = parse_game_frame(shown)[0]
+                self.assertEqual((view.left, view.top, *view.content_size), area)
+                self.assertTrue((shown != hidden).any())
+                np.testing.assert_array_equal(diagnostic_image(shown)[0], diagnostic_image(hidden)[0])
+
+    def test_no_trace_of_the_uid_is_left_between_bars_the_parser_misses(self) -> None:
+        for size, area in BARS:
+            shown, hidden = (barred(size, area, uid=uid, over_bar=200) for uid in (True, False))
+            view = parse_game_frame(shown)[0]
+            self.assertEqual((view.left, view.top, *view.content_size), (0, 0, *size))
+            # The task gets the bars squeezed to 1280x720 along with the game.
+            for kind, squeeze in (("as captured", lambda frame: frame), ("squeezed", view.normalize)):
+                with self.subTest(size=size, area=area, kind=kind):
+                    self.assertTrue((squeeze(shown) != squeeze(hidden)).any())
+                    np.testing.assert_array_equal(
+                        diagnostic_image(squeeze(shown), capture_size=size)[0],
+                        diagnostic_image(squeeze(hidden), capture_size=size)[0])
+            with self.subTest(size=size, area=area, kind="task video"):
+                np.testing.assert_array_equal(
+                    task_video.render(shown, 1, 0, {}), task_video.render(hidden, 1, 0, {}))
+
+    def test_pictures_that_are_sent_hide_the_uid_when_the_parser_misses_the_bars(self) -> None:
+        class Thread:  # at once, and without the running task, like a real one
+            def __init__(self, target, args=(), kwargs=None, **_other):
+                self.start = lambda: Context().run(target, *args, **(kwargs or {}))
+
+        def uid_pixels(jpeg):
+            image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR).astype(int)
+            return np.count_nonzero(image[..., 2] - image[..., 1] > 40)
+
+        context = SimpleNamespace(tasker=SimpleNamespace(stopping=True), get_node_data=lambda _name: None)
+        for size, area in BARS:
+            with (self.subTest(size=size, area=area), tempfile.TemporaryDirectory() as folder,
+                  task_session(context, 1) as session):
+                viewport, raw = session.parse_frame(barred(size, area, uid=True, over_bar=200))
+                frame = viewport.normalize(raw)
+                session.evidence.remember_frame(frame, session.generation)
+                with (patch.object(diagnostics, "data_directory", return_value=Path(folder)),
+                      patch.object(diagnostics, "write_message")):
+                    saved = session.evidence.save("failed", "reason")
+                failure = (Path(folder) / "debug" / saved["image"]).read_bytes()
+                sampler = coastal_samples.CoastalSampleCollector(enabled=True, quota_path=Path(folder) / "quota.json")
+                with (patch.object(coastal_samples, "collect_environment_metadata", return_value={}),
+                      patch.object(coastal_samples.threading, "Thread", Thread),
+                      patch.object(coastal_samples.urllib.request, "Request") as request,
+                      patch.object(coastal_samples.urllib.request, "urlopen")):
+                    self.assertTrue(sampler.submit(frame, "startup_ocean", priority=True))
+                sample = request.call_args.kwargs["data"]
+                self.assertGreater(uid_pixels(cv2.imencode(".jpg", frame)[1].tobytes()), 0)
+                self.assertEqual([uid_pixels(failure), uid_pixels(sample)], [0, 0])
+
+    def test_picture_taken_with_the_phone_closed_masks_only_the_corner(self) -> None:
+        frame = np.full((720, 1280, 3), 255, dtype=np.uint8)
+        image, boxes = diagnostic_image(frame, phone_closed=True)
+        self.assertEqual(boxes, [[1140, 700, 140, 20]])
+        self.assertEqual(np.count_nonzero(image == 0), 140 * 20 * 3)
 
     def test_small_crop_skips_uid_mask(self) -> None:
         card = np.full((80, 160, 3), 255, dtype=np.uint8)
-        image, box = diagnostic_image(card, full_frame=False)
-        self.assertIsNone(box)
+        image, boxes = diagnostic_image(card, full_frame=False)
+        self.assertEqual(boxes, [])
         np.testing.assert_array_equal(image, card)
 
 

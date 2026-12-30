@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CROP_CATALOG,
+  evaluateCropMarketPlan,
   MAX_FERTILIZER_INPUT_ITEMS,
+  MUTANT_COLOR_TAGS,
   evaluateFertilizerBlend,
   getFertilizerTiersForLevel,
   recommendFertilizerCombos,
@@ -81,5 +84,63 @@ describe('fertilizer tier boundaries and recommendation safety', () => {
       expect(combo.evalResult.totalItems).toBeLessThanOrEqual(50);
       expect(combo.evalResult.triggeredBonus).toBe('NONE');
     }
+  });
+});
+
+describe('mutant color tags completeness and hygiene', () => {
+  it('includes both dual-tag sunset flowers in red and yellow tags with flower workbench links', () => {
+    const red = MUTANT_COLOR_TAGS.find((entry) => entry.tag === '变异红')!;
+    const yellow = MUTANT_COLOR_TAGS.find((entry) => entry.tag === '变异黄')!;
+    for (const tag of [red, yellow]) {
+      expect(tag.flowers).toEqual(expect.arrayContaining(['炽霞帝王花', '绮霞大花马齿苋']));
+      expect(tag.flowerLinks).toEqual(expect.arrayContaining([
+        { family: 'king_protea', color: 'sunset' },
+        { family: 'portulaca', color: 'sunset' },
+      ]));
+    }
+  });
+
+  it('includes yellow-tagged carrot and garlic parents needed for threshold-6 crystals', () => {
+    const yellow = MUTANT_COLOR_TAGS.find((entry) => entry.tag === '变异黄')!;
+    expect(yellow.crops).toEqual(expect.arrayContaining(['胡萝卜', '丰硕胡萝卜', '大蒜', '丰硕大蒜']));
+  });
+
+  it('lists 奇异卷心菜 only under purple crops rather than duplicating it under treesAndBushes', () => {
+    const purple = MUTANT_COLOR_TAGS.find((entry) => entry.tag === '变异紫')!;
+    expect(purple.crops).toContain('奇异卷心菜');
+    expect(purple.treesAndBushes).not.toContain('奇异卷心菜丛');
+  });
+
+  it('excludes all pure-white base flowers and Mist Velvet Violet from color tags', () => {
+    const forbidden = [
+      '白百合', '白雏菊', '白帝王花', '白朱顶红', '白矮牵牛',
+      '白百子莲', '白风铃草', '白冰凌花', '白大花马齿苋', '雾绒紫罗兰',
+    ];
+    for (const entry of MUTANT_COLOR_TAGS) {
+      for (const flower of forbidden) {
+        expect(entry.flowers, `${entry.tag} must not include ${flower}`).not.toContain(flower);
+      }
+    }
+  });
+});
+
+describe('market allocation', () => {
+  const offer = { crop: CROP_CATALOG[0], isCurrentPeriod: true, ownPricePct: 110, friendPricePct: 240 };
+
+  it('does not recommend selling zero crops at a high price', () => {
+    const empty = evaluateCropMarketPlan({ ...offer, quantity: 0, dailyUsedSoFar: 0 });
+    expect(empty.totalRevenue).toBe(0);
+    expect(empty.adviceTone).toBe('info');
+    for (const locale of ['zh-CN', 'zh-TW', 'ja-JP', 'en-US', 'vi-VN', 'ko-KR']) {
+      const advice = empty.adviceLocalized(locale);
+      expect(advice.length).toBeGreaterThan(0);
+      expect(advice).not.toContain('240%');
+    }
+  });
+
+  it('allocates the last daily slot to the better price, then stops', () => {
+    const plan = (dailyUsedSoFar: number) => evaluateCropMarketPlan({ ...offer, quantity: 12, dailyUsedSoFar });
+    expect(plan(199)).toMatchObject({ sellFriendCount: 1, sellOwnCount: 0, remainingCount: 11 });
+    expect(plan(200)).toMatchObject({ sellFriendCount: 0, remainingCount: 12, adviceTone: 'warning' });
   });
 });

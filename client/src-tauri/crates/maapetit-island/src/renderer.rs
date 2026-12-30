@@ -72,14 +72,16 @@ fn present_dib(hwnd: HWND, frame: &Capsule, pixels: Option<&[u8]>, position: POI
                     right: cx - 6,
                     bottom: cy,
                 };
-                let mut label: Vec<u16> = format!(
+                let mut label = format!(
                     "{}   {}   {}",
                     frame.session,
                     frame.status,
                     frame.values.join("   ")
-                )
-                .encode_utf16()
-                .collect();
+                );
+                if let Some(assist) = &frame.resident_assist {
+                    label = format!("{}   {label}", assist.text);
+                }
+                let mut label: Vec<u16> = label.encode_utf16().collect();
                 let drawn = DrawTextW(
                     dc,
                     &mut label,

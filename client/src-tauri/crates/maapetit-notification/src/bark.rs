@@ -6,7 +6,7 @@
 //! disabled and HTTP 5xx or ambiguous replies remain `unknown`.
 
 use super::submission::{
-    delivery_client, read_bounded, request_deadline, send_request, BoundedReadError, Deadline,
+    shared_fixed_client, read_bounded, request_deadline, send_request, BoundedReadError, Deadline,
     Failure, Progress,
 };
 use super::{
@@ -121,7 +121,7 @@ impl Bark {
                 "通知内容过长，分段数超过上限".into(),
             ));
         }
-        let client = delivery_client(reqwest::Client::builder(), OPERATION)?;
+        let client = shared_fixed_client(OPERATION)?;
         let url = format!("{api}/push");
 
         for (offset, (heading, part)) in segments.into_iter().enumerate() {

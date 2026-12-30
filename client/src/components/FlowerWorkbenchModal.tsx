@@ -11,13 +11,13 @@ import {
 } from '@/utils/flowerHybrid';
 import { getFlowerDisplayName } from '@/utils/flowerLabels';
 import { useFlowerOptimization } from './FlowerOptimization';
-import { useFlowerScan } from './FlowerPlacementPanel';
+import { useFlowerScan } from '@/features/flower/placement';
 import { FlowerCatalog, totalCatalogColors, useCatalogFilters } from './flowerWorkbench/FlowerCatalog';
 import { BreedingTreeView } from './flowerWorkbench/RecipeItems';
 import type { StockControls } from './flowerWorkbench/SimulatorControls';
 import { SimulatorPanel } from './flowerWorkbench/SimulatorPanel';
-import { previewParentCounts, useFlowerInventory } from './flowerWorkbench/useFlowerInventory';
-import { loadInitialFlowerPlan, useFlowerPlan } from './flowerWorkbench/useFlowerPlan';
+import { previewParentCounts, useFlowerInventory } from '@/features/flower/useFlowerInventory';
+import { loadInitialFlowerPlan, useFlowerPlan } from '@/features/flower/useFlowerPlan';
 import { useGardenView } from './flowerWorkbench/useGardenView';
 import { AlbumControls } from './handbook/AlbumControls';
 import { FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';

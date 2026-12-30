@@ -419,7 +419,7 @@ def _format_rejection_summary(meta: dict[str, Any], rejections: list[tuple[int, 
 
 
 def _dump_debug_tiles(target_dir: Path, tiles: list[Frame], *, max_tiles: int = 48) -> str:
-    """将调试瓦片经 `diagnostic_image(..., full_frame=True)` 右下角 UID 脱敏后原子写入 `debug_tiles/`（最多 48 块）。"""
+    """将调试瓦片经 `diagnostic_image(..., full_frame=True)` 遮黑 UID 后原子写入 `debug_tiles/`（最多 48 块）。"""
     if not tiles:
         return ""
     try:

@@ -55,3 +55,12 @@ fn make_temp_root(tag: &str) -> std::path::PathBuf {
         }
     }
 }
+
+/// As long as this is kept, the file can be read but not replaced.
+#[cfg(all(test, windows))]
+fn hold(path: &std::path::Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).share_mode(FILE_SHARE_READ).open(path).unwrap()
+}

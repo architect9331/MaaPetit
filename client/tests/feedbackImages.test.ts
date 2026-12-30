@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { FeedbackScreenshots } from '@/components/settings/FeedbackScreenshots';
 import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync, zipSync } from 'fflate';
-import { feedbackArchive, maxShotBytes, readShot, reportImage, uidMask, wrapReport } from '@/utils/feedbackImages';
+import { feedbackArchive, maxShotBytes, readShot, reportImage, uidMasks, wrapReport } from '@/utils/feedbackImages';
+import uidBoxes from '../../tests/fixtures/uid_boxes.json';
 
 vi.mock('@/utils/useExportLogs', () => ({ exportDiagnosticLogs: vi.fn() }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => false }));
@@ -19,11 +20,44 @@ describe('feedback screenshots', () => {
     }
   });
 
+  // Agent（tests/test_telemetry.py）和主机端（diagnostic_images.rs）读同一张表。
+  it.each(uidBoxes)('covers the corner and the phone line of every part the game may fill at $size', ({ size, parts }) => {
+    expect(uidMasks(size[0], size[1])).toEqual(parts.flatMap(({ corner, phone }) => [corner, phone])
+      .map(([x, y, width, height]) => ({ x, y, width, height })));
+  });
+
+  // 手机打开时这一行离左边、离画面正中的距离，按 1280 × 720 算，量自 16:9、16:10 和 21:9 的录像。
   it.each([
-    [1280, 720, 140, 20], [1920, 1200, 210, 30], [2560, 1080, 210, 30],
-    [641, 361, 71, 11],
-  ])('covers the bottom right of %i x %i', (width, height, w, h) => {
-    expect(uidMask(width, height)).toEqual({ x: width - w, y: height - h, width: w, height: h });
+    [1280, 720, 147], [1920, 1080, 147], [1280, 800, 159], [2560, 1600, 159], [2560, 1080, 147], [3440, 1440, 147],
+  ])('hides the UID line of an open phone at %i x %i but not the name above it', (width, height, left) => {
+    const scale = Math.min(width / 1280, height / 720);
+    const covered = (x: number, y: number) => uidMasks(width, height).some((mask) => (
+      x >= mask.x && x <= mask.x + mask.width && y >= mask.y && y <= mask.y + mask.height
+    ));
+    for (const x of [left, left + 106]) {
+      expect(covered(x * scale, height / 2 - 209.5 * scale)).toBe(true);
+      expect(covered(x * scale, height / 2 - 194.5 * scale)).toBe(true);
+      expect(covered(x * scale, height / 2 - 214 * scale)).toBe(false);
+    }
+  });
+
+  // 图的宽高，游戏占着的那一块 [左, 上, 宽, 高]，手机打开时那一行离它左边多远。其余是黑边。
+  it.each([
+    ['above and below', [1280, 800], [0, 40, 1280, 720], 147],
+    ['above and below', [1920, 1200], [0, 60, 1920, 1080], 147],
+    ['at the sides', [1720, 720], [220, 0, 1280, 720], 147],
+    ['at the sides', [1920, 804], [245, 0, 1430, 804], 147],
+    ['at the sides', [1920, 1080], [96, 0, 1728, 1080], 159],
+    ['at the sides', [1920, 540], [315, 0, 1290, 540], 147],
+    ['above, the title bar of a window', [1280, 748], [0, 28, 1280, 720], 147],
+  ])('hides both UIDs when there are bars %s: %j with the game in %j', (_, [width, height], [left, top, w, h], line) => {
+    const scale = Math.min(w / 1280, h / 720);
+    const hidden = (x1: number, y1: number, x2: number, y2: number) => uidMasks(width, height).some((mask) => (
+      mask.x <= x1 && mask.y <= y1 && mask.x + mask.width >= x2 && mask.y + mask.height >= y2
+    ));
+    const middle = top + h / 2, right = left + w, bottom = top + h;
+    expect(hidden(left + line * scale, middle - 209.5 * scale, left + (line + 106) * scale, middle - 194.5 * scale)).toBe(true);
+    expect(hidden(right - 133 * scale, bottom - 13 * scale, right - 36 * scale, bottom - 4 * scale)).toBe(true);
   });
 
   it('wraps mixed text without dropping newlines or splitting surrogate pairs', () => {

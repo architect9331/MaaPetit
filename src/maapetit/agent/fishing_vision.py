@@ -1034,7 +1034,7 @@ def _save_radiant_screenshot(
     try:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = directory / f"{stamp}-{uuid4().hex[:8]}.png"
-        save_image(path, frame, full_frame=mask_uid)
+        save_image(path, frame, full_frame=mask_uid, phone_closed=True)
     except Exception as exc:
         runtime.log(f"焕彩截图保存失败，继续钓鱼（{type(exc).__name__}）。")
     else:

@@ -3,15 +3,19 @@
  *
  * 和 RecipePeekCard 一样原地弹出，不销毁友邻手册上下文。清单来自 giftTagItems：
  * 本地图鉴能归类的直接列出；家具/服饰类来自 BWIKI 玩家整理，浮层里写明出处和「可能不全」。
- * 颜色标签按花色推测的花单独成组，标注「推测」。
+ * 颜色标签按花色推测的花单独成组，标注「推测」。扫描过背包时，标出每样有几件，有的排在前面。
  */
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 
+import { useBagItemIds } from '@/hooks/useBagItemIds';
+import { loadBagShelves, useBag } from '@/services/bagService';
+import { findInBag, type BagEntry } from '@/utils/bagLiving';
 import { giftTagItems } from '@/utils/handbookGiftTags';
 import type { LivingEntries } from '@/utils/livingLookup';
 import { marketItemName } from '../aggregator/aggregatorLocale';
+import { BagCount } from '../living/BagControls';
 import { ModalPortal, useModalFocusTrap } from '../ui/Modal';
 import { HandbookItemIcon } from './HandbookItemIcon';
 
@@ -37,8 +41,24 @@ export function GiftTagPeek({ tag, label, onClose, living, onOpenLiving }: Props
   const dialog = useRef<HTMLDivElement>(null);
   // 没有清单的标签不弹浮层，焦点也不该被困住
   const list = tag ? giftTagItems(tag.name, living) : null;
-  useModalFocusTrap({ active: Boolean(list), containerRef: dialog, onEscape: onClose });
+  const open = Boolean(list);
+  useModalFocusTrap({ active: open, containerRef: dialog, onEscape: onClose });
+  const shelves = useBag((state) => state.shelves);
+  const ids = useBagItemIds(open);
+  useEffect(() => {
+    if (open) void loadBagShelves();
+  }, [open]);
   if (!tag || !list) return null;
+  const inBag = new Map<string, BagEntry>();
+  for (const name of [...list.items, ...list.inferred]) {
+    const id = ids?.get(name);
+    // 背包里的服饰是自己穿的，送不了，不标
+    if (id === undefined || living.get(name)?.catalog.id === 'clothing') continue;
+    const entry = findInBag(shelves, id);
+    if (entry) inBag.set(name, entry);
+  }
+  // 只在灶台上读过食材时，背包里别的东西还不知道有没有；没看到的也不一定没有，所以不说「0 种」
+  const scanned = Object.keys(shelves).some((shelf) => shelf !== 'ingredients');
   // 友邻资料的译名只覆盖一部分物品；没有的用聚合站的物品译名
   const itemName = (zhText: string) => {
     const text = label(zhText);
@@ -75,6 +95,11 @@ export function GiftTagPeek({ tag, label, onClose, living, onOpenLiving }: Props
                   total,
                 })}
               </p>
+              {(inBag.size > 0 || !scanned) && (
+                <p className="text-xs text-text-secondary" data-gift-tag-bag={inBag.size}>
+                  {t(inBag.size > 0 ? 'handbook.giftTagInBag' : 'handbook.giftTagNoBag', { count: inBag.size })}
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -89,13 +114,13 @@ export function GiftTagPeek({ tag, label, onClose, living, onOpenLiving }: Props
             <p className="text-xs text-text-secondary" data-gift-tag-hint>{t('handbook.giftTagItemsOpen')}</p>
           )}
           <div className="min-h-0 space-y-2 overflow-y-auto pr-1">
-            <ItemGrid items={list.items} label={itemName} living={living} onOpenLiving={onOpenLiving} />
+            <ItemGrid items={list.items} label={itemName} living={living} onOpenLiving={onOpenLiving} inBag={inBag} />
             {list.inferred.length > 0 && (
               <>
                 <p className="text-xs font-semibold text-text-secondary" data-gift-tag-inferred>
                   {t('handbook.giftTagInferred', { count: list.inferred.length })}
                 </p>
-                <ItemGrid items={list.inferred} label={itemName} living={living} onOpenLiving={onOpenLiving} />
+                <ItemGrid items={list.inferred} label={itemName} living={living} onOpenLiving={onOpenLiving} inBag={inBag} />
               </>
             )}
           </div>
@@ -105,17 +130,20 @@ export function GiftTagPeek({ tag, label, onClose, living, onOpenLiving }: Props
   );
 }
 
-function ItemGrid({ items, label, living, onOpenLiving }: Pick<Props, 'label' | 'living' | 'onOpenLiving'> & {
+function ItemGrid({ items, label, living, onOpenLiving, inBag }: Pick<Props, 'label' | 'living' | 'onOpenLiving'> & {
   items: readonly string[];
+  inBag: ReadonlyMap<string, BagEntry>;
 }) {
   const box = 'flex w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-bg-elevated px-2 py-1 text-left text-xs';
+  const sorted = [...items.filter((item) => inBag.has(item)), ...items.filter((item) => !inBag.has(item))];
   return (
     <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-      {items.map((item) => {
+      {sorted.map((item) => {
         const content = (
           <>
             <HandbookItemIcon name={item} size={24} />
-            <span className="truncate" data-mp-tooltip={label(item)}>{label(item)}</span>
+            <span className="min-w-0 flex-1 truncate" data-mp-tooltip={label(item)}>{label(item)}</span>
+            <BagCount entry={inBag.get(item) ?? null} compact />
           </>
         );
         return (
