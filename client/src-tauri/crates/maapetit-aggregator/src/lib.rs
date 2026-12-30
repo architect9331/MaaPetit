@@ -1290,9 +1290,23 @@ async fn flush_snapshot(inner: Arc<Mutex<Inner>>, writer: Arc<Mutex<()>>, direct
 pub struct AggregatorIcon { pub bytes: Vec<u8>, pub mime_type: &'static str }
 type IconFlight = Shared<BoxFuture<'static, Result<Arc<AggregatorIcon>, AggregatorError>>>;
 const ICON_MANIFEST_RAW: &str = include_str!("../../../../src/data/aggregatorWikiIcons.json");
+/// 「扫描背包」要的其他物品图标。分开放：聚合站按上面那份清单里的名字从帖子里找物品。
+const BAG_ICON_MANIFEST_RAW: &str = include_str!("../../../../src/data/bagWikiIcons.json");
 fn icon_paths() -> &'static HashMap<String, String> {
     static PATHS: OnceLock<HashMap<String, String>> = OnceLock::new();
-    PATHS.get_or_init(|| serde_json::from_str(ICON_MANIFEST_RAW).unwrap_or_default())
+    PATHS.get_or_init(|| {
+        let mut paths: HashMap<String, String> = serde_json::from_str(BAG_ICON_MANIFEST_RAW).unwrap_or_default();
+        paths.extend(serde_json::from_str::<HashMap<String, String>>(ICON_MANIFEST_RAW).unwrap_or_default());
+        paths
+    })
+}
+/// 两份清单合在一起，和图标存在一处，清单变了才知道哪些要重新下载。
+fn icon_manifest() -> &'static [u8] {
+    static MANIFEST: OnceLock<Vec<u8>> = OnceLock::new();
+    MANIFEST.get_or_init(|| {
+        let sorted: std::collections::BTreeMap<_, _> = icon_paths().iter().collect();
+        serde_json::to_vec(&sorted).unwrap_or_default()
+    })
 }
 const ICON_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
 const LEGACY_STALE_ICONS: &[&str] = &[
@@ -1306,14 +1320,14 @@ fn is_safe_icon_name(name: &str) -> bool {
         && !["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"].contains(&reserved.as_str())
 }
 fn write_icon_manifest(icons_dir: &std::path::Path) -> bool {
-    atomic_write(&icons_dir.join("manifest.json"), ICON_MANIFEST_RAW.as_bytes()).is_ok()
+    atomic_write(&icons_dir.join("manifest.json"), icon_manifest()).is_ok()
 }
 fn prune_stale_cached_icons(dir: &std::path::Path) -> bool {
     let icons_dir = dir.join("icons");
     if !icons_dir.is_dir() { return false; }
     let manifest_path = icons_dir.join("manifest.json");
     let raw = read_file_bounded(&manifest_path, ICON_MANIFEST_BYTES).ok();
-    if raw.as_deref() == Some(ICON_MANIFEST_RAW.as_bytes()) {
+    if raw.as_deref() == Some(icon_manifest()) {
         return true;
     }
     let parsed = raw

@@ -13,6 +13,7 @@ from maapetit.agent.action import inland_lake_fishing as lake
 from maapetit.agent.action.pond_aim import aim_options
 from maapetit.agent.action.pond_route import Lost, PondAborted
 from maapetit.agent.action.pond_scan import marginal, shadow
+from maapetit.agent.coastal_samples import CoastalSampleCollector
 from maapetit.agent.fishing_audio import KNOCK_SILENCE_SECONDS, KnockGate
 from maapetit.agent.fishing_stop import (
     FishingStopController,
@@ -79,6 +80,7 @@ class HookVision(lake.FishingVision):
 
 class PondFishing(ABC):
     patrol_name = "six_ponds"
+    sample_mode = "inland_lake"
     label = "双排六池钓鱼"
     fixed_pond = True
     food_watch = None
@@ -185,6 +187,10 @@ class PondFishing(ABC):
                 **self.stop.stats_meta(),
             ),
             clock=lake.active_clock(),
+        )
+        self.sampler = CoastalSampleCollector(
+            mode=self.sample_mode,
+            controller=getattr(rt, "controller", None),
         )
 
     def equip(self):
@@ -495,6 +501,7 @@ class PondFishing(ABC):
             record_harvest=self.record_harvest,
             footprints_vision=self.footprints_vision,
             footprints_state=self.footprints,
+            sampler=self.sampler,
             knock_gate=self.knock_gate,
             cast_strategy_key=self.strategy.key,
         )

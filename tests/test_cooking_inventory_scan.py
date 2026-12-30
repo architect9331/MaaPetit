@@ -58,6 +58,7 @@ from maapetit.agent.next.l2.cooking_inventory import (
     DigitReader,
     cell_centers,
     inventory_thumb,
+    stack_crop,
 )
 from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
 from maapetit.agent.next.l3 import CookingMacros, MacroFailed, PageReading
@@ -1276,6 +1277,12 @@ def short_list(rows, *, columns=4, track=False, dx=0):
 
 
 class VisionTest(unittest.TestCase):
+    def test_stack_crops_are_never_masked(self):
+        # The scan reads counts from them, and the first row lies where a diagnostic picture hides the phone's UID.
+        panel = np.full((720, 1280, 3), 200, np.uint8)
+        for x in COLUMN_X:
+            self.assertEqual(stack_crop(panel, (x, 171)).min(), 200)
+
     def test_cell_centers_flag_a_ring_cut_by_the_lower_edge(self):
         frame = list_frame(None)
         for y in (300, 600):

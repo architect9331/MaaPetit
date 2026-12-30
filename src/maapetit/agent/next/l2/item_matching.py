@@ -1,4 +1,4 @@
-"""L2 matching of backpack cells with 家具 and 服饰.
+"""L2 matching of backpack cells with 家具 and 服饰, and with the icons there are of other goods.
 
 The backpack shows no names, only a picture on a disc whose colour is the item's quality. It is
 compared with the items' icons from ``cooking_resources.living_items``: of every item when the icon
@@ -12,6 +12,12 @@ order runs through the items the way ``LivingItems`` lists them. ``ItemMatcher.l
 cell, ``ItemMatcher.name`` then names a whole list at once. When the list turns out to be in
 another order (the button at its foot changes it), every cell is judged on its own.
 
+The other goods have no such order here (``LivingItems.ordered``). Many of them differ only in a
+small spot, such as the fruit on a bag of seeds, so a cell that looks like several is compared again
+just where their icons differ, and no spot of it may be far from the icon it is named by
+(``ItemMatcher._pick``). Some have no icon: what is left without a name is for ``seen_cells`` and the
+cards.
+
 A picture can also be missing for just the item a cell shows, and there for one that looks nearly the
 same. ``LivingItems.alike`` knows these pairs, so the cell is not taken for the other one.
 """
@@ -19,10 +25,8 @@ same. ``LivingItems.alike`` knows these pairs, so the cell is not taken for the 
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-import re
-from types import MappingProxyType
 
 import cv2
 import numpy as np
@@ -30,7 +34,18 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 
 from .cooking_resources import LivingItems
-from .item_pictures import CELL, COMPARED, DISC_COLOURS, SHIMMER, ItemPicture, cell_disc, icon_picture
+from .item_names import album_name
+from .item_pictures import (
+    CELL,
+    COMPARED,
+    DISC_COLOURS,
+    SHIMMER,
+    ItemPicture,
+    cell_disc,
+    icon_picture,
+    moved,
+    softened,
+)
 
 REACH = 4            # how far an item may stand from its picture's place, in pixels: hats stand 4 lower
 MIN_COMPARED = 600   # pixels
@@ -44,13 +59,26 @@ ALIKE_SLACK = 0.04   # items look a little more alike in the game than their ico
 MIN_SCORE, MIN_MARGIN = 0.70, 0.10
 # A cell judged by its place in the list. ``OPEN`` is what leaving a cell without a name is worth.
 OPEN, MIN_GAIN, MIN_PLACED = 0.55, 0.10, 0.50
+# A cell that looks like several items, compared again where their icons differ: as many of the best as
+# ``RIVALS`` that score ``RIVAL_SCORE`` and at most ``RIVAL_BEHIND`` less than the best one.
+RIVALS, RIVAL_SCORE, RIVAL_BEHIND = 9, 0.60, 0.25
+# How far the cell may be from its icon towards that of another item, 0 to 1. Of 642 cells of a recording
+# 12 were further. They are opened.
+TOWARDS_OTHER = 0.30
+TELLS_APART = 2e4  # the squares of what two icons differ in, summed up: with less they are one picture
+# The spot where cell and icon differ most, in shades. With more it can be an item no icon is here for,
+# such as one new to the game. With the icon of its item taken away, 7 of 642 cells of the recording got
+# the name of another one, instead of more than 76 without this limit; with it here, none did.
+FITS = 40.0
+SOFTEN, SPOT = 0.8, (7, 7)
 # Without the icon pack a cell may show an item no picture is here for, so only a close likeness counts.
 MIN_UNPACKED = 0.85
-# Characters OCR takes for each other in item names, beyond those ``normalize_zh_ocr`` knows.
-MISREAD = str.maketrans("国膨吡帯鬢", "围嘭嘭带鬓")
 # The list is in the default order when at most one in ``STRAY`` of the cells that are certain on
 # their own stands outside it, and there are enough of them to tell.
 MIN_ORDERED, STRAY = 8, 20
+
+_y, _x = np.mgrid[-CELL // 2:CELL // 2, -CELL // 2:CELL // 2]
+UNMARKED = (COMPARED & (_x ** 2 + _y ** 2 < 27 ** 2) & ~((_x > 4) & (_y > 7))).astype(np.float32)[:, :, None]
 
 
 @dataclass(frozen=True)
@@ -59,6 +87,7 @@ class Look:
 
     scores: Mapping[int, float] = field(default_factory=dict)  # by the item's place in ``LivingItems``
     other: float = -1.0  # the best of the album's pictures that belong to no known item
+    picked: int | None = None  # the one a cell of goods surely shows (``ItemMatcher._pick``)
 
 
 @dataclass(frozen=True)
@@ -79,43 +108,34 @@ class _Entry:
     taken: bool        # in the game; otherwise it is the icon
 
 
-def _ends(name: str) -> tuple[tuple[str, str], tuple[str, str]]:
-    """``name`` without the character at either end, and that character."""
-    return (name[1:], name[:1]), (name[:-1], name[-1:])
-
-
-def one_edit(one: str, other: str) -> bool:
-    """Whether two different names differ in one character: another one, one more or one less."""
-    if len(one) > len(other):
-        one, other = other, one
-    if one == other or len(other) - len(one) > 1:
-        return False
-    start = next((i for i, (a, b) in enumerate(zip(one, other)) if a != b), len(one))
-    return one[start + (len(one) == len(other)):] == other[start + 1:]
+def _best_fit(wide: Frame, picture: ItemPicture, disc: Frame) -> tuple[float, tuple[int, int]]:
+    """``likeness``, and how far right and down of its own place the item then stands."""
+    where = picture.clear & COMPARED
+    if np.count_nonzero(where) < MIN_COMPARED:
+        return -1.0, (0, 0)
+    mask = np.repeat(where[:, :, None], 3, axis=2).astype(np.float32)
+    found = cv2.matchTemplate(wide, picture.on(disc).astype(np.float32), cv2.TM_CCOEFF_NORMED, mask=mask)
+    found[~np.isfinite(found) | (found > 1.01)] = -1.0  # nothing but one colour under the mask
+    down, right = divmod(int(found.argmax()), found.shape[1])
+    return float(found.max()), (right - REACH, down - REACH)
 
 
 def likeness(wide: Frame, picture: ItemPicture, disc: Frame) -> float:
     """How alike a cell and an item on ``disc`` are (-1 to 1), at the place that fits best.
 
     ``wide`` is the cell with ``REACH`` more pixels on every side."""
-    where = picture.clear & COMPARED
-    if np.count_nonzero(where) < MIN_COMPARED:
-        return -1.0
-    mask = np.repeat(where[:, :, None], 3, axis=2).astype(np.float32)
-    found = cv2.matchTemplate(wide, picture.on(disc).astype(np.float32), cv2.TM_CCOEFF_NORMED, mask=mask)
-    found[~np.isfinite(found) | (found > 1.01)] = -1.0  # nothing but one colour under the mask
-    return float(found.max())
+    return _best_fit(wide, picture, disc)[0]
 
 
 class ItemMatcher:
     """Names the cells of one backpack tab, or says that it cannot.
 
     ``items`` are all the tab can hold; ``album`` the pictures the album scan kept, by the name read
-    there; ``cells`` pictures of backpack cells, by the item's name (``cell_picture``). ``stacks``:
+    there; ``cells`` pictures of backpack cells, with the item's name (``cell_picture``). ``stacks``:
     the tab shows an item once, with a number, instead of once per piece."""
 
     def __init__(self, items: LivingItems, album: Mapping[str, ItemPicture],
-                 cells: Mapping[str, ItemPicture] = MappingProxyType({}), *, stacks: bool):
+                 cells: Iterable[tuple[str, ItemPicture]] = (), *, stacks: bool):
         self._items = items
         self._stacks = stacks
         self._min_score = MIN_SCORE if items.complete else MIN_UNPACKED
@@ -124,11 +144,13 @@ class ItemMatcher:
         entries = [_Entry(picture, place, int(items.quality[place]), False)
                    for place, icon in enumerate(items.icons()) if icon is not None
                    and (picture := icon_picture(icon)) is not None]
-        entries += [_Entry(picture, self._place_of(name, picture.quality, album), picture.quality or 0, True)
-                    for name, picture in album.items()]
+        for name, picture in album.items():
+            meant = album_name(items, name, picture.quality, album)
+            entries.append(_Entry(picture, None if meant is None else self._places[meant], picture.quality or 0, True))
         entries += [_Entry(picture, self._places[name], picture.quality or 0, True)
-                    for name, picture in cells.items() if name in self._places]
+                    for name, picture in cells if name in self._places]
         self._entries = entries
+        self._icons = {entry.place: entry.picture for entry in entries if entry.place is not None and not entry.taken}
         # The items with a picture of each kind: the icon, and one taken in the game.
         self._pictured = {kind: {entry.place for entry in entries if entry.taken is kind} for kind in (False, True)}
         self._quality = np.array([entry.quality for entry in entries], np.int64)
@@ -136,32 +158,6 @@ class ItemMatcher:
         self._cover = np.array([self._shrink(entry.picture.cover) for entry in entries], np.float32)
         self._weight = self._shrink(COMPARED.astype(np.float32)).ravel()
         self._coarse: dict[int, tuple[Frame, Frame]] = {}
-
-    def _place_of(self, name: str, quality: int | None, album: Mapping[str, ItemPicture]) -> int | None:
-        """The item an album name means: itself, without a stray letter at one end, or the only one
-        of that quality that is one character away and was not read by its own name."""
-        if name in self._places:
-            return self._places[name]
-        for bare, stray in _ends(name):
-            if bare in self._places and re.fullmatch(r"[0-9A-Za-z]", stray):
-                return self._places[bare]
-        near = [place for other, place in self._places.items()
-                if min(len(name), len(other)) >= 3 and quality in (None, int(self._items.quality[place]))
-                and other not in album and one_edit(name, other)]
-        return near[0] if len(near) == 1 else None
-
-    def named_on_card(self, cell: Frame, texts: Sequence[str]) -> str | None:
-        """The item the texts of a card name, when it has the quality ``cell`` shows. The name must be
-        read in full, but for a stray letter at one end and characters OCR takes for each other:
-        any other difference can be another item, new to the game."""
-        quality = cell_disc(cell)[0]
-        for text in texts:
-            for read in (text, *(bare for bare, stray in _ends(text) if re.fullmatch(r"[0-9A-Za-z]", stray))):
-                near = [name for name, place in self._places.items() if name.translate(MISREAD) == read.translate(MISREAD)
-                        and int(self._items.quality[place]) == quality]
-                if read in near or len(near) == 1:
-                    return read if read in near else near[0]
-        return None
 
     # ── one cell ────────────────────────────────────────────────────────
     @staticmethod
@@ -210,6 +206,8 @@ class ItemMatcher:
                 other = max(other, score + TAKEN_BONUS)
             else:
                 best[entry.taken][entry.place] = max(best[entry.taken].get(entry.place, -1.0), score)
+        if not self._items.ordered:
+            return Look(best[False], other, self._pick(cell, wide, disc, best[False]))
         scores: dict[int, float] = {}
         for taken, found in best.items():
             bonus = TAKEN_BONUS if taken else 0.0
@@ -223,11 +221,45 @@ class ItemMatcher:
                         scores[twin] = max(scores.get(twin, -1.0), guess)
         return Look(scores, other)
 
+    def _pick(self, cell: Frame, wide: Frame, disc: Frame, scores: Mapping[int, float]) -> int | None:
+        """The item whose icon ``cell`` fits all over. Of several it looks like, the one it is nearest
+        to wherever that one's icon differs from another's, if the icons of (nearly) all are here."""
+        ranked = sorted(scores, key=lambda place: -scores[place])[:RIVALS]
+        rivals = [place for place in ranked if scores[place] >= max(RIVAL_SCORE, scores[ranked[0]] - RIVAL_BEHIND)]
+        if ranked and scores[ranked[0]] - max((scores[place] for place in ranked[1:]), default=0.0) >= MIN_MARGIN:
+            rivals = ranked[:1]
+        elif not self._items.complete:
+            return None
+        shown = softened(cell, SOFTEN)
+        icons, fitted, spots = {}, {}, {}
+        for place in rivals:
+            icon = icons[place] = softened(self._icons[place].on(disc), SOFTEN)
+            at: tuple[float, float] = _best_fit(wide, self._icons[place], disc)[1]
+            for step in (0.5, 0.25):
+                at = min(((at[0] + dx * step, at[1] + dy * step) for dx in (-1, 0, 1) for dy in (-1, 0, 1)),
+                         key=lambda place: float((np.abs(shown - moved(icon, *place)) * UNMARKED).sum()))
+            fitted[place] = (moved(icon, *at), at)
+            spots[place] = float(cv2.blur(np.abs(shown - fitted[place][0]).max(axis=2) * UNMARKED[:, :, 0], SPOT).max())
+
+        def nearest(place: int) -> bool:
+            own, at = fitted[place]
+            for rival in rivals:
+                if rival == place:
+                    continue
+                apart = (moved(icons[rival], *at) - own) * UNMARKED
+                size = float((apart * apart).sum())
+                if size < TELLS_APART or float(((shown - own) * apart).sum()) >= TOWARDS_OTHER * size:
+                    return False
+            return True
+
+        return next((place for place in rivals
+                     if scores[place] >= self._min_score and spots[place] < FITS and nearest(place)), None)
+
     # ── the whole list ──────────────────────────────────────────────────
     def name(self, looks: Sequence[Look]) -> list[Match | None]:
         """What the cells of the list, from its top, show; None for one that looks like nothing."""
         alone = [self._alone(look) for look in looks]
-        if not self._in_order([match for match in alone if match is not None and match.sure]):
+        if not self._items.ordered or not self._in_order([match for match in alone if match is not None and match.sure]):
             return alone
         return self._by_order(looks, alone)
 
@@ -237,12 +269,16 @@ class ItemMatcher:
             return None
         place, score = ranked[0]
         margin = score - max(look.other, ranked[1][1] if len(ranked) > 1 else 0.0)
+        if not self._items.ordered:
+            place = place if look.picked is None else look.picked
+            return Match(self._items.names[place], look.scores[place], margin, look.picked is not None and self._seen(place))
         return Match(self._items.names[place], score, margin,
                      score >= self._min_score and margin >= MIN_MARGIN and self._seen(place))
 
     def _seen(self, place: int) -> bool:
-        """Whether there is any picture of the item: without one it is only as good as a guess."""
-        return any(place in pictured for pictured in self._pictured.values())
+        """Whether there is any picture of the item, and of no other one: else it is only a guess."""
+        return (any(place in pictured for pictured in self._pictured.values())
+                and self._items.names[place] not in self._items.shared)
 
     def _in_order(self, certain: Sequence[Match]) -> bool:
         """Whether the cells that are certain on their own stand in the default order."""

@@ -29,35 +29,19 @@ fn tenth(value: f64) -> f64 {
 }
 
 impl Session {
-    fn metrics(&self) -> [f64; 8] {
-        let rate = |n| {
-            if self.casts > 0. {
-                tenth(n / self.casts * 100.).min(100.)
-            } else {
-                0.
-            }
-        };
-        let rarity_rate = |n| {
-            if self.catches > 0. {
-                tenth(n / self.catches * 100.).min(100.)
-            } else {
-                0.
-            }
-        };
-        let revenue = if self.duration_secs >= 30. && self.estimated_revenue > 0. {
-            (self.estimated_revenue / (self.duration_secs / 3600.)).round()
-        } else {
-            0.
-        };
+    fn metrics(&self) -> [Option<f64>; 8] {
+        let rate = |n, d: f64| (d > 0.).then(|| tenth(n / d * 100.).min(100.));
+        let revenue = (self.duration_secs >= 30. && self.estimated_revenue > 0.)
+            .then(|| (self.estimated_revenue / (self.duration_secs / 3600.)).round());
         [
-            self.cph,
-            rate(self.catches),
-            rate(self.failures),
+            (self.duration_secs >= 30.).then_some(self.cph),
+            rate(self.catches, self.casts),
+            rate(self.failures, self.casts),
             revenue,
-            rarity_rate(self.gold_catches),
-            rarity_rate(self.purple_catches),
-            self.catches,
-            tenth(self.duration_secs / 60.),
+            rate(self.gold_catches, self.catches),
+            rate(self.purple_catches, self.catches),
+            Some(self.catches),
+            Some(tenth(self.duration_secs / 60.)),
         ]
     }
 }
@@ -106,16 +90,18 @@ fn compare([a, b]: &[Session; 2], beachcombing: bool) -> Comparison {
         .zip(a.metrics())
         .zip(b.metrics())
         .enumerate()
-        .map(|(i, ((label, a), b))| {
+        .map(|(i, ((label, left), right))| {
+            let (a, b) = (left.unwrap_or_default(), right.unwrap_or_default());
             let rate = matches!(i, 1 | 2 | 4 | 5);
-            let change = if rate {
-                tenth(a - b)
-            } else if b > 0. {
-                tenth((a - b) / b * 100.)
-            } else {
+            let comparable = left.is_some() && right.is_some() && (rate || b > 0.);
+            let change = if !comparable {
                 0.
+            } else if rate {
+                tenth(a - b)
+            } else {
+                tenth((a - b) / b * 100.)
             };
-            let delta = if !rate && b == 0. {
+            let delta = if !comparable {
                 "—".into()
             } else {
                 let unit = if rate { "pt" } else { "%" };
@@ -130,14 +116,14 @@ fn compare([a, b]: &[Session; 2], beachcombing: bool) -> Comparison {
                     0.
                 }
             });
-            let values = [a, b].map(|v| match i {
+            let values = [left, right].map(|v| v.map_or_else(|| "—".into(), |v| match i {
                 0 => format!("{v:.1}/时"),
                 1 | 2 | 4 | 5 => format!("{v:.1}%"),
                 3 if v > 0. => format!("≈{v:.0}"),
                 3 => "—".to_owned(),
                 6 => format!("{v:.0}{count_unit}"),
                 _ => format!("{v:.1}分"),
-            });
+            }));
             Metric {
                 label,
                 values,
@@ -155,6 +141,8 @@ struct Group {
     title: String,
     count: usize,
     catches: f64,
+    #[serde(default)]
+    rate_catches: Option<f64>,
     casts: f64,
     failures: f64,
     seconds: f64,
@@ -255,10 +243,12 @@ impl Versions {
                         "—".into()
                     },
                     detail: {
+                        let percent = |v| if g.casts > 0. { format!("{:.1}%", rate(v)) } else { "—".into() };
+                        let income = if g.revenue_seconds >= 30. { format!("≈{income:.0}") } else { "—".into() };
                         let base_detail = format!(
-                            "{rate_label} {:.1}%  {fail_label} {:.1}%  时均 ≈{income:.0}",
-                            rate(g.catches),
-                            rate(g.failures)
+                            "{rate_label} {}  {fail_label} {}  时均 {income}",
+                            percent(g.rate_catches.unwrap_or(g.catches)),
+                            percent(g.failures)
                         );
                         if g.catches > 0. && (g.gold_catches > 0. || g.purple_catches > 0.) {
                             let gp = tenth(g.gold_catches / g.catches * 100.).min(100.);
@@ -351,6 +341,17 @@ mod tests {
             .unwrap();
         assert!(rows[3].delta.ends_with('—'));
         assert_eq!(rows[3].bars, [100., 0.]);
+        let short = sample(1, 0, 0, 29, 100, 0, 0, 0);
+        let rows = cache.project_for(&json!([short, b]), true).unwrap();
+        for row in &rows[..4] {
+            assert_eq!(row.values[0], "—");
+            assert_eq!(row.delta, "—");
+            assert_eq!(row.improvement, 0.);
+        }
+        let valid = sample(0, 1, 0, 30, 0, 0, 0, 0);
+        let rows = cache.project(&json!([valid, b])).unwrap();
+        assert_eq!(rows[1].values[0], "0.0%");
+        assert_eq!(rows[3].delta, "—");
         assert_eq!(tenth(-1.25), -1.2);
         assert!(cache.project(&json!([a])).is_none());
         assert!(cache.0.is_none());

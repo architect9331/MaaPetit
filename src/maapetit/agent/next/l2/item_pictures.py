@@ -1,7 +1,7 @@
 """L2 pictures of 家具 and 服饰: cut out of the collection album and kept on this computer.
 
-The backpack shows no names, so its items are told by their pictures (``item_matching``). Every
-item has its icon in the program (``cooking_resources.living_items``). The album scan, which reads
+The backpack shows no names, so its items are told by their pictures (``item_matching``). Icons of
+them are an optional download (``cooking_resources.living_items``). The album scan, which reads
 every name anyway, also keeps the picture above each collected item's name (``save_pictures``): the
 game's own, cut out here. They stay in ``cache/album-pictures`` and are never sent anywhere.
 
@@ -11,7 +11,7 @@ on the disc colour of the cell it is compared with (``ItemPicture.on``).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -76,6 +76,18 @@ class ItemPicture:
     def on(self, colour: Frame) -> Frame:
         """The item on a disc of ``colour``."""
         return self.paint + colour * (1 - self.cover)[:, :, None]
+
+
+# ── comparing ───────────────────────────────────────────────────────────
+def softened(picture: Frame, by: float) -> Frame:
+    """``picture`` without what a move by parts of a pixel changes."""
+    return cv2.GaussianBlur(picture.astype(np.float32), (0, 0), by)
+
+
+def moved(cell: Frame, right: float, down: float) -> Frame:
+    """``cell``, moved by parts of a pixel."""
+    return cv2.warpAffine(cell, np.array(((1, 0, right), (0, 1, down)), np.float32), (CELL, CELL),
+                          borderMode=cv2.BORDER_REPLICATE)
 
 
 # ── cutting ─────────────────────────────────────────────────────────────
@@ -208,16 +220,18 @@ def cell_picture(cell: Frame) -> ItemPicture:
 UNUSABLE = (OSError, ValueError, KeyError, IndexError, EOFError, BadZipFile)
 
 
-def save_pictures(path: Path, pictures: Mapping[str, ItemPicture], collected: int) -> None:
-    """Replace the file of one album tab, which says it has ``collected`` items."""
+def save_pictures(path: Path, pictures: Iterable[tuple[str, ItemPicture]], collected: int) -> None:
+    """Replace the file of one album tab, which says it has ``collected`` items, or of the opened
+    cells of one backpack tab. A name can come more than once."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    values = list(pictures.values())
+    pairs = list(pictures)
+    values = [picture for _, picture in pairs]
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as file:
             np.savez_compressed(
                 file, format=np.array(FORMAT), collected=np.array(collected),
-                names=np.array(list(pictures), dtype=np.str_),
+                names=np.array([name for name, _ in pairs], dtype=np.str_),
                 quality=np.array([value.quality or 0 for value in values], np.uint8),
                 paint=np.array([np.clip(value.paint, 0, 255) for value in values]).astype(np.uint8),
                 cover=np.array([np.clip(value.cover * 255, 0, 255) for value in values]).astype(np.uint8),
@@ -238,15 +252,26 @@ def pictures_for(path: Path) -> int | None:
         return None
 
 
-def load_pictures(path: Path) -> dict[str, ItemPicture]:
+def load_pictures(path: Path) -> list[tuple[str, ItemPicture]]:
     """What ``save_pictures`` kept; empty when there is no such file or it cannot be used."""
     try:
         with np.load(path, allow_pickle=False) as data:
             if int(data["format"]) != FORMAT:
-                return {}
+                return []
             names, quality = data["names"], data["quality"]
             paint, cover, clear = data["paint"], data["cover"], data["clear"]
-            return {str(name): ItemPicture(paint[i].astype(np.float32), cover[i].astype(np.float32) / 255, clear[i],
-                                           int(quality[i]) or None) for i, name in enumerate(names)}
+            return [(str(name), ItemPicture(paint[i].astype(np.float32), cover[i].astype(np.float32) / 255, clear[i],
+                                            int(quality[i]) or None)) for i, name in enumerate(names)]
     except UNUSABLE:
-        return {}
+        return []
+
+
+def newest(pictures: Iterable[tuple[str, ItemPicture]], per_name: int) -> list[tuple[str, ItemPicture]]:
+    """The last ``per_name`` pictures of every name, in their order."""
+    left: dict[str, int] = {}
+    kept = []
+    for name, picture in reversed(list(pictures)):
+        left[name] = left.get(name, per_name) - 1
+        if left[name] >= 0:
+            kept.append((name, picture))
+    return kept[::-1]

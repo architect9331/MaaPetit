@@ -159,6 +159,13 @@ When adding vision models under `resource/model/`:
 - Load `.onnx` graphs through `ort_ctypes.py`, which binds via `ctypes` to `maafw/onnxruntime_maa.dll` (`find_onnxruntime_dll()`). Do **not** add `onnxruntime`, `torch`, or `torchvision` to `pyproject.toml` `[project].dependencies`.
 - Guard lazy model initialization and `session.run()` behind a `threading.Lock`, check `net is None` inside the lock before running inference (matching `coastal_ai.py`), and keep an OpenCV `cv2.dnn` fallback path so unit tests on environments without `maafw/` binaries continue to pass.
 
+## Masking the UID in Saved Pictures (`diagnostics.py`)
+
+- Before an action saves a debug screenshot or a sample, pass the frame through `diagnostics.diagnostic_image(frame, full_frame=True)`. It blacks out the UID in the bottom-right corner and in the title of the in-game phone. Never write a raw game frame to disk or to an upload queue.
+- The game can have black bars around it. The function does not judge by the pixels and masks both places wherever the game may be. Frames a task works on are squeezed to `1280x720`, along with any bars that went unnoticed. To allow for that, the function asks the running task for the size of the original screenshot. A thread of your own has no running task, so pass `capture_size` there.
+- Use a masked picture only for saving and uploading, never for recognition.
+- Screenshots the player keeps, such as Radiant catches, come from `capture_original_frame`. They have no bars and are taken with the phone closed, so pass `phone_closed=True` to mask the bottom-right corner only.
+
 ## Capturing Game Audio (`game_audio.py`)
 
 Tasks that listen to the game use `GameAudioCapture` from `game_audio.py` instead of their own WASAPI code:

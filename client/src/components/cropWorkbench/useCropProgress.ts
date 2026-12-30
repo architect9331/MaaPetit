@@ -1,37 +1,7 @@
 import { useState } from 'react';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
-import { readKnownProgress } from '@/utils/handbook';
+import { CROP_OWNED_KEY, CROP_META_KEY, KNOWN_FRUIT_IDS, loadCropMeta, loadOwnedFruits } from '@/features/crop/progress';
 import { CROP_CATALOG } from '@/utils/cropPlanting';
-
-const CROP_OWNED_KEY = 'maapetit-crop-owned-v1';
-const CROP_META_KEY = 'maapetit-crop-meta-v1';
-
-interface StoredCropMeta {
-  plantingLevel: number;
-  pityCount: number;
-}
-
-const KNOWN_FRUIT_IDS = new Set(CROP_CATALOG.flatMap((crop) => crop.fruits.map((fruit) => fruit.id)));
-
-function loadOwnedFruits(): Set<number> {
-  return readKnownProgress(CROP_OWNED_KEY, KNOWN_FRUIT_IDS);
-}
-
-function loadCropMeta(): StoredCropMeta {
-  try {
-    const raw = localStorage.getItem(CROP_META_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredCropMeta>;
-      return {
-        plantingLevel: Math.max(1, Math.min(12, typeof parsed?.plantingLevel === 'number' ? Math.trunc(parsed.plantingLevel) : 6)),
-        pityCount: Math.max(0, Math.min(4, typeof parsed?.pityCount === 'number' ? Math.trunc(parsed.pityCount) : 0)),
-      };
-    }
-  } catch {
-    // 忽略损坏缓存
-  }
-  return { plantingLevel: 6, pityCount: 0 };
-}
 
 export function useCropProgress(open: boolean) {
   const [codexPanel, setCodexPanel] = useState<'forms' | 'levels' | null>(null);

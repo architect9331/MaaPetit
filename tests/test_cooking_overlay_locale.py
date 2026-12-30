@@ -68,6 +68,12 @@ def test_progress_counts_and_stop_reasons_follow_the_task_locale(monkeypatch):
     )
 
 
+def test_every_stop_reason_is_translated():
+    data = Path(__file__).resolve().parents[1] / "resource/data"
+    messages = json.loads((data / "cooking_overlay.json").read_text(encoding="utf8"))["messages"]
+    assert [reason for reason, text in STOP_TEXT.items() if not all(messages.get(text) or [""])] == []
+
+
 def test_all_client_languages_translate_overlay_and_keep_error_context(monkeypatch):
     from maapetit.agent.action.recipe_explore import finish_batch
     from unittest.mock import Mock

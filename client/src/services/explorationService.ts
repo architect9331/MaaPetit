@@ -27,12 +27,14 @@ import { syncDisplayProfile } from './displayProfileService';
 import { stopInstanceTasks } from './taskStopService';
 
 type Status = 'off' | 'starting' | 'running' | 'waiting' | 'paused' | 'stopping' | 'error';
+export type ExplorationPauseReason = 'task' | 'update' | 'reconnect';
 export const useExplorationStore = create<{
   enabled: boolean;
   status: Status;
+  pauseReason: ExplorationPauseReason | null;
   runId?: string;
   error: string;
-}>(() => ({ enabled: false, status: 'off', error: '' }));
+}>(() => ({ enabled: false, status: 'off', pauseReason: null, error: '' }));
 
 export function getExplorationStatusLabel(status: Status): string {
   return i18n.t(`residentAssist.status.${status}`);
@@ -129,12 +131,12 @@ async function reconcile() {
   // 用户关掉辅助优先于「更新暂停」：暂停期间关开关也要真的 stop(true) 并落到 off。
   if (!desired.enabled) {
     await stop(true);
-    useExplorationStore.setState({ status: 'off' });
+    useExplorationStore.setState({ status: 'off', pauseReason: null });
     return;
   }
   if (updateSuspended) {
     await stop();
-    useExplorationStore.setState({ status: 'paused' });
+    useExplorationStore.setState({ status: 'paused', pauseReason: 'update' });
     return;
   }
   const settings = useAppStore.getState().explorationSettings;
@@ -142,15 +144,15 @@ async function reconcile() {
     await stop(true, 'explorationRestart');
     if (!canRemindStarOrder) {
       // Keep the Windows preference in the shared config without starting a local task.
-      useExplorationStore.setState({ enabled: false, status: 'off' });
+      useExplorationStore.setState({ enabled: false, status: 'off', pauseReason: null });
     } else if (desired.status !== 'running') {
-      useExplorationStore.setState({ status: 'running' });
+      useExplorationStore.setState({ status: 'running', pauseReason: null });
     }
     return;
   }
   if (dailyBusy()) {
     await stop();
-    useExplorationStore.setState({ status: 'paused' });
+    useExplorationStore.setState({ status: 'paused', pauseReason: 'task' });
     return;
   }
   const backend = await maaService.getAllStates();
@@ -158,12 +160,12 @@ async function reconcile() {
   // A settings edit during the query belongs to the next monitor pass.
   if (state.explorationSettings !== settings) return;
   if (!backend) {
-    useExplorationStore.setState({ status: 'waiting', error: '' });
+    useExplorationStore.setState({ status: 'waiting', pauseReason: null, error: '' });
     return;
   }
   if (Object.entries(backend.instances).some(([id, instState]) => id !== instanceId && instState.isRunning)) {
     await stop();
-    useExplorationStore.setState({ status: 'paused' });
+    useExplorationStore.setState({ status: 'paused', pauseReason: 'task' });
     return;
   }
   const activeInstance = state.instances.find((item) => item.id === state.activeInstanceId);
@@ -184,15 +186,17 @@ async function reconcile() {
       revision++;
       // The game window can close while the user still wants assistance on
       // the next launch. Keep the preference enabled and wait for reconnection.
-      useExplorationStore.setState({ status: 'stopping', error: '' });
+      useExplorationStore.setState({ status: 'stopping', pauseReason: null, error: '' });
       await stop(true, 'completed');
-      useExplorationStore.setState({ status: 'paused' });
+      useExplorationStore.setState({ status: 'paused', pauseReason: 'reconnect' });
       return;
     }
     throw new Error(i18n.t('residentAssist.error.ended'));
   }
   if (active && signature === appliedSettings) {
-    if (useExplorationStore.getState().status !== 'running') useExplorationStore.setState({ status: 'running' });
+    if (useExplorationStore.getState().status !== 'running') {
+      useExplorationStore.setState({ status: 'running', pauseReason: null });
+    }
     return;
   }
   if (active) await stop();
@@ -212,7 +216,7 @@ async function reconcile() {
   if (!pi || !controller || !resource) throw new Error(i18n.t('residentAssist.error.missingEnv'));
   const linuxNeeds = controller.type === 'Linux' ? getLinuxDiscoveryNeeds(controller) : null;
   if (linuxNeeds?.isPortal && !portalConnectArmed) {
-    useExplorationStore.setState({ status: 'waiting', error: '' });
+    useExplorationStore.setState({ status: 'waiting', pauseReason: null, error: '' });
     return;
   }
   if (!useAppStore.getState().maaInitialized) await maaService.init();
@@ -227,13 +231,13 @@ async function reconcile() {
   );
   if (!connection) {
     await stop(true);
-    useExplorationStore.setState({ status: 'waiting', error: '' });
+    useExplorationStore.setState({ status: 'waiting', pauseReason: null, error: '' });
     return;
   }
   // 用户显式启用的这一次 Portal 发现已完成；后续由连接池复用，避免重复授权。
   if (linuxNeeds?.isPortal) portalConnectArmed = false;
   check();
-  useExplorationStore.setState({ status: 'starting', error: '' });
+  useExplorationStore.setState({ status: 'starting', pauseReason: null, error: '' });
   if (requiresUnlockedWorkstation(controller.type) && await maaService.isWorkstationLocked()) {
     throw new Error(i18n.t('residentAssist.error.workstationLocked'));
   }
@@ -303,7 +307,7 @@ async function reconcile() {
   appliedSettings = appliedSignature;
   // A toggle or daily reservation can arrive while the Agent is starting.
   check();
-  useExplorationStore.setState({ status: 'running', runId: pendingRun });
+  useExplorationStore.setState({ status: 'running', pauseReason: null, runId: pendingRun });
 }
 
 async function reconcileSafely() {
@@ -315,14 +319,19 @@ async function reconcileSafely() {
         const enabled = useExplorationStore.getState().enabled;
         const reminderOnly = enabled && isReminderOnly();
         await stop(!enabled || reminderOnly, reminderOnly ? 'explorationRestart' : undefined);
-        useExplorationStore.setState({ status: useExplorationStore.getState().enabled ? 'paused' : 'off' });
+        const stillEnabled = useExplorationStore.getState().enabled;
+        useExplorationStore.setState(
+          stillEnabled
+            ? { status: 'paused', pauseReason: updateSuspended ? 'update' : dailyBusy() ? 'task' : null }
+            : { status: 'off', pauseReason: null },
+        );
         return;
       } catch (stopError) { error = stopError; }
     }
-    useExplorationStore.setState({ enabled: false });
+    useExplorationStore.setState({ enabled: false, pauseReason: null });
     try { await stop(true, 'failed'); } catch (cleanupError) { loggers.task.error('辅助功能停止失败:', cleanupError); }
     const message = String(error instanceof Error ? error.message : error);
-    useExplorationStore.setState({ status: 'error', error: message });
+    useExplorationStore.setState({ status: 'error', pauseReason: null, error: message });
     useAppStore.getState().addLog(instanceId, { type: 'error', message });
     loggers.task.error('辅助功能:', message);
     toast.error(message, { id: 'exploration-error' });
@@ -333,7 +342,7 @@ export function setExplorationEnabled(enabled: boolean) {
   revision++;
   if (enabled) portalConnectArmed = true;
   useAppStore.getState().setExplorationEnabledPreference(enabled);
-  useExplorationStore.setState({ enabled, error: '', status: enabled ? 'starting' : 'stopping' });
+  useExplorationStore.setState({ enabled, error: '', status: enabled ? 'starting' : 'stopping', pauseReason: null });
   void serialize(reconcileSafely);
 }
 
@@ -341,7 +350,7 @@ export function setExplorationEnabled(enabled: boolean) {
 export function initializeExploration(enabled: boolean) {
   revision++;
   // 持久化偏好恢复不算显式启用：Portal 需等待用户再次开启，避免启动即弹授权框。
-  useExplorationStore.setState({ enabled, error: '', status: enabled ? 'starting' : 'off' });
+  useExplorationStore.setState({ enabled, error: '', status: enabled ? 'starting' : 'off', pauseReason: null });
   if (enabled) void serialize(reconcileSafely);
 }
 
@@ -367,7 +376,9 @@ export async function suspendExplorationForUpdate(): Promise<boolean> {
   try {
     await serialize(async () => {
       await stop();
-      if (useExplorationStore.getState().enabled) useExplorationStore.setState({ status: 'paused' });
+      if (useExplorationStore.getState().enabled) {
+        useExplorationStore.setState({ status: 'paused', pauseReason: 'update' });
+      }
     });
   } catch (error) {
     updateSuspended = false;
@@ -402,7 +413,9 @@ export async function reserveDailyWindow(): Promise<() => void> {
   try {
     await serialize(async () => {
       await stop();
-      if (useExplorationStore.getState().enabled) useExplorationStore.setState({ status: 'paused' });
+      if (useExplorationStore.getState().enabled) {
+        useExplorationStore.setState({ status: 'paused', pauseReason: 'task' });
+      }
     });
   } catch (error) {
     dailyReservations--;

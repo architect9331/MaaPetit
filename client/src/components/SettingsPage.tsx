@@ -35,7 +35,7 @@ import { useOptionalShell } from '@/components/shell/ShellContext';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { FailureFeedback } from '@/utils/taskFailureFeedback';
-import type { CustomAccent } from '@/themes';
+import { getCustomAccentLabel, type CustomAccent } from '@/themes';
 import { isTauri } from '@/utils/paths';
 import { playInterfaceEntry } from '@/utils/interfaceMotion';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
@@ -496,7 +496,9 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50">
           <div className="mxu-overlay-surface flex items-center gap-3 px-4 py-2.5 rounded-xl border border-border bg-bg-elevated shadow-[var(--mp-shadow-popover)]">
             <span className="text-sm text-text-secondary">
-              {t('settings.customAccentDeleted', { name: undoDeletedAccent.name })}
+              {t('settings.customAccentDeleted', {
+                name: getCustomAccentLabel(undoDeletedAccent, language),
+              })}
             </span>
             <button
               type="button"

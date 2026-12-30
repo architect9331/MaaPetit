@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::submission::{
-    delivery_client, read_bounded, send_request, BoundedReadError, Deadline, Failure, Progress,
+    shared_fixed_client, read_bounded, send_request, BoundedReadError, Deadline, Failure, Progress,
 };
 use super::{
     report_reqwest_error, DeliveryCode, DeliveryPhase, NotificationOperation, RequestStage,
@@ -258,7 +258,7 @@ impl ServerChanMaxDelivery<'_> {
             ));
         }
         let operation = NotificationOperation::ServerChanMax;
-        let client = delivery_client(reqwest::Client::builder(), operation)?;
+        let client = shared_fixed_client(operation)?;
         for (offset, part) in parts.into_iter().enumerate() {
             let index = offset + 1;
             self.progress

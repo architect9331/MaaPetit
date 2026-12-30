@@ -5,6 +5,7 @@ import type { Creature } from '@/utils/handbookCreatures';
 import { creatureCardInfo, creatureRankTagClass, creatureThumbClass } from './creatureCardInfo';
 import { HandbookItemIcon } from './HandbookItemIcon';
 import { CollectIcon } from './CollectIcon';
+import { BagCount, useBagEntry } from '../living/BagControls';
 
 interface Props {
   item: Creature;
@@ -20,6 +21,7 @@ export function CreatureCard({ item, checked, onOpen, onToggle, slot, compact = 
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
   const name = handbookName(item.names, language);
+  const inBag = useBagEntry(item.id);
   const label = (key: string) => t(`handbook.labels.${key}`, { defaultValue: key });
   const album = slot !== undefined;
   const markLabel = `${t('handbook.markOwned')} · ${name}`;
@@ -54,6 +56,7 @@ export function CreatureCard({ item, checked, onOpen, onToggle, slot, compact = 
             {number}{name}
             <span className="text-xs font-normal text-text-secondary">{label(item.habitat)}</span>
           </button>
+          <BagCount entry={inBag} />
         </div>
       ) : (
         <>
@@ -88,6 +91,7 @@ export function CreatureCard({ item, checked, onOpen, onToggle, slot, compact = 
                 <span className="px-[5px] py-[1.5px] rounded-xs bg-bg-panel text-caption leading-[15px] font-medium text-text-secondary">
                   {label(item.kind)}
                 </span>
+                <BagCount entry={inBag} />
               </div>
               <span className="min-h-[18px] text-caption text-text-secondary text-center @[145px]:text-left">{locText}</span>
             </div>

@@ -171,6 +171,8 @@ pub(in crate::commands::overlay) fn tick(
         }
         (r, None)
     };
+    let mode = o.island_mode.as_deref().unwrap_or("full");
+    host.input.sync_collapse_mode(mode);
     if !host.input.expanded && host.input.pending == Some(Action::Export) {
         host.input.pending = None;
     }
@@ -339,7 +341,7 @@ pub(in crate::commands::overlay) fn tick(
     } else {
         frame(o)
     };
-    host.apply_collapse(&mut f, o.island_mode.as_deref().unwrap_or("full"), 15);
+    host.apply_collapse(&mut f, mode, 15);
     if host
         .show(f, rect, avoid, o.anti_capture, true, |w, h, s| {
             compute_debug_anchor_position(rect, w, h, s, o)

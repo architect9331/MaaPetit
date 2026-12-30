@@ -1046,23 +1046,6 @@ def _dismiss_encyclopedia_reward(driver: _ClaimDriver) -> bool:
     return dismissed
 
 
-def dismiss_encyclopedia_reward(
-    runtime: Any,
-    *,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
-) -> bool:
-    """Dismiss the 获得物品 / 点击屏幕继续 overlay inside 万象收藏."""
-    driver = _ClaimDriver.from_runtime(
-        runtime,
-        capture_fn=capture_fn,
-        click_fn=click_fn,
-        is_stopped=is_stopped,
-    )
-    return _dismiss_encyclopedia_reward(driver)
-
-
 def _wait_daily_orbit_badge(
     driver: _ClaimDriver,
     badge_tpl: Frame | None,

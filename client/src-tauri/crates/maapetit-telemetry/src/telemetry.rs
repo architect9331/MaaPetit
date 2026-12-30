@@ -1552,7 +1552,11 @@ fn attachment_error_outcome(error: ImageBundleError) -> FailureAttachmentOutcome
             bundle_bytes,
         },
         error => FailureAttachmentOutcome::Omitted {
-            status: "build_failed",
+            status: if matches!(error, ImageBundleError::NotMaskable { .. }) {
+                "not_maskable"
+            } else {
+                "build_failed"
+            },
             detail: error.to_string(),
             selected_raw_bytes: None,
             bundle_bytes: None,

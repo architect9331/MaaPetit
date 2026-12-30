@@ -15,7 +15,7 @@ from .cooking_catalog import PENDING, RECIPE_TABS, RecipeCatalogMacros, TabReadi
 from .cooking_free import FreeCookMacros, FreeCookResult, FreeDish, FreeSlot, FreeTimings, Rival, Stack
 from .cooking_slots import SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown
 from .cooking_stove import QUALITY_DESC, QUALITY_STOPS, CookRun, StoveMacros, StoveTimings, Used
-from .item_pictures import load_pictures, pictures_for, save_pictures
+from .item_pictures import load_pictures, newest, pictures_for, save_pictures
 
 __all__ = [
     "ALBUM_SECTIONS", "BAG_TABS", "INVENTORY_TABS", "LIST_COLUMNS", "NO_RESERVE", "NO_STARS", "PENDING",
@@ -24,5 +24,5 @@ __all__ = [
     "CookingMacros", "FreeCookMacros", "FreeCookResult", "FreeDish", "FreeSlot", "FreeTimings", "InventoryWalk",
     "MacroFailed", "PageReading", "RecipeCatalogMacros", "Reserve", "Rival", "SlotChoice", "SlotMacros", "SlotPlan",
     "SlotSeen", "SlotShown", "Stack", "StoveMacros", "StoveTimings", "TabReading", "Used", "load_pictures",
-    "pictures_for", "recipe_key", "save_pictures",
+    "newest", "pictures_for", "recipe_key", "save_pictures",
 ]
