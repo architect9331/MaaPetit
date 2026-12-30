@@ -1,10 +1,14 @@
-import { useCallback, useRef, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { toast } from 'sonner';
 import type { TFunction } from 'i18next';
 import { normalizeStarCode } from '@/services/aggregatorService';
 import { mergeShopNames, type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
+import { marketSource } from '@/types/config';
+import { useAppStore } from '@/stores/appStore';
+import { isTauri } from '@/utils/paths';
 import type { AggregatorIdentity } from '@/market/contract';
 import type { VegetableRowInput } from './aggregatorUtils';
+import { MarketImageImport } from './MarketImageImport';
 
 let nextFormRowSeq = 0;
 export const nextRowId = () => `row-${++nextFormRowSeq}`;
@@ -112,4 +116,40 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
   }, [starterIdentity, commitVegetables, t]);
 
   return { onNames, onRows };
+}
+
+/**
+ * Import lifecycle for PublishDialog: desktop/cn gating, form generation bumps
+ * (reset, close, publish) that invalidate in-flight recognitions, and the
+ * importing busy flag used to disable submission while a picture is parsed.
+ */
+export function useMarketImportLifecycle({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity, busy }: {
+  t: TFunction;
+  setIdentity: Dispatch<SetStateAction<AggregatorIdentity>>;
+  setNames: Dispatch<SetStateAction<string>>;
+  namesRef: { current: string };
+  setVegetables: Dispatch<SetStateAction<KeyedVegetableRow[]>>;
+  vegetables: readonly KeyedVegetableRow[];
+  starterIdentity: AggregatorIdentity;
+  busy: boolean;
+}) {
+  const cnServerMarket = useAppStore((state) => marketSource(state.gameServer)) === 'cn';
+  // Desktop-only feature: the LAN web client has no import route (keeps the
+  // store hook unconditional while gating on isTauri).
+  const enabled = isTauri() && cnServerMarket;
+  const [importGen, setImportGen] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const bump = useCallback(() => setImportGen(gen => gen + 1), []);
+  const fill = useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity });
+  const node = (channel: 'shop' | 'vegetable_price') => enabled
+    ? <MarketImageImport
+      channel={channel}
+      disabled={busy}
+      generation={importGen}
+      onBusyChange={setImporting}
+      onNames={fill.onNames}
+      onRows={fill.onRows}
+    />
+    : null;
+  return { importing, bump, shop: node('shop'), vegetable_price: node('vegetable_price') };
 }

@@ -17,10 +17,7 @@ import { marketItemName } from './aggregatorLocale';
 import { buildPublishDraftIfDirty, clearPublishDraft, hasUnsavedPublishDraft, loadPublishDraft, resolvePublishDraftIdentity, retainUnsentVegetableRows, savePublishDraft, type PublishDraft } from './aggregatorDraft';
 import { getAggregatorErrorKey } from './aggregatorUtils';
 import { appendShopItemName, checkShopItemNames, formatShortcutFromKeyEvent, getShopOcrErrorKey, replaceShopItemName, type CatalogItemCheckResult } from './shopCatalogValidation';
-import { MarketImageImport } from './MarketImageImport';
-import { useMarketImportFill, withRowId, nextRowId, type KeyedVegetableRow } from './useMarketImportFill';
-import { marketSource } from '@/types/config';
-import { useAppStore } from '@/stores/appStore';
+import { useMarketImportLifecycle, withRowId, nextRowId, type KeyedVegetableRow } from './useMarketImportFill';
 import { isTauri } from '@/utils/paths';
 
 const MAX_SAVED_IDENTITIES = 20;
@@ -257,7 +254,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const flowerProfiles = savedProfiles.filter(profile => Boolean(profile.starCode));
   const initialDraft = initialDraftRef.current;
   const restoredIdentity = resolvePublishDraftIdentity(initialDraft, savedIdentityRef.current);
-  const [identity, setIdentity] = useState<AggregatorIdentity>(restoredIdentity), [names, setNames] = useState(initialDraft?.channel === 'shop' ? initialDraft.names : ''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [importGen, setImportGen] = useState(0), [importing, setImporting] = useState(false);
+  const [identity, setIdentity] = useState<AggregatorIdentity>(restoredIdentity), [names, setNames] = useState(initialDraft?.channel === 'shop' ? initialDraft.names : ''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const namesRef = useRef(names);
   namesRef.current = names;
   const [itemName, setItemName] = useState(initialDraft?.channel === 'wanted' ? initialDraft.itemName : ''), [itemCount, setItemCount] = useState(initialDraft && 'itemCount' in initialDraft ? initialDraft.itemCount : '1'), [post, setPost] = useState(initialDraft?.channel === 'wanted' ? initialDraft.post : '');
@@ -457,20 +454,16 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
     setIdentity(latestIdentity); setNames(''); setVegetables([withRowId({ starCode: latestIdentity.starCode, authorName: latestIdentity.authorName, gameUid: latestIdentity.authorUid, cropName: '小麦', price: '', note: '' })]);
     setFlowers([withRowId({ flower: FEATURED_FLOWER_TYPES[0], starCode: latestIdentity.starCode })]); setConsignments([withRowId({ itemName: '', itemCount: '1' })]);
     setItemName(''); setItemCount('1'); setPost(''); setError(''); setCatalogChecks([]); setCatalogChecking(false); setRestoredFromDraft(false); clearPublishDraft(channel);
-    setImportGen(gen => gen + 1);
+    marketImport.bump();
   };
   const changeVegetable = (rowId: string, patch: Partial<VegetableRowInput>) => setVegetables(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeFlower = (rowId: string, patch: Partial<{ flower: string; starCode: string }>) => setFlowers(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeConsignment = (rowId: string, patch: Partial<{ itemName: string; itemCount: string }>) => setConsignments(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
-  const cnServerMarket = useAppStore((state) => marketSource(state.gameServer)) === 'cn';
-  // Desktop-only feature: the LAN web client has no import route (keeps the
-  // store hook unconditional while gating on isTauri).
-  const marketImportEnabled = isTauri() && cnServerMarket;
-  const marketFill = useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity: savedIdentityRef.current });
+  const marketImport = useMarketImportLifecycle({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity: savedIdentityRef.current, busy });
   const publish = async () => {
     if (lock.current) return; setError('');
     // Anything recognized in flight must not land into a form being submitted.
-    setImportGen(gen => gen + 1);
+    marketImport.bump();
     const issue = channel === 'shop' ? validateShopPublishInput({ ...identity, rawItemNames: names }).error
       : channel === 'vegetable_price' ? validateVegetableRows(vegetables)
         : channel === 'featured_flower' ? validateFlowerRows(flowers)
@@ -574,17 +567,17 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
     width={channel === 'featured_flower' && flowerProfiles.length <= 1 ? 480 : 600}
     title={<span className="flex items-center gap-2"><ChannelIcon size={19} className="text-accent" />{t(`aggregator.publishTitles.${channel}`, { shop: t('aggregator.channels.shop') })}</span>}
     headerMeta={<HelpTip alwaysVisible content={help.join('\n')} />}
-    busy={busy} onClose={() => { setImportGen(gen => gen + 1); onClose(); }} closeOnBackdrop={!hasUnsavedDraft}
+    busy={busy} onClose={() => { marketImport.bump(); onClose(); }} closeOnBackdrop={!hasUnsavedDraft}
     onBackdropBlocked={() => toast.info(t('aggregator.backdropCloseHint'), { id: 'aggregator-publish-backdrop-hint' })}
     footer={<>
       {hasUnsavedDraft && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost mr-auto" disabled={busy} onClick={resetDraft}>
         <Trash2 size={14} />{t('aggregator.clearDraft')}
       </button>}
       <button className={buttonClass} disabled={busy} onClick={onClose}>{t('common.cancel')}</button>
-      <button className={primaryClass} disabled={busy || importing} type="submit" form={id}>{busy ? t('common.loading') : t('aggregator.publish')}</button>
+      <button className={primaryClass} disabled={busy || marketImport.importing} type="submit" form={id}>{busy ? t('common.loading') : t('aggregator.publish')}</button>
     </>}>
     <form id={id} onSubmit={event => { event.preventDefault(); void publish(); }}>
-      <fieldset disabled={busy || importing} className="@container space-y-4 min-w-0">
+      <fieldset disabled={busy || marketImport.importing} className="@container space-y-4 min-w-0">
         {restoredFromDraft && <p role="status" className="text-xs text-accent">{t('aggregator.draftRestored')}</p>}
         {channel === 'shop' && <div className="space-y-2">
           <div className="flex items-center gap-2 text-xs text-text-secondary">
@@ -593,7 +586,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
           </div>
           <textarea id={id + '-names'} data-market-drop="shop" className={`${inputClass} block min-h-32 resize-y`}
             value={names} onChange={e => { setError(''); setNames(e.target.value); }} placeholder={t('aggregator.batchHint')} />
-          {marketImportEnabled && <MarketImageImport channel="shop" disabled={busy} generation={importGen} onBusyChange={setImporting} onNames={marketFill.onNames} />}
+          {marketImport.shop}
           {isTauri() && <div className="flex flex-wrap items-center gap-2">
             <button type="button" disabled={busy || ocrBusy} className="mp-btn mp-btn-sm" onClick={() => void triggerShopOcrCapture()}>
               <Camera size={15} />{t(ocrBusy ? 'aggregator.ocr.capturing' : 'aggregator.ocr.captureNow')}
@@ -657,7 +650,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
           )}
         </div>}
         {channel === 'vegetable_price' && <div className="space-y-3" data-market-drop="vegetable_price">
-          {marketImportEnabled && <MarketImageImport channel="vegetable_price" disabled={busy} generation={importGen} onBusyChange={setImporting} onRows={marketFill.onRows} />}
+          {marketImport.vegetable_price}
           {vegetables.map((row, i) => {
             const range = getCropPriceRange(row.cropName);
             const owner = { starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid };

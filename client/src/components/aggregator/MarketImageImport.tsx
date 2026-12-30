@@ -3,11 +3,14 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ImagePlus } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import { parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget, shouldRunRefinement, isStaleRequest, type OcrBoxDto } from '@/services/marketImageParse';
+import {
+  parseMarketImage, computeSlotRois, isFatalMarketImageIssue, isMarketDropTarget,
+  shouldRunRefinement, isStaleRequest, type OcrBoxDto,
+} from '@/services/marketImageParse';
+import { shopNamesFromPayload, vegetableRowsFromPayload, type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
 import { openExternalUrl } from './aggregatorUtils';
 import { buttonClass } from './AggregatorDialog';
 import { isTauri } from '@/utils/paths';
-import { shopNamesFromPayload, vegetableRowsFromPayload, type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
 
 // Elevated WebView2 cannot use HTML file inputs (tileArtDesktop.ts) and Tauri
 // swallows DOM drops, so the button only opens the market page and the picture
@@ -54,14 +57,21 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
   // drop events require the Tauri webview.
   const desktop = isTauri();
 
-  const handleFile = useCallback(async (file: File) => {
-    if (lockRef.current) return;
-    if (!/image\/(png|jpeg)/.test(file.type)) { toast.error(t('aggregator.marketImage.unsupportedType')); return; }
-    if (file.size > 16 * 1024 * 1024) { toast.error(t('aggregator.marketImage.tooLarge')); return; }
-    lockRef.current = true; setBusy(true);
-    const gen = generationRef.current;
-    const stale = () => disposedRef.current || isStaleRequest(gen, generationRef.current);
+  // Register the request at the event point (before any await), so a reset /
+  // close / publish during readDrop or OCR invalidates it end-to-end.
+  const claim = useCallback((): number => {
+    if (lockRef.current) return -1;
+    lockRef.current = true;
+    setBusy(true);
+    return generationRef.current;
+  }, []);
+  const release = useCallback(() => { lockRef.current = false; setBusy(false); }, []);
+
+  const handleFile = useCallback(async (file: File, startGen: number) => {
+    const stale = () => disposedRef.current || isStaleRequest(startGen, generationRef.current);
     try {
+      if (!/image\/(png|jpeg)/.test(file.type)) { if (!stale()) toast.error(t('aggregator.marketImage.unsupportedType')); return; }
+      if (file.size > 16 * 1024 * 1024) { if (!stale()) toast.error(t('aggregator.marketImage.tooLarge')); return; }
       const b64 = toBase64(await file.arrayBuffer());
       if (stale()) return;
       const full = await invoke<MarketImageOcrResponse>('aggregator_market_image_ocr', { imageB64: b64, rois: null });
@@ -75,6 +85,7 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
       }
       const fatal = result.issues.find(i => isFatalMarketImageIssue(i.code));
       if (!result.payload || fatal) {
+        if (stale()) return;
         if (fatal?.code === 'type_mismatch') {
           toast.error(t('aggregator.marketImage.type_mismatch', { expected: t(`aggregator.channels.${channel}`) }));
         } else {
@@ -99,12 +110,13 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
         onRows?.(rows, id);
       }
     } catch (err) {
+      if (stale()) return;
       const message = String(err);
       toast.error(t(/too large|dimensions too large/i.test(message)
         ? 'aggregator.marketImage.tooLarge'
         : 'aggregator.marketImage.ocrFailed'));
-    } finally { lockRef.current = false; setBusy(false); }
-  }, [channel, t, onNames, onRows]);
+    } finally { release(); }
+  }, [channel, t, onNames, onRows, release]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -113,7 +125,10 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
     const paste = (e: ClipboardEvent) => {
       if (disposed || e.defaultPrevented || disabled) return;
       const file = Array.from(e.clipboardData?.files ?? []).find(f => /image\/(png|jpeg)/.test(f.type));
-      if (file) { e.preventDefault(); void handleFile(file); }
+      if (!file) return;
+      e.preventDefault();
+      const gen = claim();
+      if (gen >= 0) void handleFile(file, gen);
     };
     document.addEventListener('paste', paste);
     // Native drops report physical pixels; never accept paths from the DOM (mirrors useDesignFiles).
@@ -122,12 +137,19 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
         if (disposed || disabled || payload.type !== 'drop' || !payload.paths[0]) return;
         const el = document.elementFromPoint(payload.position.x / window.devicePixelRatio, payload.position.y / window.devicePixelRatio);
         if (!isMarketDropTarget(el, channel)) return;
+        const gen = claim();
+        if (gen < 0) return;
         const path = payload.paths[0];
         void import('@/utils/tileArtDesktop').then(({ readDrop }) => readDrop(path, 'image'))
-          .then(file => { if (!disposed) void handleFile(file); })
-          .catch(err => toast.error(t(err instanceof Error && err.message === 'size'
-            ? 'aggregator.marketImage.tooLarge'
-            : 'aggregator.marketImage.unsupportedType')));
+          .then(file => { if (disposed) return; void handleFile(file, gen); })
+          .catch(err => {
+            if (disposed) return;
+            release();
+            if (isStaleRequest(gen, generationRef.current)) return;
+            toast.error(t(err instanceof Error && err.message === 'size'
+              ? 'aggregator.marketImage.tooLarge'
+              : 'aggregator.marketImage.unsupportedType'));
+          });
       })
     ).then(stop => { if (disposed) stop(); else unlistenDragDrop = stop; }).catch(() => {});
     return () => {
@@ -135,7 +157,7 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
       document.removeEventListener('paste', paste);
       unlistenDragDrop?.();
     };
-  }, [desktop, disabled, channel, handleFile, t]);
+  }, [desktop, disabled, channel, claim, release, handleFile, t]);
 
   if (!desktop) return null;
   return (
