@@ -1,20 +1,16 @@
-"""Offline tests for the rhythm session failure report (``rhythm_report``) and the
-resident loop's ``rhythm_session`` event."""
+"""Offline tests for the rhythm session failure report (``rhythm_report``). When the resident
+assist sends one is in ``test_assist_stories.py``."""
 from __future__ import annotations
 
 from collections.abc import Callable
 import json
 import re
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 from maapetit.agent import rhythm_charts as rc
 from maapetit.agent import rhythm_report as rr
 from maapetit.agent import telemetry
-from maapetit.agent.daily import exploration as exp_mod
 from maapetit.agent.rhythm_chart_tracker import PlanNote, Rejection, RoundPlan
-from tests.test_resident_auto_jump import START, _flat_frame, _make_exp, _run_case
 
 _LIBRARY = rc.load_library()
 _CHART = _LIBRARY.charts[2]   # 03 星空漫游指北·困难
@@ -271,72 +267,6 @@ class TestReportEvent(unittest.TestCase):
         envelope = {"kind": "rhythm_session", "version": "v" + "9" * 31, "client": "c" * 64, "data": event}
         size = len(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         self.assertLess(size, telemetry.MAX_EVENT_BYTES // 2)
-
-
-class _BannerVision:
-    def __init__(self, **_kwargs: object) -> None:
-        self.ready = True
-
-    def detect_banner(self, _frame):
-        if exp_mod.wall_time.monotonic() - START >= 0.5:
-            return SimpleNamespace(phase="LISTEN")
-        return None
-
-
-class TestResidentRhythmEvents(unittest.TestCase):
-    """The resident loop sends a session's report only when it failed, a few per run."""
-
-    def _run(self, reports: list[rr.RhythmSessionReport | None], emit_ok: bool = True) -> list[dict[str, object]]:
-        exp = _make_exp()
-        exp._feature_enabled = lambda name, _default: name == "MaaPetit_Assist_Rhythm"
-        sessions = iter(reports)
-        played = [0]
-        sent: list[dict[str, object]] = []
-
-        def fake_session(*_args: object, sleep_fn, **_kwargs: object):
-            sleep_fn(0.2)
-            played[0] += 1
-            report = next(sessions, None)
-            fields = {"rounds": 6, "notes_played": 9, "outcome": "completed", "avg_bar_sec": 1.6}
-            return SimpleNamespace(**fields) if report is None else SimpleNamespace(report=report, **fields)
-
-        def fake_emit(kind: str, data: dict[str, object]) -> bool:
-            if kind == "rhythm_session":   # the run's summary goes out at its end
-                sent.append(dict(data))
-            return emit_ok
-
-        with (
-            patch("maapetit.agent.rhythm_vision.RhythmVision", _BannerVision),
-            patch("maapetit.agent.rhythm_vision.run_rhythm_session", side_effect=fake_session),
-            patch.object(telemetry, "emit_event", side_effect=fake_emit),
-            patch.object(telemetry, "get_perf_summary", return_value={"capture_ms_p50": 9.0, "capture_ms_p95": 15.0}),
-            # A session every ~0.3 s instead of every 2 s.
-            patch.object(exp_mod.Exploration, "RHYTHM_COOLDOWN", 0.05),
-        ):
-            _run_case(exp, prompt_fn=lambda _t: False, frame_fn=lambda _t: _flat_frame(), duration=6.0)
-        self.assertGreaterEqual(played[0], len(reports))
-        return sent
-
-    def test_only_failed_sessions_are_sent(self) -> None:
-        failed = rr.RhythmSessionReport(audio_fallback="capture", end="no_banner")
-        sent = self._run([_clean_audio_report(), failed])
-
-        self.assertEqual(len(sent), 1)
-        self.assertEqual(sent[0]["failures"], ["audio_fallback"])
-        self.assertEqual(sent[0]["rounds"], 6)
-        self.assertEqual(sent[0]["capture_ms_p50"], 9.0)
-
-    def test_a_run_sends_at_most_events_per_run(self) -> None:
-        reports = [rr.RhythmSessionReport(end="no_banner", empty_rounds=1) for _ in range(rr.EVENTS_PER_RUN + 4)]
-        self.assertEqual(len(self._run(reports)), rr.EVENTS_PER_RUN)
-
-    def test_events_that_were_not_sent_do_not_count(self) -> None:
-        # Telemetry off, or the day's events used up: each failed session tries again.
-        reports = [rr.RhythmSessionReport(end="no_banner", empty_rounds=1) for _ in range(rr.EVENTS_PER_RUN + 2)]
-        self.assertEqual(len(self._run(reports, emit_ok=False)), rr.EVENTS_PER_RUN + 2)
-
-    def test_a_result_without_a_report_sends_nothing(self) -> None:
-        self.assertEqual(self._run([None, None]), [])
 
 
 if __name__ == "__main__":

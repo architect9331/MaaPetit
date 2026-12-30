@@ -2,7 +2,7 @@ import { act, createElement, type ComponentProps } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AccentOrbGrid } from '@/components/settings/basic/AccentOrbGrid';
+import { AccentOrbGrid } from '@/features/settings/basic/AccentOrbGrid';
 import {
   applyTheme,
   getAccentInfoList,

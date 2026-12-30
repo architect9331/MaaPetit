@@ -1076,21 +1076,44 @@ table.mp-table.mp-table-compact td {
   background: var(--mp-accent-soft);
   color: var(--mp-tint-text);
 }
-.mp-cook-thumb-normal {
-  background: var(--color-bg-tertiary);
-  border-color: var(--color-border);
-}
 .mp-chip-blue {
   background: var(--mp-chip-blue-bg);
   border-color: var(--mp-chip-blue-border);
   color: var(--mp-chip-blue-text);
 }
-.mp-chip-gold, .mp-cook-thumb-gold, .mp-cook-tag.is-gold {
+.mp-chip-gold, .mp-cook-tag.is-gold {
   background: var(--mp-chip-gold-bg);
   border-color: var(--mp-chip-gold-border);
   color: var(--mp-chip-gold-text);
 }
-.mp-chip-purple, .mp-cook-thumb-purple, .mp-cook-tag.is-purple {
+.mp-chip-miracle {
+  background: linear-gradient(135deg, #ffe3ef, #ece4ff 34%, #dff1ff 62%, #fff3cf);
+  border-color: #e3bfe6;
+}
+html.dark .mp-chip-miracle {
+  background: linear-gradient(135deg, rgb(244 114 182 / 0.34), rgb(168 122 255 / 0.3) 34%, rgb(96 165 250 / 0.28) 62%, rgb(245 177 74 / 0.3));
+  border-color: rgb(240 171 252 / 0.5);
+}
+/* 图标右下角的件数，外面的框要是 relative */
+.mp-icon-count {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding-inline: 6px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.mp-chip-purple, .mp-cook-tag.is-purple {
   background: var(--mp-chip-purple-bg);
   border-color: var(--mp-chip-purple-border);
   color: var(--mp-chip-purple-text);
@@ -2529,10 +2552,6 @@ html.dark .mp-scale-rail[popover]::before {
   animation: mpHeartPop 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Recipe quality uses the same swatches as the handbook. */
-.mp-cook-thumb-normal, .mp-cook-thumb-purple, .mp-cook-thumb-gold {
-  border-width: 1px;
-}
 .mp-cook-tag {
   white-space: nowrap;
   flex-shrink: 0;
@@ -3063,38 +3082,55 @@ img[data-thumbnail-pending] {
   opacity: 0;
 }
 
-/* Keep the content canvas opaque. Custom wallpapers own both surfaces. */
-html[data-system-backdrop] body:has([data-window-platform]:not(.has-background-image) .mp-nav-rail),
-html[data-system-backdrop] [data-window-platform]:not(.has-background-image):has(.mp-nav-rail) {
+/* Floating islands (desktop >= 768px) let the system backdrop flow seamlessly
+   behind both the rail and the right-hand workspace. Narrow (< 768px) keeps the
+   edge-to-edge opaque main pane; custom wallpapers and winter sky own both surfaces. */
+html[data-system-backdrop] body:has([data-window-platform]:not(.has-background-image) .mp-nav-rail) {
   background-color: transparent;
+}
+html[data-system-backdrop] [data-window-platform]:not(.has-background-image):has(.mp-nav-rail) {
+  background-color: color-mix(in srgb, var(--color-bg-canvas) var(--mp-backdrop-tint, 0%), transparent);
 }
 
 html[data-system-backdrop] [data-window-platform]:not(.has-background-image) .mp-nav-rail {
   background-color: color-mix(in srgb, var(--color-bg-chrome) var(--mp-chrome-tint, 32%), transparent);
 }
 
+@media (min-width: 768px) {
+  html[data-system-backdrop] [data-window-platform]:not(.has-background-image):has(.mp-nav-rail) .mp-page {
+    background-color: transparent;
+  }
+}
+
 /* Keep text legible when macOS vibrancy and the app use opposite appearances. */
 @media (prefers-color-scheme: light) {
   html.dark [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
+    --mp-backdrop-tint: 84%;
   }
 }
 @media (prefers-color-scheme: dark) {
   html:not(.dark) [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
+    --mp-backdrop-tint: 84%;
   }
 }
 
 /* GTK compositors may provide alpha without blur. */
 html[data-system-backdrop="transparent"] {
   --mp-chrome-tint: 94%;
+  --mp-backdrop-tint: 94%;
 }
 html[data-system-backdrop="blur"] {
   --mp-chrome-tint: 56%;
+  --mp-backdrop-tint: 36%;
 }
 
 /* WebKitGTK may treat a negated, unsupported media feature as unknown. */
 @media (prefers-reduced-transparency: reduce) {
+  html[data-system-backdrop] [data-window-platform]:not(.has-background-image) {
+    --mp-backdrop-tint: 100%;
+  }
   html[data-system-backdrop] .mp-nav-rail {
     --mp-chrome-tint: 100%;
   }

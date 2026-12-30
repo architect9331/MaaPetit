@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
-from maapetit.agent.harvest_vision import CreatureCatchObservation
-from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
+from maapetit.agent.action.assist.harvest_ledgers import ResidentHarvestCoordinator
+from maapetit.agent.action.assist.harvest_vision import CreatureCatchObservation
 
 
 def test_insect_action_and_recognition_are_distinct(tmp_path):
@@ -89,7 +89,7 @@ def test_late_dialogue_cannot_restore_expired_tracker(tmp_path):
         tracker = coord.insect_tracker
         assert tracker is not None
         send.reset_mock()
-        with patch("maapetit.agent.resident_harvest.server_day_key", return_value="2099-01-01"):
+        with patch("maapetit.agent.action.assist.harvest_ledgers.server_day_key", return_value="2099-01-01"):
             coord.retry_activity(coord._retry_at)
             coord._apply_observation(None, upgrade, None, mode="upgrade")
             send.assert_not_called()
@@ -122,7 +122,7 @@ def test_activity_binds_run_and_day_without_account_identity(tmp_path, monkeypat
     monkeypatch.setenv("PI_MAAPETIT_RUN_PLAN", '{"schema_version":1,"id":"run-a"}')
     coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path)
     with patch("maapetit.agent.debug_hud._send_packet") as send, patch(
-        "maapetit.agent.resident_harvest.server_day_key", return_value="2026-12-20"
+        "maapetit.agent.action.assist.harvest_ledgers.server_day_key", return_value="2026-12-20"
     ):
         for scene in ("insect", "fish", "shore", "idle"):
             coord.activity(scene)

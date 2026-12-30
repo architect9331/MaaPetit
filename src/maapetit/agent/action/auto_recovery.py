@@ -14,9 +14,12 @@ from maa.custom_action import CustomAction
 from maapetit.agent.action.movement_steps import MovementStep, parse_movement_steps, run_movement_steps
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, Runtime
+from maapetit.agent.game_view import scales_of
 from maapetit.agent.img_types import Frame
+from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
 from maapetit.agent.navigation.controller import relative_camera
 from maapetit.agent.registration import agent_action
+from maapetit.agent.shared.phone import APPS_ROI, phone_apps
 from maapetit.agent.star_visit import match, normalize_code, return_home_icon, visit_by_star_code
 from maapetit.agent.mac.controller import MacController
 from maapetit.agent.claim_assist import load_resource_bgr
@@ -28,13 +31,11 @@ from maapetit.agent.visit_status import (
     visit_status_text as _visit_status_text,
 )
 
-# Coordinates in normalized 1280x720 game frames. Only scan the phone's app grid.
-_PHONE_GRID_ROI = (118, 169, 367, 397)
-_PHONE_APP_ANCHORS = frozenset(("奇物商城", "星海唤舟", "活动中心", "络米足迹", "星湾", "问田", "星订单", "备忘录", "小街角"))
+# Coordinates in normalized 1280x720 game frames.
 _FRIEND_APP_LABEL = "友呼"
 _FRIEND_ICON_OFFSET_Y = 48
 _FRIENDS_TAB_ROI = (227, 10, 216, 69)
-_ENTRY_UI_ROI = (118, 10, 367, 556)
+_ENTRY_UI_ROI = (118, 10, 367, 556)  # the tab and the apps of the phone in one look
 _FRIEND_INTERACT_ROI = (1035, 628, 223, 67)
 _VISIT_PLANET_ROI = (1015, 280, 260, 340)
 _VISIT_REQUEST_SENT = "访问请求已发出"
@@ -84,13 +85,6 @@ def _hit_in_roi(hit: OCRHit, roi: tuple[int, int, int, int]) -> bool:
     return x <= cx < x + w and y <= cy < y + h
 
 
-def _phone_grid_matches(labels: list[tuple[str, OCRHit]]) -> tuple[bool, OCRHit | None]:
-    labels = [(label, hit) for label, hit in labels if _hit_in_roi(hit, _PHONE_GRID_ROI)]
-    phone_open = len({label for label, _ in labels} & _PHONE_APP_ANCHORS) >= 2
-    matches = [hit for label, hit in labels if label == _FRIEND_APP_LABEL]
-    return phone_open, matches[0] if phone_open and len(matches) == 1 else None
-
-
 def open_recovery_friend_list(runtime: Runtime, *, expired: Callable[[], bool] = _no_deadline) -> bool:
     if expired() or runtime.stopped:
         return False
@@ -101,7 +95,13 @@ def open_recovery_friend_list(runtime: Runtime, *, expired: Callable[[], bool] =
     if any(label == "星空好友" and _hit_in_roi(hit, _FRIENDS_TAB_ROI) for label, hit in labels):
         runtime.log("自动复位：友呼已打开，直接继续。")
         return True
-    phone_open, hit = _phone_grid_matches(labels)
+
+    def read_before(_image: Frame, roi: tuple[int, int, int, int], **_: float) -> list[OCRHit]:
+        return [hit for _, hit in labels if _hit_in_roi(hit, roi)]
+
+    scales = scales_of(runtime)
+    apps = phone_apps(frame, scales, read_before)
+    phone_open = bool(apps)
     if not phone_open:
         if not runtime.ui.is_main_hud(frame=frame) or expired() or runtime.stopped:
             if not expired() and not runtime.stopped:
@@ -116,13 +116,12 @@ def open_recovery_friend_list(runtime: Runtime, *, expired: Callable[[], bool] =
         if expired() or runtime.stopped:
             return False
         if attempt > 0 or not phone_open:
-            phone_open, hit = _phone_grid_matches(_read_labels(runtime, _PHONE_GRID_ROI))
+            apps = phone_apps(runtime.capture(), scales, RuntimeOps(runtime).read)
         if expired() or runtime.stopped:
             return False
-        if hit is not None:
-            x, y = hit.center
-            icon_y = y - _FRIEND_ICON_OFFSET_Y
-            if icon_y >= _PHONE_GRID_ROI[1]:
+        if (entry := apps.get(_FRIEND_APP_LABEL)) is not None:
+            x, icon_y = entry[0], entry[1] - _FRIEND_ICON_OFFSET_Y
+            if icon_y >= APPS_ROI[1]:
                 if runtime.click(x, icon_y, post_delay=0.65) and not runtime.stopped:
                     runtime.log("自动复位：已点击手机菜单中的友呼图标。")
                     return True

@@ -4,7 +4,7 @@ import { posix, win32 } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { FileInput } from '@/components/FormControls';
+import { FileInput } from '@/components/ui/FormControls';
 import { openScreenshotFolder, screenshotDirectories } from '@/utils/screenshotFolder';
 
 const mock = vi.hoisted(() => ({ desktop: true, windows: false, unavailable: false, mkdir: vi.fn(), open: vi.fn() }));

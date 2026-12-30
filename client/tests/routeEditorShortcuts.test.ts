@@ -30,7 +30,7 @@ vi.mock('@/components/routes/RouteMapCanvas', () => ({
 }));
 vi.mock('@/components/ui/Slider', () => ({ Slider: () => null }));
 vi.mock('@/components/ui/SelectDropdown', () => ({ SelectDropdown: () => null }));
-vi.mock('@/components/ConfirmDialog', () => ({ ConfirmDialog: () => null }));
+vi.mock('@/components/ui/ConfirmDialog', () => ({ ConfirmDialog: () => null }));
 
 import {
   hasOpenBlockingModal,

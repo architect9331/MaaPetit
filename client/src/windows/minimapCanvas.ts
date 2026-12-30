@@ -7,7 +7,7 @@ import type {
   MinimapWaypoint,
   RectTuple,
   ViewportTransform,
-} from './minimapTypes';
+} from '@/types/minimap';
 
 export interface MinimapRenderInput {
   ctx: CanvasRenderingContext2D;

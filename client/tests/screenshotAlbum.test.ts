@@ -6,7 +6,7 @@ import {
   savePhotoAlbumPref, scanScreenshotAlbum,
 } from '@/services/photoAlbumService';
 import { formatPhotoDateOnly, isForbiddenExportTarget, sortPhotoEntries } from '@/utils/photoAlbum';
-import { migrateAutoCookTask } from '@/utils/autoCookMigration';
+import { migrateAutoCookTask } from '@/tasks/autoCookMigration';
 import { defaultScreenshotFolders } from '@/utils/screenshotFolder';
 import type { SelectedTask } from '@/types/interface';
 

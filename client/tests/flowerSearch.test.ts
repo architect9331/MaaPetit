@@ -1,15 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import * as anneal from '@/utils/flowerAnneal';
-import { exceedsStockYield, flowerCandidates } from '@/utils/flowerCandidates';
+import * as anneal from '@/catalog/flowerLayout/flowerAnneal';
+import { getFamilyRecipes } from '@/catalog/flowerHybrid';
+import { exceedsStockYield, flowerCandidates } from '@/catalog/flowerLayout/flowerCandidates';
 import {
-  EMPIRICAL_NEW_COLOR_SHARE,
-  getFamilyRecipes,
-  summarizeFlowerLayout,
-  type SolveMultiRecipeParams as Params,
-  type SolveMultiRecipeResult as Layout,
-} from '@/utils/flowerHybrid';
-import { inspectFlowerLayout, searchFlowerPlan, type FlowerCheckpoint } from '@/utils/flowerSearch';
-import { solveFlowerPlan } from '@/utils/flowerSolver';
+  summarizeFlowerLayout, type SolveMultiRecipeParams as Params, type SolveMultiRecipeResult as Layout,
+} from '@/catalog/flowerLayout/flowerRequest';
+import { searchFlowerPlan, type FlowerCheckpoint } from '@/catalog/flowerLayout/flowerSearch';
+import { inspectFlowerLayout, solveFlowerPlan } from '@/catalog/flowerLayout/flowerSolver';
+import { EMPIRICAL_NEW_COLOR_SHARE } from '@/catalog/flowerYield';
 
 const winter = getFamilyRecipes('winter_adonis');
 const pair: Params = {
@@ -130,7 +128,7 @@ describe('bounded flower search', () => {
       null, null, null,
     ];
     const quick: Layout = {
-      rows: 3, cols: 3, cells, obstacles: p.obstacles!, boundaryMode: 'open_grass',
+      rows: 3, cols: 3, cells, obstacles: [...p.obstacles!], boundaryMode: 'open_grass',
       ...summarizeFlowerLayout(p, cells),
     };
     const original = inspectFlowerLayout(p, quick);

@@ -63,7 +63,7 @@ from maapetit.agent.coastal_vision import (
     RECAST_SEARCH_RADIUS_PX,
     reacquire_nearby_fish,
 )
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.network_recovery import (

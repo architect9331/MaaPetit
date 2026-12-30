@@ -13,7 +13,7 @@ import { normalizePretaskConfigs } from '@/types/interface';
 import { loggers } from '@/utils/logger';
 import { parseJsonc } from '@/utils/jsonc';
 import { isTauri } from '@/utils/paths';
-import { setBackendPort } from '@/utils/backendApi';
+import { setBackendPort } from '@/utils/hostClient';
 
 const log = loggers.app;
 

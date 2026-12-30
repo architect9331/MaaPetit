@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import fishing from '../../tasks/Fishing.json';
-import { invoke } from '@tauri-apps/api/core';
 import i18n, { setLanguage } from '@/i18n';
 import { useAccountStateStore } from '@/stores/accountStateStore';
+import { apiGet } from '@/utils/hostClient';
 import { loggers } from '@/utils/logger';
 import {
   aggregateFishingSessions,
@@ -14,7 +14,7 @@ import {
 } from '@/utils/fishingSummary';
 import type { FishingSessionEntry, FishingStatsResponse } from '@/components/FishingReportPanel';
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@/utils/hostClient', () => ({ apiGet: vi.fn() }));
 vi.mock('@/stores/accountStateStore', () => ({
   useAccountStateStore: { getState: vi.fn() },
 }));
@@ -22,7 +22,9 @@ vi.mock('@/utils/logger', () => ({
   loggers: { app: { warn: vi.fn() } },
 }));
 beforeEach(() => setLanguage('zh-CN'));
-const mockInvoke = vi.mocked(invoke);
+const mockGet = vi.mocked(apiGet);
+/** Whose statistics an address asks for */
+const accountOf = (path: string) => new URLSearchParams(path.split('?')[1]).get('accountKey');
 const mockGetState = vi.mocked(useAccountStateStore.getState);
 const mockWarn = vi.mocked(loggers.app.warn);
 
@@ -92,7 +94,7 @@ function makeStats(
 }
 
 beforeEach(() => {
-  mockInvoke.mockReset();
+  mockGet.mockReset();
   mockGetState.mockReset();
   mockGetState.mockReturnValue({ data: { account_key: 'default' } } as never);
   mockWarn.mockClear();
@@ -102,7 +104,7 @@ describe('collectFishingSessions', () => {
   it('账号未知时不自动选择其他账号的巡逻记录', async () => {
     mockGetState.mockReturnValue({ data: null } as never);
     expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress')).toBeNull();
-    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockGet).not.toHaveBeenCalled();
   });
 
   const intervalModes = fishing.task
@@ -117,7 +119,7 @@ describe('collectFishingSessions', () => {
     };
     const first = makeStats([rawSession({ ...live, meta: { maa_task_id: 102 } })]);
     first.accounts.push({ ...first.accounts[0], key: 'other' });
-    mockInvoke.mockResolvedValueOnce(first).mockResolvedValueOnce(makeStats([
+    mockGet.mockResolvedValueOnce(first).mockResolvedValueOnce(makeStats([
       rawSession(live),
       rawSession({ ...live, mode: mode === 'coastal' ? 'inland_lake' : 'coastal' }),
       rawSession({ ...live, started_at: '2025-12-31T09:00:00+08:00' }),
@@ -132,11 +134,11 @@ describe('collectFishingSessions', () => {
 
   it('任务编号不符、归属不唯一或读取时切换账号均不外发统计', async () => {
     const live = rawSession({ mode: 'coastal', status: 'running', ended_at: null, meta: { maa_task_id: 101 } });
-    mockInvoke.mockResolvedValueOnce(makeStats([live]));
+    mockGet.mockResolvedValueOnce(makeStats([live]));
     expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', { taskId: 102, runStartedAt: RUN_START })).toBeNull();
-    mockInvoke.mockResolvedValueOnce(makeStats([live, live]));
+    mockGet.mockResolvedValueOnce(makeStats([live, live]));
     expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', { taskId: 101, runStartedAt: RUN_START })).toBeNull();
-    mockInvoke.mockResolvedValueOnce(makeStats([live]));
+    mockGet.mockResolvedValueOnce(makeStats([live]));
     mockGetState.mockReturnValueOnce({ data: { account_key: 'default' } } as never)
       .mockReturnValueOnce({ data: { account_key: 'other' } } as never);
     expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', { taskId: 101, runStartedAt: RUN_START })).toBeNull();
@@ -150,11 +152,11 @@ describe('collectFishingSessions', () => {
     const legacy = rawSession({ ...live, started_at: '2026-01-01T10:21:00+08:00' });
     const other = { ...legacy, meta: { maa_task_id: 102 } };
     for (const sessions of [[rawSession(live)], [legacy, legacy], [other, legacy], [other]]) {
-      mockInvoke.mockResolvedValue(makeStats(sessions));
+      mockGet.mockResolvedValue(makeStats(sessions));
       expect(await loadFishingAggregate(start, RUN_END, scope, task)).toBeNull();
       expect(await loadFishingAggregate(start, RUN_END, scope)).toBeNull();
     }
-    mockInvoke.mockResolvedValue(makeStats([legacy]));
+    mockGet.mockResolvedValue(makeStats([legacy]));
     expect(await loadFishingAggregate(start, RUN_END, scope, task)).toMatchObject({ sessions: 1 });
   });
 
@@ -164,10 +166,10 @@ describe('collectFishingSessions', () => {
     const task = { taskId: 101, runStartedAt: restored, restored: true };
     const live = rawSession({ mode, status: 'running', ended_at: null, meta: { maa_task_id: 101 } });
     for (const updated_at of ['2026-01-01T10:10:00+08:00', '2026-01-01T11:01:00+08:00']) {
-      mockInvoke.mockResolvedValueOnce(makeStats([{ ...live, updated_at }]));
+      mockGet.mockResolvedValueOnce(makeStats([{ ...live, updated_at }]));
       expect(await loadFishingAggregate(restored, RUN_END, scope, task)).toBeNull();
     }
-    mockInvoke.mockResolvedValueOnce(makeStats([live]));
+    mockGet.mockResolvedValueOnce(makeStats([live]));
     expect(await loadFishingAggregate(restored, RUN_END, scope, task)).toMatchObject({ catches: { total: 10 } });
   });
 
@@ -179,20 +181,20 @@ describe('collectFishingSessions', () => {
       rawSession({ mode: 'spot', status: 'running' }),
       rawSession({ ...live, started_at: '2025-12-31T10:00:00+08:00', updated_at: '2025-12-31T11:00:00+08:00' }),
     ]);
-    mockInvoke.mockResolvedValueOnce(stats);
+    mockGet.mockResolvedValueOnce(stats);
     const result = await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress');
     expect(result?.catches.total).toBe(7);
-    mockInvoke.mockResolvedValueOnce(makeStats([], {
+    mockGet.mockResolvedValueOnce(makeStats([], {
       accounts: [...stats.accounts, { ...stats.accounts[0], key: 'other' }],
     }));
     expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress')).toBeNull();
-    expect(mockInvoke).toHaveBeenCalledTimes(2);
+    expect(mockGet).toHaveBeenCalledTimes(2);
   });
 
   it('鱼塘进度只汇总当前账号运行中的鱼塘场次，不混入海岸场次且不回查其他账号', async () => {
     mockGetState.mockReturnValue({ data: null } as never);
     expect(await loadFishingAggregate(RUN_START, RUN_END, 'inland_lake_progress')).toBeNull();
-    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockGet).not.toHaveBeenCalled();
 
     mockGetState.mockReturnValue({ data: { account_key: 'default' } } as never);
     const livePond = rawSession({ mode: 'inland_lake', status: 'running', ended_at: null, catches: 9, casts: 12 });
@@ -202,15 +204,15 @@ describe('collectFishingSessions', () => {
       rawSession({ mode: 'coastal', status: 'running', ended_at: null, catches: 20 }),
       rawSession({ ...livePond, started_at: '2025-12-31T10:00:00+08:00', updated_at: '2025-12-31T11:00:00+08:00' }),
     ]);
-    mockInvoke.mockResolvedValueOnce(stats);
+    mockGet.mockResolvedValueOnce(stats);
     const result = await loadFishingAggregate(RUN_START, RUN_END, 'inland_lake_progress');
     expect(result?.catches.total).toBe(9);
     expect(result?.casts.total).toBe(12);
-    mockInvoke.mockResolvedValueOnce(makeStats([], {
+    mockGet.mockResolvedValueOnce(makeStats([], {
       accounts: [...stats.accounts, { ...stats.accounts[0], key: 'other' }],
     }));
     expect(await loadFishingAggregate(RUN_START, RUN_END, 'inland_lake_progress')).toBeNull();
-    expect(mockInvoke).toHaveBeenCalledTimes(2);
+    expect(mockGet).toHaveBeenCalledTimes(2);
   });
 
   it('挑出与运行窗口重叠的已结束场次，忽略运行中与窗口外的场次', () => {
@@ -861,7 +863,7 @@ describe('buildFishingSummary', () => {
       fish_rarity: {},
       record_harvest: true,
     });
-    mockInvoke.mockResolvedValue(makeStats([zero]));
+    mockGet.mockResolvedValue(makeStats([zero]));
 
     await expect(buildFishingSummary(RUN_START, RUN_END)).resolves.toBeNull();
   });
@@ -877,7 +879,7 @@ describe('buildFishingSummary', () => {
       record_harvest: undefined,
       gold_catches: 2,
     });
-    mockInvoke.mockResolvedValue(makeStats([partial]));
+    mockGet.mockResolvedValue(makeStats([partial]));
 
     const summary = await buildFishingSummary(RUN_START, RUN_END);
     expect(summary).toContain(tr('notifyFishingStatsMissing'));
@@ -900,7 +902,7 @@ describe('buildFishingSummary', () => {
       fish_rarity: { 金鳞鱼: 'gold' },
       record_harvest: true,
     });
-    mockInvoke.mockResolvedValue(makeStats([onlyNames]));
+    mockGet.mockResolvedValue(makeStats([onlyNames]));
 
     const summary = await buildFishingSummary(RUN_START, RUN_END);
     expect(summary).not.toBeNull();
@@ -909,7 +911,7 @@ describe('buildFishingSummary', () => {
   });
 
   it('读取统计失败时返回 null 且只记录警告', async () => {
-    mockInvoke.mockRejectedValueOnce(new Error('ledger unavailable'));
+    mockGet.mockRejectedValueOnce(new Error('ledger unavailable'));
 
     await expect(buildFishingSummary(RUN_START, RUN_END)).resolves.toBeNull();
     expect(mockWarn).toHaveBeenCalledWith('读取渔获统计生成通知小结失败');
@@ -917,7 +919,7 @@ describe('buildFishingSummary', () => {
   });
 
   it('没有重叠场次时返回 null', async () => {
-    mockInvoke.mockResolvedValue(makeStats([]));
+    mockGet.mockResolvedValue(makeStats([]));
     await expect(buildFishingSummary(RUN_START, RUN_END)).resolves.toBeNull();
   });
 
@@ -939,8 +941,8 @@ describe('buildFishingSummary', () => {
       { key: 'b', label: 'B', days_count: 1, updated_at: '2026-01-03T10:00:00+08:00' },
       { key: 'd', label: 'D', days_count: 1, updated_at: null },
     ];
-    mockInvoke.mockImplementation(async (_command, args) => {
-      const accountKey = (args as { accountKey: string | null }).accountKey;
+    mockGet.mockImplementation(async (path) => {
+      const accountKey = accountOf(path);
       if (accountKey === 'c') return accountC;
       if (accountKey === 'b') return accountB;
       if (accountKey === 'd') return accountD;
@@ -949,11 +951,7 @@ describe('buildFishingSummary', () => {
 
     const summary = await buildFishingSummary(RUN_START, RUN_END);
     expect(summary).toContain(tr('notifyFishingHeader'));
-    expect(mockInvoke.mock.calls.map((call) => (call[1] as { accountKey: string | null }).accountKey)).toEqual([
-      'default',
-      'c',
-      'b',
-    ]);
+    expect(mockGet.mock.calls.map(([path]) => accountOf(path))).toEqual(['default', 'c', 'b']);
   });
 
   it('没有结束时间的旧场次用 updated_at 判断，无更新时间账号排最后', async () => {
@@ -976,8 +974,8 @@ describe('buildFishingSummary', () => {
       { key: 'b', label: 'B', days_count: 0, updated_at: '2026-01-04T10:00:00+08:00' },
       { key: 'd', label: 'D', days_count: 1, updated_at: null },
     ];
-    mockInvoke.mockImplementation(async (_command, args) => {
-      const accountKey = (args as { accountKey: string | null }).accountKey;
+    mockGet.mockImplementation(async (path) => {
+      const accountKey = accountOf(path);
       if (accountKey === 'c') return accountC;
       if (accountKey === 'b') return accountB;
       if (accountKey === 'd') return accountD;
@@ -986,17 +984,15 @@ describe('buildFishingSummary', () => {
 
     const summary = await buildFishingSummary(RUN_START, RUN_END);
     expect(summary).toContain(tr('notifyFishingHeader'));
-    expect(
-      mockInvoke.mock.calls.map((call) => (call[1] as { accountKey: string | null }).accountKey),
-    ).toEqual(['default', 'c', 'b', 'd']);
+    expect(mockGet.mock.calls.map(([path]) => accountOf(path))).toEqual(['default', 'c', 'b', 'd']);
   });
 
   it('当前账号有重叠场次时不再查询其他账号', async () => {
-    mockInvoke.mockResolvedValue(makeStats([baseSession()]));
+    mockGet.mockResolvedValue(makeStats([baseSession()]));
 
     const summary = await buildFishingSummary(RUN_START, RUN_END);
     expect(summary).toContain(tr('notifyFishingHeader'));
-    expect(mockInvoke).toHaveBeenCalledTimes(1);
-    expect(mockInvoke).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'default' });
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledWith('/fishing-stats?accountKey=default');
   });
 });

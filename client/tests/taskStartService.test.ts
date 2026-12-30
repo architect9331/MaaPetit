@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { taskStartService } from '@/services/taskStartService';
-import { filterTasksForRun } from '@/utils/taskRunFilter';
+import { filterTasksForRun } from '@/tasks/taskRunFilter';
 import type { Instance, SelectedTask } from '@/types/interface';
 
 const instance = { id: 'instance-a', name: 'A' } as unknown as Instance;

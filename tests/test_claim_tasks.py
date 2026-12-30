@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import pytest
 
 from maapetit.agent.action import claim_tasks
 from maapetit.agent.claim_assist import (
@@ -28,12 +29,20 @@ from maapetit.agent.claim_assist import (
     FOOTPRINTS_SCROLL_WHEEL_DELTA,
     FOOTPRINTS_SCROLL_WHEEL_STEPS,
     FOOTPRINTS_TOP_TABS_ROI,
-    REWARD_POPUP_PROMPT_ROI,
     _ClaimDriver,
     _FOOTPRINTS_SCROLL,
     _load_bgr_cached,
     load_resource_bgr,
 )
+from maapetit.agent.shared.reward_page import PROMPTS_ROI
+from maapetit.agent.shared.world_hud import NAMES_ROI
+
+from tests._reads import read_in_place
+
+
+@pytest.fixture(autouse=True)
+def _stand_ins_read_in_place(monkeypatch):
+    read_in_place(monkeypatch)
 
 
 @dataclass(frozen=True)
@@ -311,7 +320,7 @@ class TestClaimTasksUnifiedActions(unittest.TestCase):
             exact: bool,
         ) -> _FakeHit | None:
             del exact
-            if screen == "main_hud" and roi == (950, 0, 330, 120) and "星湾" in kws:
+            if screen == "main_hud" and roi == NAMES_ROI and "星湾" in kws:
                 return _FakeHit("星湾", (1020, 20, 60, 24))
             if screen in ("fp_daily", "fp_perm") and roi == FOOTPRINTS_HEADER_ROI and "足迹手册" in kws:
                 return _FakeHit("足迹手册", (40, 20, 120, 36))
@@ -323,7 +332,7 @@ class TestClaimTasksUnifiedActions(unittest.TestCase):
                 return _FakeHit("每日", (260, 20, 60, 30))
             if screen == "fp_perm" and roi == FOOTPRINTS_CARDS_ROI and "领取" in kws and state["perm_left"] > 0:
                 return _FakeHit("领取", (900, 260, 80, 36))
-            if screen == "reward_popup" and roi == REWARD_POPUP_PROMPT_ROI and "点击屏幕继续" in kws:
+            if screen == "reward_popup" and roi == PROMPTS_ROI and "点击屏幕继续" in kws:
                 return _FakeHit("点击屏幕继续", (580, 650, 120, 24))
             return None
 
@@ -432,7 +441,7 @@ class TestClaimTasksUnifiedActions(unittest.TestCase):
                 return _FakeHit("领取", (900, 520, 60, 30))
             if screen == "enc_value_confirm" and roi == ENCYCLOPEDIA_SETTLE_CONFIRM_ROI and "确认" in kws:
                 return _FakeHit("确认", (1000, 640, 80, 36))
-            if screen == "main_hud" and roi == (950, 0, 330, 120) and "星湾" in kws:
+            if screen == "main_hud" and roi == NAMES_ROI and "星湾" in kws:
                 return _FakeHit("星湾", (1020, 20, 60, 24))
             return None
 
@@ -559,7 +568,7 @@ class TestClaimTasksUnifiedActions(unittest.TestCase):
             exact: bool,
         ) -> _FakeHit | None:
             del exact
-            if popups["active"] and roi == REWARD_POPUP_PROMPT_ROI and "点击屏幕继续" in kws:
+            if popups["active"] and roi == PROMPTS_ROI and "点击屏幕继续" in kws:
                 return _FakeHit("点击屏幕继续", (580, 650, 120, 24))
             if screen == "mail" and roi == (20, 15, 480, 120) and "飞件箱" in kws and not popups["active"]:
                 return _FakeHit("飞件箱", (40, 25, 90, 32))
@@ -574,7 +583,7 @@ class TestClaimTasksUnifiedActions(unittest.TestCase):
                 return _FakeHit("删除已读", (80, 645, 90, 32))
             if screen == "mail" and roi == (380, 320, 520, 260) and "确认" in kws:
                 return _FakeHit("确认", (600, 440, 80, 32))
-            if screen == "main_hud" and roi == (950, 0, 330, 120) and "星湾" in kws:
+            if screen == "main_hud" and roi == NAMES_ROI and "星湾" in kws:
                 return _FakeHit("星湾", (1020, 20, 60, 24))
             return None
 

@@ -14,10 +14,33 @@ MaaPetit/
 |   |-- image/                # UI 模板匹配素材
 |   |-- model/                # PP-OCRv6 small 模型及鱼影检测、海岸分割 ONNX 模型
 |   `-- pipeline/             # MaaFramework 流水线节点定义（*.json）
-|-- src/maapetit/             # Python 3.12 包：paths.py、mcp/ 与 agent/（动作、视觉、寻路、ONNX）
+|-- src/maapetit/             # Python 3.12 包：paths.py、mcp/ 与 agent/
+|   `-- agent/                # 智能体
+|       |-- cooking/ backpack/ album/ crafting/ neighbors/    # 游戏里的一处一个包
+|       |-- action/           # 要走路、一直按着键的任务，常驻辅助
+|       |-- shared/           # 物品、账号，不止一处会出现的画面
+|       `-- layers/           # 怎么看画面、怎么点、怎么翻清单
 |-- client/
-|   |-- src/                  # React 19 + TypeScript + Zustand 桌面与 Web 共用前端
-|   `-- src-tauri/            # Rust 宿主（mxu）、HDR WGC 色调映射控制器、Axum Web 服务
+|   |-- src/                  # React 19 + TypeScript + Zustand 前端，桌面与 Web 共用
+|   `-- src-tauri/            # Rust 主机端
+|       |-- src/              # 桌面程序 mxu：窗口、托盘、悬浮窗
+|       `-- crates/
+|           |-- maapetit-account/       # 玩家的记录、统计、兑换码
+|           |-- maapetit-aggregator/    # 聚合站
+|           |-- maapetit-app/           # 排任务、定时、结算
+|           |-- maapetit-assets/        # 给浏览器看的图片
+|           |-- maapetit-config/        # 配置文件、备份、密钥
+|           |-- maapetit-core/          # 启动和退出、导出日志、清理
+|           |-- maapetit-daemon/        # 没有窗口的服务 maapetitd
+|           |-- maapetit-game-time/     # 各区服的时间
+|           |-- maapetit-island/        # 灵动岛
+|           |-- maapetit-maa/           # 连接游戏窗口、跑任务、事件
+|           |-- maapetit-notification/  # 通知
+|           |-- maapetit-routes/        # 玩家画的路线
+|           |-- maapetit-telemetry/     # 上报和诊断
+|           |-- maapetit-update/        # 更新和安装
+|           |-- maapetit-web/           # 页面和浏览器的接口、配对
+|           `-- system/                 # HDR 截图、鼠标守护、凭据库、读写文件
 |-- ai/                       # 用户首次配置引导技能（skills/maapetit-setup/）与弃用 mcp_server.py 垫片
 |-- build/                    # 运行时依赖锁、OCR 模型哈希锁与在线更新镜像配置
 |-- scripts/                  # PowerShell 构建入口、源码校验、增量补丁与发布同步脚本
@@ -51,7 +74,9 @@ MaaPetit/
 - **新增自动化任务、编写 Python 自定义动作、调用寻路或 ONNX 模型**：阅读 [Agent 扩展开发](custom-agent.md)，并配合查阅 [Interface 与任务配置](../protocol/interface-schema.md) 及 [Pipeline 与模型约定](../protocol/pipeline-schema.md)。
 - **让任务听游戏声音（录制、识别或对齐音频）**：阅读 [游戏音频采集](game-audio.md)。
 - **增加提醒或接入渠道**时，先读[通知系统架构](notification-architecture.md)。核对命令、分段回执和投递历史时，参阅[外部通知投递 IPC v2](notification-delivery-ipc.md)。
-- **改动料理相关代码（自动做菜、菜谱探索、料理食谱工作台）或 `agent/next/` 分层框架**：先读 [料理功能统一框架](cooking-framework.md)，了解共用的结构、实现情况和后续计划。
+- **改客户端的页面，或者智能体里分层的任务**：先查 [代码放在哪里](layered-framework.md)。一个新文件放哪，要改的事归谁，有没有现成的，都在那里，搜关键词读一行就行。
+- **改动料理相关代码（自动做菜、菜谱探索、料理食谱工作台）**：先读 [料理功能统一框架](cooking-framework.md)，了解共用的结构、实现情况和后续计划。
+- **改动扫描背包或家具自动制作**：先读 [图鉴任务](handbook-tasks.md)，了解各层放什么、怎样才算认准。
 - **了解节奏挑战的音频识别、谱面检测、拍子时钟、视觉对齐谱面与调试 UI**：阅读 [节奏挑战音频识别](rhythm-audio.md)。
 - 开发种植规划器时，先核对[种植规划数据与待核实规则](crop-planning-data.md)，区分图鉴记录、可用植株和概率假设。
 - **运行本地单元测试、排查 CI 失败、了解发版与增量补丁机制**：阅读 [测试、CI 与发布](testing-and-ci.md)。

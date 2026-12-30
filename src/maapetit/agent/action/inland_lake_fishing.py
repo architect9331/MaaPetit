@@ -63,7 +63,7 @@ from maapetit.agent.coastal_vision import (
     reacquire_nearby_fish,
     resolve_inland_cast_strategy,
 )
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_audio import KNOCK_SILENCE_SECONDS, KnockGate, KnockMonitor
 from maapetit.agent.fishing_shared import (

@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { initializeAllOptionValues, initializeNestedOptionsForChange, sanitizeOptionValues } from '@/stores/helpers';
-import { validateInstanceInputOptions } from '@/utils/inputOptionValidation';
+import { initializeAllOptionValues, initializeNestedOptionsForChange, sanitizeOptionValues } from '@/tasks/optionValues';
+import { validateInstanceInputOptions } from '@/tasks/inputOptionValidation';
 import { describe, expect, it } from 'vitest';
 import type { ProjectInterface, SelectedTask } from '@/types/interface';
-import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
+import { generateTaskPipelineOverride } from '@/tasks/pipelineOverride';
 
 const testInterface: ProjectInterface = {
   interface_version: 2,

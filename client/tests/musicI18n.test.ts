@@ -20,17 +20,17 @@ function flatten(obj: Nested, prefix = ''): Record<string, string> {
 }
 
 const MUSIC_SOURCE_FILES = [
-  'src/components/MusicWorkbenchModal.tsx',
-  'src/components/MusicAutoPlayPanel.tsx',
-  'src/components/MusicBuguLibraryModal.tsx',
-  'src/components/MusicSourcePicker.tsx',
-  'src/components/MusicTemplatesPanel.tsx',
-  'src/components/music/MusicClipSection.tsx',
-  'src/components/music/MusicResultSection.tsx',
-  'src/components/music/musicWorkbenchTypes.ts',
-  'src/components/music/useMusicRecorder.ts',
-  'src/components/music/useMusicAudioPlayer.ts',
-  'src/components/music/useMusicAnalyzer.ts',
+  'src/features/mini-games/music/MusicWorkbenchModal.tsx',
+  'src/features/mini-games/music/MusicAutoPlayPanel.tsx',
+  'src/features/mini-games/music/MusicBuguLibraryModal.tsx',
+  'src/features/mini-games/music/MusicSourcePicker.tsx',
+  'src/features/mini-games/music/MusicTemplatesPanel.tsx',
+  'src/features/mini-games/music/MusicClipSection.tsx',
+  'src/features/mini-games/music/MusicResultSection.tsx',
+  'src/features/mini-games/music/musicWorkbenchTypes.ts',
+  'src/features/mini-games/music/useMusicRecorder.ts',
+  'src/features/mini-games/music/useMusicAudioPlayer.ts',
+  'src/features/mini-games/music/useMusicAnalyzer.ts',
 ];
 
 const CORE_LOCALES = {

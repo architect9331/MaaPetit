@@ -30,7 +30,7 @@ vi.mock('sonner', () => ({
     error: mocks.toastError,
   },
 }));
-vi.mock('@/services/configService', () => ({ backupConfigBeforeUpdate: async () => {} }));
+vi.mock('@/stores/configFile', () => ({ backupConfigBeforeUpdate: async () => {} }));
 vi.mock('@/services/proxyService', () => ({
   downloadWithProxy: mocks.downloadWithProxy,
   proxySettingsForUpdateDownload: () => undefined,

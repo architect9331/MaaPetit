@@ -3,13 +3,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import { FlowerBreedingChart, buildFamilyTree } from '../src/components/FlowerBreedingChart';
+import { FlowerBreedingChart, buildFamilyTree } from '../src/features/flowers/FlowerBreedingChart';
 import {
   FLOWER_FAMILIES,
   canToggleMultiRecipe,
   getFamilyRecipes,
   type FlowerRecipe,
-} from '../src/utils/flowerHybrid';
+} from '../src/catalog/flowerHybrid';
 
 describe('buildFamilyTree', () => {
   it('covers every flower family, including petunia recipes', () => {

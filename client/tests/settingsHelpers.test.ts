@@ -1,6 +1,6 @@
-import { buildAiAssistantPaths } from '@/components/settings/AiAssistantSection';
+import { buildAiAssistantPaths } from '@/features/settings/AiAssistantSection';
 import { describe, expect, it } from 'vitest';
-import { filterSettings, searchable, type SettingsIndex } from '../src/components/settings/searchIndex';
+import { filterSettings, searchable, type SettingsIndex } from '../src/features/settings/searchIndex';
 
 const index: SettingsIndex = new Map([
   ['appearance', { page: searchable('外观'), entries: [{ key: 'theme', text: searchable('主题') }] }],

@@ -27,6 +27,7 @@ jobs:
       rust: ${{ steps.changes.outputs.rust }}
       docs: ${{ steps.changes.outputs.docs }}
       github_yaml: ${{ steps.changes.outputs.github_yaml }}
+      released_files: ${{ steps.changes.outputs.released_files }}
     steps:
       # Pull requests use the files API. Only push comparisons need Git history.
       - uses: actions/checkout@v6
@@ -53,9 +54,18 @@ jobs:
               - '.python-version'
               - 'pyproject.toml'
               - 'uv.lock'
-              - 'client/src/utils/cuisineRecipes.ts'
-              - 'client/src/utils/cuisineRecipesEn.ts'
+              - 'client/src/catalog/recipes.ts'
+              - 'client/src/catalog/recipesEn.ts'
+              - 'client/src/features/assist/ResidentAssistModal.tsx'
+              - 'client/src/data/**'
+              - 'client/src/types/exploration.ts'
+              - 'client/src/catalog/cropPlantingData.ts'
+              - 'client/src/utils/fishRarity.ts'
+              - 'client/tests/**/*.json'
               - 'client/package.json'
+              - 'client/src-tauri/crates/maapetit-maa/src/commands/uid_mask.rs'
+              - 'client/src-tauri/crates/maapetit-account/src/**'
+              - 'client/src-tauri/crates/system/storage/src/**'
               - 'client/src-tauri/Cargo.toml'
               - 'client/src-tauri/crates/**/Cargo.toml'
               - 'client/src-tauri/Cargo.lock'
@@ -64,6 +74,7 @@ jobs:
             client:
               - 'client/src/**'
               - 'client/tests/**'
+              - 'tests/fixtures/**'
               - 'client/public/**'
               - 'client/index.html'
               - 'client/package.json'
@@ -71,22 +82,43 @@ jobs:
               - 'client/tsconfig*.json'
               - 'client/vite.config.*'
               - 'client/vitest.config.*'
+              - 'client/src-tauri/examples/**'
+              - 'client/src-tauri/crates/maapetit-config/src/web.rs'
+              - 'client/src-tauri/crates/maapetit-web/src/lib.rs'
+              - 'client/src-tauri/crates/maapetit-web/src/maa/mod.rs'
+              - 'client/src-tauri/crates/maapetit-maa/src/events.rs'
+              - 'client/src-tauri/src/lib.rs'
+              - 'client/src-tauri/src/commands/mod.rs'
+              - 'interface.json'
+              - 'options/**'
+              - 'tasks/**'
+              - 'resource/data/**'
+              - 'resource/i18n/**'
               - '.node-version'
               - '.github/workflows/ci.yml'
             rust:
               - 'client/package.json'
               - 'client/src-tauri/**'
+              - 'interface.json'
+              - 'options/**'
               - 'tasks/**'
               - 'resource/i18n/zh_cn.json'
               - 'resource/i18n/en_us.json'
               - 'rust-toolchain.toml'
               - 'build/update-mirrors.json'
               - 'build/resource-packs/living-icons.json'
+              - 'resource/data/bag_items.json'
+              - 'resource/data/cuisine_recipes.json'
+              - 'resource/data/cuisine_renamed.json'
               - 'resource/data/diagnostic_images.json'
+              - 'resource/data/ingredient_kinds.json'
+              - 'resource/data/item_places.json'
               - 'resource/data/living_items.json'
+              - 'resource/data/material_prices.json'
               - 'src/maapetit/agent/no_catch_minutes.json'
-              - 'client/src/data/aggregatorWikiIcons.json'
-              - 'client/src/data/bagWikiIcons.json'
+              - 'tests/fixtures/**'
+              - 'client/src/**/*.json'
+              - 'client/tests/**/*.json'
               - '.github/workflows/ci.yml'
             docs:
               - 'docs/**'
@@ -104,6 +136,8 @@ jobs:
             github_yaml:
               - '.github/**/*.yml'
               - '.github/**/*.yaml'
+            released_files:
+              - modified|deleted: 'tests/fixtures/saved/v*/**'
 
   preflight:
     name: Preflight & Manifest Checks
@@ -117,6 +151,13 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Verify source manifests & model hashes
         run: uv run --no-project python scripts/release.py check
+      - name: Check what the languages read of each other, and the names in the framework docs
+        run: PYTHONPATH=src uv run --no-project --with pytest pytest tests/test_ci_filters.py tests/test_i18n_integrity.py tests/test_framework_docs.py
+      - name: Files that a release saved stay as they were
+        if: needs.changes.outputs.released_files == 'true'
+        run: |
+          echo '::error::A file in tests/fixtures/saved/v* was changed or removed. Players have it like that: the code has to go on reading it.'
+          exit 1
       - name: Validate .github YAML files
         if: needs.changes.outputs.github_yaml == 'true'
         run: |

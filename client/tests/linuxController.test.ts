@@ -16,7 +16,7 @@ import {
   discoverLinuxControllerConfig,
   getLinuxDiscoveryNeeds,
   resolvePreferredController,
-} from '@/utils/controller';
+} from '@/services/controller';
 
 const gamescope: ControllerItem = {
   name: 'petit_linux_gamescope',

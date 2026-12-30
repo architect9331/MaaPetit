@@ -2,15 +2,15 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
-import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
-import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
-import { CropWorkbenchModal } from '@/components/CropWorkbenchModal';
-import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
-import { FlowerHandbookDetail } from '@/components/handbook/FlowerHandbookDetail';
-import { flowerTargets } from '@/utils/handbookFlowers';
-import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
-import { StarseaWorkbenchModal } from '@/components/StarseaWorkbenchModal';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { CookingWorkbenchModal } from '@/features/cooking/CookingWorkbenchModal';
+import { CreatureWorkbenchModal } from '@/features/creatures/CreatureWorkbenchModal';
+import { CropWorkbenchModal } from '@/features/crops/CropWorkbenchModal';
+import { FlowerWorkbenchModal } from '@/features/flowers/FlowerWorkbenchModal';
+import { FlowerHandbookDetail } from '@/features/flowers/FlowerHandbookDetail';
+import { flowerTargets } from '@/catalog/handbookFlowers';
+import { NeighborWorkbenchModal } from '@/features/neighbors/NeighborWorkbenchModal';
+import { StarseaWorkbenchModal } from '@/features/starsea/StarseaWorkbenchModal';
+import { RECIPES } from '@/catalog/recipes';
 import { makeWorkbenchDom, WorkbenchElement } from './stubs/workbenchDom';
 
 const props = { open: true, onClose: () => {}, variant: 'page' } as const;
@@ -222,7 +222,7 @@ describe('handbook layout navigation', () => {
       expect(value).toMatch(/^\d+/);
       expect(value).toBe(i18n.t('flowerWorkbench.priceCoins', { price: parseInt(value, 10) }));
     }
-    if (name === 'cooking') expect(rows).toHaveLength(CUISINE_RECIPES.length);
+    if (name === 'cooking') expect(rows).toHaveLength(RECIPES.length);
   });
 
   it('distinguishes a known petunia hybrid formula from a base parent', async () => {
@@ -235,6 +235,7 @@ describe('handbook layout navigation', () => {
     expect(hybrid?.textContent).not.toContain(i18n.t('handbook.pendingFormula'));
     expect(hybrid?.textContent).toContain('紫矮牵牛');
     const base = matches(key).find(el => el.getAttribute(key) === 'white');
-    expect(base?.textContent).toContain(i18n.t('flowerWorkbench.baseParent'));
+    expect(base?.textContent).not.toContain(i18n.t('handbook.pendingFormula'));
+    expect(base?.textContent).toContain('格连商店');
   });
 });

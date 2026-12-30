@@ -1,6 +1,6 @@
 """Local 06:00-game-day resident harvest statistics ledger (赶海 / 捕虫) for 《星布谷地》(Petit Planet).
 
-Registration-free module safe to import from resident assist (`daily/exploration.py`).
+Registration-free module safe to import from resident assist (`action/assist/harvest_ledgers.py`).
 
 Design mirrors `fishing_stats.py`:
 - Game-day partitioned at 06:00 local server time (`daily.clock.server_day_key`).

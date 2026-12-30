@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createQqBinding } from '@/components/settings/notification/qqBinding';
-import { createBotKeyBinding } from '@/components/settings/notification/qqBotKey/useQqBotKeyBinding';
-import { combinedCredentials, credentials } from '@/components/settings/notification/qqBotKey/credentials';
+import { createQqBinding } from '@/features/settings/notification/qqBinding';
+import { createBotKeyBinding } from '@/features/settings/notification/qqBotKey/useQqBotKeyBinding';
+import { combinedCredentials, credentials } from '@/features/settings/notification/qqBotKey/credentials';
 
 const mock = vi.hoisted(() => ({
   desktop: false, invoke: vi.fn(), post: vi.fn(), update: vi.fn(), save: vi.fn(),
@@ -48,8 +48,9 @@ it('normalizes both forms of BotKey and rejects malformed pairs', () => {
 
 describe.each(['desktop', 'web'])('%s BotKey binding', transport => {
   const desktop = transport === 'desktop';
-  const request = desktop ? mock.invoke : mock.post;
-  const endpoint = (name: string) => (desktop ? 'qq_botkey_' : '/notifications/qq/botkey/') + name;
+  const request = mock.post;
+  /** The desktop begins by a command of its own, and goes on at the same addresses */
+  const endpoint = (name: string) => (desktop && name === 'start' ? 'qq_botkey_start' : '/notifications/qq/botkey/' + name);
   const show = vi.fn();
   const binding = createBotKeyBinding(show);
   const card = { ...a, enabled: false, format: 'markdown' as const, appSecret: 'old', userOpenid: 'original' };
@@ -60,6 +61,7 @@ describe.each(['desktop', 'web'])('%s BotKey binding', transport => {
     mock.configs = [card];
     mock.locked = false;
     mock.save.mockResolvedValue(true);
+    mock.invoke.mockImplementation((...asked) => request(...asked));
   });
   afterEach(async () => {
     binding.stop();

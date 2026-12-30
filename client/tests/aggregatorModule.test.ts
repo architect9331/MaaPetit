@@ -1,16 +1,9 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AggregatorFetchRequest, AggregatorFetchResponse, AggregatorListData } from '@/market/contract';
+import type { AggregatorFetchRequest, AggregatorFetchResponse } from '@/services/aggregatorContract';
+import type { AggregatorTarget } from '@/features/aggregator/channelState';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
-
-const shellState = vi.hoisted(() => ({
-  aggregatorInitialSearch: '',
-  aggregatorInitialPanel: 'channel' as 'channel' | 'shoppingList' | 'priceSubscriptions',
-  clearAggregatorInitialSearch: vi.fn(() => {
-    shellState.aggregatorInitialSearch = '';
-  }),
-}));
 
 const network = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -25,9 +18,6 @@ vi.mock('@/components/ui/Modal', () => ({
 vi.mock('@/hooks/useIsMobile', () => ({
   useIsMobile: () => false,
   useMediaQuery: () => false,
-}));
-vi.mock('@/components/shell/ShellContext', () => ({
-  useOptionalShell: () => shellState,
 }));
 vi.mock('@/utils/weixinSession', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/utils/weixinSession')>();
@@ -51,15 +41,16 @@ vi.mock('@/services/aggregatorService', async (importOriginal) => {
 });
 
 import i18n from '@/i18n';
-import AggregatorPage from '@/components/AggregatorPage';
-import { marketItemName } from '@/components/aggregator/aggregatorLocale';
+import AggregatorPage from '@/features/aggregator/AggregatorPage';
+import { gameItemName } from '@/catalog/itemNames';
 import { fallbackChannelForSource, resolveInitialExactShopTarget } from '@/features/aggregator/channelState';
-import { buildPublishRequests, validatePublishPayload } from '@/components/aggregator/publishRequests';
+import { buildPublishRequests, validatePublishPayload } from '@/features/aggregator/publishRequests';
 import { useAppStore } from '@/stores/appStore';
-import { aggregatorWindowKey } from '@/services/aggregatorService';
+import { aggregatorWindowKey, type AggregatorListData } from '@/catalog/listing';
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;
+let target: AggregatorTarget | null;
 
 function makeListResponse(request: AggregatorFetchRequest): AggregatorFetchResponse<AggregatorListData> {
   return {
@@ -89,12 +80,7 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('document', dom.document);
   vi.stubGlobal('window', dom.document.defaultView);
-  shellState.aggregatorInitialSearch = '';
-  shellState.aggregatorInitialPanel = 'channel';
-  shellState.clearAggregatorInitialSearch.mockReset();
-  shellState.clearAggregatorInitialSearch.mockImplementation(() => {
-    shellState.aggregatorInitialSearch = '';
-  });
+  target = null;
   network.fetch.mockReset();
   network.fetch.mockImplementation(async (request: AggregatorFetchRequest) => makeListResponse(request));
   network.clear.mockReset();
@@ -110,7 +96,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const renderPage = () => React.act(async () => root.render(React.createElement(AggregatorPage)));
+const renderPage = () => React.act(async () => root.render(React.createElement(AggregatorPage, { target })));
 const elements = () => dom.document.body.elements() as WorkbenchElement[];
 const searchInput = () => elements().find((element) => element.localName === 'input')!;
 
@@ -215,21 +201,19 @@ describe('aggregator channel and source transitions', () => {
     expect(elements().some((element) => element.getAttribute('role') === 'dialog')).toBe(true);
 
     // Jump from another handbook with an exact shop search while already on the shop channel.
-    shellState.aggregatorInitialSearch = '布艺小方凳';
+    target = { search: '布艺小方凳', channel: 'shop' };
     await renderPage();
     await React.act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
     expect(elements().some((element) => element.getAttribute('role') === 'dialog')).toBe(false);
-    expect(searchInput().value).toBe(marketItemName('布艺小方凳', i18n.language));
+    expect(searchInput().value).toBe(gameItemName('布艺小方凳', i18n.language));
     const searched = network.fetch.mock.calls.map(([req]) => req as AggregatorFetchRequest);
     expect(searched.some((req) => req.endpoint === 'shop_items' && req.search === '布艺小方凳')).toBe(true);
   });
 
-  it('does not pull the user back to shop when switching channels while initialSearch remains non-empty', async () => {
-    shellState.aggregatorInitialSearch = '布艺小方凳';
-    shellState.clearAggregatorInitialSearch.mockImplementation(() => {
-      // Simulate a host/shell that does not clear initialSearch immediately.
-    });
+  it('does not pull the user back to shop when switching channels while the search it was opened with is still handed over', async () => {
+    // The shell goes on handing over the same target until another page is opened.
+    target = { search: '布艺小方凳', channel: 'shop' };
     await renderPage();
     await React.act(async () => { await vi.advanceTimersByTimeAsync(0); });
     network.fetch.mockClear();
@@ -237,11 +221,24 @@ describe('aggregator channel and source transitions', () => {
     const vegTab = elements().find((element) => element.getAttribute('id') === 'aggregator-tab-vegetable_price')!;
     expect(vegTab).toBeDefined();
     await React.act(async () => vegTab.click());
+    await renderPage();
     await React.act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
     const calls = network.fetch.mock.calls.map(([req]) => req as AggregatorFetchRequest);
     expect(calls.some((req) => req.endpoint === 'vegetable_prices')).toBe(true);
     expect(calls.some((req) => req.endpoint === 'shop_items')).toBe(false);
+  });
+
+  it.each([true, false])('opens the shop when the source has no such channel as another page leads to (page open already: %s)', async (open) => {
+    useAppStore.setState({ gameServer: 'asia' });
+    if (open) await renderPage();
+    target = { search: '雏菊', channel: 'featured_flower' };
+    await renderPage();
+    await React.act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    const endpoints = network.fetch.mock.calls.map(([req]) => (req as AggregatorFetchRequest).endpoint);
+    expect(endpoints.length).toBeGreaterThan(0);
+    expect(new Set(endpoints)).toEqual(new Set(['shop_items']));
   });
 });
 

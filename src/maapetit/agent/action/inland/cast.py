@@ -15,7 +15,7 @@ from maapetit.agent.coastal_vision import (
     detect_runtime_reticle,
     resolve_inland_cast_strategy,
 )
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_audio import KnockGate
 from maapetit.agent.fishing_shared import (

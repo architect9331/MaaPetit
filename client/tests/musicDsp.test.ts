@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { detectMelodyNotes } from '@/utils/music/dsp';
-import { midiFrequency } from '@/utils/music/tileMapping';
+import { detectMelodyNotes } from '@/features/mini-games/music/core/dsp';
+import { midiFrequency } from '@/features/mini-games/music/core/tileMapping';
 
 const SAMPLE_RATE = 44100;
 

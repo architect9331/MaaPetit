@@ -4,7 +4,7 @@ Pure vision / OCR state machine reusing existing repository primitives:
 - `daily.catalog.resident_name_candidates` for bidirectional OCR variant lookup.
 - `navigation.beacon_nav.start_map_tracking` & `BeaconNavigator` for overworld beacon nav
   (skipped whenever dialogue is already open or `[F] <target>` is visible nearby).
-- `daily.exploration.DialogueDetector` for cream dialogue bubble, choice pills,
+- `shared.dialogue.DialogueDetector` for cream dialogue bubble, choice pills,
   3-dot waiting wave (`○ ○ ○`), teardrop, and typing detection.
 - `daily.runtime.Runtime` for key bindings (`interact` / `skip`, including `MouseLeft`),
   OCR, box clicking, and cooperative stop handling.
@@ -30,11 +30,12 @@ from maapetit.agent.daily.catalog import (
 )
 from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
 from maapetit.agent.registration import agent_action
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.task_control import TaskStopped, task_time
 from maapetit.agent.zh_text import normalize_zh_ocr
 
 
-# 覆盖 `daily/exploration.py:40` 与 `beacon_nav.py:50` 下边界（y=60..520）的 1280×720 右侧选项列 ROI。
+# 覆盖 `shared/dialogue.py` 的 `CHOICE_ROI` 与 `beacon_nav.py:50` 下边界（y=60..520）的 1280×720 右侧选项列 ROI。
 CHOICE_ROI = (800, 60, 440, 460)
 # 大世界 `[F] 友邻` 交互胶囊在 1280×720 下的经验位置（仅作 `interact_f.png` 模板漏检时的兜底）。
 INTERACT_PILL_X_MIN, INTERACT_PILL_X_MAX = 840, 930
@@ -1566,7 +1567,6 @@ class NpcChatAction(CustomAction):
     """Automatic cyclic chat with a chosen villager (overworld nav or nearby-only)."""
 
     def run(self, context, argv):
-        from maapetit.agent.daily.exploration import DialogueDetector
         from maapetit.agent.daily.runtime import Runtime
         from maapetit.agent.navigation.beacon_nav import BeaconNavigator, cancel_map_tracking, start_map_tracking
 

@@ -2,16 +2,16 @@ import { readFileSync } from 'node:fs';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeWorkbenchDom, WorkbenchEvent } from './stubs/workbenchDom';
-import TileArtPage from '@/components/TileArtPage';
-import { Board } from '@/components/tileArt/Board';
-import { Beads, type Model } from '@/components/tileArt/engine';
-import { tiles } from '@/components/tileArt/tiles';
-import { defaults, generate, type Source } from '@/components/tileArt/design';
-import { importDesign, exportDesign } from '@/components/tileArt/files';
+import TileArtPage from '@/features/tile-art/TileArtPage';
+import { Board } from '@/features/tile-art/Board';
+import { Beads, type Model } from '@/features/tile-art/engine';
+import { tiles } from '@/features/tile-art/tiles';
+import { defaults, generate, type Source } from '@/features/tile-art/design';
+import { importDesign, exportDesign } from '@/features/tile-art/files';
 import { pickDrawing } from '@/utils/tileArtDesktop';
-import { SettingsPanel } from '@/components/tileArt/SettingsPanel';
-import { Materials, TilePicker } from '@/components/tileArt/Materials';
-import { Viewer } from '@/components/tileArt/Viewer';
+import { SettingsPanel } from '@/features/tile-art/SettingsPanel';
+import { Materials, TilePicker } from '@/features/tile-art/Materials';
+import { Viewer } from '@/features/tile-art/Viewer';
 import { ActionMenu } from '@/components/ui/ActionMenu';
 import { toast } from 'sonner';
 
@@ -27,13 +27,13 @@ vi.mock('@tauri-apps/api/webview', () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
 }));
 vi.mock('@/utils/tileArtDesktop', () => ({ pickDrawing: vi.fn() }));
-vi.mock('@/components/tileArt/files', () => ({
+vi.mock('@/features/tile-art/files', () => ({
   importDesign: vi.fn(), exportDesign: vi.fn(), TextureError: class extends Error {},
 }));
-vi.mock('@/components/tileArt/design', async importOriginal => ({
-  ...await importOriginal<typeof import('@/components/tileArt/design')>(), generate: vi.fn(),
+vi.mock('@/features/tile-art/design', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/tile-art/design')>(), generate: vi.fn(),
 }));
-vi.mock('@/components/tileArt/render', () => ({
+vi.mock('@/features/tile-art/render', () => ({
   Drawing: { raster: () => ({ width: 1 }), selectionMask: () => null },
 }));
 vi.mock('@/components/ui/PageFrame', () => ({
@@ -43,9 +43,9 @@ vi.mock('@/components/ui/PageFrame', () => ({
 vi.mock('@/components/ui/Button', () => ({ Button: () => null }));
 vi.mock('@/components/ui/DialogFrame', () => ({ DialogFrame: () => null }));
 vi.mock('@/components/ui/ActionMenu', () => ({ ActionMenu: vi.fn(() => null) }));
-vi.mock('@/components/tileArt/Materials', () => ({ Materials: vi.fn(() => null), TilePicker: vi.fn(() => null) }));
-vi.mock('@/components/tileArt/SettingsPanel', () => ({ SettingsPanel: vi.fn(() => null) }));
-vi.mock('@/components/tileArt/Viewer', () => ({ Viewer: vi.fn(() => null) }));
+vi.mock('@/features/tile-art/Materials', () => ({ Materials: vi.fn(() => null), TilePicker: vi.fn(() => null) }));
+vi.mock('@/features/tile-art/SettingsPanel', () => ({ SettingsPanel: vi.fn(() => null) }));
+vi.mock('@/features/tile-art/Viewer', () => ({ Viewer: vi.fn(() => null) }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

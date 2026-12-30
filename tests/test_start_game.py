@@ -7,9 +7,12 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from maapetit.agent import start_game
+
+from tests._reads import read_in_place
 
 HYP = r"Software\miHoYo\HYP"
 
@@ -452,9 +455,10 @@ def test_start_game_action_bootstrap_allows_sub_30s_timeout_while_standalone_cla
     from maapetit.agent.action import start_game as sg_action
     from maapetit.agent.network_recovery import NetworkOk
 
+    read_in_place(monkeypatch)
     clock = {"t": 100.0}
     logs = []
-    fake_frame = object()
+    fake_frame = np.zeros((720, 1280, 3), np.uint8)
     fake_rt = SimpleNamespace(
         stopped=False,
         capture=Mock(return_value=fake_frame),

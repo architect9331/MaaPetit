@@ -11,8 +11,8 @@ from typing import Any, cast
 import cv2
 from maa.custom_action import CustomAction
 
-from maapetit.agent.cooking_text import CookingText
-from maapetit.agent.cooking_vision import CookingVision
+from maapetit.agent.cooking.text import CookingText
+from maapetit.agent.cooking.vision import CookingVision
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_view import DisplayProfile, hud_x, panel_x, parse_game_frame
 from maapetit.agent.navigation.models import NavigationError

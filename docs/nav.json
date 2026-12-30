@@ -144,8 +144,71 @@
               "file": "manual/features/workbenches.md",
               "title": { "zh-cn": "内置规划工作台", "en-us": "Planning Workbenches" },
               "description": {
-                "zh-cn": "农作物与堆肥、花朵杂交、165 道料理食谱三大离线规划工作台。",
-                "en-us": "Offline workbenches for crops and fertilizer, flower hybridizing, and all 165 cooking recipes."
+                "zh-cn": "八个手册工作台的入口和共同的操作，以及本地进度存在哪里。",
+                "en-us": "Where to find the eight handbook workbenches, what they have in common, and where local progress is kept."
+              }
+            },
+            {
+              "slug": "manual/features/crops",
+              "file": "manual/features/crops.md",
+              "title": { "zh-cn": "农作物与堆肥规划工作台", "en-us": "Crop & Compost Workbench" },
+              "description": {
+                "zh-cn": "作物图鉴、焕彩果王与阵型、肥料桶 N-P-K 配比和配肥计时、今日菜市收益。",
+                "en-us": "Crop index, Radiant Kings and formations, compost N-P-K with a fertilizer timer, and market profit."
+              }
+            },
+            {
+              "slug": "manual/features/flowers",
+              "file": "manual/features/flowers.md",
+              "title": { "zh-cn": "花朵杂交工作台", "en-us": "Flower Hybrid Workbench" },
+              "description": {
+                "zh-cn": "花朵图鉴与杂交路线、双约束排阵计算器、染发速查、扫描库存与自动摆阵。",
+                "en-us": "Flower index and breeding routes, the dual-constraint layout solver, hair dye, stock scanning, and auto-placement."
+              }
+            },
+            {
+              "slug": "manual/features/recipes",
+              "file": "manual/features/recipes.md",
+              "title": { "zh-cn": "料理食谱工作台", "en-us": "Cooking Recipe Workbench" },
+              "description": {
+                "zh-cn": "料理图鉴、菜谱状态与熟练度、性价比和收益、库存，以及自动做菜和自动探索页签。",
+                "en-us": "Recipes with their status and proficiency, efficiency and profit, the inventory, and the Auto-Cook and Auto-Explore tabs."
+              }
+            },
+            {
+              "slug": "manual/features/neighbors",
+              "file": "manual/features/neighbors.md",
+              "title": { "zh-cn": "友邻手册", "en-us": "Neighbor Handbook" },
+              "description": {
+                "zh-cn": "友邻资料、送礼偏好与礼物标签清单、扫描喜好、礼物推荐。",
+                "en-us": "Neighbor profiles, gift preferences and gift tag lists, the preference scan, and gift ideas."
+              }
+            },
+            {
+              "slug": "manual/features/creatures",
+              "file": "manual/features/creatures.md",
+              "title": { "zh-cn": "生物手册", "en-us": "Creature Handbook" },
+              "description": {
+                "zh-cn": "生物图鉴与游戏图鉴、刷取规划与对比、同步图鉴。",
+                "en-us": "Condition search and the Game Album view, farming plans side by side, and Sync Album."
+              }
+            },
+            {
+              "slug": "manual/features/furniture-and-outfits",
+              "file": "manual/features/furniture-and-outfits.md",
+              "title": { "zh-cn": "家具和服饰", "en-us": "Furniture and Outfits" },
+              "description": {
+                "zh-cn": "家具与服饰图鉴、愿望单、材料库存、自动制作、同步万象收藏和扫描背包。",
+                "en-us": "Furniture and outfit handbooks, the wishlist, materials, Auto-Craft, Sync Album, and Scan Backpack."
+              }
+            },
+            {
+              "slug": "manual/features/starsea",
+              "file": "manual/features/starsea.md",
+              "title": { "zh-cn": "星海探索", "en-us": "Starsea Exploration" },
+              "description": {
+                "zh-cn": "交互星图、丰饶宝箱标记、星屿资料与跨手册跳转。",
+                "en-us": "The interactive star map, bountiful chest marks, and islet details linked to the other handbooks."
               }
             }
           ]
@@ -343,12 +406,30 @@
           }
         },
         {
+          "slug": "develop/layered-framework",
+          "file": "develop/layered-framework.md",
+          "title": { "zh-cn": "代码放在哪里", "en-us": "Where Code Goes" },
+          "description": {
+            "zh-cn": "用分层框架写的功能共同遵守的约束，一个新文件放哪，要改的事归谁。",
+            "en-us": "Rules shared by every feature built in layers, where a new file goes, and who decides what."
+          }
+        },
+        {
           "slug": "develop/cooking-framework",
           "file": "develop/cooking-framework.md",
           "title": { "zh-cn": "料理功能统一框架", "en-us": "Cooking Framework" },
           "description": {
             "zh-cn": "料理功能共用的账号记录、工作台，以及在 Agent 分层框架上实现的扫描和做菜（部分仍是计划）；附采用重构版后可以删除的旧代码清单。",
             "en-us": "The account record and workbench the cooking features share, and scanning and cooking on the Agent layered framework (partly still planned), with a list of the old code that can go once it is adopted."
+          }
+        },
+        {
+          "slug": "develop/handbook-tasks",
+          "file": "develop/handbook-tasks.md",
+          "title": { "zh-cn": "图鉴任务", "en-us": "Handbook Tasks" },
+          "description": {
+            "zh-cn": "扫描背包、同步万象收藏和家具自动制作在分层框架上的实现：各层放什么，怎样才算认准物品、做成家具。",
+            "en-us": "How Scan Backpack, Sync Album and furniture Auto-Craft are built on the layered framework: what each layer holds, and when an item or a result counts as certain."
           }
         },
         {
@@ -410,9 +491,9 @@
       "常驻辅助": "manual/features/resident-assist",
       "星空街市": "manual/features/minigames",
       "内置规划工作台": "manual/features/workbenches",
-      "农作物与堆肥规划工作台": "manual/features/workbenches",
-      "花朵杂交工作台": "manual/features/workbenches",
-      "料理食谱工作台": "manual/features/workbenches",
+      "农作物与堆肥规划工作台": "manual/features/crops",
+      "花朵杂交工作台": "manual/features/flowers",
+      "料理食谱工作台": "manual/features/recipes",
       "设置与个性化": "manual/settings",
       "更新日志与诊断反馈": "manual/settings",
       "常见问题": "manual/faq"

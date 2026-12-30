@@ -156,7 +156,9 @@ describe('wsService (Issue #208)', () => {
     const journal = vi.fn();
     const radiant = vi.fn();
     const off = service.onHarvestSessionCommitted(snapshot);
-    service.onJournalChanged('fishing-stats-changed', journal);
+    const { watchJournal } = await import('@/utils/hostClient');
+    watchJournal('fishing-stats-changed', journal);
+    watchJournal('harvest-stats-changed', snapshot);
     service.onAgentEvent(radiant);
     service.connect();
     const sock = MockWebSocket.instances[0];
