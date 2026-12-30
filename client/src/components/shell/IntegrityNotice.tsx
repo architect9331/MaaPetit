@@ -315,7 +315,7 @@ export function IntegrityBanner() {
         <div
           role="status"
           data-testid="integrity-log-banner"
-          className="min-w-0 max-w-full mr-auto h-7 px-2.5 flex items-center gap-2 rounded-md border text-xs bg-[var(--mp-warn-btn-bg)] border-[var(--mp-warn-btn-border)] text-[var(--mp-warn-btn-text)]"
+          className="min-w-0 max-w-full mr-auto overflow-hidden h-7 px-2.5 flex items-center gap-2 rounded-md border text-xs bg-[var(--mp-warn-btn-bg)] border-[var(--mp-warn-btn-border)] text-[var(--mp-warn-btn-text)]"
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
