@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Literal, assert_never
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_shared import StaminaExhausted, check_network_guard
 from maapetit.agent.fishing_vision import (

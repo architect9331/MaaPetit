@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import details from '@/data/handbook/cropDetails.json';
 import { petitServerDayKey } from '@/stores/accountStateStore';
-import { CROP_CATALOG } from '@/utils/cropPlantingData';
-import { cropHarvestDay, cropKingRetryDay, getPlannerCrop, KING_SQUARE, MAX_CROP_PLOTS } from '@/utils/cropPlannerData';
+import { CROP_CATALOG } from '@/catalog/cropPlantingData';
+import { cropHarvestDay, cropKingRetryDay, getPlannerCrop, KING_SQUARE, MAX_CROP_PLOTS } from '@/catalog/cropPlannerData';
 
 const wheat = 30212;
 const tomato = 30213;

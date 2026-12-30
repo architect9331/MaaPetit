@@ -17,3 +17,6 @@ export function maskUidInText(text: string): string {
     .replace(/\b(UID)(\s*[:：]?\s*)(\d{5,})/gi, (_match, tag: string, sep: string, uid: string) => `${tag}${sep}${maskUid(uid)}`)
     .replace(/\bCN:(\d{5,})/g, (_match, uid: string) => `CN:${maskUid(uid)}`);
 }
+
+/** Nine digits, or nothing at all */
+export const isValidGameUid = (value: string) => value === '' || /^\d{9}$/.test(value);

@@ -4,23 +4,21 @@ import { describe, expect, it } from 'vitest';
 import type { InputItem, InputOption, OptionDefinition, OptionValue, ProjectInterface, SelectedTask } from '@/types/interface';
 import {
   AUTO_COOK_MAX_PORTIONS,
-  AUTO_COOK_MAX_RESERVE,
   autoCookParams,
   planFromOption,
   planOptionValue,
-  reserveFromOption,
-  reserveOptionValue,
   sanitizePlan,
   slotCandidates,
-} from '@/utils/cookingAutoCookPlan';
+} from '@/records/cookingPlan/cookingAutoCookPlan';
+import { AUTO_COOK_MAX_RESERVE, reserveFromOption, reserveOptionValue } from '@/records/cookingPlan/cookingPlanReserve';
 import {
   COOKING_OPTION_MAX_COUNT,
-  cookingOptionParams,
   cookingOptionSummary,
   nestedCookingSummaries,
-} from '@/utils/cookingPlanOption';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { getInputFieldPatternError, validateInstanceInputOptions } from '@/utils/inputOptionValidation';
+} from '@/records/cookingOption/cookingOption';
+import { nodeParams } from '@/tasks/nodeParams';
+import { RECIPES } from '@/catalog/recipes';
+import { getInputFieldPatternError, validateInstanceInputOptions } from '@/tasks/inputOptionValidation';
 
 const cooking = JSON.parse(readFileSync(new URL('../../tasks/Cooking.json', import.meta.url), 'utf8')) as {
   task: ProjectInterface['task'];
@@ -41,7 +39,7 @@ const reserveInput = field('AutoCook_Reserve');
 const t = ((key: string, params?: Record<string, unknown>) =>
   params ? `${key}(${Object.entries(params).map(([name, value]) => `${name}=${String(value)}`).join(',')})` : key) as TFunction;
 
-const soup = CUISINE_RECIPES.find((recipe) => recipe.name === '时鱼汤')!;
+const soup = RECIPES.find((recipe) => recipe.name === '时鱼汤')!;
 const fish = slotCandidates(soup)[0][0];
 const plan = sanitizePlan({
   entries: [
@@ -192,10 +190,10 @@ describe('the editor context', () => {
       ...input('AutoCook_Plan', planOptionValue(plan.entries)),
       ...input('AutoCook_Reserve', reserveOptionValue(plan.reserve)),
     };
-    const params = cookingOptionParams(task(values), projectInterface, 'MaaPetit_AutoCook', 'petit_windows', 'default');
+    const params = nodeParams(task(values), projectInterface, 'MaaPetit_AutoCook', 'petit_windows', 'default');
     expect(params).toMatchObject({ max_quality: 'purple', max_stars: 2 });
     expect(planFromOption(params.plan as string)).toEqual(plan.entries);
     expect(reserveFromOption(params.reserve as string)).toEqual(plan.reserve);
-    expect(cookingOptionParams(undefined, projectInterface, 'MaaPetit_AutoCook')).toEqual({});
+    expect(nodeParams(undefined, projectInterface, 'MaaPetit_AutoCook')).toEqual({});
   });
 });

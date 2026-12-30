@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import data from '@/features/flower-dye/flowerHairDye.json';
-import { flowerDetails, flowerTargets } from '@/utils/handbookFlowers';
+import data from '@/data/handbook/flowerHairDye.json';
+import { flowerDetails, flowerTargets } from '@/catalog/handbookFlowers';
 import {
   DYE_COLORS, dyeFlowers, getDyeCost, getDyeRecipesByTarget, getDyeResultsByFlowers,
   getFlowerDyeColors, getFlowersByDyeColor, DYE_SHADES, getDyeResult,
-} from '@/features/flower-dye/dyeLookup';
+} from '@/catalog/dyeLookup';
 
 describe('flower hair dye', () => {
   it('covers the whole catalog with one or two distinct dye colors and a known price', () => {

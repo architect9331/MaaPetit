@@ -40,15 +40,14 @@ describe('system backdrop floating-island canvas contract (#1864)', () => {
     );
   });
 
-  it('keeps DesktopAppShell main and lazy-loading fallbacks transparent on desktop', () => {
-    const shell = read('../src/components/shell/DesktopAppShell.tsx');
-    expect(shell).toContain(
+  it('keeps the desktop main pane and the placeholder of a page that loads transparent', () => {
+    expect(read('../src/components/shell/DesktopAppShell.tsx')).toContain(
       'className="flex-1 min-w-0 flex flex-col bg-bg-canvas md:bg-transparent overflow-hidden relative"',
     );
-    const fallbacks = shell.match(
-      /className="flex-1 min-h-0 flex items-center justify-center bg-bg-canvas md:bg-transparent text-text-secondary"/g,
+    // One placeholder for every page
+    expect(read('../src/components/shell/PageArea.tsx')).toContain(
+      'className="flex-1 min-h-0 flex items-center justify-center bg-bg-canvas md:bg-transparent text-text-secondary"',
     );
-    expect(fallbacks).toHaveLength(2);
   });
 
   const browser = process.env.MAAPETIT_TEST_BROWSER;

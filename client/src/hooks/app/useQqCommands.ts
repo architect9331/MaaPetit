@@ -3,7 +3,7 @@ import { useAppStore } from '@/stores/appStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { taskStartService } from '@/services/taskStartService';
-import { sendQqStats, type QqStatsKind } from '@/utils/qqStatsReport';
+import { sendQqStats, type QqStatsKind } from '@/services/qqStatsReport';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/windowUtils';
 

@@ -693,6 +693,8 @@ class PrepareReleaseWithFragmentsTests(unittest.TestCase):
                 (root / "changelog.d/e2e.feat.md").write_text(
                     "- (客户端) 验证版本同步。 @alice\n", encoding="utf-8"
                 )
+                (root / "tests/fixtures/saved/today").mkdir(parents=True)
+                (root / "tests/fixtures/saved/today/browser.json").write_text('{"maapetit-goal-v1": "visits"}\n', encoding="utf-8")
                 subprocess.run(["git", "add", "."], cwd=root, check=True)
                 subprocess.run(["git", "commit", "-m", "feat: client update"], cwd=root, check=True, capture_output=True)
 
@@ -749,6 +751,7 @@ class PrepareReleaseWithFragmentsTests(unittest.TestCase):
                     "M\tclient/src-tauri/Cargo.toml",
                     "M\tclient/src-tauri/Cargo.lock",
                     "D\tchangelog.d/e2e.feat.md",
+                    "A\ttests/fixtures/saved/v0.2.5/browser.json",
                 }
                 if expect_pkg_modified:
                     expected_lines.add("M\tclient/package.json")

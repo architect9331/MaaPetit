@@ -224,7 +224,7 @@ Runtime & Hotkeys contains the `game_keys`, `pickup_assist` and `rhythm_assist` 
 
 ### Resident Assist Switches (`tasks/Exploration.json`)
 
-All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding their corresponding `MaaPetit_Assist_*` settings carrier node in `resource/pipeline/exploration.json`:
+Resident Assist items are `switch` options (`Yes` / `No`), each overriding its `MaaPetit_Assist_*` settings carrier node in `resource/pipeline/exploration.json`:
 
 | Option Key | English Label | Default | Target Override Node |
 | --- | --- | --- | --- |
@@ -233,12 +233,14 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `AssistFishing` | Auto-Reel Fishing | `"No"` | `MaaPetit_Assist_Fishing` |
 | `AssistAutoEat` | Auto-Eat Food | `"No"` | `MaaPetit_Assist_AutoEat` |
 | `AssistAutoJump` | Auto-Jump | `"No"` | `MaaPetit_Assist_AutoJump` |
+| `AssistAutoSprint` | Auto-Sprint | `"No"` | `MaaPetit_Assist_AutoSprint` |
 | `AssistAutoCatch` | Auto-Clamming | `"No"` | `MaaPetit_Assist_AutoCatch` |
 | `AssistAutoBug` | Auto-Bug Catching | `"No"` | `MaaPetit_Assist_AutoBug` |
 | `AssistHarvestStats` | Resident Harvest Stats | `"Yes"` | `MaaPetit_Assist_HarvestStats` |
 | `AssistRhythm` | Auto-Rhythm Challenge | `"No"` | `MaaPetit_Assist_Rhythm` |
 | `AssistCooking` | Cooking Assist | `"No"` | `MaaPetit_Assist_Cooking` |
 | `AssistCrafting` | Crafting Assist | `"No"` | `MaaPetit_Assist_Crafting` |
+| `AssistFertilizerReminder` | Fertilizer Reminder | `"No"` | `MaaPetit_Assist_FertilizerReminder` |
 | `AssistFootprints` | Footprints Auto-Claim | `"No"` | `MaaPetit_Assist_Footprints` |
 | `AssistEncyclopedia` | Auto-Claim Omnidex Rewards | `"No"` | `MaaPetit_Assist_Encyclopedia` |
 
@@ -273,7 +275,7 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `AutoCook_SelectedPortions` | `auto_cook` | `input` | `portions` (`pipeline_type: "int"`, `^[1-9][0-9]{0,2}$`), sent as `max_portions`: how many portions of the selected dish to cook; shown only with `AutoCook_MaxRounds` set to `portions` | `"5"` |
 | `AutoCook_Plan` | `auto_cook` | `input` | `plan` (`input_type: "cooking_plan"`) stores a JSON array as text. Each entry has a recipe ID (`recipe`) and a portion count (`portions`), with optional `materials` and `followPrevious`. See the rules below the table. | `"[]"` |
 | `AutoCook_MaxStars` | `auto_cook` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars`; limits only the ingredients chosen in the plan, and an ingredient with a star range of its own in `AutoCook_Reserve` follows its own | `"3"` |
-| `AutoCook_Reserve` | `auto_cook` | `input` | `reserve` (`input_type: "cooking_reserve"`) stores a JSON object as text, keyed by material ID or `all_fish`. Each entry sets `keep` by star level. An individual ingredient can also set `stars`. | `"{}"` |
+| `AutoCook_Reserve` | `auto_cook` | `input` | `reserve` (`input_type: "cooking_reserve"`) stores a JSON object as text, keyed by material ID or by a whole kind of ingredients (such as `all_fish`, see `resource/data/ingredient_kinds.json`). Each entry sets `keep` by star level. An individual ingredient can also set `stars`. | `"{}"` |
 | `AutoCook_StopWhenFull` | `auto_cook` | `switch` | `Yes`, `No` | `"No"` |
 | `ValueCook_Least` | `value_cook` | `select` | `best` (+0.4 only), `good` (+0.2 and up), `even` (0 and up), sent as `least` | `"best"` |
 | `ValueCook_Portions` | `value_cook` | `input` | `portions` (`pipeline_type: "int"`, 0–999), sent as `max_portions`; 0 means no limit | `"0"` |
@@ -294,7 +296,7 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 
 - New dishes default to 5 portions. Set `portions` to 1–999 for a fixed target. Entering 0 in the editor skips the dish and saves the string `"skip"`. Entering `-1` or `inf`, or pressing Down at 0, displays ∞ and saves the number `-1`. Cooking continues until the usable ingredients run out. Legacy numeric `0` still means ∞.
 - Each slot in `materials` accepts a material ID, an array of alternatives, or `null` for the game's choice. A group reference `"group:<group>"` can replace any ID. `followPrevious` lists the zero-based indices of slots that follow earlier choices. In `{"recipe":"时鱼汤","portions":5,"materials":["41002","41002"],"followPrevious":[1]}` the second slot follows the nearest earlier slot with the same set of candidates. The editor updates `materials` so the agent can use the resolved choices directly.
-- For example, `reserve` can be `{"all_fish":{"keep":{"1":10,"2":-1}},"41002":{"stars":[1,2],"keep":{"1":15}}}`. Each `keep` value for levels `"1"`–`"3"` is 0–999 (default 0) or `-1` for ∞ (keep all). `all_fish` takes only `keep`. At each level, the agent keeps the larger of the two amounts for each species, with ∞ taking precedence. An ingredient's `stars` overrides `max_stars`. Ingredients without star levels use only `"0"` and omit `stars`. Legacy `{"material ID":4}` still reserves a total across all levels.
+- For example, `reserve` can be `{"all_fish":{"keep":{"1":10,"2":-1}},"41002":{"stars":[1,2],"keep":{"1":15}}}`. Each `keep` value for levels `"1"`–`"3"` is 0–999 (default 0) or `-1` for ∞ (keep all). A whole kind takes only `keep`. At each level, the agent keeps the larger of the two amounts for each ingredient, with ∞ taking precedence. An ingredient's `stars` overrides `max_stars`. Ingredients without star levels use only `"0"` and omit `stars`. Legacy `{"material ID":4}` still reserves a total across all levels.
 - A target may exceed available stock. For multiple choices with complete inventory records, quality, allowed star levels and reserves determine the maximum portions. Slots count shared stock once. This limit applies to the run and leaves the saved target intact. Incomplete records defer the check to ingredient selection.
 - The Auto-Explore tab sends `target: "unlock"` with `portions: 0` and the task parameter `explore: true` to explore only. Auto-Cooking cooks learned dishes only. It skips and logs legacy `unlock` entries with zero portions and cooks those with positive counts as usual.
 

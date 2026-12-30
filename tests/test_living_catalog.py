@@ -5,7 +5,7 @@ import json
 import unittest
 from pathlib import Path
 
-from sync_living_catalog import Ids, Labels, _drop_empty, catalog_labels, parse_chunk, parse_furniture_page
+from sync_living_catalog import Ids, Labels, _drop_empty, catalog_labels, living_tabs, neighbor_price, parse_chunk, parse_furniture_page
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "client" / "src" / "data"
@@ -56,6 +56,13 @@ class PageTest(unittest.TestCase):
         page = parse_furniture_page(self.page(_row("种类", "床") + _row("售价", "80 碎钱"),
                                               _way("格连商店", "<span><img>400 碎钱</span>")))
         self.assertEqual((page.sub, page.size, page.sell, page.glenn, page.craft, page.sources), ("", None, 80, 400, {}, []))
+
+    def test_the_price_of_the_version_for_neighbors(self):
+        sold = "<span>友邻衣橱出售友邻尺寸的版本，售价1,500友邻服饰币，可给你的友邻穿。</span>"
+        self.assertEqual(neighbor_price(self.page("", _way("季卡") + _way("友邻版本", sold))), 1500)
+        self.assertIsNone(neighbor_price(self.page("", _way("作为回礼获得", "<span>友邻可能会把它送给你。</span>"))))
+        with self.assertRaises(ValueError):  # the page changed: better no data than an outfit left out
+            neighbor_price(self.page("", _way("友邻版本", "<span>友邻衣橱有售。</span>")))
 
 
 class PairingTest(unittest.TestCase):
@@ -114,6 +121,8 @@ class DataTest(unittest.TestCase):
         self.assertEqual({key: self.names[key] for key in numbered}, self.furniture["materials"])
         unnumbered = {material for item in craftable for material in item["craft"] if not material.isdigit()}
         self.assertLess(len(unnumbered), 5, unnumbered)
+        # One that has an id by now is counted under it in the backpack: run sync_living_catalog.py again.
+        self.assertEqual(unnumbered & set(self.names.values()), set())
         self.assertFalse(any("craft" in item for item in self.clothing["items"]))
 
     def test_prices_say_where_and_in_what(self):
@@ -125,6 +134,31 @@ class DataTest(unittest.TestCase):
                 # A price elsewhere always has a place and a currency.
                 self.assertFalse([item["name"] for item in items if "price" in item and not (item.get("sources") and "currency" in item)])
                 self.assertFalse([item["name"] for item in items if "currency" in item and "price" not in item])
+
+    def test_only_wearables_come_in_a_version_for_neighbors(self):
+        clothing = _load(HANDBOOK / "clothing.json")
+        sold = [item for item in clothing["items"] if item.get("neighbor")]
+        priced = [item for item in clothing["items"] if item.get("neighborPrice")]
+        self.assertGreater(len(priced), 150)
+        self.assertLessEqual({item["id"] for item in priced}, {item["id"] for item in sold})
+        self.assertLessEqual({clothing["kinds"][item["kind"]]["name"] for item in sold},
+                             {"头部饰品", "上装", "下装", "鞋子", "连体装", "面部饰品", "手持饰品"})
+        named = {gift["name"] for neighbor in _load(HANDBOOK / "neighbors.json")
+                 for gifts in neighbor["gifts"].values() for gift in gifts if gift["kind"] != "tag"}
+        names = {item["name"] for item in clothing["items"]}
+        self.assertLessEqual(named & names, {item["name"] for item in sold})
+
+    def test_the_tabs_of_the_backpack_have_all_that_can_be_seen_there(self):
+        tabs = _load(HANDBOOK / "livingTabs.json")
+        self.assertEqual(tabs, living_tabs(self.furniture, self.clothing), "run sync_living_catalog.py again")
+        kinds = {item["id"]: item["kind"] for item in self.clothing["items"]}
+        # What a scan of the clothing tab has shown so far. A kind that is new here belongs into one of the two: see which in the game
+        self.assertEqual({kinds[number] for number in tabs["clothing"] if number in kinds}, {
+            "tops", "bottoms", "one-pieces", "footwear", "socks", "headwear", "face-accessories", "ear-accessories", "hand-accessories",
+            "back-accessories", "handhelds"})
+        # No other goods of the backpack are among them
+        goods = {number for number, *_ in _load(ROOT / "resource" / "data" / "bag_items.json")}
+        self.assertEqual(goods & {number for numbers in tabs.values() for number in numbers}, set())
 
     def test_every_label_has_a_translation(self):
         used = catalog_labels(self.names, self.furniture, self.clothing)

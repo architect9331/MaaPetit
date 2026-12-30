@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { getIntegrityBadgeLabel, getIntegrityWarningText } from '@/components/shell/IntegrityNotice';
-import * as hostClient from '@/services/hostClient';
+import * as hostClient from '@/utils/hostClient';
 import { loggers } from '@/utils/logger';
 import {
   dismissKeyFor,
@@ -94,7 +94,7 @@ describe('integrity helpers and diagnostic pipeline', () => {
     resetIntegrityStoreForTests();
     let resolveRefresh!: (value: IntegrityReport | null) => void;
     const refreshSpy = vi
-      .spyOn(hostClient, 'query')
+      .spyOn(hostClient, 'apiGet')
       .mockImplementationOnce(
         () =>
           new Promise<IntegrityReport | null>((resolve) => {
@@ -103,7 +103,7 @@ describe('integrity helpers and diagnostic pipeline', () => {
       )
       .mockRejectedValueOnce(new Error('ipc offline'));
     const freshClean = makeReport({ status: 'official_clean', reason: 'ok', mode: 'full' });
-    const recheckSpy = vi.spyOn(hostClient, 'command').mockResolvedValueOnce(freshClean);
+    const recheckSpy = vi.spyOn(hostClient, 'apiPost').mockResolvedValueOnce(freshClean);
 
     try {
       const refreshPromise = useIntegrityStore.getState().refresh();
@@ -192,7 +192,7 @@ describe('integrity helpers and diagnostic pipeline', () => {
       extraCount: 0,
     });
     const querySpy = vi
-      .spyOn(hostClient, 'query')
+      .spyOn(hostClient, 'apiGet')
       .mockResolvedValueOnce(clean)
       .mockResolvedValueOnce(modified)
       .mockResolvedValueOnce(modified);

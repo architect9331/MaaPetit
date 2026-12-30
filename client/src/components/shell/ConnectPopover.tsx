@@ -5,7 +5,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { isTargetInsideOwnedSelectMenu } from '@/components/ui/SelectDropdown';
 import { useShell } from './ShellContext';
 import { positionSidebarPopover, sidebarSurface } from './SidebarPopover';
-import { MobileSheet } from './MobileSheet';
+import { MobileSheet } from '@/components/ui/MobileSheet';
 
 export function ConnectPopover() {
   const { t } = useTranslation();

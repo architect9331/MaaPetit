@@ -1,14 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(),
-  apiGet: vi.fn(),
-  isTauri: vi.fn(),
-}));
+const mocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('@/utils/backendApi', () => ({ apiGet: mocks.apiGet }));
-vi.mock('@/utils/paths', () => ({ isTauri: mocks.isTauri }));
+vi.mock('@/utils/hostClient', () => mocks);
 
 import {
   BUGU_LIBRARY_SITE_URL,
@@ -18,7 +12,7 @@ import {
   loadBuguCatalog,
   parseBuguCatalog,
   parseBuguSheet,
-} from '@/utils/music/buguLibrary';
+} from '@/features/mini-games/music/core/buguLibrary';
 
 const rawSong = {
   id: '  twinkle  ',
@@ -54,10 +48,7 @@ const catalogError = (run: () => unknown): BuguLibraryError => {
 };
 
 beforeEach(() => {
-  mocks.invoke.mockReset();
   mocks.apiGet.mockReset();
-  mocks.isTauri.mockReset();
-  mocks.isTauri.mockReturnValue(true);
 });
 
 describe('Bugu library note names', () => {
@@ -219,40 +210,31 @@ describe('Bugu catalog validation', () => {
 });
 
 describe('Bugu catalog loading', () => {
-  it('uses the Tauri command on desktop', async () => {
-    mocks.invoke.mockResolvedValue({ songs: [rawSong] });
+  it('asks the host for it', async () => {
+    mocks.apiGet.mockResolvedValue({ songs: [rawSong] });
     const catalog = await loadBuguCatalog();
-    expect(mocks.invoke).toHaveBeenCalledWith('get_bugu_tunes_songs');
-    expect(mocks.apiGet).not.toHaveBeenCalled();
+    expect(mocks.apiGet).toHaveBeenCalledWith('/music/bugu-tunes/songs');
     expect(catalog.songs[0].title).toBe('小星星');
   });
 
-  it('uses the same-origin API in the browser', async () => {
-    mocks.isTauri.mockReturnValue(false);
-    mocks.apiGet.mockResolvedValue({ songs: [rawSong] });
-    await loadBuguCatalog();
-    expect(mocks.apiGet).toHaveBeenCalledWith('/music/bugu-tunes/songs');
-    expect(mocks.invoke).not.toHaveBeenCalled();
-  });
-
   it('wraps transport errors and lets catalog validation errors through', async () => {
-    mocks.invoke.mockRejectedValueOnce(new Error('offline'));
+    mocks.apiGet.mockRejectedValueOnce(new Error('offline'));
     await expect(loadBuguCatalog()).rejects.toMatchObject({
       name: 'BuguLibraryError', code: 'requestFailed', message: 'offline',
     });
-    mocks.invoke.mockRejectedValueOnce('network unavailable');
+    mocks.apiGet.mockRejectedValueOnce('network unavailable');
     await expect(loadBuguCatalog()).rejects.toMatchObject({
       code: 'requestFailed', message: 'network unavailable',
     });
-    mocks.invoke.mockResolvedValueOnce({ songs: [] });
+    mocks.apiGet.mockResolvedValueOnce({ songs: [] });
     await expect(loadBuguCatalog()).rejects.toMatchObject({ code: 'emptyCatalog' });
   });
 });
 
 describe('Bugu sheet C4 anchor lock (no-A-key regression)', () => {
   it('preserves exact S/D/F/J keys without transposition when anchored at C4 (60)', async () => {
-    const { buildTilePlan } = await import('@/utils/music/tileMapping');
-    const { buildInstrumentPlayback } = await import('@/utils/music/instrumentPlayback');
+    const { buildTilePlan } = await import('@/features/mini-games/music/core/tileMapping');
+    const { buildInstrumentPlayback } = await import('@/features/mini-games/music/core/instrumentPlayback');
     const sheet = parseBuguSheet('S D F J', 120);
     // Locking anchorMidi = 60 (C4) keeps S/D/F/J un-transposed even when A (Do) never appears.
     const plan = buildTilePlan(sheet.notes, { anchorMidi: 60 });

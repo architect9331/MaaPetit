@@ -10,9 +10,11 @@ import numpy as np
 from types import SimpleNamespace
 from unittest import mock
 
-from maapetit.agent import rhythm_vision as rv
-from maapetit.agent.daily import exploration as exp_mod
-from maapetit.agent.daily.exploration import Exploration
+from maapetit.agent import rhythm_charts, rhythm_vision as rv
+from maapetit.agent.action.assist import hands as hands_mod
+from maapetit.agent.action.assist.help import Look
+from maapetit.agent.action.assist.kinds.rhythm import Rhythm
+from maapetit.agent.action.assist.picture import Picture
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.rhythm_free_press import RhythmFreePress
 
@@ -267,86 +269,74 @@ class TestTapRhythmKey(unittest.TestCase):
         self.assertEqual(clicks, [ord("A")])
 
 
-class _FreePressVision:
+class _Vision:
+    """What the stage shows, picture by picture."""
+
+    ready = free_press_ready = True
+
     def __init__(self, hit: bool = True) -> None:
         self.hit = hit
+        self.asked = 0
+        self.banner: SimpleNamespace | None = None
 
     def detect_free_press(self, frame: object) -> bool:
+        self.asked += 1
         return self.hit
 
+    def detect_banner(self, frame: object) -> SimpleNamespace | None:
+        return self.banner
 
-class TestExplorationFreePressPoll(unittest.TestCase):
-    def test_poll_taps_a_random_key_when_due(self) -> None:
-        fp = RhythmFreePress(
-            random.Random(3),
-            interval=(0.1, 0.1),
-            first_delay=(0.1, 0.1),
-            combo_gap=(0.1, 0.1),
-            confirm_polls=1,
-        )
-        logs: list[str] = []
-        owner = SimpleNamespace(
-            _rhythm_free_press=fp,
-            _rhythm_vision=_FreePressVision(),
-            controller=object(),
-            _assist_pause=lambda seconds: True,
-            stopped=False,
-            log=lambda message, detail=False: logs.append(message),
-        )
-        adapter = SimpleNamespace(foreground=lambda: True)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+class TestTryingKeysBeforeASong(unittest.TestCase):
+    """The kind of help itself, with the player's window and the stage stood in for."""
+
+    def rhythm(self, vision: _Vision, seed: int = 3, *, wanted: bool = True, **stand_ins: object) -> Rhythm:
+        self.logs: list[str] = []
+        self.hands = SimpleNamespace(**{
+            "switched_on": lambda node, default=True: wanted if node == "MaaPetit_Assist_Rhythm_FreePress" else default,
+            "log": lambda message, detail=False: self.logs.append(message),
+            "controller": object(), "window": SimpleNamespace(foreground=lambda: True), "pause": lambda seconds: True,
+            "stopped": False, "stopped_by_now": False, **stand_ins,
+        })
+        with mock.patch.object(rv, "RhythmVision", return_value=vision), mock.patch.object(rhythm_charts, "load_library", side_effect=OSError):
+            rhythm = Rhythm(SimpleNamespace(hands=self.hands))
+        if rhythm.free_press is not None:
+            rhythm.free_press = RhythmFreePress(
+                random.Random(seed), interval=(0.1, 0.1), first_delay=(0.1, 0.1), combo_gap=(0.1, 0.1), confirm_polls=1, exit_sec=1.5)
+        return rhythm
+
+    def look(self, rhythm: Rhythm, at: float) -> Look:
+        return rhythm.look(Picture(self.hands, np.zeros((720, 1280, 3), dtype=np.uint8), at, at, True))
+
+    def test_taps_a_random_key_when_due_and_goes_on_looking_for_the_song(self) -> None:
+        rhythm = self.rhythm(_Vision())
         with mock.patch.object(rv, "tap_rhythm_key", return_value=True) as tap:
-            Exploration._rhythm_free_press_poll(owner, frame, 0.0, adapter)
-            self.assertTrue(fp.active)
+            self.assertIs(self.look(rhythm, 0.0), Look.NOTHING)
+            self.assertTrue(rhythm.free_press.active)
             tap.assert_not_called()
-            Exploration._rhythm_free_press_poll(owner, frame, 0.1, adapter)
+            # Not an act: that would keep it from looking for the banner until its cooldown is over.
+            self.assertIs(self.look(rhythm, 0.1), Look.NOTHING)
         tap.assert_called_once()
         self.assertIn(tap.call_args.args[0], ("A", "W", "D"))
-        self.assertTrue(any("自由按键阶段" in line for line in logs))
+        self.assertTrue(any("自由按键阶段" in line for line in self.logs))
 
-    def test_poll_never_taps_on_a_frame_without_hit_during_exit_window(self) -> None:
-        fp = RhythmFreePress(
-            random.Random(5),
-            interval=(0.1, 0.1),
-            first_delay=(0.1, 0.1),
-            combo_gap=(0.1, 0.1),
-            confirm_polls=1,
-            exit_sec=1.5,
-        )
-        vision = _FreePressVision(True)
-        owner = SimpleNamespace(
-            _rhythm_free_press=fp,
-            _rhythm_vision=vision,
-            controller=object(),
-            _assist_pause=lambda seconds: True,
-            stopped=False,
-            log=lambda message, detail=False: None,
-        )
-        adapter = SimpleNamespace(foreground=lambda: True)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    def test_never_taps_on_a_picture_without_the_hints_during_the_exit_window(self) -> None:
+        vision = _Vision()
+        rhythm = self.rhythm(vision, 5)
         with mock.patch.object(rv, "tap_rhythm_key", return_value=True) as tap:
-            Exploration._rhythm_free_press_poll(owner, frame, 0.0, adapter)
-            self.assertTrue(fp.active)
+            self.look(rhythm, 0.0)
             vision.hit = False
-            Exploration._rhythm_free_press_poll(owner, frame, 0.1, adapter)
+            self.look(rhythm, 0.1)
             # Still inside the 1.5 s exit debounce, but a miss frame must not tap.
-            self.assertTrue(fp.active)
-            self.assertTrue(fp.due(0.1))
+            self.assertTrue(rhythm.free_press.active)
+            self.assertTrue(rhythm.free_press.due(0.1))
             tap.assert_not_called()
             vision.hit = True
-            Exploration._rhythm_free_press_poll(owner, frame, 0.2, adapter)
+            self.look(rhythm, 0.2)
         tap.assert_called_once()
 
-    def test_poll_does_not_tap_into_background_when_focus_is_lost_between_checks(self) -> None:
-        fp = RhythmFreePress(
-            random.Random(6),
-            interval=(0.1, 0.1),
-            first_delay=(0.1, 0.1),
-            combo_gap=(0.1, 0.1),
-            confirm_polls=1,
-        )
-
-        class _FocusLosingAdapter:
+    def test_does_not_tap_into_the_background_when_focus_is_lost_between_checks(self) -> None:
+        class _FocusLosingWindow:
             capture_requires_foreground = False
 
             def __init__(self) -> None:
@@ -364,42 +354,21 @@ class TestExplorationFreePressPoll(unittest.TestCase):
                 self.background_taps.append(vk)
                 return True
 
-        adapter = _FocusLosingAdapter()
-        controller = _Controller()
-        owner = SimpleNamespace(
-            _rhythm_free_press=fp,
-            _rhythm_vision=_FreePressVision(True),
-            controller=controller,
-            _assist_pause=lambda seconds: True,
-            stopped=False,
-            log=lambda message, detail=False: None,
-        )
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        with mock.patch.object(exp_mod, "active_session", return_value=None):
-            Exploration._rhythm_free_press_poll(owner, frame, 0.0, adapter)
-            Exploration._rhythm_free_press_poll(owner, frame, 0.1, adapter)
-        self.assertEqual(adapter.foreground_calls, 2)
-        self.assertEqual(adapter.background_taps, [])
+        window, controller = _FocusLosingWindow(), _Controller()
+        rhythm = self.rhythm(_Vision(), 6, window=window, controller=controller)
+        self.look(rhythm, 0.0)
+        self.look(rhythm, 0.1)
+        self.assertEqual(window.foreground_calls, 2)
+        self.assertEqual(window.background_taps, [])
         self.assertEqual(controller.events, [])
 
-    def test_poll_checks_fresh_stop_state_before_tapping(self) -> None:
-        fp = RhythmFreePress(
-            random.Random(7),
-            interval=(0.1, 0.1),
-            first_delay=(0.1, 0.1),
-            combo_gap=(0.1, 0.1),
-            confirm_polls=1,
-        )
-        owner = SimpleNamespace(
-            _rhythm_free_press=fp,
-            _rhythm_vision=_FreePressVision(True),
-            controller=object(),
-            _assist_pause=lambda seconds: True,
-            stopped=False,
-            log=lambda message, detail=False: None,
-        )
-        adapter = SimpleNamespace(foreground=lambda: True)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    def test_asks_anew_whether_it_was_stopped_before_tapping(self) -> None:
+        rhythm = self.rhythm(_Vision(), 7, stopped_by_now=True)
+        with mock.patch.object(rv, "tap_rhythm_key", return_value=True) as tap:
+            self.look(rhythm, 0.0)
+            self.look(rhythm, 0.1)
+        tap.assert_not_called()
+
         fresh_queries: list[bool] = []
 
         class _StaleStopSession:
@@ -407,38 +376,41 @@ class TestExplorationFreePressPoll(unittest.TestCase):
                 fresh_queries.append(fresh)
                 return fresh
 
-        with (
-            mock.patch.object(exp_mod, "active_session", return_value=_StaleStopSession()),
-            mock.patch.object(rv, "tap_rhythm_key", return_value=True) as tap,
-        ):
-            Exploration._rhythm_free_press_poll(owner, frame, 0.0, adapter)
-            Exploration._rhythm_free_press_poll(owner, frame, 0.1, adapter)
+        with mock.patch.object(hands_mod, "active_session", return_value=_StaleStopSession()):
+            self.assertTrue(hands_mod.Hands.stopped_by_now.fget(SimpleNamespace(stopped=False)))
         self.assertEqual(fresh_queries, [True])
+
+    def test_does_not_tap_while_the_game_is_not_in_front(self) -> None:
+        rhythm = self.rhythm(_Vision(), 4, window=SimpleNamespace(foreground=lambda: False))
+        with mock.patch.object(rv, "tap_rhythm_key", return_value=True) as tap:
+            self.look(rhythm, 0.0)
+            self.look(rhythm, 0.5)
+        self.assertTrue(rhythm.free_press.active)
         tap.assert_not_called()
 
-    def test_poll_skips_tap_when_not_foreground(self) -> None:
-        fp = RhythmFreePress(
-            random.Random(4),
-            interval=(0.1, 0.1),
-            first_delay=(0.1, 0.1),
-            combo_gap=(0.1, 0.1),
-            confirm_polls=1,
-        )
-        owner = SimpleNamespace(
-            _rhythm_free_press=fp,
-            _rhythm_vision=_FreePressVision(),
-            controller=object(),
-            _assist_pause=lambda seconds: True,
-            stopped=False,
-            log=lambda message, detail=False: None,
-        )
-        adapter = SimpleNamespace(foreground=lambda: False)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        with mock.patch.object(rv, "tap_rhythm_key", return_value=True) as tap:
-            Exploration._rhythm_free_press_poll(owner, frame, 0.0, adapter)
-            Exploration._rhythm_free_press_poll(owner, frame, 0.5, adapter)
-        self.assertTrue(fp.active)
-        tap.assert_not_called()
+    def test_is_off_until_the_player_wants_it(self) -> None:
+        vision = _Vision()
+        rhythm = self.rhythm(vision, wanted=False)
+        self.assertIsNone(rhythm.free_press)
+        self.assertIs(self.look(rhythm, 0.0), Look.NOTHING)
+        self.assertEqual(vision.asked, 0)
+
+    def test_says_when_its_template_is_missing_and_plays_songs_all_the_same(self) -> None:
+        vision = _Vision()
+        vision.free_press_ready = False
+        self.assertIsNone(self.rhythm(vision).free_press)
+        self.assertTrue(any("free_press_w.png" in line for line in self.logs))
+
+    def test_a_song_ends_the_phase_at_once(self) -> None:
+        vision = _Vision()
+        rhythm = self.rhythm(vision)
+        self.look(rhythm, 0.0)
+        self.assertTrue(rhythm.free_press.active)
+        vision.banner = SimpleNamespace(phase="LISTEN")
+        played = SimpleNamespace(rounds=1, notes_played=4, avg_bar_sec=2.0, outcome="completed")
+        with mock.patch.object(rhythm, "_play", return_value=played), mock.patch.object(rhythm, "_report"):
+            self.assertIs(self.look(rhythm, 0.1), Look.TOOK_OVER)
+        self.assertFalse(rhythm.free_press.active)
 
 
 if __name__ == "__main__":

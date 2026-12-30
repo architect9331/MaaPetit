@@ -126,6 +126,6 @@ gamescope -W 1280 -H 720 -w 1280 -h 720 --expose-wayland -- flatpak run moe.laun
 | Environment / Flow | Status | Notes |
 | --- | --- | --- |
 | **GNOME Wayland + `anime-games-launcher` (Flatpak) + `petit_linux_portal` (ScreenCast + `/dev/uinput`, 16:10 Fullscreen)** | **Live-verified** | Verified client launch/config persistence, Python Agent IPC handshake and native `libonnxruntime.so.1` inference, capture + OCR (including fish catch names), Coastal Patrol Auto-Fishing (3/3 cast-and-reel cycles with red-line release and 3D top-down aiming), Resident Assist (auto-reel, pickup, jump, beachcombing, bug catching), and Daily Claims (Mailbox, Event Center, Loomix Footprints, Omnidex) |
-| **`petit_linux_gamescope` (PipeWire + `libei`)** | **Discovery API verified; full game run pending** | Verified `maa_find_gamescope_instances` calls and unit tests; full in-game session verification pending |
+| **`petit_linux_gamescope` (PipeWire + `libei`)** | **Discovery API verified; full game run pending** | Verified `GET /maa/gamescope-instances` calls and unit tests; full in-game session verification pending |
 | **KDE Plasma / wlroots (Sway / Hyprland) / X11 / SteamOS / `TwintailLauncher` / Steam, Heroic & Lutris native Proton** | **Not live-tested** | Not yet verified on these desktop compositors or launcher setups |
 | **`Start Game` and `Close Game` on Linux** | **Unsupported (hidden by design)** | Rely on Windows launcher paths and Win32 window/process APIs; hidden from Linux task lists |

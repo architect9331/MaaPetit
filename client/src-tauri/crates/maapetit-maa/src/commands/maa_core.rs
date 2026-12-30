@@ -1123,8 +1123,10 @@ pub fn run_task(
             .as_ref()
             .filter(|tasker| tasker.running())
             .ok_or("任务组尚未运行或已结束")?;
+        let resource = instance.resource.as_ref().ok_or("Resource not loaded")?;
+        let pipeline_override = crate::session::with_session(resource, entry, pipeline_override);
         let job = tasker
-            .post_task(entry, pipeline_override)
+            .post_task(entry, &pipeline_override)
             .map_err(|e| e.to_string())?;
         let task_id = job.id;
         if task_id == 0 {
@@ -1132,7 +1134,7 @@ pub fn run_task(
         }
 
         instance.segment_task_ids.push(task_id);
-        instance.record_submitted_task(task_id, entry, pipeline_override);
+        instance.record_submitted_task(task_id, entry, &pipeline_override);
         instance.task_run_state.register(task_id, selected_task_id);
         if let Some(mut posting) = begin_posting(instance_id) {
             posting.register(

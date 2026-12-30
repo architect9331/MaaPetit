@@ -260,7 +260,8 @@ pub(in super::super) async fn start_tasks(
                 task.entry,
                 task.pipeline_override.len()
             );
-            match tasker.post_task(&task.entry, &task.pipeline_override) {
+            let pipeline_override = crate::session::with_session(&resource, &task.entry, &task.pipeline_override);
+            match tasker.post_task(&task.entry, &pipeline_override) {
                 Ok(job) if job.id == 0 => {
                     warn!("Invalid task ID for {}", task.entry);
                     instance
@@ -278,7 +279,7 @@ pub(in super::super) async fn start_tasks(
                     }
                     submitted.accepted(job.id, idx + 1, &task.entry, task.task_name.as_deref());
                     instance.segment_task_ids.push(job.id);
-                    instance.record_submitted_task(job.id, &task.entry, &task.pipeline_override);
+                    instance.record_submitted_task(job.id, &task.entry, &pipeline_override);
                     instance
                         .task_run_state
                         .register(job.id, task.selected_task_id.as_deref());

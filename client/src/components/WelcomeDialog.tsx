@@ -10,7 +10,8 @@ import {
   resolveI18nText,
 } from '@/services/contentResolver';
 import { getInterfaceLangKey } from '@/i18n';
-import { isTauri, loggers } from '@/utils';
+import { loggers } from '@/utils/logger';
+import { isTauri } from '@/utils/paths';
 import { DialogFrame } from '@/components/ui/DialogFrame';
 import './WelcomeDialog.css';
 

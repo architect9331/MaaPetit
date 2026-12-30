@@ -1,7 +1,5 @@
 /** 「扫描背包」用的图标：GitHub 上的资源包，或者 BWIKI 上的原图；用户点了才下载，在宿主后台进行 */
-import { invoke } from '@tauri-apps/api/core';
-import { apiGet, apiPost } from '@/utils/backendApi';
-import { isTauri } from '@/utils/paths';
+import { apiGet, apiPost } from '@/utils/hostClient';
 
 export type LivingIconSource = 'repository' | 'wiki';
 
@@ -18,15 +16,13 @@ export interface LivingIcons {
 }
 
 export function fetchLivingIcons(): Promise<LivingIcons> {
-  return isTauri() ? invoke<LivingIcons>('living_icons_status') : apiGet<LivingIcons>('/living-icons');
+  return apiGet<LivingIcons>('/living-icons');
 }
 
 export async function downloadLivingIcons(source: LivingIconSource): Promise<void> {
-  if (isTauri()) await invoke('download_living_icons', { source });
-  else await apiPost('/living-icons/download', { source });
+  await apiPost('/living-icons/download', { source });
 }
 
 export async function stopLivingIcons(): Promise<void> {
-  if (isTauri()) await invoke('stop_living_icons');
-  else await apiPost('/living-icons/stop');
+  await apiPost('/living-icons/stop');
 }

@@ -55,7 +55,7 @@ pub(super) struct ProxyChange {
 
 /// Only paired sessions can change network preferences. No proxy data is returned.
 pub(super) async fn proxy(
-    axum::Extension(access): axum::Extension<session::Access>,
+    access: session::Access,
     State(state): State<WebState>,
     Json(change): Json<ProxyChange>,
 ) -> Result<Json<u64>, StatusCode> {

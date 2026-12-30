@@ -7,7 +7,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::account_rules::{normalize_account_key, valid_account_key};
+use super::account_rules::{active_key, normalize_account_key, uid_files, unread, valid_account_key};
 use maapetit_storage::{get_app_data_dir, get_exe_directory, read_json, write_atomic};
 
 pub const REDEEM_CODES_API_URL: &str = "https://petiti-planet.holyfox.net/api/codes";
@@ -448,69 +448,28 @@ struct DiscoveredAccounts {
 fn discover_accounts(root: &Path) -> DiscoveredAccounts {
     let mut records_by_key: BTreeMap<String, BTreeMap<String, CodeRecord>> = BTreeMap::new();
     let mut updated_by_key: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut keys: BTreeSet<String> = BTreeSet::new();
 
-    // 1. `config/accounts/index.json` + `config/accounts/CN/*.json`
-    let mut active_key: Option<String> = None;
-    if let Ok(Some(index)) = read_json(&root.join("config/accounts/index.json")) {
-        if let Some(raw) = index.get("active_game_account").and_then(Value::as_str) {
-            let norm = normalize_account_key(raw);
-            if norm.starts_with("CN:") {
-                keys.insert(norm.clone());
-                active_key = Some(norm);
-            }
-        }
-    }
-    if let Ok(entries) = std::fs::read_dir(root.join("config/accounts/CN")) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|v| v.to_str()) != Some("json") {
-                continue;
-            }
-            if let Some(stem) = path.file_stem().and_then(|v| v.to_str()) {
-                let key = format!("CN:{stem}");
-                if valid_account_key(&key) {
-                    keys.insert(key);
-                }
-            }
-        }
-    }
+    // 1. The account in use + `config/accounts/CN/*.json`
+    let active_key = active_key(root);
+    let mut keys = uid_files(&root.join("config/accounts/CN"));
+    keys.extend(active_key.clone());
 
     // 2. `config/fishing_stats/CN/*.json` (cross-system UID discovery)
-    if let Ok(entries) = std::fs::read_dir(root.join("config/fishing_stats/CN")) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|v| v.to_str()) != Some("json") {
-                continue;
-            }
-            if let Some(stem) = path.file_stem().and_then(|v| v.to_str()) {
-                let key = format!("CN:{stem}");
-                if valid_account_key(&key) {
-                    let fish_updated = read_json(&path).ok().flatten().and_then(|v| {
-                        v.get("updated_at")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    });
-                    let entry_slot = updated_by_key.entry(key.clone()).or_insert(None);
-                    *entry_slot = latest_timestamp(entry_slot.take(), fish_updated);
-                    keys.insert(key);
-                }
-            }
-        }
+    let fishing = root.join("config/fishing_stats/CN");
+    for key in uid_files(&fishing) {
+        let path = fishing.join(format!("{}.json", &key[3..]));
+        let fish_updated = read_json(&path).ok().flatten().and_then(|v| {
+            v.get("updated_at")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        updated_by_key.insert(key.clone(), fish_updated);
+        keys.insert(key);
     }
 
-    // 3. `config/account_state.json` (redeem state + current_uid)
+    // 3. `config/account_state.json` (redeem state)
     let mut default_has_records = false;
     if let Ok(Some(state)) = read_json(&root.join("config/account_state.json")) {
-        if active_key.is_none() {
-            if let Some(raw_cur) = state.get("current_uid").and_then(Value::as_str) {
-                let norm = normalize_account_key(raw_cur);
-                if norm.starts_with("CN:") {
-                    keys.insert(norm.clone());
-                    active_key = Some(norm);
-                }
-            }
-        }
         if let Some(accounts) = state.get("accounts").and_then(Value::as_object) {
             for (raw_key, bucket) in accounts {
                 let norm = normalize_account_key(raw_key);
@@ -729,7 +688,8 @@ fn update_code_status_file(
         .map_err(|_| "无法锁定账号状态文件。".to_string())?;
 
     let state_path = config_dir.join("account_state.json");
-    let mut state = read_json(&state_path)?
+    let mut state = read_json(&state_path)
+        .map_err(|error| unread("账号状态", error))?
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({ "current_uid": Value::Null, "accounts": {} }));
 
@@ -986,6 +946,35 @@ mod tests {
         assert!(accounts[active].get("redeemed_records").is_none());
         assert_eq!(accounts["CN:100000001"]["redeemed_codes"], json!(["NEW"]));
         assert!(accounts["CN:100000001"]["redeemed_records"].get("OLD").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_account_in_use_comes_first_and_every_account_file_is_listed() {
+        let root = make_temp_root("accounts");
+        let write = |name: &str, text: &str| {
+            let path = root.join("config").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        for name in ["100000003.json", "100000002.json", "x.json", "9.bak"] {
+            write(&format!("accounts/CN/{name}"), "{}");
+        }
+        write("account_state.json", r#"{"current_uid":"100000004"}"#);
+        let listed = |index: &str| {
+            write("accounts/index.json", index);
+            let found = discover_accounts(&root);
+            (found.active_key.unwrap(), found.ordered_keys)
+        };
+        // The agent's own state is asked only when the index names nobody.
+        let (active, keys) = listed(r#"{"active_game_account":"100000003"}"#);
+        assert_eq!(active, "CN:100000003");
+        assert_eq!(keys, ["CN:100000003", "CN:100000002"]);
+        for index in [r#"{"active_game_account":"default"}"#, "{"] {
+            let (active, keys) = listed(index);
+            assert_eq!(active, "CN:100000004");
+            assert_eq!(keys, ["CN:100000004", "CN:100000002", "CN:100000003"]);
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "tsc -p tests && vitest run",
     "test:watch": "vitest",
     "tauri": "tauri",
     "build:app": "tauri build --no-bundle -- --locked",
