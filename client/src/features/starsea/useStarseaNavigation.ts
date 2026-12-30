@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import type { PlanTarget } from '@/records/isletFilters';
 import { creatureById } from '@/catalog/handbookCreatures';
 import { isletById, isletsForCreature, regions, starMaps, type Islet } from '@/catalog/handbookStarsea';
 
@@ -29,6 +30,8 @@ export function useStarseaNavigation({
         : 'map',
   );
   const [query, setQuery] = useState('');
+  const [targets, setTargets] = useState<ReadonlySet<PlanTarget>>(new Set());
+  const [missingOnly, setMissingOnly] = useState(true);
   const detailSectionId = useId();
   const lastAppliedJumpSeqRef = useRef<number>(0);
   const initializedModalRef = useRef(false);
@@ -43,6 +46,7 @@ export function useStarseaNavigation({
       if (initializedModalRef.current) return;
       initializedModalRef.current = true;
     }
+    if (initialIsletId || initialHighlightCreatureId) setTargets(new Set());
     if (initialIsletId) {
       const target = isletById.get(initialIsletId);
       if (target) {
@@ -92,9 +96,13 @@ export function useStarseaNavigation({
     setSelected(null);
     setQuery('');
   };
-  const selectIslet = (item: Islet) => {
+  const openPlanDetails = (item: Islet) => {
     setRegion(item.region ?? 'encounter');
     setSelected(item.id);
+  };
+  const selectIslet = (item: Islet) => {
+    setTargets(new Set());
+    openPlanDetails(item);
     setQuery('');
     if (!isPage) {
       requestAnimationFrame(() =>
@@ -112,8 +120,8 @@ export function useStarseaNavigation({
   };
 
   return {
-    selected, setSelected, setHighlight, region, setView, query, setQuery,
+    targets, setTargets, missingOnly, setMissingOnly, selected, setSelected, setHighlight, region, setView, query, setQuery,
     detailSectionId, map, effectiveView, islet, highlightCreature,
-    highlighted, changeRegion, selectIslet, showHighlight,
+    highlighted, openPlanDetails, changeRegion, selectIslet, showHighlight,
   };
 }

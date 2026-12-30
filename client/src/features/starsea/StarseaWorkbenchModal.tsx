@@ -30,6 +30,9 @@ import { HandbookCard } from '@/components/items/HandbookItem';
 import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import { StarseaMap } from './StarseaMap';
 import { IsletDetails, type StarseaLinks } from '@/features/starsea/IsletDetails';
+import { shortRegion } from '@/catalog/isletResources';
+import { IsletRail } from './IsletResources';
+import { compactSpecialties } from '@/catalog/isletTargets';
 import { isletResults } from '@/records/isletFilters';
 import { useStarseaProgress } from '@/features/starsea/useStarseaProgress';
 import { useStarseaNavigation, type StarView } from '@/features/starsea/useStarseaNavigation';
@@ -89,16 +92,25 @@ export function StarseaWorkbenchModal({
   const isPage = variant === 'page';
   const isMobile = useIsMobile();
   const {
-    selected, setSelected, setHighlight, region, setView, query, setQuery,
+    targets, setTargets, missingOnly, setMissingOnly, selected, setSelected, setHighlight, region, setView, query, setQuery,
     detailSectionId, map, effectiveView, islet, highlightCreature,
-    highlighted, changeRegion, selectIslet, showHighlight,
+    highlighted, openPlanDetails, changeRegion, selectIslet, showHighlight,
   } = useStarseaNavigation({ open, isPage, initialIsletId, initialHighlightCreatureId, jumpSeq });
   const {
     owned, notice, otherAccount, toggle, mark, caught, opened, chestOf, caughtLabel, caughtShort, visitedText, total,
   } = useStarseaProgress(open, locale);
   const oldMarks = useOldMarksNotice();
   const [unopenedOnly, setUnopenedOnly] = useState(false);
-  const { visible, fullRegion, hasChests } = isletResults(region, query, unopenedOnly, opened);
+  const plan = { targets, caught, missingOnly };
+  const switchView = (next: StarView) => {
+    setSelected(null);
+    setView(next);
+  };
+  const results = (id: string, search: string) =>
+    isletResults(id, search, unopenedOnly, opened, plan);
+  const { visible, fullRegion, hasChests } = results(region, query);
+  // 切区会清空搜索，页签预告切换后的候选数。
+  const regionCount = (id: string) => targets.size ? results(id, '').visible.length : filterIslets(id, '').length;
   const visitedHere = countMarked(owned, fullRegion.map((item) => item.id));
   const chestFilter = hasChests && opened && (
     <IsletChestFilter active={unopenedOnly} onToggle={() => setUnopenedOnly((only) => !only)} />
@@ -107,20 +119,27 @@ export function StarseaWorkbenchModal({
 
   const getRegion = (id: string) => {
     const definition = regions.find((entry) => entry.id === id);
-    return definition ? handbookName(definition.names, locale) : t('handbook.encounters');
+    return definition ? shortRegion(handbookName(definition.names, locale)) : t('handbook.encounters');
   };
+  const rail = (
+    <IsletRail query={query} unopenedOnly={unopenedOnly} locale={locale} selected={selected} plan={plan} opened={opened}
+      onChange={(next) => { setTargets(next); setSelected(null); }}
+      onMissing={(value) => { setMissingOnly(value); setSelected(null); }}
+      onSelect={openPlanDetails} onCreature={links.onJumpToCreature} getRegion={getRegion} />
+  );
+  const clearPlan = targets.size > 0 && region !== 'encounter' && (
+    <button type="button" className={handbookControl} onClick={() => setTargets(new Set())}>
+      {t('handbook.plan.resetFilter')} ({targets.size})
+    </button>
+  );
   if (isPage) {
     const regionTabs = [...regions.map((entry) => entry.id), 'encounter'];
-    const regionRailItems = regionTabs.map((id) => ({
-      id,
-      content: (
-        <span>
-          {getRegion(id)} ({filterIslets(id, '').length})
-        </span>
-      ),
-    }));
+    const regionRailItems = regionTabs.map((id) => {
+      const count = regionCount(id);
+      return { id, count, content: <span>{getRegion(id)} ({count})</span> };
+    });
     const regionRailLayoutKey = `${locale}|${regionRailItems
-      .map((item) => `${item.id}:${filterIslets(item.id, '').length}`)
+      .map((item) => `${item.id}:${item.count}`)
       .join('|')}`;
     return (
       <HandbookModal
@@ -155,8 +174,9 @@ export function StarseaWorkbenchModal({
           {/* Left Stage: Search + Region visited count + Option B Map (or Grid/List for encounters) */}
           <div className="flex-1 min-w-0 flex flex-col px-3 py-3 md:px-6 md:py-4 gap-3.5">
             <div className="mp-surface px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2.5 flex-1 min-w-[200px] max-w-[360px]">
+              <div className="flex items-center gap-2.5 flex-1 min-w-0 max-w-[360px] max-md:basis-full">
                 <HandbookSearch
+                  className="!min-w-0"
                   value={query}
                   onChange={(value) => {
                     setQuery(value);
@@ -170,15 +190,13 @@ export function StarseaWorkbenchModal({
                     {t('handbook.visitedCount', { count: visitedHere, total: fullRegion.length })}
                   </span>
                 )}
+                {clearPlan}
                 {chestFilter}
                 <HandbookBatchMarkButton ids={visible.map((item) => item.id)} owned={owned} onApply={mark} />
                 <StarViewToggle
                   value={effectiveView}
                   withMap={!!map}
-                  onChange={(id) => {
-                    setView(id);
-                    setSelected(null);
-                  }}
+                  onChange={switchView}
                 />
               </div>
             </div>
@@ -207,6 +225,7 @@ export function StarseaWorkbenchModal({
 
             {map && effectiveView === 'map' ? (
               <StarseaMap
+                rail={rail}
                 map={map}
                 regionId={region}
                 name={getRegion(region)}
@@ -232,7 +251,7 @@ export function StarseaWorkbenchModal({
                     const typeLabel = isHl
                       ? t('handbook.highlightMap')
                       : t(`handbook.labels.${item.type}`, { defaultValue: item.type });
-                    const specialtyNames = item.specialties
+                    const specialtyNames = compactSpecialties(item)
                       .slice(0, 2)
                       .map((spec) => {
                         const entry = starItems[spec.itemId];
@@ -364,7 +383,7 @@ export function StarseaWorkbenchModal({
                       const typeLabel = isHl
                         ? t('handbook.highlightMap')
                         : t(`handbook.labels.${item.type}`, { defaultValue: item.type });
-                      const specialtyNames = item.specialties
+                      const specialtyNames = compactSpecialties(item)
                         .slice(0, 3)
                         .map((spec) => {
                           const entry = starItems[spec.itemId];
@@ -602,7 +621,7 @@ export function StarseaWorkbenchModal({
     );
   }
 
-  // Modal fallback (preserves 100% of upstream modal/test behavior)
+  // Modal fallback
   return (
     <HandbookModal
       open={open}
@@ -626,10 +645,7 @@ export function StarseaWorkbenchModal({
               <StarViewToggle
                 value={effectiveView}
                 withMap={!!map}
-                onChange={(next) => {
-                  setView(next);
-                  setSelected(null);
-                }}
+                onChange={switchView}
               />
             </div>
             <HandbookChoice
@@ -638,7 +654,7 @@ export function StarseaWorkbenchModal({
               label={t('handbook.labels.area')}
               options={[...regions.map((entry) => entry.id), 'encounter'].map((id) => ({
                 id,
-                label: `${getRegion(id)} (${filterIslets(id, '').length})`,
+                label: `${getRegion(id)} (${regionCount(id)})`,
               }))}
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -646,6 +662,7 @@ export function StarseaWorkbenchModal({
                 {visitedHere !== null && t('handbook.visitedCount', { count: visitedHere, total: fullRegion.length })}
               </p>
               <div className="flex flex-wrap items-center gap-2">
+                {clearPlan}
                 {chestFilter}
                 <HandbookBatchMarkButton ids={visible.map((item) => item.id)} owned={owned} onApply={mark} />
               </div>
@@ -670,6 +687,7 @@ export function StarseaWorkbenchModal({
                 <p className="text-sm text-text-secondary">{t('handbook.coordinatesPending')}</p>
               )}
               <StarseaMap
+                rail={rail}
                 map={map}
                 regionId={region}
                 name={getRegion(region)}

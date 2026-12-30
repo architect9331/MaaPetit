@@ -1,6 +1,8 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import { compactSpecialties } from '@/catalog/isletTargets';
+import { TierAmounts } from './IsletResources';
 import { uiLanguage } from '@/i18n';
 import { Check, ChevronRight, MapPin, X } from 'lucide-react';
 import { IsletChestRow, type ChestMark } from './IsletChest';
@@ -152,7 +154,8 @@ function CompactIsletDetails({
             {t('handbook.unlockVisits', { count: islet.unlockVisits })}
           </p>
         )}
-        {chest && <IsletChestRow {...chest} />}
+        {chest && <IsletChestRow {...chest} card={chest.card ?? undefined} />}
+        <TierAmounts islet={islet} locale={locale} />
         {/* 能遇到的生物 */}
         <section id={sectionId + 'creatures'} className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -169,7 +172,7 @@ function CompactIsletDetails({
                 <div key={kind} className="space-y-1.5">
                   {creatureGroups.filter((g) => g.entries.length > 0).length > 1 && (
                     <div className="text-xs font-medium text-text-muted">
-                      {label(kind)}{caughtSuffix(entries.map(({ id }) => id), caught)}
+                      {label(kind)}
                     </div>
                   )}
                   <div className="flex flex-col gap-1.5">
@@ -421,7 +424,8 @@ function ExpandedIsletDetails({
             {t('handbook.unlockVisits', { count: islet.unlockVisits })}
           </p>
         )}
-        {chest && <IsletChestRow {...chest} />}
+        {chest && <IsletChestRow {...chest} card={chest.card ?? undefined} />}
+        <TierAmounts islet={islet} locale={locale} />
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {summaries.map((entry) => (
             <button
@@ -601,7 +605,9 @@ export function IsletDetails(props: DetailProps) {
   const creatureCount = getIsletCreatureCount(islet);
   // 岛上生物的收集进度（按生物图鉴的记录），没有图鉴能登记的生物时说明一句
   const progress = caughtProgress(getIsletCreatureIds(islet), caught);
-  const progressLabel = progress.count > 0 ? t('handbook.isletCaught', { ...progress, caught: countText(progress.caught) }) : t('handbook.isletCaughtNone');
+  const progressLabel = compact && progress.count > 0 && progress.caught !== null
+    ? t('handbook.plan.missingShort', { count: progress.count - progress.caught })
+    : progress.count > 0 ? t('handbook.isletCaught', { ...progress, caught: countText(progress.caught) }) : t('handbook.isletCaughtNone');
   const companion = getCompanions(islet.type);
   const encounters = islet.neighbors.flatMap((id) => {
     const neighbor = neighborById.get(id);
@@ -612,6 +618,7 @@ export function IsletDetails(props: DetailProps) {
 
   const shared: SharedDetailViewProps = {
     ...props,
+    islet: { ...islet, specialties: compactSpecialties(islet) },
     t,
     locale,
     name,

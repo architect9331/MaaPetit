@@ -58,8 +58,8 @@ async function open(kept: Kept) {
   });
   marksHost.reset();
   vi.resetModules(); // what is kept is read when the pages are loaded
-  const [shopping, listed, prices, aggregator] = await Promise.all([
-    import('@/records/shoppingList/store'), import('@/records/shoppingList/shoppingList'), import('@/records/priceAlerts/store'), import('@/records/aggregator/store'),
+  const [shopping, listed, prices, aggregator, anchor] = await Promise.all([
+    import('@/records/shoppingList/store'), import('@/records/shoppingList/shoppingList'), import('@/records/priceAlerts/store'), import('@/records/aggregator/store'), import('@/records/isletFilters/store'),
   ]);
   const [marks, marking, album, corrections, albumMarks, plans, plan, reserve, queue, gifts, dishes, neighbors, starsea, flowers, flowerPlan, flowerJournal, cropNotes] = await Promise.all([
     import('@/records/marks/handbookMarksStore'), import('@/records/marks/handbookMarks'), import('@/records/album/albumSync'),
@@ -74,7 +74,7 @@ async function open(kept: Kept) {
   ];
   return {
     kept: () => Object.fromEntries([...storage].map(([key, text]) => [key, WORDS.includes(key) ? text : JSON.parse(text) as unknown])) as Kept,
-    ...shopping, ...listed, ...prices, ...aggregator,
+    ...shopping, ...listed, ...prices, ...aggregator, ...anchor,
     ...marks, ...marking, ...corrections, ...albumMarks, ...plans, ...plan, ...reserve, ...queue, ...gifts, ...dishes, ...flowers, ...flowerPlan, ...flowerJournal, ...cropNotes, handbooks,
   };
 }
@@ -118,6 +118,7 @@ const READ: Record<string, Read> = {
     const { made, unsettled } = useCraftQueueStore.getState();
     return [{ session: unsettled?.session, run: unsettled?.run, made }, saved];
   },
+  'maapetit-starsea-rows-v1': ({ readAnchorSections }, saved: { expanded: string[] }) => [readAnchorSections(), new Set(saved.expanded)],
   'maapetit-gift-plan-v1': ({ giftPlanOptions }, options: { goal: string; giveLast: boolean }) => [giftPlanOptions.read(), options],
   'maapetit.aggregator.favorites': ({ readShoppingItem }, items: unknown[]) => [items.map(readShoppingItem), items],
   'maapetit.aggregator.itemSubscriptions': ({ readShoppingReminders }, reminders: unknown[]) => [readShoppingReminders(), reminders],
@@ -192,6 +193,7 @@ describe('what the pages keep now', () => {
     await queue.finish(settled, [{ id: '1836', made: 1 }]);
     await queue.begin(session, '2', pages.useCraftQueueStore.getState().entries);
     queue.take(session, [{ id: '1836', made: 1 }]);
+    pages.toggleAnchorSection('river');
     pages.giftPlanOptions.change(() => ({ goal: 'visits', giveLast: false }));
     pages.setShoppingQuantity({ itemName: '桌子', catalogCategory: '家具', catalogQuality: '蓝色' }, 3);
     pages.addShoppingReminder('桌子', 1_798_430_400_000);

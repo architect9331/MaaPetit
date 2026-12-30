@@ -29,13 +29,13 @@ async function open() {
   vi.resetModules();
   vi.stubGlobal('window', new EventTarget());
   const [shopping, prices, aggregator] = await Promise.all([import('@/records/shoppingList/store'), import('@/records/priceAlerts/store'), import('@/records/aggregator/store')]);
-  const [plans, queue, options, corrections, albumMarks, flowers, flowerPlan, flowerJournal, cropNotes] = await Promise.all([
+  const [plans, queue, options, corrections, albumMarks, flowers, flowerPlan, flowerJournal, cropNotes, anchor] = await Promise.all([
     import('@/records/cookingPlan/cookingAutoCookPlanStore'), import('@/records/craftQueue/craftQueueStore'), import('@/records/giftPlan/giftPlanOptionsStore'),
     import('@/records/album/albumCorrectionsStore'), import('@/records/album/albumMarksStore'), import('@/records/flowerInventory/store'),
-    import('@/records/flowerPlan/store'), import('@/records/flowerJournal/store'), import('@/records/cropNotes/store'),
+    import('@/records/flowerPlan/store'), import('@/records/flowerJournal/store'), import('@/records/cropNotes/store'), import('@/records/isletFilters/store'),
   ]);
   return {
-    ...options, ...corrections, ...albumMarks, ...shopping, ...prices, ...aggregator,
+    ...anchor, ...options, ...corrections, ...albumMarks, ...shopping, ...prices, ...aggregator,
     // The dialog of the identities, opened now
     opened: aggregator.savedIdentities(),
     crafts: queue.useCraftQueueStore.getState(), cook: plans.useAutoCookPlanStore.getState(), explore: plans.useExplorePlanStore.getState(),
@@ -91,6 +91,11 @@ const CHANGES: Record<string, { says: string; kept?: unknown; beside?: Record<st
   ],
   'maapetit-cooking-explore-plan-v1': [
     { says: 'each adds a dish', one: ({ explore }) => explore.atLeast([{ recipe: '时鱼汤' }]), other: ({ explore }) => explore.atLeast([{ recipe: '菌菇汤' }]), both: (saved) => [recipes(saved).map(([recipe]) => recipe), ['时鱼汤', '菌菇汤']] },
+  ],
+  'maapetit-starsea-rows-v1': [
+    { says: 'each expands a different group in the star map', one: ({ toggleAnchorSection }) => toggleAnchorSection('river'),
+      other: ({ toggleAnchorSection }) => toggleAnchorSection('sea'),
+      both: (saved) => [saved, { schema_version: 1, expanded: ['river', 'sea'] }] },
   ],
   'maapetit-gift-plan-v1': [
     { says: 'each sets another option', one: ({ giftPlanOptions }) => giftPlanOptions.change((now) => ({ ...now, goal: 'visits' })), other: ({ giftPlanOptions }) => giftPlanOptions.change((now) => ({ ...now, giveLast: false })),
