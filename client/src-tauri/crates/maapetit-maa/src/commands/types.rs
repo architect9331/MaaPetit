@@ -279,11 +279,19 @@ impl SegmentTasks {
         }
     }
 
-    pub(super) fn records_fishing(&self, id: i64, entry: &str) -> bool {
-        if entry == Self::SIX_POND_ENTRY {
-            return self.six_route_only.get(&id) != Some(&true);
+    /// Six-pond entries can match generic fishing selectors too. Replace those
+    /// matches with the effective per-job flag, so route tests never require a journal.
+    pub(super) fn with_six_fishing(&self, matched: Vec<i64>) -> Vec<i64> {
+        if self.six_route_only.is_empty() {
+            return matched;
         }
-        crate::FishingScene::ALL.iter().any(|scene| scene.entry() == entry)
+        let regular: HashSet<_> = matched.into_iter().collect();
+        self.ids.iter().copied().filter(|id| {
+            match self.six_route_only.get(id) {
+                Some(route_only) => !route_only,
+                None => regular.contains(id),
+            }
+        }).collect()
     }
 }
 

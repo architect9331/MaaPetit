@@ -51,9 +51,20 @@ pub(crate) struct RunEvidence {
     pub(crate) submitted: maapetit_maa::SubmittedJobs,
     pub(crate) fishing_tasks: Vec<i64>,
     pub(crate) fishing_complete: bool,
+    /// Planned continuations abandoned before submission, never failed native posts.
+    pub(crate) unsubmitted_on_stop: usize,
     pub(crate) stopped: bool,
     pub(crate) exit_requested: bool,
     pub(crate) failed: bool,
+}
+
+impl RunEvidence {
+    pub(crate) fn skip_continuations(&mut self, count: usize) {
+        self.expected += count;
+        if self.stopped {
+            self.unsubmitted_on_stop = count;
+        }
+    }
 }
 
 impl Run {

@@ -76,7 +76,9 @@ The task editor and notification settings use `notifications/taskInterval.ts` to
 
 At the end of the run, `history::Run::finish` fixes the outcome. `Summary::final_run` uses `SubmittedJobs` in `maapetit-maa/src/submitted.rs` to recover submitted positions and built-in labels. Both layouts list up to five failures first and ten successes, with counts for the remainder. Use only the position when the label is uncertain. Do not infer it from the current queue.
 
-`TaskGroup::fishing_task_ids` checks native entries to identify tasks that require fishing records. Six-pond fishing and route tests share an entry, so the host tracks the submitted `route_only` flag by native task ID and updates it when the framework accepts an override. Route tests and calibration require no fishing records. The report omits fishing totals if any fishing task lacks a verified final record for the run.
+The runner uses native task entries to identify fishing jobs. Six-Pond Fishing and route tests share an entry, so the host tracks the submitted `route_only` flag by native task ID and updates it when the framework accepts an override. Route tests and calibration require no fishing records.
+
+On manual stop, tasks still marked `Pending` and confirmed unsubmitted continuation segments require no journal. Totals use the run and native task IDs to match fishing jobs that ran and deduplicate sessions across game days. Incomplete submission evidence or missing final records for a fishing job that ran suppress the totals.
 
 `Runner::report` saves the run record before dispatch. `Skipped` produces no report. A task that requests application exit or a host that has closed run admission can leave a run record without a delivery entry.
 

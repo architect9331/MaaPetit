@@ -948,23 +948,19 @@ impl TaskGroup {
 
     /// Resolve native entries while the group still owns its tasker.
     pub fn ids_for_entries(&self, entries: &[&str]) -> Option<Vec<i64>> {
-        self.matching_ids(|_, entry| entries.contains(&entry))
-    }
-
-    /// Route tests share the six-pond entry but never open a fishing journal.
-    pub fn fishing_task_ids(&self) -> Option<Vec<i64>> {
-        self.matching_ids(|id, entry| self.jobs.segment.records_fishing(id, entry))
-    }
-
-    fn matching_ids(&self, matches: impl Fn(i64, &str) -> bool) -> Option<Vec<i64>> {
         let mut ids = Vec::new();
         for &id in self.ids() {
             let detail = self.jobs.tasker.get_task_detail(id).ok()??;
-            if matches(id, &detail.entry) {
+            if entries.contains(&detail.entry.as_str()) {
                 ids.push(id);
             }
         }
         Some(ids)
+    }
+
+    /// Supplement the regular entry matches with six-pond jobs that actually fish.
+    pub fn with_six_fishing(&self, matched: Vec<i64>) -> Vec<i64> {
+        self.jobs.segment.with_six_fishing(matched)
     }
 
     /// Includes failed submissions, which have no native ID.
@@ -1038,24 +1034,22 @@ mod update_activity_tests {
         for (id, entry, pipeline) in &tasks {
             runtime.record_submitted_task(*id, entry, pipeline);
         }
-        let selected = tasks
-            .iter()
-            .filter(|(id, entry, _)| runtime.segment_tasks.records_fishing(*id, entry))
-            .map(|(id, _, _)| *id)
-            .collect::<Vec<_>>();
-        assert_eq!(selected, [1, 3, 4, 5, 6]);
+        let selected = tasks.iter().filter_map(|(id, entry, _)| {
+            crate::FishingScene::ALL.iter().any(|scene| scene.entry() == *entry).then_some(*id)
+        }).collect();
+        assert_eq!(runtime.segment_tasks.with_six_fishing(selected), [1, 3, 4, 5, 6]);
+        assert_eq!(runtime.segment_tasks.with_six_fishing(vec![1, 2, 3, 4]), [1, 3, 4]);
         assert_eq!(runtime.segment_tasks.ids.len(), tasks.len());
 
         // A late append and successful native overrides only affect their own IDs.
         let initial = runtime.segment_tasks.clone();
         runtime.record_submitted_task(9, six, route);
         runtime.record_submitted_override(9, other);
-        assert!(!runtime.segment_tasks.records_fishing(9, six));
+        assert_eq!(runtime.segment_tasks.with_six_fishing(vec![]), [1, 3]);
         runtime.record_submitted_override(9, normal);
         runtime.record_submitted_override(1, route);
-        assert!(runtime.segment_tasks.records_fishing(9, six));
-        assert!(!runtime.segment_tasks.records_fishing(1, six));
-        assert!(initial.records_fishing(1, six));
+        assert_eq!(runtime.segment_tasks.with_six_fishing(vec![]), [3, 9]);
+        assert_eq!(initial.with_six_fishing(vec![]), [1, 3]);
         assert_eq!(runtime.segment_tasks.ids.last(), Some(&9));
     }
 
@@ -1437,7 +1431,7 @@ mod update_activity_tests {
                 "MaaPetit_SixFishing",
                 r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":true}}}"#,
             );
-            assert!(!rt.segment_tasks.records_fishing(101, "MaaPetit_SixFishing"));
+            assert!(rt.segment_tasks.with_six_fishing(vec![101]).is_empty());
             rt.start_generation
         };
         permit.begin_next_segment().unwrap();
@@ -1447,7 +1441,7 @@ mod update_activity_tests {
             assert!(rt.preparing);
             assert!(rt.connection.is_none());
             assert!(rt.segment_tasks.ids.is_empty());
-            assert!(rt.segment_tasks.records_fishing(101, "MaaPetit_SixFishing"));
+            assert_eq!(rt.segment_tasks.with_six_fishing(vec![101]), [101]);
             assert_eq!(rt.start_generation, initial_gen.wrapping_add(1));
         }
         crate::stop_task(&state, "i", "run-1").unwrap();

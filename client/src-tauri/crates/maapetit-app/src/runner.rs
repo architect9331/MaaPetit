@@ -394,8 +394,9 @@ impl Runner {
                     evidence.stopped |= group.stopped();
                     evidence.exit_requested |= group.exit_requested();
                     if group.expected() == ids.len() {
-                        match group.fishing_task_ids() {
-                            Some(found) => evidence.fishing_tasks.extend(found),
+                        let entries = FishingScene::ALL.map(FishingScene::entry);
+                        match group.ids_for_entries(&entries) {
+                            Some(found) => evidence.fishing_tasks.extend(group.with_six_fishing(found)),
                             None => evidence.fishing_complete = false,
                         }
                     } else {
@@ -425,7 +426,7 @@ impl Runner {
                         || start_game_failed
                         || aborted_early
                     {
-                        evidence.expected += remaining_tasks;
+                        evidence.skip_continuations(remaining_tasks);
                         if !evidence.stopped {
                             evidence.failed = true;
                         }
@@ -435,7 +436,7 @@ impl Runner {
                     }
 
                     let Some((reconnect, template)) = reconnect_and_template.as_ref() else {
-                        evidence.expected += remaining_tasks;
+                        evidence.skip_continuations(remaining_tasks);
                         evidence.failed = true;
                         permit.finalize_incomplete(
                             next_seg.launch.selected_task_id.as_deref(),
@@ -456,7 +457,7 @@ impl Runner {
                             log::error!("Mid-run segment reset failed for {id}: {err}");
                             evidence.failed = true;
                         }
-                        evidence.expected += remaining_tasks;
+                        evidence.skip_continuations(remaining_tasks);
                         permit.finalize_incomplete(
                             next_seg.launch.selected_task_id.as_deref().filter(|_| !stopped),
                             stopped,
@@ -491,7 +492,7 @@ impl Runner {
                             log::error!("Mid-run start_game launch/reconnect failed for {id}: {err}");
                             evidence.failed = true;
                         }
-                        evidence.expected += remaining_tasks;
+                        evidence.skip_continuations(remaining_tasks);
                         permit.finalize_incomplete(
                             next_seg.launch.selected_task_id.as_deref().filter(|_| !stopped),
                             stopped,
