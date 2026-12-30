@@ -392,14 +392,52 @@ def test_stop_during_visit_confirmation_prevents_cast(session_factory, monkeypat
     assert s.rt.passive_frame_poll is None
 
 
-@pytest.mark.parametrize("stopped", [False, True])
-def test_visit_click_after_catch_invalidates_footprints_frame(session_factory, monkeypatch, stopped):
+def test_final_catch_is_recorded_before_skipping_footprints_and_hud(session_factory, monkeypatch):
+    from maapetit.agent.action.inland.cast import _fish_confirmed_target
+    from maapetit.agent.coastal.models import AimResult, FishShadow
+    from maapetit.agent.fishing_shared import CastCaught
+
+    s = session_factory(auto_claim_footprints=True, max_catches=1)
+    s.stop = FishingStopController(pond_stop_policy(s.route.params))
+    s.stop.start()
+    s.pond = "A1"
+    s.pool_trackers = {}
+    s.adaptive = Mock()
+    frame = s.rt.capture()
+    s.rt.capture.reset_mock()
+    target = FishShadow(630, 255, 500, 35.0, (615, 245, 30, 20), 155)
+    s.check_hud = Mock(return_value=frame)
+    s.view_ok = Mock(return_value=True)
+    s.confirm = Mock(return_value=(target, frame))
+    s._after_footprints = Mock()
+    s.run_session = lambda: PondFishing.visit(s, "A1")
+    monkeypatch.setattr(six.lake, "_fish_confirmed_target", _fish_confirmed_target)
+    monkeypatch.setattr(six.lake, "aim_and_cast_reticle", Mock(return_value=AimResult("hit_cast", frame)))
+    monkeypatch.setattr(six.lake, "finish_cast_and_reel", Mock(return_value=CastCaught(name="fish")))
+    monkeypatch.setattr(six.lake, "_finish_inland_tracker", Mock())
+
+    assert s.run()
+    assert (s.count.casts, s.count.catches) == (1, 1)
+    assert s.count.stop_reason.code == "catch_limit"
+    s.stats.record_catch.assert_called_once()
+    s.check_hud.assert_called_once()
+    s.rt.capture.assert_not_called()
+    six.lake.maybe_claim_hud_footprints.assert_not_called()
+    s._after_footprints.assert_not_called()
+    s.adapter.release.assert_called_once()
+
+
+@pytest.mark.parametrize("outcome", ["normal", "stopped", "deadline"])
+def test_visit_click_after_catch_invalidates_footprints_frame(session_factory, monkeypatch, outcome):
     from maapetit.agent.action.inland.cast import _fish_confirmed_target
     from maapetit.agent.coastal.models import AimResult, FishShadow
     from maapetit.agent.fishing_shared import CastCaught
 
     s = session_factory(auto_claim_footprints=True, auto_accept_visit=True, visit_whitelist="River")
     s.adaptive = Mock()
+    now = 0
+    s.stop = FishingStopController(pond_stop_policy({"custom_max_duration_minutes": 1}), now_fn=lambda: now)
+    s.stop.start()
     old, new = s.rt.capture(), s.rt.capture()
     s.rt.capture.reset_mock()
     s.rt.capture.side_effect = [old, new]
@@ -409,16 +447,91 @@ def test_visit_click_after_catch_invalidates_footprints_frame(session_factory, m
     monkeypatch.setattr(six.lake, "finish_cast_and_reel", Mock(return_value=CastCaught(name="fish")))
 
     def approve(frame):
+        nonlocal now
         assert frame is old
-        s.rt.stopped = stopped
+        s.rt.stopped = outcome == "stopped"
+        if outcome == "deadline":
+            now = 60
         return True
 
     s.rt.passive_frame_poll = approve
     PondFishing.cast(s, target, old)
     assert s.count.catches == 1
     claim = six.lake.maybe_claim_hud_footprints
-    if stopped:
+    if outcome != "normal":
         claim.assert_not_called()
         assert s.rt.capture.call_count == 1
     else:
         assert claim.call_args.args[1] is new
+
+
+@pytest.mark.parametrize("stage", ["backoff", "hud", "equip", "walk", "turn", "manual"])
+def test_recovery_respects_deadline_before_more_inputs(session_factory, monkeypatch, stage):
+    from contextlib import contextmanager
+
+    s = session_factory()
+    now = 0
+    s.stop = FishingStopController(pond_stop_policy({"custom_max_duration_minutes": 1}), now_fn=lambda: now)
+    s.stop.start()
+    s.start_session = Mock()
+    s.route.run = Mock(side_effect=Lost("bank missing"))
+    s.route.turn, s.route.top, s.route.burst = Mock(), Mock(), Mock()
+    recovery = six.SixRecovery(s)
+    recovery.clear_popup = Mock()
+    recovery.clear_view = Mock(return_value=True)
+    recovery.locate = Mock(return_value=None)
+    monkeypatch.setattr(six, "pair_grid", lambda frame: 0.0)
+    keys = []
+
+    def expire(phase):
+        nonlocal now
+        if stage == phase:
+            now = 60
+
+    def wait(seconds):
+        if keys:
+            expire("walk")
+            if stage == "manual":
+                expire("manual")
+                s.rt.stopped = True
+        elif seconds == 0.5:
+            expire("backoff")
+
+    @contextmanager
+    def hold(actions):
+        keys.extend(actions)
+        try:
+            yield
+        finally:
+            keys.clear()
+
+    s.rt.pressed_keys = Mock(side_effect=hold)
+    s.rt.sleep.side_effect = wait
+    s.check_hud = Mock(side_effect=lambda: expire("hud"))
+    s.equip.side_effect = lambda: expire("equip")
+    if stage == "turn":
+        # The clock expires as the corner walk ends, before looking around.
+        recovery.walk_to_corner = lambda: expire("turn")
+    if stage == "manual":
+        with pytest.raises(TaskStopped):
+            recovery.run()
+    else:
+        assert recovery.run()
+        assert s.count.stop_reason.code == "time_limit"
+    assert recovery.failures == 1
+    assert not recovery.seeking and s.route.hold_generation is None
+    assert not keys
+    s.adapter.release.assert_called()
+    s.route.run.assert_called_once()
+    if stage in ("walk", "manual", "turn"):
+        s.route.turn.assert_called_once_with(0)
+    else:
+        s.route.turn.assert_not_called()
+    if stage in ("walk", "manual"):
+        s.rt.pressed_keys.assert_called_once_with(["forward"])
+    else:
+        s.rt.pressed_keys.assert_not_called()
+    if stage in ("backoff", "hud"):
+        s.equip.assert_not_called()
+    s.route.burst.assert_not_called()
+    s.route.top.assert_not_called()

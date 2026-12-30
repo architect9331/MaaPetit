@@ -380,15 +380,15 @@ class PondFishing(ABC):
     def _after_footprints(self) -> None:
         # The claim menu releases movement and can outlive a landing preview.
         self.forget_target()
-        if self.rt.stopped:
-            raise TaskStopped("手动停止")
+        if pond_limit_reached(self):
+            return
         fresh = self.route.capture()
         if fresh is None or not lake.is_idle_hud(self.fv, fresh) or lake.has_fishing_blocking_popup_cue(fresh):
             raise Lost("领取络米足迹后未确认空闲钓鱼界面")
 
     def _claim_footprints(self, frame, *, startup: bool = False) -> bool:
         vision = self.footprints_vision
-        if vision is None or not vision.ready or self.rt.stopped or self.stop.timed_stop() is not None:
+        if vision is None or not vision.ready or pond_limit_reached(self):
             return False
         if not startup and self.route.hold_generation is None:
             return False  # Recovery has not confirmed a bank yet.
@@ -408,7 +408,7 @@ class PondFishing(ABC):
             raise TaskStopped("手动停止")
         if result.triggered:
             self._after_footprints()
-        return result.triggered
+        return result.triggered and not pond_limit_reached(self)
 
     def _poll_visit_request(self, frame: Frame) -> bool:
         # Shared cast phases call this only at safe points between mouse holds.

@@ -2185,6 +2185,10 @@ class EfficiencyMeter:
             )
 
 
+class _RecoveryLimitReached(Exception):
+    """Unwind nested search and key holds without counting a failed recovery."""
+
+
 class SixRecovery:
     """Keep one fishing session and its counters across interrupted visits and crossings."""
 
@@ -2205,8 +2209,8 @@ class SixRecovery:
         self.meter = EfficiencyMeter(fishing)
 
     def guard(self):
-        if self.rt.stopped:
-            raise TaskStopped("任务已停止")
+        if pond_limit_reached(self.s):
+            raise _RecoveryLimitReached
         if not self.a.window_alive():
             raise GameWindowClosed("游戏窗口已关闭")
         if self.a.generation != self.generation or not self.a.foreground():
@@ -2248,7 +2252,7 @@ class SixRecovery:
     def crossing_food(self, frame, *, allow_eat):
         """The service owns all food input. Resume only on a fresh, aligned HUD."""
         self.guard()
-        if self.a.buttons or self.s.stop.timed_stop() or not self.clear_view(frame):
+        if self.a.buttons or not self.clear_view(frame):
             return None
         self.r.check_motion()
         start = time.monotonic()
@@ -2448,6 +2452,7 @@ class SixRecovery:
         if self.confirm(frame):
             return True
         if pair_grid(frame) is None or self.failures > 1:
+            self.guard()
             r.top(initial=True)
             frame = self.idle_frame(0.12)
             if self.confirm(frame):
@@ -2458,6 +2463,7 @@ class SixRecovery:
             self.guard()
             r.burst(round(15 * r.ppd))
             return False
+        self.guard()
         r.turn(0)
         frame = self.idle_frame(0.12)
         if self.confirm(frame):
@@ -2482,7 +2488,9 @@ class SixRecovery:
     def restore(self):
         # Use the stock reconnect, stale line, stamina and stacked-dialog checks.
         # Keep movement released until a bank has been verified.
+        self.guard()
         self.clear_popup()
+        self.guard()
         self.s.check_hud()
         self.guard()
         self.s.equip()
@@ -2503,8 +2511,6 @@ class SixRecovery:
         try:
             while not self.rt.stopped:
                 self.guard()
-                if pond_limit_reached(s):
-                    return True
                 try:
                     if not started:
                         self.clear_popup()
@@ -2513,8 +2519,6 @@ class SixRecovery:
                     else:
                         self.restore()
                     self.guard()
-                    if pond_limit_reached(s):
-                        return True
                     s.count.stop_reason = s.count.telemetry_stop_reason = ""
                     self.meter.resume()
                     completed = r.run(s)
@@ -2548,6 +2552,8 @@ class SixRecovery:
                         self.rt.sleep(min(0.5, delay))
                         delay -= 0.5
             return False
+        except _RecoveryLimitReached:
+            return True
         finally:
             r.recovery = None
             self.a.release()

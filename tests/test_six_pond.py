@@ -316,8 +316,10 @@ def test_recovery_requires_two_fresh_matching_frames_and_releases_forward(
 ):
     from contextlib import contextmanager
 
-    route = make_route(tmp_path)
-    recovery = six.SixRecovery(NS(route=route, visit_leg=None, count=NS(catches=3)))
+    session, recovery = recovery_fixture(tmp_path)
+    route = session.route
+    session.visit_leg = None
+    session.count.catches = 3
     frame = route.rt.capture()
     fresh = frame.copy()
     recovery.idle_frame = Mock(side_effect=[frame, frame, fresh])
