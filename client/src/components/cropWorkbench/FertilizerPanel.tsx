@@ -76,6 +76,9 @@ export function useFertilizerInputs() {
   return { targetFertilizer, setTargetFertilizer, targetBags, setTargetBags, blendInputs, setBlendInputs };
 }
 
+const MIN_DEADLINE_TIER_MINUTES = 160; // 2 小时 40 分（10 袋档）
+const MAX_DEADLINE_TIER_MINUTES = 1200; // 20 小时（75 袋档）
+
 function useNow(intervalMs = 30000) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -188,7 +191,7 @@ export function FertilizerPanel({ inputs, plantingLevel, onLevelChange, onClose,
                 className="min-w-[180px]"
                 triggerClassName="!h-8 !rounded-lg !border-border !bg-bg-secondary !px-2.5 !text-xs !font-semibold !text-text-primary tabular-nums"
                 options={fertilizerTiers
-                  .filter((tr) => tr.bags >= 10)
+                  .filter((tr) => tr.minutes >= MIN_DEADLINE_TIER_MINUTES && tr.minutes <= MAX_DEADLINE_TIER_MINUTES)
                   .map((tr) => ({
                     value: String(tr.bags),
                     label: t('cropWorkbench.tierOption', {
@@ -238,19 +241,19 @@ function DeadlinePlanner({ plantingLevel, now, deadline, onDeadlineChange, curre
 }) {
   const { t } = useFertilizerLabels();
   const tiers = useMemo(
-    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline).filter((tier) => tier.bags >= 10),
+    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline)
+      .filter((tier) => tier.minutes >= MIN_DEADLINE_TIER_MINUTES && tier.minutes <= MAX_DEADLINE_TIER_MINUTES),
     [plantingLevel, now, deadline],
   );
   const available = minutesUntilDeadline(now, deadline);
   const fitting = tiers.filter((tier) => tier.status.fits);
   const recommended = fitting.length ? fitting[fitting.length - 1] : null;
   const current = tiers.find((tier) => tier.bags === currentBags) ?? null;
-  const presets = ['23:30', '00:00', '08:00'];
 
   return (
-    <div className="mp-surface space-y-3 p-4" data-fertilizer-deadline>
+    <div className="mp-surface min-w-0 max-w-full space-y-3 p-4" data-fertilizer-deadline>
       <div className="flex flex-wrap items-center gap-2">
-        <Clock className="h-4 w-4 text-accent" />
+        <Clock className="h-4 w-4 shrink-0 text-accent" />
         <h3 className="text-sm font-semibold text-text-primary">{t('cropWorkbench.deadlineTitle')}</h3>
         <input
           type="time"
@@ -259,21 +262,6 @@ function DeadlinePlanner({ plantingLevel, now, deadline, onDeadlineChange, curre
           onChange={(event) => onDeadlineChange(event.target.value)}
           className="rounded-lg border border-border bg-bg-secondary px-2 py-1 text-xs font-semibold text-text-primary"
         />
-        {presets.map((preset) => (
-          <button
-            key={preset}
-            type="button"
-            onClick={() => onDeadlineChange(preset)}
-            className={clsx(
-              'rounded-lg border px-2 py-1 text-xs font-mono tabular-nums transition-colors',
-              deadline === preset
-                ? 'border-accent bg-accent/15 font-semibold text-text-primary'
-                : 'border-border bg-bg-primary text-text-secondary hover:border-accent/60',
-            )}
-          >
-            {preset}
-          </button>
-        ))}
         {available !== null && (
           <span className="text-xs text-text-secondary">
             {t('cropWorkbench.deadlineRemaining', { time: formatDuration(available, t) })}
@@ -281,33 +269,34 @@ function DeadlinePlanner({ plantingLevel, now, deadline, onDeadlineChange, curre
         )}
       </div>
       <p className="text-xs text-text-secondary">{t('cropWorkbench.deadlineHint')}</p>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="grid grid-cols-2 gap-1.5 @[520px]:grid-cols-3 @[760px]:grid-cols-4 @[1000px]:grid-cols-5">
         {tiers.map((tier) => (
           <button
             key={tier.bags}
             type="button"
             onClick={() => onPickBags(tier.bags)}
             className={clsx(
-              'rounded-lg border px-2 py-1 text-left text-xs transition-colors',
+              'min-w-0 rounded-lg border px-2 py-1 text-left text-xs transition-colors',
               tier.bags === currentBags
                 ? 'border-accent bg-accent/15'
                 : 'border-border bg-bg-primary hover:border-accent/60',
             )}
           >
-            <span className="font-semibold text-text-primary">
-              {t('cropWorkbench.bagsCount', { count: tier.bags })}
+            <span className="flex min-w-0 items-center gap-1">
+              <span className="shrink-0 font-semibold text-text-primary">
+                {t('cropWorkbench.bagsCount', { count: tier.bags })}
+              </span>
+              {recommended?.bags === tier.bags && (
+                <span className="shrink-0 rounded bg-success/15 px-1 text-micro font-bold text-text-primary">
+                  {t('cropWorkbench.deadlineRecommended')}
+                </span>
+              )}
             </span>
-            <span className="mx-1 text-text-secondary">·</span>
-            <span className={tier.status.fits ? 'text-success' : 'text-warning'}>
+            <span className={clsx('mt-0.5 block truncate', tier.status.fits ? 'text-success' : 'text-warning')}>
               {tier.status.fits
                 ? t('cropWorkbench.deadlineFinishBy', { time: tier.status.finishClock })
                 : t('cropWorkbench.deadlineMisses', { time: tier.status.finishClock })}
             </span>
-            {recommended?.bags === tier.bags && (
-              <span className="ml-1 rounded bg-success/15 px-1 text-micro font-bold text-text-primary">
-                {t('cropWorkbench.deadlineRecommended')}
-              </span>
-            )}
           </button>
         ))}
       </div>
@@ -355,7 +344,8 @@ function FertilizerWizard({ plantingLevel, onLevelChange, targetFertilizer, onTa
   const [selectedComboId, setSelectedComboId] = useState<string | null>(null);
 
   const tiers = useMemo(
-    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline).filter((tier) => tier.bags >= 10),
+    () => getFertilizerTiersWithDeadline(plantingLevel, now, deadline)
+      .filter((tier) => tier.minutes >= MIN_DEADLINE_TIER_MINUTES && tier.minutes <= MAX_DEADLINE_TIER_MINUTES),
     [plantingLevel, now, deadline],
   );
   const fittingTiers = tiers.filter((tier) => tier.status.fits);
