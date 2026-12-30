@@ -341,6 +341,7 @@ class CookingVision:
         self._reward_cache: dict[tuple[float, float], tuple[_RewardTemplates, ...]] = {}
         self._skip_cache: dict[tuple[float, float], _SkipTemplates] = {}
         self._skip: _SkipTemplates | None = None
+        self._wide_esc: tuple[Frame, Frame] | None = None
         self._load_skip()
         self._miracle_markers = tuple(
             marker for name in ("miracle_fork", "miracle_feast_en")
@@ -555,6 +556,13 @@ class CookingVision:
             outline = (alpha > 0) & (~fill)
             fill_mask = fill if int(fill.sum()) >= 30 and int(outline.sum()) >= 20 else None
             outline_mask = outline if fill_mask is not None else None
+            # The Japanese client displays a wider Esc keycap next to "Skip".
+            # Keep the existing thresholds, icon, geometry and menu guards.
+            wide = self._load_image("cook_skip_esc_wide.png", cv2.IMREAD_UNCHANGED)
+            if wide is not None and wide.ndim == 3 and wide.shape[2] == 4:
+                wide_bgr = np.ascontiguousarray(wide[:, :, :3])
+                wide_alpha = np.ascontiguousarray(wide[:, :, 3])
+                self._wide_esc = wide_bgr, np.ascontiguousarray(cv2.merge([wide_alpha] * 3))
             self._skip = _SkipTemplates(
                 esc_bgr=esc_bgr,
                 esc_mask3=esc_mask3,
@@ -627,25 +635,31 @@ class CookingVision:
         skip = self._scaled_skip()
         if skip is None or frame.ndim != 3:
             return None
-        esc_bgr, esc_mask3 = skip.esc_bgr, skip.esc_mask3
         icon_gray = skip.icon_gray
-        if esc_bgr is None or icon_gray is None:
-            return None
+        badges = [(skip.esc_bgr, skip.esc_mask3)]
+        if self._wide_esc is not None:
+            wide_bgr, wide_mask = self._wide_esc
+            wide_mask_scaled = self._scaled_mask(wide_mask)
+            if wide_mask_scaled is not None:
+                badges.append((self._scaled(wide_bgr), wide_mask_scaled))
         scale = self.horizontal_scale()
         rx, ry, rw, rh = self.hud_roi(SKIP_ROI, vertical_anchors=(0,))
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
             return None
 
         crop_bgr = frame[ry : ry + rh, rx : rx + rw]
-        esc_cc, ex, ey = self._safe_match_max(crop_bgr, esc_bgr, esc_mask3)
-        if esc_cc < SKIP_ESC_CC_THRESHOLD:
-            return None
-
-        eh, ew = esc_bgr.shape[:2]
-        esc_patch = crop_bgr[ey : ey + eh, ex : ex + ew]
-        sq_res = cv2.matchTemplate(esc_patch, esc_bgr, cv2.TM_SQDIFF_NORMED, mask=esc_mask3)
-        esc_sq = 1.0 - float(np.nan_to_num(sq_res[0, 0], nan=1.0, posinf=1.0, neginf=1.0))
-        if esc_sq < SKIP_ESC_SQ_THRESHOLD:
+        badge_hits = []
+        for esc_bgr, esc_mask3 in badges:
+            esc_cc, ex, ey = self._safe_match_max(crop_bgr, esc_bgr, esc_mask3)
+            if esc_cc < SKIP_ESC_CC_THRESHOLD:
+                continue
+            eh, ew = esc_bgr.shape[:2]
+            esc_patch = crop_bgr[ey : ey + eh, ex : ex + ew]
+            sq_res = cv2.matchTemplate(esc_patch, esc_bgr, cv2.TM_SQDIFF_NORMED, mask=esc_mask3)
+            esc_sq = 1.0 - float(np.nan_to_num(sq_res[0, 0], nan=1.0, posinf=1.0, neginf=1.0))
+            if esc_sq >= SKIP_ESC_SQ_THRESHOLD:
+                badge_hits.append((min(esc_cc, esc_sq), ex, ey, ew, eh))
+        if not badge_hits:
             return None
 
         crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
@@ -653,11 +667,15 @@ class CookingVision:
         if ico_cc < SKIP_ICON_CC_THRESHOLD:
             return None
 
-        dx = ix - ex
-        dy = abs(iy - ey)
-        # The gap between the `[Esc]` keycap and `⏭` narrows with the horizontal squeeze.
-        if not (SKIP_DX_MIN * scale <= dx <= SKIP_DX_MAX * scale and dy <= SKIP_DY_MAX):
+        # The keycap-to-icon gap narrows with the horizontal squeeze.
+        aligned = [
+            hit for hit in badge_hits
+            if SKIP_DX_MIN * scale <= ix - hit[1] <= SKIP_DX_MAX * scale
+            and abs(iy - hit[2]) <= SKIP_DY_MAX
+        ]
+        if not aligned:
             return None
+        esc_score, ex, ey, ew, eh = max(aligned)
 
         ih, iw = icon_gray.shape[:2]
         ico_patch = crop_gray[iy : iy + ih, ix : ix + iw]
@@ -674,12 +692,12 @@ class CookingVision:
         click_y = (abs_ey + eh // 2 + abs_iy + ih // 2) // 2
         video_annotations.publish_frame_boxes(
             frame, ((abs_ex, abs_ey, ew, eh), (abs_ix, abs_iy, iw, ih)),
-            label=video_annotations.Label.SKIP, scores=(min(esc_cc, esc_sq), ico_cc),
+            label=video_annotations.Label.SKIP, scores=(esc_score, ico_cc),
         )
         return CookingHit(
             kind="skip",
             click_point=(int(click_x), int(click_y)),
-            primary_score=min(esc_cc, esc_sq),
+            primary_score=esc_score,
             secondary_score=ico_cc,
         )
 
