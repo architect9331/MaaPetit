@@ -315,7 +315,7 @@ export function IntegrityBanner() {
         <div
           role="status"
           data-testid="integrity-log-banner"
-          className="min-w-0 max-w-full mr-auto h-7 px-2.5 flex items-center gap-2 rounded-md border text-xs bg-[var(--mp-warn-btn-bg)] border-[var(--mp-warn-btn-border)] text-[var(--mp-warn-btn-text)]"
+          className="min-w-0 max-w-full overflow-hidden h-7 px-2.5 flex items-center gap-2 rounded-md border text-xs bg-[var(--mp-warn-btn-bg)] border-[var(--mp-warn-btn-border)] text-[var(--mp-warn-btn-text)]"
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -326,20 +326,14 @@ export function IntegrityBanner() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setDetailOpen(true);
-              }}
+              onClick={() => setDetailOpen(true)}
               className="shrink-0 whitespace-nowrap underline underline-offset-2 font-semibold hover:opacity-80 cursor-pointer"
             >
               {t('integrity.dialog.details')}
             </button>
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                dismissBanner();
-              }}
+              onClick={dismissBanner}
               aria-label={t('common.close')}
               className="shrink-0 p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
             >
@@ -349,9 +343,7 @@ export function IntegrityBanner() {
         </div>
       )}
       {detailOpen && (
-        <div className="contents" onClick={(e) => e.stopPropagation()}>
-          <IntegrityDetailDialog open={detailOpen} onClose={() => setDetailOpen(false)} report={report} />
-        </div>
+        <IntegrityDetailDialog open={detailOpen} onClose={() => setDetailOpen(false)} report={report} />
       )}
     </>
   );

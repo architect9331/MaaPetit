@@ -374,22 +374,18 @@ export function LogsPanel({
       {/* 标题栏（抽屉模式：折叠开关与导出/清空按钮同级，避免按键误折叠；旧模式保持原交互） */}
       {drawerMode ? (
         <div
-          onClick={onToggleDrawer}
           className={clsx(
-            'h-10 flex items-center justify-between gap-3 shrink-0 select-none bg-bg-elevated cursor-pointer',
+            'h-10 flex items-center justify-between gap-3 shrink-0 select-none bg-bg-elevated',
             drawerOpen && 'border-b border-border',
             isMobile ? 'px-3' : 'mp-flow-logs-head pl-[var(--mp-page-gutter)] pr-4',
           )}
         >
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleDrawer?.();
-            }}
+            onClick={onToggleDrawer}
             aria-expanded={drawerOpen}
             className={clsx(
-              'h-full flex items-center gap-2 text-left hover:text-text-primary transition-colors',
+              'h-full flex items-center gap-2 text-left hover:text-text-primary transition-colors cursor-pointer',
               showIntegrityBanner ? 'shrink-0' : 'flex-1 min-w-0',
             )}
           >
@@ -416,11 +412,19 @@ export function LogsPanel({
               </span>
             )}
           </button>
-          {canShowIntegrityBanner && <IntegrityBanner />}
-          <div
-            className="flex items-center gap-1.5 shrink-0 cursor-default"
-            onClick={(e) => e.stopPropagation()}
-          >
+          {canShowIntegrityBanner && (
+            <div className={showIntegrityBanner ? 'flex-1 min-w-0 h-full flex items-center' : 'contents'}>
+              <IntegrityBanner />
+              {showIntegrityBanner && (
+                <div
+                  aria-hidden="true"
+                  onClick={onToggleDrawer}
+                  className="h-full flex-1 min-w-0 cursor-pointer"
+                />
+              )}
+            </div>
+          )}
+          <div className="flex items-center gap-1.5 shrink-0">
             <RunHistory instance={activeInstanceId} />
             {(!isMobile || isTauri()) && (
               <button

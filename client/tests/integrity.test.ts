@@ -229,11 +229,11 @@ describe('integrity helpers and diagnostic pipeline', () => {
     expect(appSource).not.toContain('<IntegrityBanner');
     expect(appSource).toContain('<DesktopMainWorkspace canShowIntegrityBanner={canShowIntegrityBanner} />');
     expect(workspaceSource).toContain('canShowIntegrityBanner={canShowIntegrityBanner}');
-    expect(logsPanelSource).toContain('{canShowIntegrityBanner && <IntegrityBanner />}');
+    expect(logsPanelSource).toContain('<IntegrityBanner />');
     expect(logsPanelSource).toContain('!drawerOpen && !showIntegrityBanner && latestLog');
+    expect(logsPanelSource).not.toMatch(/drawerMode \? \(\s*<div[^>]*onClick=/);
     expect(noticeSource).toContain('data-testid="integrity-log-banner"');
-    expect(noticeSource).toContain('min-w-0 max-w-full mr-auto');
-    expect(noticeSource).toContain('e.stopPropagation()');
+    expect(noticeSource).toContain('min-w-0 max-w-full overflow-hidden');
     expect(noticeSource).not.toContain('data-testid="integrity-top-banner"');
   });
 });
