@@ -131,10 +131,9 @@ describe('D1 表单代次失效', () => {
   it('代次前进 → 在途识别判 stale；未变则有效', () => {
     expect(isStaleRequest(3, 4)).toBe(true);
     expect(isStaleRequest(3, 3)).toBe(false);
-    // resetDraft/publish/close 三处 bump 后捕获 gen=旧值 的回调全部作废
     let gen = 0;
     const captured = gen;
-    gen += 1; // resetDraft
+    gen += 1;
     expect(isStaleRequest(captured, gen)).toBe(true);
   });
 });
