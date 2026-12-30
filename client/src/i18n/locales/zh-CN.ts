@@ -179,6 +179,7 @@ export default {
       sortProfitDesc: "制作收益从高到低",
       facts: "基本信息",
       howToGet: "怎么获得",
+      giftBoxNote: "创想礼盒来源为玩家整理，尚未经官方核实。",
       wish: "想要",
       wishPieces: "想要 ×{{pieces}}",
       wishAdd: "加入愿望单",

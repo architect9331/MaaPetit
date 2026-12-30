@@ -55,6 +55,7 @@ export default {
       sortProfitDesc: "Lãi chế tạo cao trước",
       facts: "Thông tin",
       howToGet: "Cách nhận",
+      giftBoxNote: "Nguồn hộp quà sáng tạo do người chơi tổng hợp, chưa được xác nhận chính thức.",
       wish: "Muốn có",
       wishPieces: "Muốn có ×{{pieces}}",
       wishAdd: "Thêm vào danh sách ước",

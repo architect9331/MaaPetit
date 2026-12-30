@@ -110,6 +110,25 @@ describe('the detail of an item', () => {
     expect(calls.onSearchAggregator).toHaveBeenCalledWith('布艺小方凳');
   });
 
+  it('lists the gift boxes a set comes from, and searches each box in the aggregator', async () => {
+    const calls = await detail(furnitureCatalog, '凉草双人沙发');
+    const text = dom.document.body.textContent;
+    expect(text).toContain('塔法创想礼盒·一');
+    expect(text).toContain('塔法创想礼盒·三');
+    expect(text).toContain('handbook.living.giftBoxNote');
+    const box = elements().find((element) => element.getAttribute('data-shop-search') === '塔法创想礼盒·二')!;
+    await click(box);
+    expect(calls.onSearchAggregator).toHaveBeenCalledWith('塔法创想礼盒·二');
+  });
+
+  it('gives the 裁荷 set the Hexia gift boxes, and other items no gift box note', async () => {
+    await detail(furnitureCatalog, '裁荷长沙发');
+    expect(dom.document.body.textContent).toContain('禾夏创想礼盒·一');
+    expect(dom.document.body.textContent).not.toContain('塔法创想礼盒');
+    await detail(furnitureCatalog, '灿烂月亮椅');
+    expect(dom.document.body.textContent).not.toContain('handbook.living.giftBoxNote');
+  });
+
   it('shows a price in its own currency and opens a neighbor', async () => {
     const calls = await detail(clothingCatalog, '露草农服');
     expect(dom.document.body.textContent).toContain('络米电视购1500 络米足迹');

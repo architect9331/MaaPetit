@@ -179,6 +179,7 @@ export default {
       sortProfitDesc: "Crafting profit, high to low",
       facts: "Details",
       howToGet: "How to get it",
+      giftBoxNote: "Gift box sources are compiled by players and not yet officially confirmed.",
       wish: "Want",
       wishPieces: "Want ×{{pieces}}",
       wishAdd: "Add to your wishlist",

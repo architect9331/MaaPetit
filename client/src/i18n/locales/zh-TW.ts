@@ -179,6 +179,7 @@ export default {
       sortProfitDesc: "製作收益從高到低",
       facts: "基本資訊",
       howToGet: "怎麼取得",
+      giftBoxNote: "創想禮盒來源為玩家整理，尚未經官方核實。",
       wish: "想要",
       wishPieces: "想要 ×{{pieces}}",
       wishAdd: "加入願望清單",

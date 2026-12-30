@@ -13,6 +13,7 @@ import {
   DEFAULT_LIVING_FILTERS,
   filterLiving,
   GLENN_WAY,
+  isGiftBoxWay,
   livingGiftReactions,
   livingItemName,
   livingLabel,
@@ -98,6 +99,21 @@ describe('where an item comes from', () => {
     const names = new Set(furnitureCatalog.items.flatMap((item) => Object.keys(item.craft ?? {})).map(furnitureCatalog.materialName));
     const left = [...names].filter((name) => /[\u4e00-\u9fff]/.test(livingMaterialName(name, 'en-US')));
     expect(left).toEqual(['新春红包封面']);
+  });
+
+  it('adds the player-reported gift boxes to the 凉草 and 裁荷 sets, translated and searchable', () => {
+    const tafa = ['塔法创想礼盒·一', '塔法创想礼盒·二', '塔法创想礼盒·三'];
+    const hexia = ['禾夏创想礼盒·一', '禾夏创想礼盒·二', '禾夏创想礼盒·三'];
+    expect(livingWays(byName(furnitureCatalog, '凉草双人沙发'))).toEqual([CRAFT_WAY, '完成相关备忘事项', '每次打开漂流星有1%的概率。', ...tafa]);
+    expect(livingWays(byName(furnitureCatalog, '裁荷长沙发'))).toEqual([CRAFT_WAY, '完成相关备忘事项', '每次打开漂流星有1%的概率。', ...hexia]);
+    // Walls and floors only had the memo task before, and no drifting star.
+    expect(livingWays(byName(furnitureCatalog, '凉草编织地板'))).toEqual([CRAFT_WAY, '完成相关备忘事项', ...tafa]);
+    expect(livingWays(byName(furnitureCatalog, '裁荷地板'))).toEqual([CRAFT_WAY, '完成相关备忘事项', ...hexia]);
+    for (const box of [...tafa, ...hexia]) expect(isGiftBoxWay(box)).toBe(true);
+    for (const way of ['完成相关备忘事项', GLENN_WAY, '开启塔法星海旅行惊喜箱可能获得']) expect(isGiftBoxWay(way)).toBe(false);
+    for (const language of LANGUAGES) {
+      for (const box of [...tafa, ...hexia]) expect(livingLabel(box, language), `${language} ${box}`).not.toBe(box);
+    }
   });
 });
 

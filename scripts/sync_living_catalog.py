@@ -57,6 +57,23 @@ SOURCE: dict[str, Json] = {
     "url": "https://gameta.gg/petit-planet/zh-hans/",
     "note": "Unofficial fan wiki; the game and its assets belong to their owners.",
 }
+# Ways to get a piece that the wiki does not list yet, by set name. Players reported the 凉草 set
+# also comes from the three Taffeh 创想礼盒 and the 裁荷 set from the three Hexia ones; the names are
+# the game's (resource/data/bag_items.json). The wiki has no pages for these labels, so their
+# other-language names follow its words for 创想卡 (Inspo Card / クリエイトカード / 아이디어 카드 /
+# Thẻ Tạo) and 礼盒. Not officially confirmed.
+SET_GIFT_BOXES: dict[str, list[str]] = {
+    "凉草": ["塔法创想礼盒·一", "塔法创想礼盒·二", "塔法创想礼盒·三"],
+    "裁荷": ["禾夏创想礼盒·一", "禾夏创想礼盒·二", "禾夏创想礼盒·三"],
+}
+GIFT_BOX_LABELS: dict[str, dict[str, str]] = {
+    "塔法创想礼盒·一": {"en": "Taffeh Inspo Gift Box I", "zh-TW": "塔法創想禮盒·一", "ja": "タファのクリエイトギフトボックス1", "ko": "타파 아이디어 선물 상자 1", "vi": "Hộp Quà Sáng Tạo Taffeh 1"},
+    "塔法创想礼盒·二": {"en": "Taffeh Inspo Gift Box II", "zh-TW": "塔法創想禮盒·二", "ja": "タファのクリエイトギフトボックス2", "ko": "타파 아이디어 선물 상자 2", "vi": "Hộp Quà Sáng Tạo Taffeh 2"},
+    "塔法创想礼盒·三": {"en": "Taffeh Inspo Gift Box III", "zh-TW": "塔法創想禮盒·三", "ja": "タファのクリエイトギフトボックス3", "ko": "타파 아이디어 선물 상자 3", "vi": "Hộp Quà Sáng Tạo Taffeh 3"},
+    "禾夏创想礼盒·一": {"en": "Hexia Inspo Gift Box I", "zh-TW": "禾夏創想禮盒·一", "ja": "ヘシャのクリエイトギフトボックス1", "ko": "헤샤 아이디어 선물 상자 1", "vi": "Hộp Quà Sáng Tạo Hexia 1"},
+    "禾夏创想礼盒·二": {"en": "Hexia Inspo Gift Box II", "zh-TW": "禾夏創想禮盒·二", "ja": "ヘシャのクリエイトギフトボックス2", "ko": "헤샤 아이디어 선물 상자 2", "vi": "Hộp Quà Sáng Tạo Hexia 2"},
+    "禾夏创想礼盒·三": {"en": "Hexia Inspo Gift Box III", "zh-TW": "禾夏創想禮盒·三", "ja": "ヘシャのクリエイトギフトボックス3", "ko": "헤샤 아이디어 선물 상자 3", "vi": "Hộp Quà Sáng Tạo Hexia 3"},
+}
 
 class _Literal:
     """Reads the object literals of the site's data chunks: quoted or bare keys, template strings,
@@ -336,7 +353,7 @@ def build_furniture(chunks: dict[str, str], ids: Ids) -> tuple[dict[str, Json], 
                 "quality": QUALITIES[text(piece["tag"])], "size": [int(side) if side.is_integer() else side for side in page.size] if page.size else None,
                 "colors": piece["colors"], "materials": list(page.materials), "set": page.set,
                 "dye": bool(piece["dye"]), "sell": page.sell, "glenn": page.glenn, "craft": craft,
-                "sources": list(page.sources),
+                "sources": [*page.sources, *SET_GIFT_BOXES.get(page.set, [])],
             }))
     catalog: dict[str, Json] = {
         "source": SOURCE,
@@ -480,6 +497,9 @@ def main() -> None:
 
     used = catalog_labels(names, furniture, clothing)
     labels = build_labels(chunks, pages)
+    for label, translations in GIFT_BOX_LABELS.items():
+        for locale, translated in translations.items():
+            labels.texts[locale].setdefault(label, translated)
     packs = {locale: {label: texts[label] for label in sorted(used) if label in texts} for locale, texts in labels.texts.items()}
     (LOCALES_OUT / "living.json").write_text(
         json.dumps({"source": SOURCE["url"], "labels": packs}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")

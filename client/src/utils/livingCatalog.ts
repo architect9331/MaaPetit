@@ -83,6 +83,13 @@ export function livingWays(item: LivingItem): string[] {
   return ways.length ? ways : [UNKNOWN_WAY];
 }
 
+/** 玩家整理、还没经官方核实的创想礼盒来源：名字就是游戏里的礼盒名，可以拿去聚合站搜 */
+const GIFT_BOX_WAY = /^(?:塔法|禾夏)创想礼盒·[一二三]$/;
+
+export function isGiftBoxWay(way: string): boolean {
+  return GIFT_BOX_WAY.test(way);
+}
+
 export function createLivingCatalog(id: LivingCatalogId, data: LivingCatalogData, groups: readonly LivingGroup[]): LivingCatalog {
   // 默认顺序：先按大类（和页面上的大类按钮一致），同一类里按游戏的编号
   const groupOrder = new Map(groups.flatMap((group, index) => group.kinds.map((kind) => [kind, index] as const)));

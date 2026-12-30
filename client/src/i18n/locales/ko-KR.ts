@@ -179,6 +179,7 @@ export default {
       sortProfitDesc: "제작 이익 높은 순",
       facts: "기본 정보",
       howToGet: "획득 방법",
+      giftBoxNote: "아이디어 선물 상자 출처는 플레이어가 정리한 정보이며 아직 공식적으로 확인되지 않았습니다.",
       wish: "찜",
       wishPieces: "찜 ×{{pieces}}",
       wishAdd: "찜 목록에 추가",

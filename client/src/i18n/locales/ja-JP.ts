@@ -179,6 +179,7 @@ export default {
       sortProfitDesc: "作成の利益が大きい順",
       facts: "基本情報",
       howToGet: "入手方法",
+      giftBoxNote: "クリエイトギフトボックスの入手先はプレイヤーがまとめた情報で、公式にはまだ確認されていません。",
       wish: "ほしい",
       wishPieces: "ほしい ×{{pieces}}",
       wishAdd: "ウィッシュリストに追加",
