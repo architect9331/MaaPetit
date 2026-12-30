@@ -5,6 +5,8 @@
 //! - D3D11 上下文启用 `ID3D11Multithread::SetMultithreadProtected(true)`；
 //! - 通过 `libloading` 动态加载 `d3dcompiler_47.dll` 编译内嵌 HLSL，零静态链接依赖、零 `.cso` 二进制；
 //! - Win11 24H2（`build >= 26100`，经 `RtlGetVersion` 真实查询）尽力设置 `MinUpdateInterval` 节流至 ~60fps；
+//! - `FrameArrived` 通过 `Arc<LatestFrameSlot<Direct3D11CaptureFrame>>` 持续抽帧仅保留最新一帧，
+//!   并在锁外立即 `Close()` 被顶替的旧帧，防止双/三缓冲帧池在截屏间隔期被旧帧填满饥饿；
 //! - `FrameArrived` 通过 `Arc<EventHandle>` 持有 Win32 事件句柄，杜绝 `Drop` 竞态访问已关闭句柄。
 
 use super::display::{query_window_geometry, WindowGeometry};
@@ -15,7 +17,7 @@ use super::shader::{
 use super::{compute_client_crop_best, strip_bgra_to_bgr, ClientCrop, CROP_ROUNDING_TOLERANCE_PX};
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::{IInspectable, Interface, HRESULT};
 use windows::Foundation::{TimeSpan, TypedEventHandler};
@@ -47,6 +49,7 @@ const FIRST_FRAME_TIMEOUT_MS: u32 = 500;
 const RESIZE_RETRY_TIMEOUT_MS: u32 = 250;
 const STEADY_FRAME_TIMEOUT_MS: u32 = 30;
 const MAX_RESIZE_ATTEMPTS: usize = 2;
+const FRAME_POOL_BUFFERS: i32 = 3;
 const MIN_UPDATE_INTERVAL_60FPS_100NS: i64 = 166_667;
 const WIN11_24H2_BUILD: u32 = 26100;
 
@@ -116,20 +119,94 @@ impl<F: FnOnce()> Drop for MappedResourceGuard<F> {
     }
 }
 
+/// 线程安全的最新帧单槽缓存：新帧到达时顶替旧帧，被顶替的旧帧统一在锁外释放，
+/// 既防止 `Direct3D11CaptureFramePool` 在截屏间隔期被旧帧填满导致画面滞后，
+/// 又避免 `FrameArrived` 与采集线程并发调用 `TryGetNextFrame` 导致帧序错乱。
+struct LatestFrameSlot<T> {
+    inner: Mutex<Option<T>>,
+}
+
+impl<T> LatestFrameSlot<T> {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(None),
+        }
+    }
+
+    fn drain_from<FNext, FClose>(&self, mut next_fn: FNext, mut close_fn: FClose) -> bool
+    where
+        FNext: FnMut() -> Option<T>,
+        FClose: FnMut(T),
+    {
+        let mut got_any = false;
+        let mut to_close = Vec::new();
+        {
+            let mut slot = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            while let Some(next) = next_fn() {
+                got_any = true;
+                if let Some(old) = slot.replace(next) {
+                    to_close.push(old);
+                }
+            }
+        }
+        for old in to_close {
+            close_fn(old);
+        }
+        got_any
+    }
+
+    fn take_latest<FNext, FClose>(&self, mut next_fn: FNext, mut close_fn: FClose) -> Option<T>
+    where
+        FNext: FnMut() -> Option<T>,
+        FClose: FnMut(T),
+    {
+        let mut to_close = Vec::new();
+        let latest = {
+            let mut slot = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cur = slot.take();
+            while let Some(next) = next_fn() {
+                if let Some(old) = cur.replace(next) {
+                    to_close.push(old);
+                }
+            }
+            cur
+        };
+        for old in to_close {
+            close_fn(old);
+        }
+        latest
+    }
+
+    fn clear<FClose>(&self, mut close_fn: FClose)
+    where
+        FClose: FnMut(T),
+    {
+        let old = self.inner.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(frame) = old {
+            close_fn(frame);
+        }
+    }
+}
+
 /// 部分初始化清理守卫：在 `WgcHdrCapturer::new` 任一中途错误或 panic 路径自动注销
-/// `FrameArrived` 并关闭 `session` / `frame_pool`，避免泄漏回调与 `Arc<EventHandle>`。
+/// `FrameArrived`、关闭 `session`、释放暂存帧并关闭 `frame_pool`，避免泄漏回调与缓冲。
 struct WgcInitGuard {
     frame_pool: Option<Direct3D11CaptureFramePool>,
     frame_token: Option<i64>,
     session: Option<GraphicsCaptureSession>,
+    latest_frame: Arc<LatestFrameSlot<Direct3D11CaptureFrame>>,
 }
 
 impl WgcInitGuard {
-    fn new(frame_pool: Direct3D11CaptureFramePool) -> Self {
+    fn new(
+        frame_pool: Direct3D11CaptureFramePool,
+        latest_frame: Arc<LatestFrameSlot<Direct3D11CaptureFrame>>,
+    ) -> Self {
         Self {
             frame_pool: Some(frame_pool),
             frame_token: None,
             session: None,
+            latest_frame,
         }
     }
 
@@ -139,11 +216,19 @@ impl WgcInitGuard {
             .expect("frame_pool present during init")
     }
 
-    fn into_parts(mut self) -> (Direct3D11CaptureFramePool, i64, GraphicsCaptureSession) {
+    fn into_parts(
+        mut self,
+    ) -> (
+        Direct3D11CaptureFramePool,
+        i64,
+        GraphicsCaptureSession,
+        Arc<LatestFrameSlot<Direct3D11CaptureFrame>>,
+    ) {
         let frame_pool = self.frame_pool.take().expect("frame_pool initialized");
         let frame_token = self.frame_token.take().expect("frame_token initialized");
         let session = self.session.take().expect("session initialized");
-        (frame_pool, frame_token, session)
+        let latest_frame = Arc::clone(&self.latest_frame);
+        (frame_pool, frame_token, session, latest_frame)
     }
 }
 
@@ -156,6 +241,9 @@ impl Drop for WgcInitGuard {
             if let Some(session) = self.session.take() {
                 let _ = session.Close();
             }
+            self.latest_frame.clear(|old| {
+                let _ = old.Close();
+            });
             let _ = pool.Close();
         }
     }
@@ -187,6 +275,7 @@ pub struct WgcHdrCapturer {
     session: GraphicsCaptureSession,
     frame_token: i64,
     frame_event: Arc<EventHandle>,
+    latest_frame: Arc<LatestFrameSlot<Direct3D11CaptureFrame>>,
     pool_size: SizeInt32,
     need_initial_wait: bool,
     targets: Option<OutputTargets>,
@@ -231,24 +320,35 @@ impl WgcHdrCapturer {
             return Err(CaptureError::WindowUnavailable("WGC 目标尺寸为空"));
         }
 
-        // 4. 创建 R16G16B16A16Float (FP16) 双缓冲无锁帧池并挂接 Win32 事件
+        // 4. 创建 R16G16B16A16Float (FP16) 三缓冲无锁帧池并挂接 Win32 事件与最新帧单槽
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &winrt_device,
             DirectXPixelFormat::R16G16B16A16Float,
-            2,
+            FRAME_POOL_BUFFERS,
             item_size,
         )
         .map_err(|e| CaptureError::Fatal(format!("CreateFreeThreaded(FP16) 失败: {e}")))?;
-        let mut init_guard = WgcInitGuard::new(frame_pool);
+        let latest_frame = Arc::new(LatestFrameSlot::new());
+        let mut init_guard = WgcInitGuard::new(frame_pool, Arc::clone(&latest_frame));
 
         let raw_ev = unsafe { CreateEventW(None, false, false, None) }
             .map_err(|e| CaptureError::Fatal(format!("CreateEventW 失败: {e}")))?;
         let frame_event = Arc::new(EventHandle(raw_ev));
         let ev_cb = Arc::clone(&frame_event);
+        let slot_cb = Arc::clone(&latest_frame);
         let handler = TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
-            move |_pool, _args| {
-                unsafe {
-                    let _ = SetEvent(ev_cb.0);
+            move |pool, _args| {
+                if let Some(pool) = pool.as_ref() {
+                    if slot_cb.drain_from(
+                        || pool.TryGetNextFrame().ok(),
+                        |old| {
+                            let _ = old.Close();
+                        },
+                    ) {
+                        unsafe {
+                            let _ = SetEvent(ev_cb.0);
+                        }
+                    }
                 }
                 Ok(())
             },
@@ -280,7 +380,7 @@ impl WgcHdrCapturer {
             .StartCapture()
             .map_err(|e| CaptureError::Fatal(format!("StartCapture 失败: {e}")))?;
 
-        let (frame_pool, frame_token, session) = init_guard.into_parts();
+        let (frame_pool, frame_token, session, latest_frame) = init_guard.into_parts();
 
         Ok(Self {
             hwnd,
@@ -294,6 +394,7 @@ impl WgcHdrCapturer {
             session,
             frame_token,
             frame_event,
+            latest_frame,
             pool_size: item_size,
             need_initial_wait: true,
             targets: None,
@@ -389,26 +490,29 @@ impl WgcHdrCapturer {
         }
     }
 
-    /// 排空帧池仅保留最新一帧，旧帧立即 `Close()` 防止双缓冲饥饿。
+    /// 取出回调持续维护的最新帧，同时串行排空帧池内可能刚到达的残留帧，旧帧在锁外立即 `Close()`。
     fn drain_latest_frame(&self) -> Option<Direct3D11CaptureFrame> {
-        let mut latest: Option<Direct3D11CaptureFrame> = None;
-        while let Ok(next) = self.frame_pool.TryGetNextFrame() {
-            if let Some(prev) = latest.replace(next) {
-                let _ = prev.Close();
-            }
-        }
-        latest
+        self.latest_frame.take_latest(
+            || self.frame_pool.TryGetNextFrame().ok(),
+            |old| {
+                let _ = old.Close();
+            },
+        )
     }
 
     fn recreate_pool(&mut self, new_size: SizeInt32) -> Result<(), CaptureError> {
         if new_size.Width <= 0 || new_size.Height <= 0 {
             return Err(CaptureError::WindowUnavailable("重建尺寸无效"));
         }
+        // 在无锁状态下先清空旧尺寸帧再 Recreate，避免占用旧缓冲或与 FrameArrived 竞态死锁。
+        self.latest_frame.clear(|old| {
+            let _ = old.Close();
+        });
         self.frame_pool
             .Recreate(
                 &self.winrt_device,
                 DirectXPixelFormat::R16G16B16A16Float,
-                2,
+                FRAME_POOL_BUFFERS,
                 new_size,
             )
             .map_err(|e| {
@@ -418,6 +522,9 @@ impl WgcHdrCapturer {
                     CaptureError::Transient(format!("Recreate 失败: {e}"))
                 }
             })?;
+        self.latest_frame.clear(|old| {
+            let _ = old.Close();
+        });
         unsafe {
             let _ = ResetEvent(self.frame_event.0);
         }
@@ -612,6 +719,9 @@ impl Drop for WgcHdrCapturer {
         ensure_winrt_mta();
         let _ = self.frame_pool.RemoveFrameArrived(self.frame_token);
         let _ = self.session.Close();
+        self.latest_frame.clear(|old| {
+            let _ = old.Close();
+        });
         let _ = self.frame_pool.Close();
     }
 }
@@ -657,5 +767,37 @@ mod tests {
         }));
         assert!(panicked.is_err());
         assert_eq!(unmap_count.get(), 2);
+    }
+
+    #[test]
+    fn latest_frame_slot_keeps_newest_and_closes_superseded_frames() {
+        let slot = LatestFrameSlot::<u32>::new();
+        let mut closed = Vec::new();
+
+        // 模拟截屏间隔期内连续到达多帧：仅保留最新帧，旧帧立即释放
+        let mut batch1 = [1u32, 2, 3].into_iter();
+        assert!(slot.drain_from(|| batch1.next(), |old| closed.push(old)));
+        assert_eq!(closed, vec![1, 2]);
+
+        // 后续又有新帧到达：顶替上一轮暂存的 3
+        let mut batch2 = [4u32, 5].into_iter();
+        assert!(slot.drain_from(|| batch2.next(), |old| closed.push(old)));
+        assert_eq!(closed, vec![1, 2, 3, 4]);
+
+        // 消费时同时排空池中刚到的 6，顶替 5 并返回 6
+        let mut tail = [6u32].into_iter();
+        assert_eq!(slot.take_latest(|| tail.next(), |old| closed.push(old)), Some(6));
+        assert_eq!(closed, vec![1, 2, 3, 4, 5]);
+
+        // 再次取帧为空
+        let mut empty = std::iter::empty::<u32>();
+        assert_eq!(slot.take_latest(|| empty.next(), |old| closed.push(old)), None);
+
+        // clear 会释放当前暂存帧
+        let mut batch3 = [7u32].into_iter();
+        assert!(slot.drain_from(|| batch3.next(), |old| closed.push(old)));
+        slot.clear(|old| closed.push(old));
+        assert_eq!(closed, vec![1, 2, 3, 4, 5, 7]);
+        assert_eq!(slot.take_latest(|| std::iter::empty().next(), |old| closed.push(old)), None);
     }
 }
