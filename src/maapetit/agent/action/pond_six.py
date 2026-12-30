@@ -1003,6 +1003,9 @@ class SixReel:
     REEL_MEDIAN = 4.38
     PREVIEW_AT = REEL_MEDIAN - 0.58
     PREVIEW_LAST = REEL_MEDIAN - 0.28
+    # The catch toast appears before the game consistently accepts camera
+    # input. Keep scanning frames during the zoom instead of sleeping.
+    TURN_AFTER_TOAST = 0.25
 
     def __init__(self, session):
         self.s = session
@@ -1012,7 +1015,7 @@ class SixReel:
         self.generation = session.adapter.generation
         self.twin = self.r.station.ponds[1] if self.pond.endswith("3") else None
         self.landed = None
-        self.landing_frame = None
+        self.last_turn_frame = None
         self.previous = None
         self.next_scan = 0.0
         self.next_preview = 0.0
@@ -1159,13 +1162,11 @@ class SixReel:
                 return
             # A freshly lifted fish and zooming camera can still be visible.
             self.landed = now
-            self.landing_frame = frame
-            # On the fourth fish a remaining shadow cannot change the route.
-            # Use the next safe reel frame even if the toast window is short.
-            self.next_scan = now if s.limit_reason(pending=1) == "side" else now + 0.15
+            self.last_turn_frame = frame
+            self.next_scan = now + 0.15
             self.next_preview = max(now + 0.15, s.fv.hooked_at + self.PREVIEW_AT)
             return
-        if frame is self.landing_frame or (not self.depart and now < self.next_scan):
+        if frame is self.last_turn_frame or (not self.depart and now < self.next_scan):
             return
         if self.blocked(frame):
             self.clear_count = 0
@@ -1218,18 +1219,23 @@ class SixReel:
             self.depart = True
             self.goal = round(90 * r.ppd)
         if (
-            self.sent == self.goal
+            now - self.landed < self.TURN_AFTER_TOAST
+            or self.sent == self.goal
             or not self.can_continue()
             or 0 not in s.adapter.buttons
         ):
             return
-        # Up to two native camera chunks per capture; the red-line loop
-        # keeps running and the movement keys remain owned by the route.
-        dx = min(2 * TURN_CHUNK, self.goal - self.sent)
+        # One native input per fresh frame. A pair of chunks just 20 ms
+        # apart could lose an entire 14–28 degrees during the catch animation.
+        dx = min(TURN_CHUNK, self.goal - self.sent)
+        self.last_turn_frame = frame
         r.burst(dx)
         self.sent += dx
         self.last_send = time.monotonic()
-        r.event(f"reel_right pond={self.pond} dx={dx} sent={self.sent}/{self.goal}")
+        r.event(
+            f"reel_right pond={self.pond} dx={dx} sent={self.sent}/{self.goal} "
+            f"since_toast={now - self.landed:.3f}"
+        )
         if self.sent == self.goal:
             self.finished = True
 
@@ -3358,7 +3364,7 @@ class SixPatrol(Patrol):
             previous = frame, yaw
         raise Lost("提前转向后镜头仍在摆动，暂停前进")
 
-    def finish_right(self) -> bool:
+    def finish_right(self, crossing: SixRecovery | None = None) -> bool:
         """Return whether movement was released for a stationary correction."""
         plan, self.pending_right = self.pending_right, None
         if plan is None or not plan.sent:
@@ -3390,6 +3396,10 @@ class SixPatrol(Patrol):
         self.event(
             f"finish_right sent={plan.sent}/{plan.goal} quadrant={turn} yaw={a:.2f}"
         )
+        if crossing is not None and not paused and not turn and abs(a) <= 1.3:
+            # Prime from the settled heading. turn() still takes a new frame,
+            # so no input is possible from this pre-departure observation.
+            crossing.crossing_food(im, allow_eat=False)
         self.turn(turn)
         if paused:
             _, residual = self.settled_heading()
@@ -3461,26 +3471,34 @@ class SixPatrol(Patrol):
             self.event("recovery_depart_stationary")
         else:
             self.keep_running()
+        laps = max(0, int(self.params.get("laps", 0)))
+        needs_next = not laps or self.leg + 1 < len(ROUTE) * laps
+        crossing = self.recovery if self.food_watch and dest.double and needs_next else None
+        if crossing is not None and self.food_watch is not None:
+            self.food_watch.discard_portable_sample()
         start = time.monotonic()
         old_frame = self.last
-        corrected = self.finish_right()
+        corrected = self.finish_right(crossing)
         self.check_motion()
         if stationary or corrected:
             if self.recovery is not None:
+                if crossing is not None and self.last is not None and self.last is not old_frame:
+                    crossing.crossing_food(self.last, allow_eat=False)
                 frame = self.recovery.idle_frame()
                 if self.recovery.water_on_right(frame):
                     raise Lost("原地转向后水面仍在右侧，暂停前进")
+                self.last = frame
             self.keep_running()
             start = time.monotonic()
         self.event(f"depart {self.station.name}", f"depart_{self.station.name}")
         moving_at = time.monotonic()
-        laps = max(0, int(self.params.get("laps", 0)))
-        needs_next = not laps or self.leg + 1 < len(ROUTE) * laps
-        crossing = self.recovery if self.food_watch and dest.double and needs_next else None
-        if crossing and self.food_watch is not None:
-            self.food_watch.discard_portable_sample()
-            if self.last is not None and self.last is not old_frame:
-                crossing.crossing_food(self.last, allow_eat=False)
+        if crossing is not None and self.last is not None and self.last is not old_frame:
+            yaw = pair_grid(self.last)
+            if yaw is not None and abs(yaw) <= 1.3:
+                paused = crossing.crossing_food(self.last, allow_eat=True)
+                if paused is not None:
+                    start += paused
+                    crossing = None
         next_food_sample = 0.0
         earliest, deadline = (1.4, 7.5) if dest.double else (0.45, 4.0)
         retry_used = False
@@ -3526,8 +3544,8 @@ class SixPatrol(Patrol):
                 # The straight approach terminates at the water's edge. A
                 # confirmed meal may finish while pressing against that bank.
                 if next_food_sample <= window and elapsed < earliest + 0.25:
-                    next_food_sample = window + 0.10
-                    paused = crossing.crossing_food(frame, allow_eat=window >= 0.06)
+                    next_food_sample = window if window < 0.45 else window + 0.10
+                    paused = crossing.crossing_food(frame, allow_eat=True)
                     if paused is not None:
                         # Exclude only time actually spent with movement released.
                         start += paused

@@ -111,12 +111,21 @@ class TestFishingPreEatRecovery(unittest.TestCase):
             continue_moving=lambda frame: True,
             release_controls=lambda: self.fail("released during a straight crossing"),
         )
+        pressed_at = []
+        original = self.rt.press_key
+
+        def press(*args, **kwargs):
+            pressed_at.append(self.rt.now)
+            return original(*args, **kwargs)
+
+        self.rt.press_key = press
         with patch.object(food_mod, "is_food_bag", return_value=False):
             ok, eaten, _, _ = recover_stamina(
                 self.rt, self.food, "low", policy, self.metrics, lambda frame: frame != "full", optional=True,
             )
         self.assertTrue(ok)
         self.assertGreaterEqual(self.rt.now, 2.5)
+        self.assertEqual(pressed_at, [0.045])
         self.assertEqual(eaten, 1)
         self.assertEqual(self.rt.keys, [VK_Z])
 

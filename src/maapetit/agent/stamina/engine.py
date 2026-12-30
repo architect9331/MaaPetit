@@ -608,6 +608,12 @@ class _SafeEatSession:
                 previous = state
                 if state is not None:
                     wait = self.pre_eat_settle_s
+                    # Only the first tracked crossing has already supplied
+                    # two low readings and an independent fresh food frame.
+                    # Still require two consistent guard frames before input.
+                    if (self.recovery is not None and self.recovery.moving
+                            and attempt_idx == 1 and state == "ready" and not self.sent):
+                        wait = min(wait, 0.045)
                     if strict:
                         wait = min(wait or step_s, window_end - task_time.monotonic())
                     if wait > 0:

@@ -264,6 +264,56 @@ def test_patrol_fishes_six_ponds_and_stops_at_lap_limit(tmp_path, monkeypatch):
     route.adapter.release.assert_called_once()
 
 
+def test_portable_zero_template_can_prime_before_departure(monkeypatch):
+    service, status = portable_fixture(monkeypatch)
+    status.hunger_zero = True
+    monkeypatch.setattr("maapetit.agent.stamina.service.read_digit", lambda *args: None)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    service.runtime.capture.side_effect = lambda: frame.copy()
+    service._eat = Mock(return_value=StaminaReady(frame.copy(), 1))
+    policy = ToolIdlePolicy(continue_moving=lambda _: True, release_controls=Mock())
+    assert service.try_portable_food(frame, policy=policy, allow_eat=False) is None
+    assert service.try_portable_food(frame, policy=policy) is None
+    service._eat.assert_not_called()
+    result = service.try_portable_food(frame.copy(), policy=policy)
+    assert isinstance(result, StaminaReady) and result.eats_added == 1 and not result.released
+    assert service._eat.call_args.kwargs["optional"] is False
+    service.runtime.sleep.assert_not_called()
+    policy.release_controls.assert_not_called()
+
+
+@pytest.mark.parametrize("leg", [1, 3])
+def test_start_long_crossing_checks_food_before_first_travel_wait(tmp_path, monkeypatch, leg):
+    s, recovery = recovery_fixture(tmp_path)
+    route = s.route
+    route.leg = leg
+    route.hold_generation = route.adapter.generation
+    route.adapter.held = {87, 160}
+    route.movement = {87, 160}
+    route.recovery = recovery
+    route.food_watch = s.food_watch = Mock()
+    route.pending_right = NS(leg=leg, generation=route.adapter.generation, sent=1694, goal=1694, last_send=0)
+    frame = route.rt.capture()
+    first, second = frame.copy(), frame.copy()
+    route.rt.capture.side_effect = [first, second]
+    route.verify = Mock(return_value=False)
+    recovery.water_on_right = Mock(return_value=False)
+    monkeypatch.setattr(six, "pair_grid", lambda img: 0.1)
+    seen = []
+
+    def sample(img, *, allow_eat):
+        assert route.adapter.held == {87, 160}
+        seen.append((img is first, img is second, allow_eat))
+        return 0.0 if allow_eat else None
+
+    recovery.crossing_food = sample
+    route.adapter.wait.side_effect = TaskStopped("end of departure")
+    with pytest.raises(TaskStopped, match="end of departure"):
+        route.advance()
+    assert seen == [(True, False, False), (False, True, True)]
+    route.food_watch.discard_portable_sample.assert_called_once()
+
+
 def test_travel_food_requires_distinct_frames_and_shared_recovery(monkeypatch):
     service, _ = portable_fixture(monkeypatch)
     release = Mock()
@@ -903,7 +953,8 @@ def test_recovered_departure_stops_movement_during_turn_and_needs_fresh_hits(tmp
         nonlocal now
         now += 0.6
 
-    def turn():
+    def turn(crossing):
+        assert crossing is None
         assert not route.adapter.held
 
     def verify(station, frame):
@@ -1116,18 +1167,19 @@ def test_unconfirmed_meal_keeps_moving_without_food_input(monkeypatch, issue):
     assert service.runtime.capture.call_count <= 3
 
 
-@pytest.mark.parametrize("blocked", ["none", "friend", "popup", "target", "stopped"])
-def test_fourth_fish_uses_next_safe_reel_frame(tmp_path, monkeypatch, blocked):
+@pytest.mark.parametrize("pond", ["A1", "B1"])
+@pytest.mark.parametrize("blocked", ["none", "friend", "popup", "target", "stopped", "idle", "red_line"])
+def test_fourth_fish_waits_for_zoom_and_turns_once_per_frame(tmp_path, monkeypatch, blocked, pond):
     route = make_route(tmp_path)
-    route.ppd = 18
+    route.ppd = 18.82437748792797
     route.burst = Mock()
     s = six.SixFishing.__new__(six.SixFishing)
     s.route, s.rt, s.adapter = route, route.rt, route.adapter
-    s.pond = "B1"
-    s.side_key, s.side_start, s.visit_start = ("B", 2), 0, 3
+    s.pond = pond
+    s.side_key, s.side_start, s.visit_start = (pond[0], 2), 0, 3
     s.count = NS(catches=3)
     s.fv = Mock(hooked_at=0)
-    s.fv.detect_red_line.return_value = None
+    s.fv.detect_red_line.return_value = True if blocked == "red_line" else None
     s.dialog = Mock()
     s.dialog.detect.return_value = None
     s.adapter.buttons = {0}
@@ -1135,20 +1187,31 @@ def test_fourth_fish_uses_next_safe_reel_frame(tmp_path, monkeypatch, blocked):
     s.stop.timed_stop.return_value = None
     s.stop.policy.effective_target_catches = 4 if blocked == "target" else 0
     s.rt.stopped = blocked == "stopped"
-    monkeypatch.setattr(six, "time", NS(monotonic=lambda: 2.0))
-    monkeypatch.setattr(six.fv, "is_idle_hud", lambda *a: False)
+    now = 2.0
+    monkeypatch.setattr(six, "time", NS(monotonic=lambda: now))
+    monkeypatch.setattr(six.fv, "is_idle_hud", lambda *a: blocked == "idle" and now >= 2.2)
     monkeypatch.setattr(six.fv, "score_catch_toast_frame", lambda frame: 1)
     monkeypatch.setattr(six.fv, "is_friend_catch_toast", lambda frame: blocked == "friend")
     monkeypatch.setattr(six.fv, "has_fishing_blocking_popup_cue", lambda frame: blocked == "popup")
     reel = six.SixReel(s)
     first = s.rt.capture()
     reel(first)
+    for now in (2.08, 2.16, 2.24):
+        reel(first.copy())
+    now = 2.3
     reel(first)
     route.burst.assert_not_called()
-    reel(s.rt.capture().copy())
+    for i in range(10):
+        now = 2.3 + 0.09 * i
+        frame = first.copy()
+        reel(frame)
+        reel(frame)
+        if blocked == "none":
+            assert route.burst.call_count == min(i + 1, 7)
     if blocked == "none":
-        route.burst.assert_called_once()
-        assert reel.depart and reel.sent > 0
+        assert [call.args[0] for call in route.burst.call_args_list] == [260] * 6 + [134]
+        assert reel.depart and reel.sent == reel.goal == 1694
+        assert reel.finished
     else:
         route.burst.assert_not_called()
 

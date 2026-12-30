@@ -96,6 +96,10 @@ class StaminaService:
             self.portable.sample = None
             return None
         digit = read_digit(frame, key, vision.horizontal_scale(), status.hunger_zero)
+        # The digit outline can disappear against textured water. On a
+        # crossing the zero template still supplies an independent low reading.
+        if policy.continue_moving is not None and digit is None and status.hunger_zero:
+            digit = 0
         if not self.portable.confirmed(frame, digit, now) or not allow_eat:
             return None
         self.portable.sample = None
@@ -117,8 +121,9 @@ class StaminaService:
         # observation. On a tracked crossing a skipped meal must not stop travel.
         fresh = frame
         optional = False
-        for delay in (0.08, 0.09, 0.10):
-            self.runtime.sleep(delay)
+        for delay in (0.0 if moving is not None else 0.08, 0.09, 0.10):
+            if delay:
+                self.runtime.sleep(delay)
             if self.runtime.stopped:
                 return StaminaStopped(fresh)
             previous, fresh = fresh, self.runtime.capture()
