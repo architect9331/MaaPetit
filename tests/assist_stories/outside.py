@@ -552,6 +552,31 @@ def log_and_statistics():
     }
 
 
+def label_window():
+    from maapetit.agent.action.assist.kinds import labels
+
+    class Window:
+        interval = 0.20
+
+        def __init__(self, info, pairs):
+            self.pairs = pairs
+
+        def start(self):
+            playing().note("overlay", "pairs" if self.pairs else "labels")
+
+        def check(self):
+            pass
+
+        def submit(self, frame):
+            if frame is not None:
+                playing().note("label frame", frame.shape[:2])
+
+        def close(self):
+            playing().note("overlay", "closed")
+
+    return {labels.make_labels: Window}
+
+
 def window_and_keyboard():
     from maapetit.agent import mouse_guard
     from maapetit.agent.daily import runtime
@@ -565,7 +590,7 @@ def window_and_keyboard():
 
 ALL = (
     a_dialogue, a_prompt, running_and_jumping, tongs_and_net, fishing, eating, the_rhythm_challenge, stove_and_workbench, footprints_and_album,
-    the_fertilizer_page, the_ledgers, log_and_statistics, window_and_keyboard,
+    the_fertilizer_page, the_ledgers, log_and_statistics, window_and_keyboard, label_window,
 )
 
 

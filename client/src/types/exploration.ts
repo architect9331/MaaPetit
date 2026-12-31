@@ -61,6 +61,20 @@ const allAgentFeatures = [
     defaultValue: false,
   },
   {
+    key: 'AssistItemLabels',
+    category: 'activity' as ExplorationCategory,
+    label: '物品名浮窗',
+    description: '在岛建和背包显示物品名，Ctrl+F 查找，格连商店显示记录的数量。',
+    defaultValue: false,
+  },
+  {
+    key: 'AssistFlowerPairs',
+    category: 'activity' as ExplorationCategory,
+    label: '花卉杂交助手',
+    description: '同时开启物品名浮窗，按 Ctrl+D 在 MaaPetit 查看配对。先翻看背包花种，再看岛建植物。',
+    defaultValue: false,
+  },
+  {
     key: 'AssistHarvestStats',
     category: 'activity' as ExplorationCategory,
     label: '常驻收获统计',
@@ -114,8 +128,10 @@ const allAgentFeatures = [
 // Wayland controllers cannot verify a foreground mouse click. Preserve the saved
 // preference when a configuration is opened on a different platform.
 export const canObserveFertilizer = typeof window === 'undefined' || !isTauri() || !isLinuxOS();
+export const canLabelItems = typeof window !== 'undefined' && isTauri() && isWindowsOS();
 export const agentExplorationFeatures = allAgentFeatures.filter(
-  feature => feature.key !== 'AssistFertilizerReminder' || canObserveFertilizer,
+  feature => (feature.key !== 'AssistFertilizerReminder' || canObserveFertilizer)
+    && (canLabelItems || (feature.key !== 'AssistItemLabels' && feature.key !== 'AssistFlowerPairs')),
 );
 
 // Desktop-only preference. Do not send a timer or a mute flag to the MaaFramework pipeline.

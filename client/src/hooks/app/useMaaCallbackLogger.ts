@@ -9,6 +9,7 @@ import { maaService, type MaaCallbackDetails } from '@/services/maaService';
 import type { AppState } from '@/stores/types';
 import { useAppStore } from '@/stores/appStore';
 import { useDailyChecklistStore } from '@/records/dailyChecklist/store';
+import { consumeLabelLines } from '@/services/itemLabels';
 import { EXPLORATION_INSTANCE_ID } from '@/types/exploration';
 import { loggers } from '@/utils/logger';
 import i18n, { getInterfaceLangKey } from '@/i18n';
@@ -765,6 +766,10 @@ export function useMaaAgentLogger() {
 
     const handleAgentOutput = (instanceId: string, _stream: string, line: string) => {
       if (cancelled) return;
+      if (instanceId === EXPLORATION_INSTANCE_ID) {
+        line = consumeLabelLines(line);
+        if (!line) return;
+      }
 
       const state = ensureAgentFloodState(instanceId);
       const now = Date.now();

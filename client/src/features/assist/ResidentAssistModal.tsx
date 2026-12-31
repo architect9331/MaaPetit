@@ -16,6 +16,8 @@ import {
   Bug,
   ChevronsUp,
   ClipboardList,
+  Tags,
+  Flower2,
   Compass,
   CookingPot,
   Fish,
@@ -44,6 +46,7 @@ import {
 } from '@/services/explorationService';
 import {
   canObserveFertilizer,
+  canLabelItems,
   canRemindStarOrder,
   defaultStarOrderOptions,
   starOrderPrices,
@@ -78,6 +81,10 @@ export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistFishing', category: 'activity', icon: Fish },
   { key: 'AssistAutoCatch', category: 'activity', icon: Shell },
   { key: 'AssistAutoBug', category: 'activity', icon: Bug },
+  ...(canLabelItems ? [
+    { key: 'AssistItemLabels' as const, category: 'activity' as const, icon: Tags },
+    { key: 'AssistFlowerPairs' as const, category: 'activity' as const, icon: Flower2 },
+  ] : []),
   { key: 'AssistHarvestStats', category: 'activity', icon: ClipboardList },
   { key: 'AssistRhythm', category: 'activity', icon: Music },
   { key: 'AssistCooking', category: 'activity', icon: CookingPot },
