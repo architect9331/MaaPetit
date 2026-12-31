@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "sections": {
+    "ingredients": {
+      "items": {
+        "30161": [
+          7
+        ]
+      },
+      "source": "manual",
+      "updated_at": "2026-12-26T00:25:41Z"
+    }
+  },
+  "updated_at": "2026-12-26T00:25:41Z"
+}

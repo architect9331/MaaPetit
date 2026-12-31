@@ -8,8 +8,8 @@ import {
   AUTOPLAY_PULSE_MS,
   buildInstrumentPlayback,
   instrumentPlaybackParams,
-} from '../src/utils/music/instrumentPlayback';
-import type { RhythmAnalysis, TileHit, TileId, TilePlan } from '../src/utils/music/types';
+} from '../src/features/mini-games/music/core/instrumentPlayback';
+import type { RhythmAnalysis, TileHit, TileId, TilePlan } from '../src/features/mini-games/music/core/types';
 
 function hit(tileId: TileId, overrides: Partial<TileHit> = {}): TileHit {
   return {

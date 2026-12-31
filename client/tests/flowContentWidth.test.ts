@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
-const taskItem = readFileSync(new URL('../src/components/task-item/TaskDetailPanel.tsx', import.meta.url), 'utf8');
-const addTaskPanel = readFileSync(new URL('../src/components/AddTaskPanel.tsx', import.meta.url), 'utf8');
-const taskList = readFileSync(new URL('../src/components/TaskList.tsx', import.meta.url), 'utf8');
-const logsPanel = readFileSync(new URL('../src/components/LogsPanel.tsx', import.meta.url), 'utf8');
+const taskItem = readFileSync(new URL('../src/features/tasks/task-item/TaskDetailPanel.tsx', import.meta.url), 'utf8');
+const addTaskPanel = readFileSync(new URL('../src/features/tasks/AddTaskPanel.tsx', import.meta.url), 'utf8');
+const taskList = readFileSync(new URL('../src/features/tasks/TaskList.tsx', import.meta.url), 'utf8');
+const logsPanel = readFileSync(new URL('../src/features/tasks/LogsPanel.tsx', import.meta.url), 'utf8');
 const workspace = readFileSync(
-  new URL('../src/components/shell/DesktopMainWorkspace.tsx', import.meta.url),
+  new URL('../src/features/tasks/TasksPage.tsx', import.meta.url),
   'utf8',
 );
 

@@ -1,0 +1,15 @@
+export default {
+  names: {
+    backpack: '가방 기록',
+    cooking: '요리 기록',
+    ingredient_groups: '재료 그룹',
+    marks: '수집 표시',
+    neighbors: '이웃 기록',
+    wishlist: '찜 목록',
+  },
+  reading: '{{record}} 불러오는 중…',
+  unread: '{{record}}: 지금은 읽을 수 없습니다. 이 페이지를 다시 열어 보세요.',
+  unsaved: '{{record}}: 저장하지 못했습니다. 방금 변경한 내용은 저장되지 않았습니다.',
+  leftOut: '{{record}}: 읽지 못한 항목이 {{count}}개 있어 표시하지 않았습니다. 파일에는 그대로 남아 있습니다.',
+  ingredientsDamaged: '저장된 식재료: 읽을 수 없습니다. 조리대에서 재고를 끝까지 스캔하면 복구됩니다.',
+};

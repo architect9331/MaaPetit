@@ -73,6 +73,15 @@ class PondFishing(ABC):
         self.strategy = lake.resolve_inland_cast_strategy(
             params.get("cast_strategy", "flick_cast")
         )
+        self.screenshot_dir = None
+        self.mask_screenshot_uid = params.get("radiant_screenshot_mask_uid") is not False
+        if params.get("auto_radiant_screenshot") is True:
+            try:
+                self.screenshot_dir = lake.radiant_screenshot_dir(
+                    params.get("radiant_screenshot_dir")
+                )
+            except (ValueError, RuntimeError):
+                rt.log("焕彩截图目录无效，本次不保存截图。")
         self.seg = self.water_segmenter()
         fish = lake.get_fish_detector()
         if not (self.seg and self.seg.ready and fish and fish.ready):
@@ -381,6 +390,9 @@ class PondFishing(ABC):
             footprints_state=self.footprints,
             sampler=self.sampler,
             cast_strategy_key=self.strategy.key,
+            screenshot_dir=self.screenshot_dir,
+            mask_screenshot_uid=self.mask_screenshot_uid,
+            radiant_route=self.patrol_name,
         )
 
     def visit(self, pond):

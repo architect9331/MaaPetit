@@ -385,6 +385,7 @@ impl Reservation {
                 stop: Default::default(),
             };
             runtime.task_run_state = Default::default();
+            runtime.sessions.clear();
             runtime.remaining_segments = 0;
             runtime.segment_tasks = Default::default();
             runtime.privileged_task_ids.clear();

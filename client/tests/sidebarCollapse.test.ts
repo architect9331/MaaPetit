@@ -2,6 +2,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { PAGES } from '@/components/shell/pages';
+import { GAME_ICONS } from '@/assets/gameIcons';
 
 const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
 const indexCss = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
@@ -40,13 +42,12 @@ const LOCALE_FILES = ['zh-CN', 'en-US', 'zh-TW', 'ja-JP', 'ko-KR'] as const;
 
 describe('Galactic Bazaar navigation', () => {
   it('places the local minigames icon immediately below assist and opens its own page', () => {
-    const pages = [...sidebar.matchAll(/page: '([^']+)'/g)].map(match => match[1]);
+    const pages = Object.keys(PAGES);
     const index = pages.indexOf('assist');
     expect(pages.slice(index, index + 3)).toEqual(['assist', 'minigames', 'album']);
-    expect(sidebar).toContain('iconSrc: GAME_ICONS.minigames');
-    expect(appShell).toContain('<MiniGamesPage');
-    expect(readFileSync(join(SRC_DIR, 'components/ResidentAssistModal.tsx'), 'utf8')).not.toContain('StoryAuctionPanel');
-    expect(readFileSync(join(SRC_DIR, 'components/MiniGamesPage.tsx'), 'utf8')).toContain('<StoryAuctionPanel');
+    expect(PAGES.minigames.icon).toBe(GAME_ICONS.minigames);
+    expect(readFileSync(join(SRC_DIR, 'features/assist/ResidentAssistModal.tsx'), 'utf8')).not.toContain('StoryAuctionPanel');
+    expect(readFileSync(join(SRC_DIR, 'features/mini-games/MiniGamesPage.tsx'), 'utf8')).toContain('<StoryAuctionPanel');
   });
 });
 
@@ -194,7 +195,7 @@ describe('desktop navigation collapse', () => {
 
   it('asks the navigation indicator to visit entries in their rendered order', () => {
     expect(sidebar).toMatch(
-      /<SelectionIndicator\s+containerRef={asideRef}\s+activeKey={currentPage === 'music' \? 'minigames' : currentPage}\s+variant="nav"\s+traverseOrdered\s+\/>/s,
+      /<SelectionIndicator\s+containerRef={asideRef}\s+activeKey={currentPage}\s+variant="nav"\s+traverseOrdered\s+\/>/s,
     );
   });
 

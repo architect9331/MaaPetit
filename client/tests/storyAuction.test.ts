@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { StoryAuctionPanel } from '@/modules/storyAuction';
-import { PromptCard } from '@/modules/storyAuction/components/PromptCard';
-import { storyPrompt } from '@/modules/storyAuction/prompt';
-import { parseStories } from '@/modules/storyAuction/core/parser';
-import { selectStory } from '@/modules/storyAuction/core/queue';
-import { useStory } from '@/modules/storyAuction/store';
-import * as storyStore from '@/modules/storyAuction/store';
-import { translations } from '@/modules/storyAuction/locales';
-import { autoTranslations } from '@/modules/storyAuction/locales/auto';
-import { validTiming } from '@/modules/storyAuction/services/automation';
+import { StoryAuctionPanel } from '@/features/mini-games/storyAuction/StoryAuctionPanel';
+import { PromptCard } from '@/features/mini-games/storyAuction/components/PromptCard';
+import { storyPrompt } from '@/features/mini-games/storyAuction/prompt';
+import { parseStories } from '@/features/mini-games/storyAuction/core/parser';
+import { selectStory } from '@/features/mini-games/storyAuction/core/queue';
+import { useStory } from '@/features/mini-games/storyAuction/store';
+import * as storyStore from '@/features/mini-games/storyAuction/store';
+import { translations } from '@/features/mini-games/storyAuction/locales';
+import { autoTranslations } from '@/features/mini-games/storyAuction/locales/auto';
+import { validTiming } from '@/features/mini-games/storyAuction/services/automation';
 
 const native = vi.hoisted(() => ({
   register: vi.fn(),

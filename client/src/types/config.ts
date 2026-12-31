@@ -2,6 +2,8 @@
 
 import type { ActionConfig, OptionValue } from './interface';
 import type { AccentColor, CustomAccent } from '@/themes/types';
+import type { AggregatorSource } from '@/catalog/aggregatorSource';
+import type { GameServer } from '@/catalog/gameClock';
 
 export const DEFAULT_MAX_LOGS_PER_INSTANCE = 500;
 
@@ -107,39 +109,8 @@ export interface RecentlyClosedInstance {
 // MirrorChyan 更新频道
 export type UpdateChannel = 'stable' | 'beta';
 
-// Shared by the game clock, task statistics and community market.
-export const GAME_SERVERS = ['cn', 'asia', 'us', 'eu', 'cht'] as const;
-export type GameServer = typeof GAME_SERVERS[number];
-
-// Fixed UTC offsets from the in-game Weather Clock, independent of host DST.
-export const SERVER_UTC_HOURS: Record<GameServer, number> = {
-  cn: 8, asia: 8, us: -5, eu: 1, cht: 8,
-};
-
-// Use UTC accessors on this shifted date to read the game's wall clock.
-export function toServerDate(ms: number, server: GameServer = 'cn'): Date {
-  return new Date(ms + SERVER_UTC_HOURS[server] * 3_600_000);
-}
-
-export function parseGameServer(value: unknown): GameServer | undefined {
-  return GAME_SERVERS.find((server) => server === value);
-}
-
-// Market providers are a consequence of the game server, never a second preference.
-export type AggregatorSource = 'cn' | `gameta_${Exclude<GameServer, 'cn'>}`;
-
-export function marketSource(server: GameServer = 'cn'): AggregatorSource {
-  return server === 'cn' ? 'cn' : `gameta_${server}`;
-}
-
-export const AGGREGATOR_SOURCES = GAME_SERVERS.map(marketSource);
-
-export function serverForSource(source: unknown): GameServer {
-  return GAME_SERVERS.find(server => marketSource(server) === source) ?? 'cn';
-}
-
-// 截图帧率类型
-export type ScreenshotFrameRate = 'unlimited' | '5' | '1' | '0.2' | '0.033';
+// The servers of the game and their clocks are in the catalog. They are passed on here to those who import them by this name.
+export { parseGameServer, toServerDate, type GameServer } from '@/catalog/gameClock';
 
 // MirrorChyan 设置
 //
@@ -423,6 +394,15 @@ export const defaultExternalNotificationSettings = {
 /** Windows HDR 画面兼容采集模式（仅影响助手内部采集，不修改系统或游戏 HDR）。 */
 export type HdrCaptureMode = 'auto' | 'force' | 'off';
 
+export function normalizeHdrCaptureMode(raw: unknown): HdrCaptureMode {
+  return raw === 'force' || raw === 'off' ? raw : 'auto';
+}
+
+export function clampHdrBrightness(raw: unknown): number {
+  const num = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 100;
+  return Math.max(50, Math.min(150, num));
+}
+
 /** 钓鱼悬浮窗位置预设（custom 表示用户自由拖动后的自定义偏移） */
 export type FishingOverlayPosition =
   | 'top-right'
@@ -509,6 +489,91 @@ export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   islandRareCatchToast: true,
 };
 
+const VALID_OVERLAY_POSITIONS: readonly FishingOverlayPosition[] = [
+  'top-right',
+  'top-left',
+  'bottom-right',
+  'bottom-left',
+  'top-center',
+  'bottom-center',
+  'custom',
+];
+
+const VALID_ISLAND_THEMES = ['dark', 'light', 'aurora', 'system'] as const;
+const VALID_ISLAND_COLLAPSE_MODES = ['pinned-header', 'auto-dot', 'hover-only', 'never'] as const;
+
+export function normalizeFishingOverlaySettings(
+  raw?: Partial<FishingOverlaySettings> | null,
+): FishingOverlaySettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...defaultFishingOverlaySettings };
+  }
+  const hasLegacyConfig = Object.keys(raw).length > 0;
+  const uiMode: FishingOverlaySettings['uiMode'] =
+    raw.uiMode === 'classic' || raw.uiMode === 'dynamic-island'
+      ? raw.uiMode
+      : hasLegacyConfig
+        ? 'classic'
+        : defaultFishingOverlaySettings.uiMode;
+  const position = VALID_OVERLAY_POSITIONS.includes(raw.position as FishingOverlayPosition)
+    ? (raw.position as FishingOverlayPosition)
+    : defaultFishingOverlaySettings.position;
+  const showMode = raw.showMode === 'always' ? 'always' : 'fishing';
+  const placementMode: FishingOverlaySettings['placementMode'] =
+    raw.placementMode === 'desktop' ? 'desktop' : 'game';
+  const rawOpacity = Number(raw.opacity);
+  const opacity = Number.isFinite(rawOpacity)
+    ? Math.max(45, Math.min(95, Math.round(rawOpacity)))
+    : defaultFishingOverlaySettings.opacity;
+  const customX =
+    typeof raw.customX === 'number' && Number.isFinite(raw.customX) ? Math.round(raw.customX) : undefined;
+  const customY =
+    typeof raw.customY === 'number' && Number.isFinite(raw.customY) ? Math.round(raw.customY) : undefined;
+  const desktopCustomX =
+    typeof raw.desktopCustomX === 'number' && Number.isFinite(raw.desktopCustomX)
+      ? Math.round(raw.desktopCustomX)
+      : undefined;
+  const desktopCustomY =
+    typeof raw.desktopCustomY === 'number' && Number.isFinite(raw.desktopCustomY)
+      ? Math.round(raw.desktopCustomY)
+      : undefined;
+  const islandTheme = (VALID_ISLAND_THEMES as readonly string[]).includes(raw.islandTheme ?? '')
+    ? (raw.islandTheme as FishingOverlaySettings['islandTheme'])
+    : defaultFishingOverlaySettings.islandTheme;
+  const islandCollapseMode = (VALID_ISLAND_COLLAPSE_MODES as readonly string[]).includes(
+    raw.islandCollapseMode ?? '',
+  )
+    ? (raw.islandCollapseMode as FishingOverlaySettings['islandCollapseMode'])
+    : defaultFishingOverlaySettings.islandCollapseMode;
+  const rawAutoCollapse = Number(raw.islandAutoCollapseSec);
+  const islandAutoCollapseSec = Number.isFinite(rawAutoCollapse)
+    ? Math.max(5, Math.min(120, Math.round(rawAutoCollapse)))
+    : defaultFishingOverlaySettings.islandAutoCollapseSec;
+
+  return {
+    enabled: Boolean(raw.enabled),
+    showMode,
+    placementMode,
+    position,
+    ...(customX !== undefined ? { customX } : {}),
+    ...(customY !== undefined ? { customY } : {}),
+    ...(desktopCustomX !== undefined ? { desktopCustomX } : {}),
+    ...(desktopCustomY !== undefined ? { desktopCustomY } : {}),
+    collapsed: Boolean(raw.collapsed),
+    clickThroughLocked: Boolean(raw.clickThroughLocked),
+    antiCapture: raw.antiCapture !== false,
+    opacity,
+    uiMode,
+    islandScene: raw.islandScene === 'fish' || raw.islandScene === 'insect' || raw.islandScene === 'shore'
+      ? raw.islandScene : 'auto',
+    islandTheme,
+    islandCollapseMode,
+    islandAutoCollapseSec,
+    islandAutoExpandOnFishing: raw.islandAutoExpandOnFishing === true,
+    islandRareCatchToast: raw.islandRareCatchToast !== false,
+  };
+}
+
 /** 置顶仅在当前会话生效，点击穿透与手动不透明度是本机偏好。 */
 export interface WindowPinSettings {
   enabled: boolean;
@@ -522,12 +587,35 @@ export const defaultWindowPinSettings: WindowPinSettings = {
   clickThrough: false,
 };
 
+export function normalizeWindowPinSettings(raw?: Partial<WindowPinSettings> | null): WindowPinSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...defaultWindowPinSettings };
+  }
+  const rawOpacity = raw.opacity;
+  const opacity = typeof rawOpacity === 'number' && Number.isFinite(rawOpacity)
+    ? Math.max(40, Math.min(100, Math.round(rawOpacity)))
+    : undefined;
+
+  return {
+    enabled: Boolean(raw.enabled),
+    opacity,
+    clickThrough:
+      raw.clickThrough === undefined
+        ? defaultWindowPinSettings.clickThrough
+        : Boolean(raw.clickThrough),
+  };
+}
+
 export function pinnedOpacity({ opacity, clickThrough }: WindowPinSettings): number {
   return opacity ?? (clickThrough ? 80 : 100);
 }
 
-// 应用设置
+/**
+ * 应用设置：每一项叫什么、是什么意思。文件里没有时算什么，读出来怎么用，写在 `stores/settings.ts` 的两张清单里。
+ * 加一项就两边各加一行，漏了一边类型检查会说。
+ */
 export interface AppSettings {
+  /** 常驻辅助打开了哪些功能，和星愿订单提醒的选项 */
   exploration?: import('./exploration').ExplorationSettings;
   /** 辅助功能开关状态；游戏关闭时保留，重新连接后自动运行 */
   explorationEnabled?: boolean;
@@ -540,7 +628,7 @@ export interface AppSettings {
   backgroundBlur?: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete?: boolean;
-  /** 是否按游戏 UID 分账号隔离钓鱼与收获统计（默认 true；关闭后统一写入默认记录） */
+  /** 是否按游戏 UID 分账号隔离钓鱼与收获统计（默认 true；关闭后统一写入默认记录，不再识别 UID） */
   multiAccountStats?: boolean;
   /** 每个实例最多保留的日志条数（超出自动丢弃最旧的） */
   maxLogsPerInstance?: number;
@@ -550,8 +638,9 @@ export interface AppSettings {
   logRetentionConfigured?: boolean;
   lastLogCleanupAt?: number;
   lastCacheCleanupAt?: number;
-  windowSize?: WindowSize;
+  windowSize?: WindowSize; // 窗口大小
   windowPosition?: WindowPosition; // 窗口位置
+  /** 更新设置。完整 CDK / PAT 只存在于操作系统凭据库，这里仅保留非敏感元数据 */
   mirrorChyan?: MirrorChyanSettings;
   proxy?: ProxySettings; // 代理设置
   showOptionPreview?: boolean; // 是否在任务列表显示选项预览
@@ -559,8 +648,6 @@ export interface AppSettings {
   interfaceMotionEnabled?: boolean;
   sidePanelExpanded?: boolean; // 右侧面板是否展开（连接+截图）
   connectionPanelExpanded?: boolean; // 连接设置卡片是否展开
-  screenshotPanelExpanded?: boolean; // 实时截图卡片是否展开
-  screenshotFrameRate?: ScreenshotFrameRate; // 实时截图帧率
   welcomeShownHash?: string; // 已显示过的 welcome 内容 hash，用于判断内容变化时重新弹窗
   rightPanelWidth?: number; // 右侧面板宽度
   rightPanelCollapsed?: boolean; // 右侧面板是否折叠
@@ -571,13 +658,14 @@ export interface AppSettings {
   preflightAcks?: string[]; // 运行前检查中选择不再提示的项目
   externalNotification?: ExternalNotificationSettings; // 外部通知设置（多渠道 + 投递条件）
   hotkeys?: HotkeySettings; // 快捷键设置
-  minimap?: import('../windows/minimapTypes').MinimapSettings;
+  minimap?: import('./minimap').MinimapSettings; // 独立透明悬浮小地图
   tcpCompatMode?: boolean; // 通信兼容模式，强制使用 TCP 而非 IPC
   webServerEnabled?: boolean; // Web 服务器是否启用（默认 false，重启生效）
   allowLanHttp?: boolean; // 已确认通过明文 HTTP 允许局域网访问（绑定 0.0.0.0，重启生效）
   webServerPort?: number; // Web 服务器监听端口（默认 12701，重启生效）
   minimizeToTray?: boolean; // 关闭时最小化到托盘（默认 false）
-  releaseWindowWhenIdle?: boolean; // 没有任务时断开游戏窗口，开始任务时再连接（默认 true）
+  /** 没有任务时断开游戏窗口，开始任务时再连接（默认 true）：一直捕获画面会让游戏在显示鼠标的界面掉帧 */
+  releaseWindowWhenIdle?: boolean;
   autoStartInstanceId?: string; // 启动后自动执行的实例 ID（为空或 undefined 表示不自动执行）
   autoRunOnLaunch?: boolean; // 非开机自启动的手动启动场景下，是否也自动执行选定的实例（默认 false）
   autoStartRemovedInstanceName?: string; // 被删除的自动执行配置名称（用于提示用户）
@@ -603,6 +691,7 @@ export interface AppSettings {
   debugOverlay?: DebugOverlaySettings;
   /** Legacy import only. */
   aggregatorSource?: AggregatorSource;
+  /** 玩的是哪个区服：游戏里的一天从什么时候开始，社区市场看哪边的数据，都跟着它 */
   gameServer?: GameServer;
 }
 
@@ -644,9 +733,6 @@ export function normalizeAutoUpdateInterval(minutes: number | undefined): number
   return AUTO_UPDATE_INTERVALS.includes(minutes as typeof AUTO_UPDATE_INTERVALS[number]) ? minutes! : 30;
 }
 
-// 默认截图帧率
-export const defaultScreenshotFrameRate: ScreenshotFrameRate = '1';
-
 // 添加任务面板高度约束
 export const addTaskPanelHeightMin = 100;
 export const addTaskPanelHeightMax = 600;
@@ -674,30 +760,11 @@ export const defaultHotkeySettings: HotkeySettings = {
   toggleDialogue: 'F9',
 };
 
-// 默认配置
+// 默认配置。没写的设置算什么，见 stores/settings.ts
 export const defaultConfig: MxuConfig = {
   version: '1.0',
   instances: [],
-  settings: {
-    theme: 'system',
-    accentColor: defaultAccentColor,
-    language: 'system',
-    confirmBeforeDelete: false,
-    multiAccountStats: true,
-    interfaceMotionEnabled: true,
-    maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
-    autoClearLogsOnLaunch: true,
-    logRetentionDays: 7,
-    logRetentionConfigured: false,
-    lastLogCleanupAt: 0,
-    lastCacheCleanupAt: 0,
-    windowSize: defaultWindowSize,
-    mirrorChyan: defaultMirrorChyanSettings,
-    gameServer: 'cn',
-    helpImproveSoftware: true,
-    helpImproveUsageTelemetry: true,
-    helpImproveCoastalSamples: true,
-  },
+  settings: { theme: 'system', language: 'system', mirrorChyan: defaultMirrorChyanSettings },
 };
 
 /**

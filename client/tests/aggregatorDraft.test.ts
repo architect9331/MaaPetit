@@ -18,19 +18,21 @@ vi.mock('react-i18next', async () => {
   const { default: i18n } = await import('@/i18n');
   return { useTranslation: () => ({ t: i18n.t.bind(i18n), i18n }) };
 });
-import type { AggregatorChannel, AggregatorIdentity } from '../src/market/contract';
-import {
-  PUBLISH_DRAFT_STORAGE_KEY, buildPublishDraftIfDirty, clearPublishDraft, hasUnsavedPublishDraft,
-  loadPublishDraft, resolvePublishDraftIdentity, retainUnsentVegetableRows, savePublishDraft,
-} from '../src/components/aggregator/aggregatorDraft';
-import { FEATURED_FLOWER_TYPES } from '../src/components/aggregator/aggregatorUtils';
+import type { AggregatorIdentity } from '@/records/aggregator';
+import { FEATURED_FLOWER_TYPES, type AggregatorChannel } from '@/catalog/listing';
+import { buildPublishDraftIfDirty, hasUnsavedPublishDraft, resolvePublishDraftIdentity, retainUnsentVegetableRows, type PublishDraft } from '@/records/aggregator';
+import { keepPublishDraft, savedPublishDraft } from '@/records/aggregator/store';
 import cn from '../src/i18n/locales/zh-CN';
 import tw from '../src/i18n/locales/zh-TW';
 import en from '../src/i18n/locales/en-US';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
-import { AggregatorDialog } from '../src/components/aggregator/AggregatorDialog';
+import { AggregatorDialog } from '../src/features/aggregator/AggregatorDialog';
 
+const PUBLISH_DRAFT_STORAGE_KEY = 'maapetit.aggregator.publishDrafts.v1';
+/** Whatever a form may hold */
+const savePublishDraft = (channel: AggregatorChannel, draft: unknown) => keepPublishDraft(channel, draft as PublishDraft);
+const clearPublishDraft = (channel: AggregatorChannel) => keepPublishDraft(channel, null);
 const saved: AggregatorIdentity = { starCode: 'AB12CD34', authorName: 'Saved', authorUid: '123456789' };
 let storage: Map<string, string>;
 function useStorage() {
@@ -113,8 +115,8 @@ describe('R96 storage and recovery', () => {
       consignment: { consignments: [{ itemName: 'wood', itemCount: '2' }] }, wanted: { itemName: 'stone', itemCount: '1', post: '' },
     };
     for (const channel of Object.keys(data) as AggregatorChannel[]) savePublishDraft(channel, data[channel]);
-    for (const channel of Object.keys(data) as AggregatorChannel[]) expect(loadPublishDraft(channel)?.channel).toBe(channel);
-    clearPublishDraft('shop'); expect(loadPublishDraft('shop')).toBeNull(); expect(loadPublishDraft('wanted')).not.toBeNull();
+    for (const channel of Object.keys(data) as AggregatorChannel[]) expect(savedPublishDraft(channel)?.channel).toBe(channel);
+    clearPublishDraft('shop'); expect(savedPublishDraft('shop')).toBeNull(); expect(savedPublishDraft('wanted')).not.toBeNull();
   });
   it('uses the latest saved identity for a content-only restored draft', () => {
     useStorage();
@@ -122,44 +124,44 @@ describe('R96 storage and recovery', () => {
     expect('identity' in draft && draft.identity).toBeFalsy();
     savePublishDraft('shop', draft);
     const later = { starCode: 'CD34EF56', authorName: 'Latest', authorUid: '987654321' };
-    expect(resolvePublishDraftIdentity(loadPublishDraft('shop'), later)).toEqual(later);
+    expect(resolvePublishDraftIdentity(savedPublishDraft('shop'), later)).toEqual(later);
     savePublishDraft('shop', { names: 'pear', identity: { ...saved, authorName: 'Edited' } });
-    expect(resolvePublishDraftIdentity(loadPublishDraft('shop'), later).authorName).toBe('Edited');
+    expect(resolvePublishDraftIdentity(savedPublishDraft('shop'), later).authorName).toBe('Edited');
   });
   it('preserves an intentionally cleared identity draft even when every identity field is empty', () => {
     useStorage();
     const cleared = { starCode: '', authorName: '', authorUid: '' };
     expect(hasUnsavedPublishDraft('shop', { names: '', identity: cleared }, saved)).toBe(true);
     savePublishDraft('shop', buildPublishDraftIfDirty('shop', { names: '', identity: cleared }, saved));
-    expect(loadPublishDraft('shop')).toMatchObject({ channel: 'shop', names: '', identity: cleared });
-    expect(resolvePublishDraftIdentity(loadPublishDraft('shop'), saved)).toEqual(cleared);
+    expect(savedPublishDraft('shop')).toMatchObject({ channel: 'shop', names: '', identity: cleared });
+    expect(resolvePublishDraftIdentity(savedPublishDraft('shop'), saved)).toEqual(cleared);
     const goods = { consignments: [{ itemName: '', itemCount: '1' }], identity: cleared };
     expect(hasUnsavedPublishDraft('consignment', goods, saved)).toBe(true);
     savePublishDraft('consignment', buildPublishDraftIfDirty('consignment', goods, saved));
-    expect(loadPublishDraft('consignment')).toMatchObject({ identity: cleared });
+    expect(savedPublishDraft('consignment')).toMatchObject({ identity: cleared });
   });
   it('clears storage when empty and safely ignores corrupt, prototype and throwing storage', () => {
-    useStorage(); storage.set(PUBLISH_DRAFT_STORAGE_KEY, '{broken'); expect(loadPublishDraft('shop')).toBeNull();
+    useStorage(); storage.set(PUBLISH_DRAFT_STORAGE_KEY, '{broken'); expect(savedPublishDraft('shop')).toBeNull();
     storage.set(PUBLISH_DRAFT_STORAGE_KEY, '{"__proto__":{"polluted":true},"shop":{"names":"pear"}}');
-    expect(loadPublishDraft('shop')).toBeNull(); expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+    expect(savedPublishDraft('shop')).toBeNull(); expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
     savePublishDraft('shop', { names: 'pear' }); clearPublishDraft('shop'); expect(storage.has(PUBLISH_DRAFT_STORAGE_KEY)).toBe(false);
     vi.stubGlobal('localStorage', { getItem: () => { throw Error('denied'); }, setItem: () => { throw Error('full'); }, removeItem: () => { throw Error('denied'); } });
-    expect(() => loadPublishDraft('wanted')).not.toThrow(); expect(() => savePublishDraft('shop', { names: 'pear' })).not.toThrow(); expect(() => clearPublishDraft('shop')).not.toThrow();
+    expect(() => savedPublishDraft('wanted')).not.toThrow(); expect(() => savePublishDraft('shop', { names: 'pear' })).not.toThrow(); expect(() => clearPublishDraft('shop')).not.toThrow();
   });
   it('sanitizes length, row count, crop and flower enumerations and counts', () => {
     useStorage();
     savePublishDraft('shop', { names: 'x'.repeat(5000), identity: { starCode: 'ab-12cd34', authorName: 'n'.repeat(40), authorUid: '123456789012' } });
-    expect(loadPublishDraft('shop')).toMatchObject({ names: 'x'.repeat(4000), identity: { starCode: 'AB12CD34', authorName: 'n'.repeat(30), authorUid: '123456789' } });
+    expect(savedPublishDraft('shop')).toMatchObject({ names: 'x'.repeat(4000), identity: { starCode: 'AB12CD34', authorName: 'n'.repeat(30), authorUid: '123456789' } });
     savePublishDraft('vegetable_price', { vegetables: Array.from({ length: 55 }, (_, i) => ({ ...saved, gameUid: saved.authorUid, cropName: i ? '小麦' : '__proto__', price: '6'.repeat(50), note: 'n'.repeat(600) })) });
-    const vegetables = loadPublishDraft('vegetable_price');
+    const vegetables = savedPublishDraft('vegetable_price');
     expect(vegetables?.channel === 'vegetable_price' && vegetables.vegetables).toHaveLength(50);
     if (vegetables?.channel === 'vegetable_price') expect(vegetables.vegetables[0]).toMatchObject({ cropName: '小麦', price: '6'.repeat(32), note: 'n'.repeat(500) });
     savePublishDraft('featured_flower', { flowers: [{ flower: 'invalid', starCode: saved.starCode }] });
-    expect(loadPublishDraft('featured_flower')).toMatchObject({ flowers: [{ flower: FEATURED_FLOWER_TYPES[0], starCode: saved.starCode }] });
+    expect(savedPublishDraft('featured_flower')).toMatchObject({ flowers: [{ flower: FEATURED_FLOWER_TYPES[0], starCode: saved.starCode }] });
     savePublishDraft('consignment', { consignments: [{ itemName: 'x'.repeat(120), itemCount: '2'.repeat(20) }] });
-    expect(loadPublishDraft('consignment')).toMatchObject({ consignments: [{ itemName: 'x'.repeat(100), itemCount: '2'.repeat(16) }] });
+    expect(savedPublishDraft('consignment')).toMatchObject({ consignments: [{ itemName: 'x'.repeat(100), itemCount: '2'.repeat(16) }] });
     savePublishDraft('wanted', { itemName: 'x'.repeat(120), itemCount: '', post: 'p'.repeat(2100), identity: saved });
-    expect(loadPublishDraft('wanted')).toMatchObject({ itemName: 'x'.repeat(100), itemCount: '', post: 'p'.repeat(2048) });
+    expect(savedPublishDraft('wanted')).toMatchObject({ itemName: 'x'.repeat(100), itemCount: '', post: 'p'.repeat(2048) });
   });
   it('retains the unsent vegetable rows after partial completion', () => {
     const rows = [6, 12, 18].map((price, i) => ({ starCode: saved.starCode, authorName: saved.authorName, gameUid: saved.authorUid, cropName: '小麦', price: String(price), note: String(i) }));
@@ -172,7 +174,7 @@ describe('R96 storage and recovery', () => {
     const oldIdentity: AggregatorIdentity = { starCode: 'AB12CD34', authorName: 'Saved', authorUid: '111111111' };
     const original = { starCode: oldIdentity.starCode, authorName: oldIdentity.authorName, gameUid: oldIdentity.authorUid, cropName: '小麦', price: '12', note: '' };
     savePublishDraft('vegetable_price', buildPublishDraftIfDirty('vegetable_price', { vegetables: [original] }, oldIdentity));
-    const recovered = loadPublishDraft('vegetable_price');
+    const recovered = savedPublishDraft('vegetable_price');
     expect(recovered?.channel).toBe('vegetable_price');
     if (!recovered || recovered.channel !== 'vegetable_price') throw new Error('vegetable draft was not restored');
     expect(Object.keys(recovered.vegetables[0]).sort()).toEqual(['authorName', 'cropName', 'gameUid', 'note', 'price', 'starCode']);

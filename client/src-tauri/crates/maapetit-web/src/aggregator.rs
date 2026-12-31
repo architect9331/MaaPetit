@@ -10,7 +10,7 @@ fn aggregator_http_error(error: AggregatorError) -> axum::response::Response {
         .into_response()
 }
 pub(super) async fn aggregator_fetch(
-    axum::Extension(lease): axum::Extension<session::Lease>,
+    lease: session::Lease,
     State(state): State<WebState>,
     payload: Result<Json<AggregatorFetchRequest>, axum::extract::rejection::JsonRejection>,
 ) -> axum::response::Response {
@@ -26,7 +26,7 @@ pub(super) async fn aggregator_fetch(
         Err(e) => aggregator_http_error(e),
     }
 }
-pub(super) async fn aggregator_status(State(state): State<WebState>) -> impl IntoResponse {
+pub(super) async fn aggregator_status(State(state): State<Host>) -> impl IntoResponse {
     Json(state.aggregator.status().await)
 }
 #[derive(serde::Deserialize)]
@@ -55,7 +55,7 @@ pub(super) async fn aggregator_icon(
     }
 }
 pub(super) async fn aggregator_mutate(
-    axum::Extension(lease): axum::Extension<session::Lease>,
+    lease: session::Lease,
     State(state): State<WebState>,
     headers: HeaderMap,
     payload: Result<Json<AggregatorMutateRequest>, axum::extract::rejection::JsonRejection>,
@@ -71,7 +71,7 @@ pub(super) async fn aggregator_mutate(
     }
 }
 pub(super) async fn aggregator_prepare(
-    axum::Extension(lease): axum::Extension<session::Lease>,
+    lease: session::Lease,
     headers: HeaderMap,
     Json(legacy): Json<publication::Snapshot>,
 ) -> axum::response::Response {
@@ -161,7 +161,7 @@ pub(super) struct AggregatorClearRequest {
     endpoint: Option<String>,
 }
 pub(super) async fn aggregator_clear(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
     let endpoint = if body.is_empty() {

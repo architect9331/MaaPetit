@@ -1,5 +1,6 @@
 """Keep offline collection independent of the native AgentServer transport."""
 from importlib.util import find_spec
+import locale
 from unittest.mock import create_autospec
 
 import pytest
@@ -39,4 +40,13 @@ def isolated_clock_root(tmp_path_factory):
     root = tmp_path_factory.mktemp("game-clock")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(clock, "app_root", lambda: root)
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def speaks_chinese():
+    """What the program says does not go by the computer that the tests run on: those of GitHub speak English. A test about another language says so."""
+    real = locale.getlocale
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(locale, "getlocale", lambda category=locale.LC_CTYPE: ("zh_CN", "UTF-8") if category == locale.LC_CTYPE else real(category))
         yield

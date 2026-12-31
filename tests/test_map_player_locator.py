@@ -549,3 +549,211 @@ def test_reprobe_player_on_map_uses_pure_cv_white_arrow_fallback_without_ocr() -
     assert anchor.swipes_used == 1
     assert anchor.yaw_known
     assert abs((anchor.yaw_deg - 90.0 + 180.0) % 360.0 - 180.0) <= 18.0
+
+
+def test_plan_pan_direction_bounds_min_zoom_and_damps_reversals() -> None:
+    """zoom=0.0 离屏拉回/盲扫时长受控防乒乓，且所有缩放层级均启用反转阻尼。"""
+    from maapetit.agent.navigation.map_player_locator import (
+        MapPlayerDetection,
+        MapPlayerLocateFrameResult,
+        MapWhiteArrowInfo,
+        plan_pan_direction,
+    )
+
+    off_det = MapPlayerDetection(
+        state=MapPlayerLocateState.OFF_SCREEN,
+        player_pos=(1160.0, 320.0),
+        white_arrow=MapWhiteArrowInfo(
+            bbox=(1170, 305, 30, 30),
+            centroid=(1185.0, 320.0),
+            direction_vec=(1.0, 0.0),
+            direction_angle_deg=0.0,
+            cardinal_direction="east",
+            area=260,
+            solidity=0.85,
+            stroke_ratio=0.45,
+            confidence=0.9,
+        ),
+        confidence=0.9,
+    )
+    off_res = MapPlayerLocateFrameResult(
+        state=MapPlayerLocateState.OFF_SCREEN,
+        primary=off_det,
+        all_detections=(off_det,),
+        candidate_plate_count=0,
+        frame_width=1280,
+        frame_height=720,
+    )
+    d_same, h_same, reason_same = plan_pan_direction(off_res, zoomed_max=False, last_dir="east")
+    d_rev, h_rev, _ = plan_pan_direction(off_res, zoomed_max=False, last_dir="west")
+    assert d_same == "east" and d_rev == "east"
+    assert reason_same == "pull_off_screen"
+    assert h_same <= 230
+    assert h_rev <= int(round(h_same * 0.65))
+
+    nf_res = MapPlayerLocateFrameResult(
+        state=MapPlayerLocateState.NOT_FOUND,
+        primary=None,
+        all_detections=(),
+        candidate_plate_count=0,
+        frame_width=1280,
+        frame_height=720,
+    )
+    d_mem, h_mem, reason_mem = plan_pan_direction(
+        nf_res,
+        zoomed_max=False,
+        not_found_step=0,
+        last_offscreen_dir="west",
+    )
+    assert d_mem == "west"
+    assert reason_mem == "not_found_memory_continue"
+    assert h_mem <= 240
+
+
+def test_closed_loop_remembers_last_offscreen_dir_across_transient_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """离屏追寻途中短暂滑入遮挡变为 NOT_FOUND 时，应沿记忆方向续追而非重头盲扫。"""
+    monkeypatch.setattr(_bn, "_is_map_open", lambda _rt, _frame: True)
+    scale = 720.0 / 1080.0
+
+    f_off = _blank_map(1280, 720)
+    _draw_off_screen_marker(f_off, 210, 310, arrow_offset=(-48, 0), arrow_angle_deg=180.0, scale=scale)
+    cv2.rectangle(f_off, (260, 140), (540, 420), (140, 180, 110), -1)
+
+    f_occluded = _blank_map(1280, 720)
+    cv2.rectangle(f_occluded, (420, 140), (700, 420), (140, 180, 110), -1)
+
+    f_center = _blank_map(1280, 720)
+    cv2.rectangle(f_center, (100, 140), (380, 420), (140, 180, 110), -1)
+    _draw_in_view_player(f_center, 640, 302, facing_screen_deg=-90.0, scale=scale)
+
+    rt = _FakeRuntime([f_off, f_off, f_occluded, f_occluded, f_center, f_center])
+    summary = locate_player_on_map_closed_loop(rt, max_steps=6, settle_s=0.0)
+    assert summary.succeeded
+    assert summary.final_state == MapPlayerLocateState.IN_VIEW
+    # 两步按键都应保持向西（VK_A = 0x41），未因中间遮挡帧重置为盲扫向南。
+    downs = [vk for kind, vk in rt.controller.events if kind == "down"]
+    assert downs == [0x41, 0x41]
+
+
+def test_snow_background_bidirectional_orange_and_nameplate_recovery() -> None:
+    """纯白雪地泛光吞没铭牌白底并压低橙箭头饱和度至 S~130 时，双向兜底须零漏检且找回 nameplate_bbox。"""
+    # 模拟冬季纯白高光雪地 (BGR ≈ 238, 244, 240)
+    snow_frame = np.full((720, 1280, 3), (238, 244, 240), dtype=np.uint8)
+    scale = 720.0 / 1080.0
+    # 绘制深棕描边文字铭牌（紧邻纯白雪地会粘连进 cream_mask 导致正向铭牌通道漏检）
+    _draw_nameplate(snow_frame, 640, 326, scale=scale)
+    # 绘制雪地泛光下饱和度略降的亮橙色箭头 (BGR=(115, 168, 246) -> H≈15, S≈136, V=246, Lab_a≈144)
+    _draw_triangle(
+        snow_frame,
+        (640.0, 372.0),
+        90.0,
+        tip_len=14.0 * scale,
+        base_half=11.0 * scale,
+        fill_bgr=(115, 168, 246),
+    )
+    res = locate_map_player(snow_frame)
+    assert res.state == MapPlayerLocateState.IN_VIEW
+    assert res.primary is not None
+    assert res.primary.orange_arrow is not None
+    assert res.primary.nameplate_bbox is not None
+    assert math.hypot(res.primary.player_pos[0] - 640.0, res.primary.player_pos[1] - 360.0) <= 22.0
+
+
+def test_north_facing_occluded_arrow_falls_back_to_nameplate() -> None:
+    """zoom=0.0 角色面朝正北导致橙箭头完全被头顶铭牌遮挡时，仍须借铭牌识别 IN_VIEW 而非误报 NOT_FOUND。"""
+    frame = _blank_map(1280, 720)
+    scale = 720.0 / 1080.0
+    # 仅绘制玩家头顶深描边铭牌，不绘制橙色箭头（模拟朝北 100% 遮挡）
+    _draw_nameplate(frame, 320, 340, scale=scale)
+    res = locate_map_player(frame)
+    assert res.state == MapPlayerLocateState.IN_VIEW
+    assert res.primary is not None
+    assert res.primary.source == "nameplate_only_arrow_occluded"
+    assert res.primary.nameplate_bbox is not None
+    assert abs(res.primary.player_pos[0] - 320.0) <= 12.0
+
+
+def test_north_facing_on_bright_snow_detects_nameplate_without_orange_arrow() -> None:
+    """纯白高光雪地 + 角色朝北遮死橙箭头（0 橙像素）时，深描边孤岛通道仍须精准检出铭牌并进入 IN_VIEW。"""
+    snow_frame = np.full((720, 1280, 3), (236, 243, 240), dtype=np.uint8)
+    scale = 720.0 / 1080.0
+    _draw_nameplate(snow_frame, 440, 326, scale=scale)
+    res = locate_map_player(snow_frame)
+    assert res.state == MapPlayerLocateState.IN_VIEW
+    assert res.primary is not None
+    assert res.primary.nameplate_bbox is not None
+    assert abs(res.primary.player_pos[0] - 440.0) <= 12.0
+
+
+@pytest.mark.parametrize(
+    ("screen_deg", "expected_compass"),
+    [
+        (-45.0, 45.0),
+        (135.0, 225.0),
+    ],
+)
+def test_16x10_normalized_frame_desquashes_position_heading_ocr_and_closed_loop(
+    monkeypatch: pytest.MonkeyPatch,
+    screen_deg: float,
+    expected_compass: float,
+) -> None:
+    """16:10 全屏原始帧经 parse_game_frame 归一化（vertical_scale=0.90）后，去纵向压扁须还原精确坐标、斜向航向与 OCR ROI。"""
+    from maapetit.agent.game_view import DisplayProfile, parse_game_frame
+
+    raw_16x10 = _blank_map(1920, 1200)
+    # 16:10 MatchWidth 下 UI 与 1920x1080 同像素尺度 (scale=1.0)
+    raw_px, raw_py = 960, 540
+    _draw_in_view_player(raw_16x10, raw_px, raw_py, facing_screen_deg=screen_deg, scale=1.0)
+    # 底部 HUD 友邻栏放入干扰橙箭头（必须被纵向适配后的 HUD 排除区屏蔽）
+    _draw_in_view_player(raw_16x10, 960, 1080, facing_screen_deg=-90.0, scale=1.0, with_nameplate=False)
+
+    vp, _ = parse_game_frame(raw_16x10, DisplayProfile.FULLSCREEN)
+    assert vp.horizontal_scale == pytest.approx(1.0, abs=1e-6)
+    assert vp.vertical_scale == pytest.approx(0.90, abs=1e-6)
+    norm_720 = vp.normalize(raw_16x10)
+    assert norm_720.shape == (720, 1280, 3)
+
+    expected_nx = raw_px * (1280.0 / 1920.0)
+    expected_ny = raw_py * (720.0 / 1200.0)
+
+    seen_rois: list[tuple[int, int, int, int]] = []
+
+    def _fake_ocr(img: np.ndarray, roi: tuple[int, int, int, int]) -> str:
+        assert img.shape == (720, 1280, 3)
+        seen_rois.append(roi)
+        return "Sonder"
+
+    res = locate_map_player(
+        norm_720,
+        target_name="Sonder",
+        ocr_reader=_fake_ocr,
+        horizontal_scale=vp.horizontal_scale,
+        vertical_scale=vp.vertical_scale,
+    )
+    assert res.state == MapPlayerLocateState.IN_VIEW
+    assert res.primary is not None
+    assert res.primary.source == "nameplate_anchor"
+    assert res.primary.orange_arrow is not None
+    assert res.primary.name_text == "Sonder"
+    assert abs(res.primary.player_pos[0] - expected_nx) <= 22.0
+    assert abs(res.primary.player_pos[1] - expected_ny) <= 22.0
+    diff = abs((res.primary.orange_arrow.compass_heading_deg - expected_compass + 180.0) % 360.0 - 180.0)
+    assert diff <= 16.0
+    assert seen_rois
+    # OCR ROI 必须已映射回 1280x720 归一化坐标系
+    rx, ry, rw, rh = seen_rois[0]
+    assert 0 <= rx < 1280 and 0 <= ry < 720 and ry + rh <= 720
+    assert abs((ry + rh * 0.5) - (expected_ny - 47.0 * (720.0 / 1080.0) * vp.vertical_scale)) <= 16.0
+
+    # 闭环入口自动从 runtime.frame_viewport 读取 vertical_scale 并定位成功
+    monkeypatch.setattr(_bn, "_is_map_open", lambda _rt, _frame: True)
+    rt = _FakeRuntime([norm_720, norm_720])
+    rt.frame_viewport = vp  # type: ignore[attr-defined]
+    summary = locate_player_on_map_closed_loop(rt, max_steps=3, settle_s=0.0)
+    assert summary.succeeded
+    assert summary.final_state == MapPlayerLocateState.IN_VIEW
+    assert summary.detection is not None
+    assert abs(summary.detection.player_pos[0] - expected_nx) <= 22.0
+    assert abs(summary.detection.player_pos[1] - expected_ny) <= 22.0

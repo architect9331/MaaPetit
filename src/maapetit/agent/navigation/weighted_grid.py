@@ -25,7 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from maapetit.agent.img_types import F32Array, MaskBool, U8Array
-from .jump_edges import STEP_DOWN_FREE, WALK_STEP_TOL, HeightTerrain
+from .jump_edges import JUMP_RULES_VERSION, STEP_DOWN_FREE, WALK_STEP_TOL, HeightTerrain, rebuild_terrain_jumps
 from .terrain_cost import (   # noqa: F401  再导出：下游一直从这里导入这些名字
     TERRAIN_BRIDGE, TERRAIN_BUILDING, TERRAIN_CLIFF_1, TERRAIN_CLIFF_HIGH,
     TERRAIN_FLAT, TERRAIN_RIVER_NARROW, TERRAIN_TREE_TRUNK, TERRAIN_WATER_DEEP,
@@ -86,6 +86,7 @@ class _SearchCache:
     terrain: HeightTerrain | None
     steps: tuple[tuple[int, int, int, memoryview], ...]
     los: bytearray
+    walkable: bytearray
     height_view: memoryview | None
     reach: _ReachIndex | None = None
     reach_failed: bool = False
@@ -215,6 +216,8 @@ class WeightedTraversableGrid:
             terrain_code = data["terrain_code"].astype(np.uint8)
             raw_meta = bytes(data["meta_json"].tolist()).decode("utf-8") if "meta_json" in data else "{}"
             terrain = HeightTerrain.from_npz(data) if "terrain_height" in data else None
+        if terrain is not None and terrain.rules_version != JUMP_RULES_VERSION:
+            terrain = rebuild_terrain_jumps(terrain, np.isfinite(cost))
         header = json.loads(raw_meta) if raw_meta else {}
         orig = header.get("origin_px", [0.0, 0.0])
         return cls(
@@ -324,10 +327,11 @@ def _search_cache(grid: WeightedTraversableGrid) -> _SearchCache:
         padded[1 : gh + 1, 1 : gw + 1] = tab
         steps.append((dy * pw + dx, dy, dx, memoryview(padded.reshape(-1))))
     los = (walk & (grid.jump_mask == 0) & (cost <= 1.05)).reshape(-1).tobytes()
+    walk_bytes = walk.reshape(-1).tobytes()
     hv = None
     if height is not None:
         hv = memoryview(np.ascontiguousarray(height, dtype=np.float32).reshape(-1))
-    cache = _SearchCache(cost, grid.terrain, tuple(steps), bytearray(los), hv)
+    cache = _SearchCache(cost, grid.terrain, tuple(steps), bytearray(los), bytearray(walk_bytes), hv)
     grid._cache = cache
     return cache
 
@@ -435,9 +439,12 @@ def _reach_index(grid: WeightedTraversableGrid, cache: _SearchCache) -> "_ReachI
         cols.append(idx[ys + dy, xs + dx])
     jumps = grid.terrain.jumps if grid.terrain is not None else None
     if jumps is not None and jumps.edges:
-        n_j = len(jumps.edges)
-        rows.append(np.fromiter((int(u) for u, _v in jumps.edges), dtype=np.int32, count=n_j))
-        cols.append(np.fromiter((int(v) for _u, v in jumps.edges), dtype=np.int32, count=n_j))
+        walk_flat = walk.reshape(-1)
+        valid_j = [(int(u_j), int(v_j)) for u_j, v_j in jumps.edges if walk_flat[int(u_j)] and walk_flat[int(v_j)]]
+        if valid_j:
+            n_j = len(valid_j)
+            rows.append(np.fromiter((u_j for u_j, _v in valid_j), dtype=np.int32, count=n_j))
+            cols.append(np.fromiter((v_j for _u, v_j in valid_j), dtype=np.int32, count=n_j))
     u = np.concatenate(rows) if rows else np.empty(0, dtype=np.int32)
     v = np.concatenate(cols) if cols else np.empty(0, dtype=np.int32)
     labels = _tarjan_scc_csr(gh * gw, u, v)
@@ -478,14 +485,21 @@ def _has_flat_los(
     cache = _search_cache(grid)
     los, hview = cache.los, cache.height_view
     gw = grid.shape[1]
+    if blocked and abs(a[0] - b[0]) <= 1 and abs(a[1] - b[1]) <= 1 and (a, b) in blocked:
+        return False
     cells = _supercover_cells(a, b)
     prev_h: float | None = None
     for idx, (gx, gy) in enumerate(cells):
         u = gy * gw + gx
         if not los[u]:
             return False
-        if idx > 0 and (cells[idx - 1], (gx, gy)) in blocked:
-            return False
+        if blocked and idx > 0:
+            # supercover 在对角步进时会插入两个正交拐角格，需检查近邻 3 步内全部 8-邻接有向边，
+            # 防止抽稀把绕开的已封禁斜边直接拉直穿回。
+            for prev_i in range(max(0, idx - 3), idx):
+                px_c, py_c = cells[prev_i]
+                if abs(px_c - gx) <= 1 and abs(py_c - gy) <= 1 and ((px_c, py_c), (gx, gy)) in blocked:
+                    return False
         # 抽稀不能跨台阶：直线每格都得在同一高程级（未知高度不断链，否则 NaN 会抛空空隙）。
         if hview is not None:
             cur_h = float(hview[u])
@@ -564,6 +578,7 @@ def weighted_astar_plan(
     octile = _AB_OCTILE
     octile_k = _SQRT2 - 1.0
     steps = cache.steps
+    walk_flat = cache.walkable
     sq_dx0, sq_dy0 = sg[0] - gx, sg[1] - gy
     heap: list[tuple[float, float, int]] = [(_octile_heur(sq_dx0, sq_dy0, octile, octile_k), 0.0, si)]
     push, pop = heapq.heappush, heapq.heappop
@@ -598,10 +613,14 @@ def weighted_astar_plan(
                     h = math.hypot(bx + dc, by + dr)
                 push(heap, (nxt_g + h, nxt_g, v))
         if grid.terrain is not None and grid.terrain.jumps is not None:
-            # 台阶/跨缝跳边：弹出节点后追加（游戏无耐力无冷却，可连续使用）
+            # 台阶/跨缝跳边：弹出节点后追加（游戏无耐力无冷却，可连续使用），同时复查落点当前可走性与临时封边。
             for v_idx, v_cost, _kind in grid.terrain.jumps.successors((py - 1) * gw + px - 1):
+                if not walk_flat[v_idx]:
+                    continue
                 v = (v_idx // gw + 1) * pw + v_idx % gw + 1
                 if closed[v]:
+                    continue
+                if near_blocked is not None and v in near_blocked:
                     continue
                 nxt_g = cur_g + v_cost
                 if nxt_g < g[v]:
@@ -656,5 +675,6 @@ __all__ = [
     "TERRAIN_BRIDGE", "TERRAIN_BUILDING", "TERRAIN_CLIFF_1", "TERRAIN_CLIFF_HIGH",
     "TERRAIN_FLAT", "TERRAIN_RIVER_NARROW", "TERRAIN_TREE_TRUNK", "TERRAIN_WATER_DEEP",
     "HardMaskConfig", "SEA_HEIGHT_M", "WeightedPath", "WeightedTraversableGrid", "WeightedWaypoint",
-    "apply_hard_mask", "build_weighted_grid_from_panorama", "choose_tree_approach_point", "weighted_astar_plan",
+    "apply_hard_mask", "build_weighted_grid_from_panorama",
+    "choose_tree_approach_point", "weighted_astar_plan",
 ]

@@ -26,7 +26,7 @@ import {
   isFishLocationFiltered,
   type FishLocationFilter,
 } from '@/utils/fishingSpeciesHabitat';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 
 export interface FishingSpeciesRankingCardProps {
   items: FishRankingItem[];

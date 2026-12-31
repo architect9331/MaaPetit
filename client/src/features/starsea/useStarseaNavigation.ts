@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { creatureById } from '@/utils/handbookCreatures';
-import { isletById, isletsForCreature, regions, starMaps, type Islet } from '@/utils/handbookStarsea';
+import { creatureById } from '@/catalog/handbookCreatures';
+import { isletById, isletsForCreature, regions, starMaps, type Islet } from '@/catalog/handbookStarsea';
 
 export type StarView = 'map' | 'grid' | 'list';
 

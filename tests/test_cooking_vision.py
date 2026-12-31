@@ -1,4 +1,4 @@
-"""Offline unit tests for resident cooking assist vision (`agent/cooking_vision.py`)."""
+"""Offline unit tests for resident cooking assist vision (`agent/cooking/vision`)."""
 from __future__ import annotations
 
 import json
@@ -10,14 +10,13 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from maapetit.agent.cooking_vision import (
+from maapetit.agent.cooking.after_start import CookingSkipController
+from maapetit.agent.cooking.vision import CookingVision, normalize_cook_max_quality
+from maapetit.agent.cooking.vision.slots import (
     SLOT_SWATCH_BLUE_BGR,
     SLOT_SWATCH_GOLD_BGR,
     SLOT_SWATCH_NORMAL_BGR,
     SLOT_SWATCH_PURPLE_BGR,
-    CookingSkipController,
-    CookingVision,
-    normalize_cook_max_quality,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -681,7 +680,7 @@ class TestCookingVision(unittest.TestCase):
         #    while keeping the cooking-menu gate armed for the next dish.
         for menu_frame in (f_menu_enabled, f_menu_disabled):
             ctrl = CookingSkipController(self.vision)
-            ctrl.arm_from_cook_menu(0.9)
+            ctrl.arm(0.9)
             d = ctrl.step(f_skip, 1.0)
             ctrl.on_acted(d, 1.05)
             d_menu = ctrl.step(menu_frame, 1.3)
@@ -691,7 +690,7 @@ class TestCookingVision(unittest.TestCase):
 
         # 2. Returning to 3D HUD (Tab visible) disarms BOTH Stage 2 and menu gate.
         ctrl = CookingSkipController(self.vision)
-        ctrl.arm_from_cook_menu(0.9)
+        ctrl.arm(0.9)
         ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
         d_tab = ctrl.step(f_stage2, 1.3, tab_visible=True)
         self.assertEqual((d_tab.action, d_tab.kind), ("none", "done"))
@@ -700,7 +699,7 @@ class TestCookingVision(unittest.TestCase):
 
         # 3. HQ warning modal disarms Stage 2 immediately.
         ctrl = CookingSkipController(self.vision)
-        ctrl.arm_from_cook_menu(0.9)
+        ctrl.arm(0.9)
         ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
         d_hq = ctrl.step(f_modal, 1.3)
         self.assertEqual((d_hq.action, d_hq.kind), ("none", "done"))
@@ -708,14 +707,14 @@ class TestCookingVision(unittest.TestCase):
 
         # 4. Active dialogue suppresses Esc.
         ctrl = CookingSkipController(self.vision)
-        ctrl.arm_from_cook_menu(0.9)
+        ctrl.arm(0.9)
         ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
         d_dlg = ctrl.step(f_stage2, 1.3, dialogue_active=True)
         self.assertEqual(d_dlg.action, "none")
 
         # 5. Stage 2 blind Esc does not extend the post-skip timeout window.
         ctrl = CookingSkipController(self.vision, post_skip_window=2.0)
-        ctrl.arm_from_cook_menu(9.9)
+        ctrl.arm(9.9)
         ctrl.on_acted(ctrl.step(f_skip, 10.0), 10.0)
         d_mid = ctrl.step(f_stage2, 11.5)
         self.assertEqual((d_mid.action, d_mid.kind), ("esc", "stage2"))
@@ -726,7 +725,7 @@ class TestCookingVision(unittest.TestCase):
 
         # 6. Reward retry cap stops cleanly instead of looping forever.
         ctrl = CookingSkipController(self.vision, max_reward_presses=2)
-        ctrl.arm_from_cook_menu(0.9)
+        ctrl.arm(0.9)
         f_reward = self._make_reward_screen()
         ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.0)
         for t in (1.5, 2.0):
@@ -740,16 +739,16 @@ class TestCookingVision(unittest.TestCase):
     def test_resident_click_point_restore_cursor_foreground_and_background(self) -> None:
         from types import SimpleNamespace
 
-        from maapetit.agent.cooking_vision import SAFE_CONTINUE_CLICK
-        from maapetit.agent.daily.exploration import Exploration
+        from maapetit.agent.cooking.after_start import SAFE_CONTINUE_CLICK
+        from maapetit.agent.action.assist.hands import Hands
         from maapetit.agent.game_view import REFERENCE_VIEWPORT
 
-        exp = Exploration.__new__(Exploration)
-        exp._input_viewport = lambda: REFERENCE_VIEWPORT  # type: ignore[method-assign]
-        exp._assist_pause = lambda s: True  # type: ignore[method-assign]
+        hands = Hands.__new__(Hands)
+        hands._input_viewport = lambda: REFERENCE_VIEWPORT  # type: ignore[method-assign]
+        hands.pause = lambda s: True  # type: ignore[method-assign]
 
         fg_clicks: list[tuple[int, int]] = []
-        exp.controller = SimpleNamespace(
+        hands.controller = SimpleNamespace(
             post_click=lambda x, y: (
                 fg_clicks.append((x, y)) or SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True))
             )
@@ -773,12 +772,13 @@ class TestCookingVision(unittest.TestCase):
         adapter = Win32ForegroundInput.__new__(Win32ForegroundInput)
         adapter.user32 = _FakeUser32()
         adapter.click_window_pos = lambda x, y, pause, seconds, ref_size: (bg_calls.append((x, y)) or True)
+        hands._foreground_input = lambda: adapter  # type: ignore[method-assign]
 
-        self.assertTrue(exp._click_point_restore_cursor(adapter, SAFE_CONTINUE_CLICK, foreground=True))
+        self.assertTrue(hands.click_and_give_back_the_cursor(SAFE_CONTINUE_CLICK, True))
         self.assertEqual(fg_clicks, [SAFE_CONTINUE_CLICK])
         self.assertEqual(restored, [(1142, 668)])
 
-        self.assertTrue(exp._click_point_restore_cursor(adapter, SAFE_CONTINUE_CLICK, foreground=False))
+        self.assertTrue(hands.click_and_give_back_the_cursor(SAFE_CONTINUE_CLICK, False))
         self.assertEqual(bg_calls, [SAFE_CONTINUE_CLICK])
 
     def test_explore_button_arms_stage1_and_stops_stage2_without_stage3_reward(self) -> None:

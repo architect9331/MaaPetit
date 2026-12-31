@@ -38,6 +38,8 @@ pub struct AgentOutputEvent {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RadiantCatchData {
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
     pub fish_name: Option<String>,
     pub cast_index: Option<u64>,
 }
@@ -115,12 +117,12 @@ pub enum WsEvent {
     RedeemCodesChanged,
     #[serde(rename = "fertilizer-timer-changed")]
     FertilizerTimerChanged,
-    /// Per-account cooking records changed.
-    #[serde(rename = "cuisine-record-changed")]
-    CuisineRecordChanged,
-    /// Per-account wishlists changed.
-    #[serde(rename = "wishlist-changed")]
-    WishlistChanged,
+    /// A record of the host changed, on a page or by what a scan found (`maapetit_account::AccountRecord`).
+    #[serde(rename = "account-record-changed")]
+    AccountRecordChanged,
+    /// The agent wrote records itself, or a task of it has ended: it may also have been the game of another account.
+    #[serde(rename = "records-written")]
+    RecordsWritten,
     /// Local runtime integrity status changed.
     #[serde(rename = "integrity-changed")]
     IntegrityChanged,
@@ -170,10 +172,10 @@ pub enum CoreEvent {
     /// 兑换码状态更新。
     RedeemCodesChanged,
     FertilizerTimerChanged,
-    /// 按账号的料理记录更新。
-    CuisineRecordChanged,
-    /// 按账号的愿望单更新。
-    WishlistChanged,
+    /// 主机端存的记录更新：在页面上改的，或者一次扫描读到的。
+    AccountRecordChanged,
+    /// 智能体自己写了记录，或者它的一个任务结束了：游戏里也可能换了账号。
+    RecordsWritten,
     /// 客户端完整性校验状态更新。
     IntegrityChanged,
     /// 全局鼠标快捷键触发。
@@ -210,8 +212,8 @@ impl CoreEvent {
             Self::HarvestStatsChanged => Some(WsEvent::HarvestStatsChanged),
             Self::RedeemCodesChanged => Some(WsEvent::RedeemCodesChanged),
             Self::FertilizerTimerChanged => Some(WsEvent::FertilizerTimerChanged),
-            Self::CuisineRecordChanged => Some(WsEvent::CuisineRecordChanged),
-            Self::WishlistChanged => Some(WsEvent::WishlistChanged),
+            Self::AccountRecordChanged => Some(WsEvent::AccountRecordChanged),
+            Self::RecordsWritten => Some(WsEvent::RecordsWritten),
             Self::IntegrityChanged => Some(WsEvent::IntegrityChanged),
             Self::ExitAfterRun { .. } | Self::MouseHotkey { .. } => None,
         }
@@ -280,6 +282,16 @@ impl EventBus {
         true
     }
 
+    /// The agent wrote a record of an account (`shared/account_files.py`), and its task goes on: the pages
+    /// that show one read it again.
+    pub(crate) fn consume_records_written(&self, line: &str) -> bool {
+        let written = line == "__MAAPETIT_RECORDS_V1__";
+        if written {
+            self.emit(CoreEvent::RecordsWritten);
+        }
+        written
+    }
+
     pub fn fertilizer_starts(&self) -> tokio::sync::watch::Receiver<Option<FertilizerStart>> {
         self.fertilizer.subscribe()
     }
@@ -328,6 +340,15 @@ mod tests {
         assert_eq!(starts.borrow().as_ref().unwrap().minutes, 800);
     }
 
+    #[test]
+    fn the_pages_hear_of_a_record_the_agent_wrote_while_its_task_goes_on() {
+        let bus = EventBus::new(4);
+        let mut events = bus.subscribe();
+        assert!(!bus.consume_records_written("已扣掉用掉的食材"));
+        assert!(bus.consume_records_written("__MAAPETIT_RECORDS_V1__"));
+        assert!(matches!(events.try_recv(), Ok(CoreEvent::RecordsWritten)));
+    }
+
     struct RecordingSink(Mutex<Vec<String>>);
 
     impl EventSink for RecordingSink {
@@ -348,8 +369,8 @@ mod tests {
                 CoreEvent::HarvestStatsChanged => "harvest".to_string(),
                 CoreEvent::RedeemCodesChanged => "redeem".to_string(),
                 CoreEvent::FertilizerTimerChanged => "fertilizer".to_string(),
-                CoreEvent::CuisineRecordChanged => "cuisine".to_string(),
-                CoreEvent::WishlistChanged => "wishlist".to_string(),
+                CoreEvent::RecordsWritten => "records".to_string(),
+                CoreEvent::AccountRecordChanged => "account-record".to_string(),
                 CoreEvent::IntegrityChanged => "integrity".to_string(),
                 CoreEvent::MouseHotkey { action } => format!("hotkey:{action}"),
             };
@@ -450,6 +471,7 @@ mod tests {
             occurred_at: "2026-12-12T16:08:01+08:00".into(),
             instance_id: "maapetit".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "coastal".into(),
                 fish_name: Some("青鱼".into()),
                 cast_index: Some(12),

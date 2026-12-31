@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
+import { readLocalFile } from './localFiles';
 import { runWorkbenchTask } from './workbenchTask';
 import type { Recording, RouteDocument } from './routeDocument';
 
@@ -22,7 +23,7 @@ export interface RouteSummary {
 export const listRoutes = () => invoke<{ user: RouteSummary[]; builtin: RouteSummary[] }>('list_routes');
 export const saveUserRoute = (route: RouteDocument) => invoke<string>('save_user_route', { id: route.id, route });
 export const deleteUserRoute = (id: string) => invoke<void>('delete_user_route', { id });
-export const readLocalFile = (filename: string) => invoke<string>('read_local_file', { filename });
+export { readLocalFile };
 
 export async function readRoute(summary: Pick<RouteSummary, 'id' | 'builtin'>): Promise<RouteDocument> {
   const folder = summary.builtin ? 'resource/routes/daily' : 'config/routes';

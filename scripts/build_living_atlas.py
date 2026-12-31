@@ -1,7 +1,7 @@
 """Build what the backpack scan knows about the furniture and clothing of the game, and the icon pack.
 
-- ``resource/data/living_items.json``, part of the program: names and qualities in the order the
-  backpack shows them. Written on every run, from the handbook (``furniture.json`` and
+- ``resource/data/living_items.json``, part of the program: the game's id, name and quality of each, in the
+  order the backpack shows them. Written on every run, from the handbook (``furniture.json`` and
   ``clothing.json`` in ``client/src/data/handbook``), so run ``sync_living_catalog.py`` first after a
   game update.
 - ``resource/data/living_alike.json``, part of the program: the items of one quality whose icons are
@@ -46,9 +46,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from maapetit.agent.img_types import Frame
-from maapetit.agent.next.l2.cooking_resources import ICON_NAMES, PACK_SECTIONS, dish_icons, ingredient_pictures
-from maapetit.agent.next.l2.item_pictures import CELL, COMPARED, DISC_COLOURS, icon_picture
-from maapetit.agent.next.l2.seen_cells import look_difference
+from maapetit.agent.shared.item_icons import DISH_ATLAS, INGREDIENT_ATLAS, icon_atlas
+from maapetit.agent.shared.item_lists import ICON_NAMES, PACK_SECTIONS
+from maapetit.agent.shared.item_pictures import CELL, COMPARED, DISC_COLOURS, icon_picture
+from maapetit.agent.shared.seen_cells import look_difference
 
 type Icon = NDArray[np.integer[Any] | np.floating[Any]]
 
@@ -87,7 +88,7 @@ def listed(section: str) -> list[dict[str, Any]]:
 def item_list() -> str:
     """The text of ``TARGET``: one item per line."""
     sections = (f' "{section}": [\n' + ",\n".join(
-        "  " + json.dumps([item["name"], item["quality"]], ensure_ascii=False) for item in listed(section)) + "\n ]"
+        "  " + json.dumps([item["id"], item["name"], item["quality"]], ensure_ascii=False) for item in listed(section)) + "\n ]"
         for section in SECTIONS)
     return "{\n" + ",\n".join(sections) + "\n}\n"
 
@@ -168,7 +169,7 @@ def alike_list(items: list[tuple[int, str, dict[str, Any]]], icons: list[Icon | 
         sections.append(f' "{section}": [\n' + ",\n".join(
             "  " + json.dumps(pair, ensure_ascii=False) for pair in pairs) + "\n ]")
     named = {name: icon for (at, name, _), icon in zip(items, icons) if at == len(SECTIONS) and icon is not None}
-    pairs = same_goods({**named, **ingredient_pictures().by_name, **dish_icons()})
+    pairs = same_goods({**named, **icon_atlas(INGREDIENT_ATLAS).by_name, **icon_atlas(DISH_ATLAS).by_name})
     print(f"goods: {len(pairs)} look like another one")
     sections.append(' "goods": [\n' + ",\n".join("  " + json.dumps(pair, ensure_ascii=False) for pair in pairs) + "\n ]")
     return "{\n" + ",\n".join(sections) + "\n}\n"

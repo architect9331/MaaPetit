@@ -1,10 +1,10 @@
-import { movementStepsSummary } from '@/utils/movementSteps';
+import { movementStepsSummary } from '@/tasks/movementSteps';
 import { describe, expect, it } from 'vitest';
 import type { OptionDefinition } from '@/types/interface';
 import {
   isOptionModifiedFromDefault,
   splitPrimaryAndAdvancedOptions,
-} from '@/utils/optionHelpers';
+} from '@/tasks/optionHelpers';
 
 const OPTIONS: Record<string, OptionDefinition> = {
   MaxCatches: {

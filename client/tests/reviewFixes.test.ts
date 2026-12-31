@@ -6,13 +6,13 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveDevProjectFile } from '../devProjectFiles';
 import { formatDuration } from '../src/components/FishingReportPanel';
-import { computeAnchoredPopoverStyle } from '../src/components/shell/popoverPosition';
-import { STARSEA_OPTION_B_REGIONS } from '../src/components/handbook/starseaMapAssets';
-import { StarseaMap } from '../src/components/handbook/StarseaMap';
-import { starMaps } from '../src/utils/handbookStarsea';
+import { computeAnchoredPopoverStyle } from '../src/components/ui/popoverPosition';
+import { STARSEA_OPTION_B_REGIONS } from '../src/features/starsea/starseaMapAssets';
+import { StarseaMap } from '../src/features/starsea/StarseaMap';
+import { starMaps } from '../src/catalog/handbookStarsea';
 import { applyTheme } from '../src/themes';
 import { InstallConfirmModal } from '../src/components/InstallConfirmModal';
-import { PhotoAlbumHeader } from '@/components/photoAlbum/PhotoAlbumHeader';
+import { PhotoAlbumHeader } from '@/features/photo-album/PhotoAlbumHeader';
 import { useAppStore } from '../src/stores/appStore';
 import { setLanguage } from '@/i18n';
 
@@ -199,7 +199,7 @@ describe('Theme color-scheme, CSS contract & InstallConfirmModal', () => {
       const modalSrc = readFileSync(new URL('../src/components/InstallConfirmModal.tsx', import.meta.url), 'utf8');
       const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
       const workspaceSrc = readFileSync(
-        new URL('../src/components/shell/DesktopMainWorkspace.tsx', import.meta.url),
+        new URL('../src/features/tasks/TasksPage.tsx', import.meta.url),
         'utf8',
       );
       expect(modalSrc).not.toContain('mp-welcome-prose');
@@ -224,7 +224,7 @@ describe('Cozy Tactile Islands regression contracts', () => {
   const source = (relative: string) => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
   it('keeps the settings pane flexible across sections', () => {
-    expect(source('src/components/SettingsPage.tsx')).toContain('frameClassName="mp-island-pane flex-1"');
+    expect(source('src/features/settings/SettingsPage.tsx')).toContain('frameClassName="mp-island-pane flex-1"');
   });
 
   it('preserves quality segment and badge contrast', () => {

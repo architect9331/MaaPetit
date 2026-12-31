@@ -1,5 +1,5 @@
 //! Write-only OS credentials. Never serialize the supplied value or store errors.
-use super::*;
+use super::{inside::withheld, *};
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,8 +15,8 @@ pub(super) struct Remove {
 }
 
 /// Platform vaults can block, so run outside the HTTP executor.
-async fn vault<T: serde::Serialize + Send + 'static>(
-    operation: impl FnOnce() -> Result<T, StatusCode> + Send + 'static,
+async fn vault<T: serde::Serialize + Send + 'static, E: IntoResponse + Send + 'static>(
+    operation: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> impl IntoResponse {
     match tokio::task::spawn_blocking(operation).await {
         Ok(Ok(status)) => Json(status).into_response(),
@@ -26,17 +26,17 @@ async fn vault<T: serde::Serialize + Send + 'static>(
 }
 
 /// Return metadata only.
-pub(super) async fn status(State(state): State<WebState>) -> impl IntoResponse {
+pub(super) async fn status(State(state): State<Host>) -> impl IntoResponse {
     vault(move || {
         maapetit_config::credential_status(&state.app_config)
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+            .map_err(withheld(StatusCode::SERVICE_UNAVAILABLE))
     })
     .await
 }
 
 /// Replace a named credential in the host vault.
 pub(super) async fn set(
-    axum::Extension(access): axum::Extension<session::Access>,
+    access: session::Access,
     State(state): State<WebState>,
     Json(change): Json<Set>,
 ) -> impl IntoResponse {
@@ -55,7 +55,7 @@ pub(super) async fn set(
 
 /// Delete a named credential and its saved suffix.
 pub(super) async fn remove(
-    axum::Extension(access): axum::Extension<session::Access>,
+    access: session::Access,
     State(state): State<WebState>,
     Json(change): Json<Remove>,
 ) -> impl IntoResponse {

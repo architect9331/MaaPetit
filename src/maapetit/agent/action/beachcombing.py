@@ -123,7 +123,7 @@ from maapetit.agent.coastal_vision import (
     segment_coastal_scene,
 )
 from maapetit.agent import debug_hud
-from maapetit.agent.daily.exploration import DialogueDetector, DialogueHit
+from maapetit.agent.shared.dialogue import DialogueDetector, DialogueHit
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.fishing_shared import (

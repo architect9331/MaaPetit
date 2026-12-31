@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
-import { resolveI18nText } from '@/services';
-import { loadIconAsDataUrl } from '@/services/contentResolver';
+import { loadIconAsDataUrl, resolveI18nText } from '@/services/contentResolver';
 import { invoke } from '@tauri-apps/api/core';
 import { loggers } from '@/utils/logger';
 import { getInterfaceLangKey } from '@/i18n';

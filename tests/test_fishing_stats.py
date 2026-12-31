@@ -78,7 +78,8 @@ class CatchDialogueTests(unittest.TestCase):
                 detect_dialogue = lambda frame: SimpleNamespace(kind="teardrop") if frame in text_by_frame else None
                 directory = Path("test-screenshots")
 
-                def save(rt, frame, destination, *, mask_uid):
+                def save(rt, frame, destination, *, mask_uid, mask_phone_uid):
+                    self.assertFalse(mask_phone_uid)
                     self.assertTrue(mask_uid)
                     self.assertEqual(destination, directory)
                     self.assertIs(rt, runtime)
@@ -91,7 +92,7 @@ class CatchDialogueTests(unittest.TestCase):
                         dialogue_frame=first, recognize_name=record_names,
                         screenshot_dir=directory,
                     )
-                screenshot.assert_called_once_with(runtime, second, directory, mask_uid=True)
+                screenshot.assert_called_once_with(runtime, second, directory, mask_uid=True, mask_phone_uid=False)
                 self.assertTrue(info.is_radiant)
                 self.assertEqual(info.name, "蓝唐王鱼" if record_names else None)
                 self.assertEqual(reads, [first, second, third])

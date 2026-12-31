@@ -144,6 +144,9 @@ semver.workspace = true
 tempfile = "3"
 reqwest = { workspace = true, features = ["json"] }
 
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+
 # Windows 透明窗口缩放时，draw_surface 需要整帧填充背景以保留 Mica。
 # 让编译器优化这个像素循环，应用本身仍按 dev 配置调试。
 [profile.dev.package.tauri-runtime-wry]

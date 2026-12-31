@@ -35,7 +35,14 @@ docs/
 │   │   │   ├── cooking.md                 # 自动做菜
 │   │   │   ├── tree-chopping.md           # 自动砍树（白线路线）
 │   │   │   ├── resident-assist.md         # 常驻辅助（11 项）
-│   │   │   └── workbenches.md             # 内置规划工作台（农作物 / 花朵 / 料理）
+│   │   │   ├── workbenches.md             # 内置规划工作台（各工作台入口、本地进度）
+│   │   │   ├── crops.md                   # 农作物与堆肥规划工作台
+│   │   │   ├── flowers.md                 # 花朵杂交工作台
+│   │   │   ├── recipes.md                 # 料理食谱工作台
+│   │   │   ├── neighbors.md               # 友邻手册
+│   │   │   ├── creatures.md               # 生物手册
+│   │   │   ├── furniture-and-outfits.md   # 家具和服饰
+│   │   │   └── starsea.md                 # 星海探索
 │   │   ├── notifications.md               # 消息通知与排障
 │   │   ├── settings.md                    # 设置、主题与更新
 │   │   ├── ai-assistant.md                # AI 助手与 MCP 接入
@@ -54,6 +61,9 @@ docs/
 │       ├── rhythm-audio.md                # 节奏挑战音频识别
 │       ├── build.md                       # 本地构建与打包
 │       ├── custom-agent.md                # Agent 扩展开发
+│       ├── layered-framework.md           # 代码放在哪里：客户端和智能体的分层
+│       ├── cooking-framework.md           # 料理功能统一框架
+│       ├── handbook-tasks.md              # 图鉴任务（扫描背包、家具自动制作）
 │       ├── game-audio.md                  # 游戏音频采集
 │       ├── notification-architecture.md   # 通知系统架构
 │       ├── notification-delivery-ipc.md   # 外部通知投递 IPC v2

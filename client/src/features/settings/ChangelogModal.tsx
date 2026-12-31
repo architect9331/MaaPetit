@@ -1,0 +1,346 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { History, Loader2, RefreshCw, ScrollText, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import clsx from 'clsx';
+
+import { useAppStore } from '@/stores/appStore';
+import { simpleMarkdownToHtml } from '@/services/contentResolver';
+import {
+  findChangelogEntryForVersion,
+  loadLocalChangelog,
+  normalizeChangelogVersion,
+  parseChangelogEntries,
+  type ChangelogEntry,
+} from '@/services/updateService';
+import { isDebugVersion } from '@/utils/version';
+import { loggers } from '@/utils/logger';
+import { isTauri } from '@/utils/paths';
+import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
+import { TabRail } from '@/components/ui/TabRail';
+
+export type ChangelogTab = 'current' | 'history';
+
+export interface ChangelogSelection {
+  currentEntry: ChangelogEntry | null;
+  displayEntry: ChangelogEntry | null;
+  unmatchedCurrentVersion: boolean;
+}
+
+/**
+ * Pure selector for choosing the active changelog entry for the current tab or history view.
+ * Falls back to the newest entry when the running build version has no dedicated section yet.
+ */
+export function resolveChangelogSelection(
+  entries: readonly ChangelogEntry[],
+  currentVersion: string | undefined | null,
+  tab: ChangelogTab,
+  selectedHistoryVersion: string,
+): ChangelogSelection {
+  const normalizedCurrent = normalizeChangelogVersion(currentVersion);
+  const currentEntry = findChangelogEntryForVersion(entries, normalizedCurrent);
+  if (tab === 'history') {
+    const matchedHistory =
+      entries.find((entry) => entry.version === selectedHistoryVersion)
+      ?? currentEntry
+      ?? entries[0]
+      ?? null;
+    return {
+      currentEntry,
+      displayEntry: matchedHistory,
+      unmatchedCurrentVersion: false,
+    };
+  }
+  const hasRealCurrentVersion = Boolean(normalizedCurrent) && !isDebugVersion(normalizedCurrent);
+  return {
+    currentEntry,
+    displayEntry: currentEntry ?? entries[0] ?? null,
+    unmatchedCurrentVersion: hasRealCurrentVersion && !currentEntry && entries.length > 0,
+  };
+}
+
+interface ChangelogModalProps {
+  onClose: () => void;
+  initialTab?: ChangelogTab;
+}
+
+type LoadState =
+  | { status: 'loading'; entries: ChangelogEntry[] }
+  | { status: 'ready'; entries: ChangelogEntry[] }
+  | { status: 'error'; entries: ChangelogEntry[] };
+
+export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogModalProps) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const currentVersion = useAppStore((state) => state.projectInterface?.version || '');
+  const normalizedCurrent = normalizeChangelogVersion(currentVersion);
+
+  const [tab, setTab] = useState<ChangelogTab>(initialTab);
+  const tabBody = useTabEntry(tab);
+  const [selectedHistoryVersion, setSelectedHistoryVersion] = useState('');
+  const [loadState, setLoadState] = useState<LoadState>({ status: 'loading', entries: [] });
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  useModalFocusTrap({
+    containerRef: panelRef,
+    initialFocusRef: closeButtonRef,
+    onEscape: onClose,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadState({ status: 'loading', entries: [] });
+
+    void loadLocalChangelog()
+      .then((markdown) => {
+        if (cancelled) return;
+        const parsed = parseChangelogEntries(markdown);
+        setLoadState({ status: 'ready', entries: parsed });
+        const matched = findChangelogEntryForVersion(parsed, currentVersion);
+        setSelectedHistoryVersion(matched?.version ?? parsed[0]?.version ?? '');
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        loggers.ui.warn('读取本地 CHANGELOG.md 失败:', err);
+        setLoadState({ status: 'error', entries: [] });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentVersion, reloadNonce]);
+
+  const selection = useMemo(
+    () => resolveChangelogSelection(loadState.entries, currentVersion, tab, selectedHistoryVersion),
+    [loadState.entries, currentVersion, tab, selectedHistoryVersion],
+  );
+
+  const handleLinkClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!isTauri()) return;
+    const target = event.target as HTMLElement | null;
+    const anchor = target?.closest('a');
+    const href = anchor?.getAttribute('href');
+    if (href && /^https?:\/\//i.test(href)) {
+      event.preventDefault();
+      void openUrl(href).catch((err) => {
+        loggers.ui.error('打开更新日志链接失败:', err);
+      });
+    }
+  }, []);
+
+  const displayVersionLabel = normalizedCurrent
+    ? `v${normalizedCurrent}`
+    : '';
+
+  return (
+    <ModalPortal>
+      <div
+        data-mp-blocking-modal="true"
+        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center p-4"
+        style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) onClose();
+        }}
+      >
+        <div
+          ref={panelRef}
+          role="dialog"
+          data-mp-expand=""
+          aria-modal="true"
+          aria-labelledby={titleId}
+          data-testid="changelog-modal"
+          className="mxu-overlay-surface relative w-full max-w-3xl max-h-[82vh] flex flex-col overflow-hidden rounded-xl border border-border bg-bg-elevated text-text-primary shadow-[var(--mp-shadow-dialog)] outline-none"
+        >
+          {/* 标题栏 */}
+          <header className="px-5 py-4 border-b border-border flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <ScrollText className="w-5 h-5 text-accent shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 id={titleId} className="text-base font-semibold text-text-primary">
+                    {t('changelog.title')}
+                  </h2>
+                  {displayVersionLabel && !isDebugVersion(normalizedCurrent) && (
+                    <span className="px-2 py-0.5 rounded-md bg-accent/15 text-accent font-mono text-xs font-medium">
+                      {displayVersionLabel}
+                    </span>
+                  )}
+                </div>
+                {loadState.status === 'ready' && loadState.entries.length > 0 && (
+                  <p className="text-xs text-text-muted mt-0.5">
+                    {t('changelog.versionCount', { count: loadState.entries.length })}
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              ref={closeButtonRef}
+              type="button"
+              onClick={onClose}
+              aria-label={t('common.close')}
+              className="p-1.5 rounded-lg hover:bg-bg-hover transition-colors text-text-secondary"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </header>
+
+          {/* 当前版本 / 历史版本切换栏 */}
+          {loadState.status === 'ready' && loadState.entries.length > 0 && (
+            <div className="mx-5 my-2.5 min-w-0 self-start shrink-0 flex">
+              <TabRail<ChangelogTab>
+                overflowMode="menu"
+                overflowLabel={t('common.more')}
+                ariaLabel={t('changelog.title')}
+                activeId={tab}
+                onSelect={setTab}
+                items={[
+                  {
+                    id: 'current',
+                    content: (
+                      <>
+                        <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('changelog.currentTab')}
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'history',
+                    content: (
+                      <>
+                        <History className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('changelog.historyTab', { count: loadState.entries.length })}
+                      </>
+                    ),
+                  },
+                ]}
+                layoutKey={`${t('changelog.currentTab')}|${loadState.entries.length}`}
+              />
+            </div>
+          )}
+
+          {/* 主体内容 */}
+          <div ref={tabBody} className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
+            {loadState.status === 'loading' ? (
+              <div className="flex-1 min-h-48 flex items-center justify-center gap-2 text-text-secondary p-6">
+                <Loader2 className="w-5 h-5 animate-spin text-accent" />
+                <span className="text-sm">{t('common.loading')}</span>
+              </div>
+            ) : loadState.status === 'error' ? (
+              <div className="flex-1 min-h-48 flex flex-col items-center justify-center gap-3 text-center p-6">
+                <p className="text-sm text-text-secondary">{t('changelog.loadFailed')}</p>
+                <button
+                  type="button"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-bg-tertiary hover:bg-bg-hover text-xs font-medium text-text-primary transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {t('changelog.retry')}
+                </button>
+              </div>
+            ) : loadState.entries.length === 0 || !selection.displayEntry ? (
+              <div className="flex-1 min-h-48 flex items-center justify-center p-6">
+                <p className="text-sm text-text-muted">{t('changelog.empty')}</p>
+              </div>
+            ) : (
+              <>
+                {tab === 'history' && (
+                  <nav
+                    aria-label={t('changelog.historyTab', { count: loadState.entries.length })}
+                    className="sm:w-52 shrink-0 border-b sm:border-b-0 sm:border-r border-border bg-bg-primary/30 overflow-x-auto sm:overflow-y-auto p-2 flex sm:flex-col gap-1"
+                  >
+                    {loadState.entries.map((entry) => {
+                      const isSelected = selection.displayEntry?.version === entry.version;
+                      const isCurrent =
+                        Boolean(normalizedCurrent)
+                        && entry.version.toLowerCase() === normalizedCurrent.toLowerCase();
+                      return (
+                        <button
+                          key={entry.version}
+                          type="button"
+                          aria-current={isSelected ? 'true' : undefined}
+                          onClick={() => setSelectedHistoryVersion(entry.version)}
+                          className={clsx(
+                            'shrink-0 sm:w-full text-left px-3 py-2 rounded-lg transition-colors flex flex-col gap-0.5',
+                            isSelected
+                              ? 'mp-btn-selected'
+                              : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-mono text-xs truncate">v{entry.version}</span>
+                            {isCurrent && (
+                              <span className="px-1.5 py-0.5 rounded bg-accent/20 text-accent text-micro font-medium shrink-0">
+                                {t('changelog.currentBadge')}
+                              </span>
+                            )}
+                          </div>
+                          {entry.date && (
+                            <span className="text-caption text-text-muted tabular-nums">
+                              {entry.date}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                )}
+
+                <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3">
+                  {selection.unmatchedCurrentVersion && (
+                    <p
+                      role="status"
+                      className="rounded-lg border border-border bg-bg-tertiary/70 px-3 py-2 text-xs text-text-secondary"
+                    >
+                      {t('changelog.unmatchedVersionHint', { version: displayVersionLabel })}
+                    </p>
+                  )}
+
+                  <div className="flex items-baseline justify-between gap-2 pb-2 border-b border-border/70">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-sm font-semibold text-accent">
+                        v{selection.displayEntry.version}
+                      </span>
+                      {Boolean(normalizedCurrent)
+                        && selection.displayEntry.version.toLowerCase() === normalizedCurrent.toLowerCase() && (
+                        <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent text-caption font-medium">
+                          {t('changelog.currentBadge')}
+                        </span>
+                      )}
+                    </div>
+                    {selection.displayEntry.date && (
+                      <time className="text-xs text-text-muted tabular-nums">
+                        {selection.displayEntry.date}
+                      </time>
+                    )}
+                  </div>
+
+                  <div
+                    className="prose prose-sm max-w-none text-text-secondary leading-relaxed"
+                    onClick={handleLinkClick}
+                    dangerouslySetInnerHTML={{
+                      __html: simpleMarkdownToHtml(selection.displayEntry.body),
+                    }}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* 底部栏 */}
+          <footer className="px-5 py-3 border-t border-border shrink-0 flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="mp-btn mp-btn-primary"
+            >
+              {t('common.close')}
+            </button>
+          </footer>
+        </div>
+      </div>
+    </ModalPortal>
+  );
+}
