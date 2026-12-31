@@ -704,6 +704,135 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
         )
         self.assertIn("连续 10 步没有砍到树", logs[-1])
 
+    def test_low_angle_route_uses_at_most_one_short_dead_end_probe(self) -> None:
+        from maapetit.agent.action import tree_chopping_low_angle as mod
+        from maapetit.agent.network_recovery import NetworkOk
+
+        wl, soil, chop = _blank_masks()
+        wl[585:720, 630:650] = 255
+        soil[580:720, 590:690] = 255
+        road = analyze_low_angle_masks(wl, soil, chop)
+        wl_end, soil_end, chop_end = _blank_masks()
+        wl_end[585:640, 630:650] = 255
+        soil_end[580:655, 590:690] = 255
+        endpoint = analyze_low_angle_masks(wl_end, soil_end, chop_end)
+
+        class _Runtime:
+            stopped = False
+            controller = object()
+            capture_horizontal_scale = 1.0
+
+            def capture(self) -> np.ndarray:
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s: float) -> None:
+                pass
+
+            def log(self, _msg: str, **_kw: object) -> None:
+                pass
+
+        class _NetGuard:
+            def check_and_recover(self, _runtime: object, frame: np.ndarray, **_kw: object) -> object:
+                return NetworkOk(frame)
+
+        with (
+            patch.object(mod, "ensure_axe_equipped", return_value=True),
+            patch.object(mod, "_ensure_walk_mode"),
+            patch.object(mod, "_trim_backward_yaw", return_value=False),
+            patch.object(mod, "_recenter_on_rail", return_value=0),
+            patch.object(mod, "_hold_binding_timed") as hold,
+            patch.object(mod, "_ensure_stamina", side_effect=lambda _r, _a, _v, _fv, f, **_kw: (True, 0, f)),
+            patch.object(mod, "observe_low_angle_route", side_effect=[road, endpoint, endpoint, endpoint, endpoint]),
+            patch.object(mod.tc, "_save_trace_snapshot"),
+        ):
+            result = mod.run_low_angle_backward_route(
+                _Runtime(),  # type: ignore[arg-type]
+                Mock(),
+                Mock(tool_tab_ready=False),
+                pitch_u=0.0,
+                max_trees=0,
+                max_steps_without_tree=20,
+                food_vision=Mock(),
+                pickup_detector=Mock(),
+                reconnect_guard=_NetGuard(),  # type: ignore[arg-type]
+                segmenter=Mock(ready=True),
+                sample_collector=Mock(),
+            )
+
+        self.assertEqual((result.succeeded, result.stop_reason, result.grid_steps), (True, "route_end", 1))
+        # One initial stance nudge plus one short endpoint probe.
+        self.assertEqual([call.args[1] for call in hold.call_args_list], ["backward"] * 2)
+        self.assertLessEqual(hold.call_args_list[-1].args[2], 0.08)
+
+    def test_low_angle_endpoint_near_roi_edge_is_confirmed_without_moving(self) -> None:
+        from maapetit.agent.action.tree_chopping_low_angle import _safe_dead_end_probe_step_s
+
+        wl, soil, chop = _blank_masks()
+        wl[585:600, 630:650] = 255
+        soil[580:615, 590:690] = 255
+        endpoint = analyze_low_angle_masks(wl, soil, chop)
+
+        self.assertTrue(endpoint.dead_end_likely)
+        self.assertIsNone(_safe_dead_end_probe_step_s(endpoint, 0.22))
+
+    def test_low_angle_route_does_not_turn_line_loss_after_endpoint_candidate_into_success(self) -> None:
+        from maapetit.agent.action import tree_chopping_low_angle as mod
+        from maapetit.agent.network_recovery import NetworkOk
+
+        wl, soil, chop = _blank_masks()
+        wl[585:720, 630:650] = 255
+        soil[580:720, 590:690] = 255
+        road = analyze_low_angle_masks(wl, soil, chop)
+        wl_end, soil_end, chop_end = _blank_masks()
+        wl_end[585:640, 630:650] = 255
+        soil_end[580:655, 590:690] = 255
+        endpoint = analyze_low_angle_masks(wl_end, soil_end, chop_end)
+        no_line = analyze_low_angle_masks(*_blank_masks())
+
+        class _Runtime:
+            stopped = False
+            controller = object()
+            capture_horizontal_scale = 1.0
+
+            def capture(self) -> np.ndarray:
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s: float) -> None:
+                pass
+
+            def log(self, _msg: str, **_kw: object) -> None:
+                pass
+
+        class _NetGuard:
+            def check_and_recover(self, _runtime: object, frame: np.ndarray, **_kw: object) -> object:
+                return NetworkOk(frame)
+
+        with (
+            patch.object(mod, "ensure_axe_equipped", return_value=True),
+            patch.object(mod, "_ensure_walk_mode"),
+            patch.object(mod, "_trim_backward_yaw", return_value=False),
+            patch.object(mod, "_recenter_on_rail", return_value=0),
+            patch.object(mod, "_hold_binding_timed"),
+            patch.object(mod, "_ensure_stamina", side_effect=lambda _r, _a, _v, _fv, f, **_kw: (True, 0, f)),
+            patch.object(mod, "observe_low_angle_route", side_effect=[road, endpoint, no_line, no_line, no_line, no_line]),
+            patch.object(mod.tc, "_save_trace_snapshot"),
+        ):
+            result = mod.run_low_angle_backward_route(
+                _Runtime(),  # type: ignore[arg-type]
+                Mock(),
+                Mock(tool_tab_ready=False),
+                pitch_u=0.0,
+                max_trees=0,
+                max_steps_without_tree=20,
+                food_vision=Mock(),
+                pickup_detector=Mock(),
+                reconnect_guard=_NetGuard(),  # type: ignore[arg-type]
+                segmenter=Mock(ready=True),
+                sample_collector=Mock(),
+            )
+
+        self.assertEqual((result.succeeded, result.stop_reason, result.grid_steps), (False, "line_lost", 3))
+
     def test_bundled_viewgen_onnx_loads_and_infers(self) -> None:
         if not Path(CHOP_VIEWGEN_MODEL_PATH).is_file():
             self.skipTest("chop_viewgen_seg.onnx not deployed yet")

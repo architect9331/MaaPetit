@@ -321,7 +321,7 @@ def analyze_low_angle_masks(
     tiles = _extract_chop_tiles(ch_bin, rail_x)
 
     # Dead-end heuristic: a clear road exists near feet, does NOT reach bottom edge,
-    # has NO left/right corner branch, and soil below y=680 is nearly gone.
+    # has NO left/right corner branch, and soil below y=678 is nearly gone.
     bottom_soil_px = int(
         np.count_nonzero(so_bin[RAIL_BOTTOM_CONTINUE_Y:, int(LOWANGLE_FEET_X) - 140 : int(LOWANGLE_FEET_X) + 140])
     )

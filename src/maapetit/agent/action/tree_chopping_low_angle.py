@@ -42,6 +42,8 @@ from maapetit.agent.tree_chopping.low_angle import (
     CHOP_READY_Y_MIN,
     CHOP_TARGET_Y,
     LOWANGLE_FEET_X,
+    RAIL_FIT_Y_MIN,
+    RAIL_MIN_FIT_ROWS,
     BranchSide,
     LowAngleChopTile,
     LowAngleRouteView,
@@ -108,6 +110,9 @@ _MEM_LATERAL_TOL_PX: float = 145.0
 _MEM_SAME_ROW_ABSORB_DY_PX: float = 44.0
 _MEM_FORGET_Y: float = 420.0
 _STEP_BACKWARD_PROGRESS_PX: float = 62.0  # Approximate upward pixel shift per `walk_step_s` of `S`
+_DEAD_END_CONFIRMATIONS: int = 2  # Initial suspicion plus one movement-spaced recheck.
+_END_PROBE_STEP_MIN_S: float = 0.05
+_END_PROBE_STEP_MAX_S: float = 0.08
 _MAX_CONSECUTIVE_LOST_FRAMES: int = 4
 _PICKUP_POST_CHOP_WAIT_S: float = 0.25
 _CORNER_AHEAD_Y: float = 635.0  # A corner seen lower than this is still a step or more away.
@@ -367,6 +372,19 @@ def _pick_ready_and_approach_tile(
             if approach is None or cy < approach.center_xy[1]:
                 approach = tile
     return (ready, approach)
+
+
+def _safe_dead_end_probe_step_s(view: LowAngleRouteView, walk_step_s: float) -> float | None:
+    """Return one probe duration only when its projected shift keeps enough white line visible."""
+    if view.line_y_bounds is None:
+        return None
+
+    probe_step_s = min(max(float(walk_step_s), _END_PROBE_STEP_MIN_S), _END_PROBE_STEP_MAX_S)
+    projected_shift_px = _STEP_BACKWARD_PROGRESS_PX * (probe_step_s / max(0.12, float(walk_step_s)))
+    min_visible_line_y = RAIL_FIT_Y_MIN + RAIL_MIN_FIT_ROWS
+    if view.line_y_bounds[1] - projected_shift_px < min_visible_line_y:
+        return None
+    return probe_step_s
 
 
 def _anchor_post_chop_memory(
@@ -776,6 +794,10 @@ def run_low_angle_backward_route(
             f"y范围={start_view.line_y_bounds}，白线像素={start_view.under_feet_line_px}，"
             f"长按砍树 {chop_hold_s:.1f}s，{tc.pickup_plan_zh(pickup_hold_s)}）。"
         )
+        runtime.log(
+            "低俯角终点复核策略：疑似到头后最多短步探一次；前方有待接近砍树点时继续。",
+            detail=True,
+        )
 
         # Startup yaw trim & lateral centering
         if _trim_backward_yaw(runtime, adapter, start_view):
@@ -877,6 +899,10 @@ def run_low_angle_backward_route(
                 continue
 
             lost_streak = 0
+            # Endpoint confirmation must be consecutive across observations. Clear it before any
+            # later branch can `continue` (for example, tile handling or recentering).
+            if not view.dead_end_likely:
+                dead_end_streak = 0
             sampler.maybe_capture_lighting_shift(frame)
 
             if pickup_on_move and pending_step_back and not eaten_now:
@@ -913,6 +939,9 @@ def run_low_angle_backward_route(
             # 1. Check ready-to-chop side tiles strictly on the feet row (`y in [580, 614]`).
             ready_tile, approach_tile = _pick_ready_and_approach_tile(fresh_tiles)
             if ready_tile is not None:
+                # A chop event interrupts endpoint confirmation even if this frame also had a
+                # transient endpoint classification.
+                dead_end_streak = 0
                 side_zh = "左侧 A" if ready_tile.side == "left" else "右侧 D"
                 runtime.log(
                     f"低俯角命中{side_zh}砍树点（dx={ready_tile.dx:+.0f}, cy={ready_tile.center_xy[1]:.0f}），进站砍树。",
@@ -984,17 +1013,35 @@ def run_low_angle_backward_route(
                 last_recenter_sign = 0
                 continue
 
-            # 3. Confirm route dead-end across 2 consecutive frames.
-            if view.dead_end_likely:
+            # 3. Confirm a suspected route end only after a short backward probe. The extra
+            #    movement lets a fallen item clear the under-feet ROI before the next observation.
+            if view.dead_end_likely and approach_tile is not None:
+                # A visible upcoming tree row proves the route has not ended, even if a drop
+                # temporarily hides the white line at the bottom of the ROI.
+                dead_end_streak = 0
+                runtime.log(
+                    f"白线疑似到头，但前方仍有砍树点（y={approach_tile.center_xy[1]:.0f}），继续靠近。",
+                    detail=True,
+                )
+            elif view.dead_end_likely:
                 dead_end_streak += 1
-                if dead_end_streak >= 2:
+                if dead_end_streak >= _DEAD_END_CONFIRMATIONS:
                     tc._save_trace_snapshot("03_lowangle_end", frame)
                     runtime.log(f"已倒走至白线路线终点，自动砍树完成（共完成 {trees_chopped} 处砍树点）。")
                     return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "route_end")
-                runtime.sleep(0.14)
+                probe_step_s = _safe_dead_end_probe_step_s(view, walk_step_s)
+                if probe_step_s is not None:
+                    runtime.log("白线疑似到头，短步探路一次复核。", detail=True)
+                    _hold_binding_timed(adapter, "backward", probe_step_s)
+                    grid_steps += 1
+                    pending_step_back = True
+                    pending_shift_px = _STEP_BACKWARD_PROGRESS_PX * (
+                        probe_step_s / max(0.12, float(walk_step_s))
+                    )
+                else:
+                    runtime.log("白线终点余量不足，原地复核以保留拾取返程所需的白线。", detail=True)
+                runtime.sleep(0.08)
                 continue
-            dead_end_streak = 0
-
             # 4. Keep feet centered on the white line FIRST (wide ±56 px deadband + no A<->D reversal),
             #    then trim yaw only while centered (off-center perspective makes a straight line slant).
             if recenter_streak < _MAX_CONSECUTIVE_RECENTERS:
