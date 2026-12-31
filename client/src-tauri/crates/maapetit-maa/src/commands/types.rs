@@ -247,7 +247,8 @@ pub struct AllInstanceStates {
 #[derive(Clone, Default)]
 pub(super) struct SegmentTasks {
     pub(super) ids: Vec<i64>,
-    six_route_only: HashMap<i64, bool>,
+    /// None means an explicit override could not be interpreted.
+    six_route_only: HashMap<i64, Option<bool>>,
 }
 
 impl SegmentTasks {
@@ -256,7 +257,7 @@ impl SegmentTasks {
     fn record(&mut self, id: i64, entry: &str, pipeline: &str) {
         self.ids.push(id);
         if entry == Self::SIX_POND_ENTRY {
-            self.six_route_only.insert(id, false);
+            self.six_route_only.insert(id, Some(false));
             self.apply_override(id, pipeline);
         }
     }
@@ -265,7 +266,11 @@ impl SegmentTasks {
         let Some(route_only) = self.six_route_only.get_mut(&id) else {
             return;
         };
+        if pipeline.trim().is_empty() {
+            return;
+        }
         let Ok(value) = serde_json::from_str::<serde_json::Value>(pipeline) else {
+            *route_only = None;
             return;
         };
         let layers = value
@@ -274,12 +279,26 @@ impl SegmentTasks {
         // Later options can update unrelated parameters. Only override the
         // decision when the six-pond entry explicitly sets route_only.
         for layer in layers.iter().rev() {
-            let node = &layer[Self::SIX_POND_ENTRY];
+            if !layer.is_object() {
+                *route_only = None;
+                return;
+            }
+            let Some(node) = layer.get(Self::SIX_POND_ENTRY) else {
+                continue;
+            };
+            if !node.is_object() || node.get("custom_action_param").is_some_and(|p| !p.is_object()) {
+                *route_only = None;
+                return;
+            }
             if let Some(flag) = node["custom_action_param"].get("route_only") {
-                *route_only = flag == true;
-                break;
+                *route_only = flag.as_bool();
+                return;
             }
         }
+    }
+
+    pub(super) fn six_route_only(&self, id: i64) -> Option<bool> {
+        self.six_route_only.get(&id).copied().flatten()
     }
 
     /// Six-pond entries can match generic fishing selectors too. Replace those
@@ -290,9 +309,10 @@ impl SegmentTasks {
         }
         let regular: HashSet<_> = matched.into_iter().collect();
         self.ids.iter().copied().filter(|id| {
-            match self.six_route_only.get(id) {
+            match self.six_route_only(*id) {
                 Some(route_only) => !route_only,
-                None => regular.contains(id),
+                // An ambiguous six-pond job still needs journal evidence.
+                None => self.six_route_only.contains_key(id) || regular.contains(id),
             }
         }).collect()
     }
@@ -613,4 +633,37 @@ pub struct Prepared {
     pub reply: Sender<Result<Vec<i64>, String>>,
     /// Host-private continuation payload (multi-segment launch & reconnect plan).
     pub extra: Option<Box<dyn std::any::Any + Send>>,
+}
+
+#[cfg(test)]
+mod segment_tests {
+    use super::SegmentTasks;
+
+    #[test]
+    fn only_explicit_boolean_route_flags_establish_a_mode_after_ambiguous_input() {
+        let mut segment = SegmentTasks::default();
+        let six = SegmentTasks::SIX_POND_ENTRY;
+        let route = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":true}}}"#;
+        let other = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"laps":2}}}"#;
+        let fishing = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":false}}}"#;
+        segment.record(1, six, "");
+        assert_eq!(segment.six_route_only(1), Some(false));
+        assert_eq!(segment.six_route_only(2), None);
+        for invalid in [
+            "{", "null", "[false]",
+            r#"{"MaaPetit_SixFishing":{"custom_action_param":false}}"#,
+            r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":"false"}}}"#,
+        ] {
+            segment.apply_override(1, route);
+            segment.apply_override(1, other);
+            assert_eq!(segment.six_route_only(1), Some(true));
+            assert!(segment.with_six_fishing(vec![1]).is_empty());
+            segment.apply_override(1, invalid);
+            segment.apply_override(1, other);
+            assert_eq!(segment.six_route_only(1), None);
+            assert_eq!(segment.with_six_fishing(vec![]), [1]);
+            segment.apply_override(1, fishing);
+            assert_eq!(segment.six_route_only(1), Some(false));
+        }
+    }
 }
