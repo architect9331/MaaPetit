@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from maapetit.agent.cooking.catalog import INVENTORY_TABS, CookingCatalog, IngredientKind, load_catalog, load_kinds, load_renamed
+from maapetit.agent.cooking.catalog import INVENTORY_TABS, CookingCatalog, IngredientKind, load_catalog, load_kinds, load_renamed, proficiency_portions
 from maapetit.agent.cooking.names import recipe_key
 from maapetit.agent.cooking.stock.units import NO_STARS, STAR_LEVELS
 
@@ -23,6 +23,7 @@ class Recipes:
     starred: frozenset[str] = frozenset()  # names of the materials with star levels (1★ to 3★)
     quality: Mapping[str, int] = field(default_factory=dict)  # material name → quality rank (the lowest of a shared name)
     kinds: Mapping[str, IngredientKind] = field(default_factory=load_kinds)  # whole kinds of ingredients, by id
+    dish_quality: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def load(cls, catalog: CookingCatalog | None = None) -> "Recipes":
@@ -39,7 +40,10 @@ class Recipes:
                    {str(material.id): material.name for material in materials},
                    {material.name: material.cooking_tags for material in materials},
                    frozenset(material.name for material in materials if len(material.sell_prices) == len(STAR_LEVELS)),
-                   quality)
+                   quality, dish_quality={name: recipe.quality for name, recipe in catalog.recipes.items()})
+
+    def daily_portions(self, dish: str) -> int | None:
+        return proficiency_portions().get(self.dish_quality.get(dish, ""))
 
     def names(self, category: str) -> set[str]:
         return {name for name, tab in self.category.items() if tab == category}

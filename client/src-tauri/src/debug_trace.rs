@@ -130,6 +130,32 @@ pub(crate) fn island_visible() -> bool {
     ISLAND.load(Ordering::Acquire)
 }
 
+/// Filter the entire batch before truncating. A snapshot may share its
+/// stdout batch with warnings, and even a malformed snapshot is private.
+pub(crate) fn agent_entry(instance: &str, stream: &str, batch: &str) -> Option<Value> {
+    const LABELS: &str = "__MAAPETIT_LABELS_V1__";
+    let filtered;
+    let line = if batch.contains(LABELS) {
+        filtered = batch
+            .lines()
+            .filter(|line| !line.contains(LABELS))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if filtered.is_empty() {
+            return None;
+        }
+        filtered.as_str()
+    } else {
+        batch
+    };
+    let mut chars = line.chars();
+    let message: String = chars.by_ref().take(1600).collect();
+    Some(json!({
+        "instance": instance, "source": "Agent", "stream": stream,
+        "message": message, "truncated": chars.next().is_some()
+    }))
+}
+
 pub(crate) fn push(entry: Value) {
     TRACE.lock().unwrap().append(entry);
 }
@@ -201,6 +227,23 @@ pub(crate) fn read_debug_trace(window: tauri::Window, after: u64) -> Result<Page
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn label_snapshots_never_enter_trace_even_in_mixed_batches() {
+        let mut trace = Trace::default();
+        let private = "__MAAPETIT_LABELS_V1__";
+        let only = format!("{private}null\r\n  {private}truncated\njoined{private}private-data");
+        assert!(agent_entry("a", "stdout", &only).is_none());
+        let batch = format!("before\r\n{private}{}\r\nafter\n{only}", "花".repeat(3000));
+        trace.append(agent_entry("a", "mixed", &batch).unwrap());
+        let page = trace.read(0);
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0]["message"], "before\nafter");
+        assert_eq!(page.events[0]["truncated"], false);
+        let long = agent_entry("a", "stderr", &"例".repeat(1601)).unwrap();
+        assert_eq!(long["truncated"], true);
+        assert_eq!(long["message"].as_str().unwrap().chars().count(), 1600);
+    }
 
     #[test]
     fn payload_budget_evicts_long_events_before_count_limit() {

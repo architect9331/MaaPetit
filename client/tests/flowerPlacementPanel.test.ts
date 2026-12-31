@@ -340,7 +340,10 @@ it.each(['on another tab', 'with the page closed'])('counts what a scan saw when
   const input = card.elements('input').find(el => el.getAttribute('data-flower-stock-input') !== null)!;
   await act(async () => { input.input('7'); input.dispatchEvent(new WorkbenchEvent('keydown', 'Enter')); });
   expect(JSON.parse(values.get(FLOWER_INVENTORY_KEY)!)).toEqual({ 'winter_adonis:orange': 3, 'moon_rose:mauve': 7 });
+  expect(marksHost.marked('flower')).not.toContain('moon_rose:mauve');
+  await act(async () => card.elements('button').find(el => el.getAttribute('data-flower-collected') === 'no')!.click());
   expect(marksHost.marked('flower')).toContain('moon_rose:mauve');
+  expect(JSON.parse(values.get(FLOWER_INVENTORY_KEY)!)['moon_rose:mauve']).toBe(7);
   if (where === 'on another tab') act(() => button('dye.title')!.click());
   else await render(false);
   expect(button('placement.stop')).toBeUndefined();
@@ -352,7 +355,7 @@ it.each(['on another tab', 'with the page closed'])('counts what a scan saw when
   await finish();
   await vi.waitFor(() => expect(JSON.parse(values.get(FLOWER_INVENTORY_KEY)!)).toEqual({ 'winter_adonis:orange': 8, 'moon_rose:mauve': 9 }));
   expect(JSON.parse(values.get(LEDGER_KEY)!)).toEqual({ 'winter_adonis:orange': note });
-  await vi.waitFor(() => expect(marksHost.marked('flower')).toEqual(expect.arrayContaining(['moon_rose:mauve', 'winter_adonis:cream', 'winter_adonis:orange'])));
+  expect(new Set(marksHost.marked('flower'))).toEqual(new Set(['moon_rose:mauve', 'winter_adonis:cream']));
   // The page shows it, and does not count it once more
   await render(true);
   act(() => button('tabRecipes')!.click());

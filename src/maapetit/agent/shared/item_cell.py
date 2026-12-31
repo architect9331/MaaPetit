@@ -100,12 +100,12 @@ def _parts(glyph: Frame, compared: MaskBool) -> tuple[MaskBool, MaskBool]:
     return compared & (glyph <= dark), compared & (glyph >= light)
 
 
-_GLYPHS = {digit: _glyph(shades) for digit, shades in GLYPHS.items()}
-_COMPARED = {digit: _around(glyph) for digit, glyph in _GLYPHS.items()}
-_PARTS = {digit: _parts(glyph, _COMPARED[digit] > 0) for digit, glyph in _GLYPHS.items()}
+DIGIT_TEMPLATES = {digit: _glyph(shades) for digit, shades in GLYPHS.items()}
+_COMPARED = {digit: _around(glyph) for digit, glyph in DIGIT_TEMPLATES.items()}
+_PARTS = {digit: _parts(glyph, _COMPARED[digit] > 0) for digit, glyph in DIGIT_TEMPLATES.items()}
 _NAMES = tuple(GLYPHS)
 _WEIGHT = np.array([_COMPARED[digit].ravel() / _COMPARED[digit].sum() for digit in _NAMES], np.float64)
-_SHADES = np.array([_GLYPHS[digit].ravel() for digit in _NAMES], np.float64)
+_SHADES = np.array([DIGIT_TEMPLATES[digit].ravel() for digit in _NAMES], np.float64)
 _SHADES -= (_SHADES * _WEIGHT).sum(axis=1, keepdims=True)
 _SPREAD = (_SHADES * _SHADES * _WEIGHT).sum(axis=1)
 

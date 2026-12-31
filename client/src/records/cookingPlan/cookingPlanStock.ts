@@ -4,6 +4,7 @@
  * Same rules as the agent. Only counts that were read are used: an unread one is neither 0 nor in stock
  * (see inventory.ts).
  */
+import proficiencyPortions from '@resource-data/cuisine_proficiency.json';
 import type { ProficiencyLevel } from '@/records/cooking';
 import type { Recipe } from '@/catalog/recipes';
 import { cookingDetails, cookingItems } from '@/catalog/handbookCooking';
@@ -205,9 +206,8 @@ export function roundsFor(portions: number): number | null {
   return portions === UNLIMITED ? null : Math.ceil(portions / PORTIONS_PER_ROUND);
 }
 
-/** 熟练度到「掌握」（2）才有数量条，之前一轮只做 1 份；从「入门」到「掌握」要做成 5 份 */
+/** 熟练度到「掌握」（2）才有数量条，之前一轮只做 1 份 */
 const BATCH_PROFICIENCY = 2;
-const PORTIONS_TO_BATCH = 5;
 
 /** 做几轮，以及这个数有多准：正好、最多，还是大约 */
 export interface RoundCount {
@@ -218,7 +218,7 @@ export interface RoundCount {
 /**
  * 这道菜的份数分成几轮，做到用完返回 null。自由烹饪专属的菜没有数量条，一次做一份。
  * 记录里还没到「掌握」的菜先一份一份做，能批量后每轮最多 5 份。记录里没有已经做成了几份，按从头做起算：
- * 5 份以内是最多要做的轮数；再多就只是大约，做成奇怪的料理或奇迹盛宴的那份不算熟练度，会晚一点才能批量。
+ * 掌握所需份数以内是最多要做的轮数；再多就只是大约，做成奇怪的料理或奇迹盛宴的那份不算熟练度，会晚一点才能批量。
  * 还不知道熟练度的菜也这样算：写成「1 轮」的话，还不能批量时就估少了。
  */
 export function recipeRounds(
@@ -231,9 +231,11 @@ export function recipeRounds(
   if ((proficiency !== null && proficiency >= BATCH_PROFICIENCY) || portions <= 1) {
     return { rounds: roundsFor(portions) ?? 0, bound: 'exact' };
   }
-  const single = Math.min(portions, PORTIONS_TO_BATCH);
+  const threshold = proficiencyPortions[recipe.quality];
+  if (threshold == null) return { rounds: portions, bound: 'about' };
+  const single = Math.min(portions, threshold);
   const rounds = single + Math.ceil((portions - single) / PORTIONS_PER_ROUND);
-  return { rounds, bound: portions > PORTIONS_TO_BATCH ? 'about' : 'most' };
+  return { rounds, bound: portions > threshold ? 'about' : 'most' };
 }
 
 /** 不够的食材：几格合起来能用 have 个，要 need 个 */

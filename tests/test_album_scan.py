@@ -32,6 +32,7 @@ from maapetit.agent.shared.kept_pictures import load_pictures, pictures_for
 from maapetit.agent.shared.l4 import reading
 from maapetit.agent.stats_accounts import compute_uid_ocr_roi
 from maapetit.agent.task_control import TaskStopped
+from tests.blank import blank
 
 SESSION = "0123456789abcdef" * 2
 PAPER, INK, GREY = (227, 242, 243), (50, 60, 70), (150, 150, 150)
@@ -54,7 +55,7 @@ def plain_list(items: list[tuple[str, bool]], width: int, foot: int = 171) -> np
     """``foot``: how far above the screen's lower edge the last names rest."""
     columns = album.grid_columns(width)
     rows = -(-len(items) // len(columns))
-    image = np.full((round(237 + 198.4 * (rows - 1)) + foot, width, 3), PAPER, np.uint8)
+    image = blank(round(237 + 198.4 * (rows - 1)) + foot, width, PAPER)
     for index, (name, owned) in enumerate(items):
         row, column = divmod(index, len(columns))
         x, y = columns[column], round(237 + 198.4 * row)
@@ -74,7 +75,7 @@ def grouped_list(items: list[tuple[str, bool]], tab: str, width: int) -> np.ndar
     pitch = 194 if creature else 198
     columns = [167 + 184 * i for i in range(16) if 167 + 184 * i + 85 <= width - 100]
     columns = columns[:-1] if tab == "crop" else columns
-    image = np.full((9000, width, 3), PAPER, np.uint8)
+    image = blank(9000, width, PAPER)
     y, half = 119, len(items) // 2 + 1
     for group in (items[:half], items[half:]):
         cv2.circle(image, (95, y), 15, (35, 35, 35), -1)
@@ -154,7 +155,7 @@ class Album:
 
     def capture(self):
         width, height = self.size
-        image = np.full((height, width, 3), PAPER, np.uint8)
+        image = blank(height, width, PAPER)
         if self.page not in ("home", "world"):
             if self.page != self.section.lead:
                 top = round(self.y) + (self.spring.pop(0) if self.spring else 0)

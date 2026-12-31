@@ -307,6 +307,8 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 
 /* Keep a draggable strip before the caption buttons even when every tab is occupied. */
 .mp-window-controls {
+  top: 0;
+  right: 0;
   height: var(--mp-header-height);
   padding-left: 48px;
 }
@@ -468,6 +470,15 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
     border: 1px solid var(--color-border);
     border-radius: var(--mp-pane-radius);
     box-shadow: var(--mp-shadow-island);
+  }
+  /* Align window caption buttons with the floating page-header island when no top banner sits above it. */
+  [data-window-platform] .mp-window-controls:has(+ .mp-shell-banners:empty) {
+    top: calc(var(--mp-shell-pad) + 1px);
+    right: calc(var(--mp-shell-pad) + 1px);
+    height: calc(var(--mp-header-height) - 2px);
+    border-top-right-radius: calc(var(--mp-pane-radius) - 1px);
+    border-bottom-right-radius: calc(var(--mp-pane-radius) - 1px);
+    overflow: hidden;
   }
   .mp-page-panes {
     gap: var(--mp-shell-gap);
@@ -2280,6 +2291,20 @@ html.dark select:not([multiple]):not([size]) {
   vertical-align: middle;
 }
 
+/* 文字入口用颜色反馈，整卡按钮沿用卡片外框的悬停样式。 */
+.mp-detail-link {
+  transition: color var(--mp-motion-press) var(--mp-ease), background-color var(--mp-motion-press) var(--mp-ease);
+}
+.mp-detail-link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .mp-detail-link:enabled:hover {
+    color: var(--color-accent);
+  }
+}
+
 [data-mp-origin] {
   opacity: 0 !important;
 }
@@ -3123,15 +3148,22 @@ html[data-system-backdrop] [data-window-platform]:not(.has-background-image) .mp
   }
 }
 
-/* Keep text legible when macOS vibrancy and the app use opposite appearances. */
+/* Fallback only for a failed appearance sync. The normal path keeps the real system
+   material: once `setTheme` succeeds the WebView reports the app's own appearance, so the
+   app and the system agree and no tint is applied. When the sync fails the vibrancy can stay
+   on the opposite appearance, and only then do we raise the tint to keep text legible.
+
+   `nativeAppearance.ts` puts `data-mp-appearance-fallback` on `<html>`, while
+   `data-window-platform` lives on the shell root `<div>` (DesktopAppShell), so the flag has
+   to be matched on an ancestor and the platform on a descendant. */
 @media (prefers-color-scheme: light) {
-  html.dark [data-window-platform="macos"] {
+  html.dark[data-mp-appearance-fallback] [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
     --mp-backdrop-tint: 84%;
   }
 }
 @media (prefers-color-scheme: dark) {
-  html:not(.dark) [data-window-platform="macos"] {
+  html:not(.dark)[data-mp-appearance-fallback] [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
     --mp-backdrop-tint: 84%;
   }

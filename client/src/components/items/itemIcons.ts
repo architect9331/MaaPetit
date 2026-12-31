@@ -41,13 +41,13 @@ export function pictureUnder(label: string): ItemPicture | undefined {
 
 /** A flower without its colour is shown in the one that is meant most often */
 const flowerColours: Readonly<Record<string, string>> = {
-  '雏菊': '黄雏菊', '月季': '粉月季', '百合': '白百合', '帝王花': '红帝王花', '向日葵': '黄向日葵', '朱顶红': '红朱顶红',
+  '雏菊': '黄雏菊', '月季': '粉月季', '百合': '白百合', '帝王花': '红帝王花', '向日葵': '黄向日葵', '朱顶红': '红朱顶红', '矮牵牛': '白矮牵牛',
 };
 
 /** The picture of a thing by its name; a flower may be named without its colour, or with 色 in it */
 export function pictureOf(name: string): ItemPicture | undefined {
   return pictureUnder(name)
-    ?? pictureUnder(has(flowerColours, name) ? flowerColours[name] : name.replace(/色(?=雏菊|月季|百合|帝王花|向日葵|朱顶红)/g, ''));
+    ?? pictureUnder(has(flowerColours, name) ? flowerColours[name] : name.replace(/色(?=雏菊|月季|百合|帝王花|向日葵|朱顶红|矮牵牛)/g, ''));
 }
 
 /** Kinds that a task or a recipe names, and which one stands for it */

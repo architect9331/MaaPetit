@@ -15,8 +15,12 @@ import { loadBackpack, useBackpack } from '@/records/inventory/store';
 import { useDeviceRecord } from '@/records/device';
 import { giftPlanOptions, skippedToday, spentFrom, useGiftPlanStore } from '@/records/giftPlan/store';
 import type { AccountRecord } from '@/records/account';
-import { foundCount, giftDay, type NeighborRecord } from '@/records/neighbors';
-import { useNeighborRecord } from '@/records/neighbors/store';
+import { foundCount, giftDay, preferenceByKey, type NeighborRecord } from '@/records/neighbors';
+import { DialogFrame } from '@/components/ui/DialogFrame';
+import { undoToast } from '@/components/ui/undoToast';
+import { NeighborGifts } from './NeighborGifts';
+import { useGiftPreferences, type PreferenceLink } from './useGiftPreferences';
+import { markPreferenceFound, useNeighborRecord } from '@/records/neighbors/store';
 import { useBackpackItemIds } from './useBackpackItemIds';
 import {
   dislikeTests, giftPieces, giftReceiver, giftSupply, givenName, outfitsToPrepare, planGifts, takenBy, withoutThings, type GiftChoice, type GiftGoal, type GiftSupply, type Receiver,
@@ -90,9 +94,13 @@ export function GiftPlanPanel(props: Props) {
   return record && <GiftPlan key={record.accountKey} {...props} record={record} />;
 }
 
-function GiftPlan({ met, whole, living, record: neighborRecord, ...labels }: Props & { record: AccountRecord<NeighborRecord> }) {
+function GiftPlan({ met, whole, living, record: current, ...labels }: Props & { record: AccountRecord<NeighborRecord> }) {
   const { t } = useTranslation();
   const day = useGameDay();
+  // 小卡里的改动随手保存。保留打开时的方案，关闭后再一起重排，避免底下的列表跳动。
+  const [viewing, setViewing] = useState<{ neighbor: Neighbor; record: AccountRecord<NeighborRecord>; link?: PreferenceLink } | null>(null);
+  const onPreferences: OpenPreferences = (neighbor, link) => setViewing({ neighbor, record: current, link });
+  const neighborRecord = viewing?.record ?? current;
   const { found, settled, sent } = neighborRecord;
   const change = useNeighborRecord((state) => state.change);
   const { goal, giveLast } = useDeviceRecord(giftPlanOptions);
@@ -167,6 +175,7 @@ function GiftPlan({ met, whole, living, record: neighborRecord, ...labels }: Pro
             return (
               <WaitingRow
                 key={neighbor.id}
+                onPreferences={onPreferences}
                 neighbor={neighbor}
                 gift={gift}
                 pieces={gift ? giftPieces(plan, gift.name, gift.source) : 0}
@@ -185,23 +194,55 @@ function GiftPlan({ met, whole, living, record: neighborRecord, ...labels }: Pro
             const gift = givenName(supply, sent[neighbor.id].gift);
             return (
               <article key={neighbor.id} className={TODAY} data-gift-given={neighbor.id}>
-                <Face neighbor={neighbor} label={labels.neighborLabel(neighbor)} />
+                <Face onPreferences={onPreferences} neighbor={neighbor} label={labels.neighborLabel(neighbor)} />
                 <p className="flex min-w-0 items-center gap-3 text-body text-text-secondary @3xl:col-span-2">
                   <Check className="mx-2.5 h-5 w-5 shrink-0 text-success" />
                   {gift ? t('giftPlan.sentToday', { gift: labels.itemLabel(gift) }) : t('giftPlan.sentOther')}
                 </p>
-                <div className="flex justify-end"><button type="button" onClick={() => void undoGiven(neighbor.id)} className="mp-btn mp-btn-sm">{t('common.undo')}</button></div>
+                <div className="flex justify-end"><button type="button" data-gift-undo onClick={() => void undoGiven(neighbor.id)} className="mp-btn mp-btn-sm">{t('common.undo')}</button></div>
               </article>
             );
           })}
         </div>
-        {clothing && <LaterList neighbors={housed.filter(({ id }) => found[id])} receivers={receivers} supply={supply} living={living} catalog={clothing} {...labels} />}
+        {clothing && <LaterList onPreferences={onPreferences} neighbors={housed.filter(({ id }) => found[id])} receivers={receivers} supply={supply} living={living} catalog={clothing} {...labels} />}
       </div></div>
+      {viewing && <PreferenceCard link={viewing.link} neighbor={viewing.neighbor} living={living} {...labels} onClose={() => setViewing(null)} />}
     </div>
   );
 }
 
-type LaterProps = Pick<Props, 'living' | 'neighborLabel' | 'tagLabel' | 'itemLabel' | 'opener' | 'onSearch'> & {
+type PreferenceProps = Pick<Props, 'living' | 'neighborLabel' | 'tagLabel' | 'itemLabel' | 'opener' | 'onSearch'>;
+
+function PreferenceCard({ link, neighbor, living, neighborLabel, tagLabel, itemLabel, opener, onSearch, onClose }: PreferenceProps & {
+  neighbor: Neighbor;
+  link?: PreferenceLink;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { controls, tagPeek } = useGiftPreferences(neighbor.id, { link, onClose });
+  const peek = tagPeek(living, itemLabel, opener, Boolean(onSearch));
+  if (link) return peek;
+  return (
+    <>
+      <DialogFrame open width={696} onClose={onClose} closeLabel={t('common.close')} testId="gift-preferences"
+        title={(
+          <span className="flex items-center gap-2">
+            <HandbookItemIcon name={neighbor.names['zh-CN']} size={36} rounded />
+            {neighborLabel(neighbor)}
+            <span className="text-sm font-normal text-text-secondary">{t('handbook.gifts')}</span>
+          </span>
+        )}>
+        <NeighborGifts compact neighbor={neighbor} living={living} tagLabel={tagLabel} itemLabel={itemLabel} opener={opener} {...controls} />
+      </DialogFrame>
+      {peek}
+    </>
+  );
+}
+
+type OpenPreferences = (neighbor: Neighbor, link?: PreferenceLink) => void;
+
+type LaterProps = PreferenceProps & {
+  onPreferences: OpenPreferences;
   neighbors: readonly Neighbor[];
   receivers: ReadonlyMap<string, Receiver>;
   supply: GiftSupply;
@@ -210,7 +251,7 @@ type LaterProps = Pick<Props, 'living' | 'neighborLabel' | 'tagLabel' | 'itemLab
 };
 
 /** 只有友邻服饰能解锁的喜好：先要有哪件普通款，有没有可以直接在这里标 */
-function LaterList({ neighbors: housed, receivers, supply, living, catalog, neighborLabel, tagLabel, itemLabel, opener, onSearch }: LaterProps) {
+function LaterList({ onPreferences, neighbors: housed, receivers, supply, living, catalog, neighborLabel, tagLabel, itemLabel, opener, onSearch }: LaterProps) {
   const { t } = useTranslation();
   const { marked: outfits, notice, toggle } = useHandbookMarks(catalog, true);
   // 列出来的那件不变：取消标记后不换成另一件已有的，下次打开再重新挑
@@ -239,7 +280,7 @@ function LaterList({ neighbors: housed, receivers, supply, living, catalog, neig
           const state = t(owned ? 'giftPlan.laterOwned' : 'giftPlan.laterNotOwned');
           return (
             <article key={key} className={ROW} data-gift-later={gift}>
-              <Face neighbor={neighbor} label={neighborLabel(neighbor)} small />
+              <Face onPreferences={onPreferences} neighbor={neighbor} label={neighborLabel(neighbor)} small />
               <Item name={item.name} label={label} onOpen={opener(item.name)} size={32}>
                 <p className="truncate tabular-nums text-text-secondary">
                   {t('giftPlan.laterMissing', { tag: tagLabel(gift) })}
@@ -269,16 +310,22 @@ function Empty({ children }: { children: ReactNode }) {
   );
 }
 
-function Face({ neighbor, label, small = false, children }: { neighbor: Neighbor; label: string; small?: boolean; children?: ReactNode }) {
+function Face({ onPreferences, neighbor, label, small = false, children }: { onPreferences: OpenPreferences; neighbor: Neighbor; label: string; small?: boolean; children?: ReactNode }) {
   const { t } = useTranslation();
   const counted = foundCount(neighbor, useNeighborRecord(({ record }) => record?.found[neighbor.id]));
   return (
     <div className={clsx(WIDE, 'flex min-w-0 items-center gap-3')}>
-      <span className={clsx('inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-border/70 bg-bg-panel p-0.5', small ? 'mx-1.5 h-8 w-8' : 'h-11 w-11')}>
+      <button type="button" onClick={() => onPreferences(neighbor)} data-gift-preferences={neighbor.id}
+        aria-label={label + ' · ' + t('handbook.gifts')} aria-haspopup="dialog" data-mp-tooltip={t('handbook.gifts')}
+        className={clsx('inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-border/70 bg-bg-panel p-0.5 transition-colors hover:border-accent', small ? 'mx-1.5 h-8 w-8' : 'h-11 w-11')}>
         <HandbookItemIcon name={neighbor.names['zh-CN']} size={small ? 28 : 40} rounded />
-      </span>
+      </button>
       <div className="min-w-0">
-        <p className={clsx('truncate font-bold text-text-primary', small ? 'text-body' : 'text-heading')}>{label}</p>
+        <button type="button" onClick={() => onPreferences(neighbor)} data-gift-name={neighbor.id}
+          aria-haspopup="dialog" data-mp-tooltip={t('handbook.gifts')}
+          className={clsx('mp-detail-link block max-w-full truncate text-left font-bold text-text-primary', small ? 'text-body' : 'text-heading')}>
+          {label}
+        </button>
         {!small && (
           <p className="flex gap-2 whitespace-nowrap text-caption tabular-nums text-text-secondary">
             <span>{counted ? t('handbook.giftsFound', counted) : t('giftPlan.noRecord')}</span>
@@ -296,14 +343,15 @@ function Item({ name, label, onOpen, size, children }: { name: string; label: st
     <div className="flex min-w-0 items-center gap-3">
       <HandbookItemIcon name={name} size={size} className={clsx(size < 40 && 'mx-1')} />
       <div className="min-w-0 text-caption">
-        {onOpen ? <button type="button" onClick={onOpen} className={clsx(className, 'hover:text-accent')}>{label} ›</button> : <p className={className}>{label}</p>}
+        {onOpen ? <button type="button" onClick={onOpen} className={clsx(className, 'mp-detail-link')}>{label} ›</button> : <p className={className}>{label}</p>}
         {children}
       </div>
     </div>
   );
 }
 
-type RowProps = Pick<Props, 'living' | 'neighborLabel' | 'tagLabel' | 'itemLabel' | 'opener' | 'onSearch'> & {
+type RowProps = PreferenceProps & {
+  onPreferences: OpenPreferences;
   neighbor: Neighbor;
   gift: GiftChoice | null;
   /** 几位友邻今天都送这一样 */
@@ -318,9 +366,17 @@ type RowProps = Pick<Props, 'living' | 'neighborLabel' | 'tagLabel' | 'itemLabel
   day: string;
 };
 
-function WaitingRow({ neighbor, gift, pieces, supply, autoCook, unsettled, tests, living, account, day, neighborLabel, tagLabel, itemLabel, opener, onSearch }: RowProps) {
+function WaitingRow({ onPreferences, neighbor, gift, pieces, supply, autoCook, unsettled, tests, living, account, day, neighborLabel, tagLabel, itemLabel, opener, onSearch }: RowProps) {
   const { t } = useTranslation();
   const change = useNeighborRecord((state) => state.change);
+  const match = gift && preferenceByKey(neighbor, gift.match.reaction, gift.match.key);
+  const preference = gift && (match?.kind === 'tag' ? tagLabel(gift.match.name) : itemLabel(gift.match.name));
+  const reason = gift && `${t(gift.fresh ? (gift.doubtful ? 'giftPlan.maybeNew' : 'giftPlan.new') : `handbook.${gift.match.reaction}`)} · ${preference}`;
+  const markFound = async () => {
+    if (!gift?.fresh) return;
+    const undo = await markPreferenceFound(neighbor.id, gift.match.reaction, gift.match.key);
+    if (undo) undoToast(t('giftPlan.markedFound', { name: neighborLabel(neighbor), gift: preference }), undo, t);
+  };
   const skip = useGiftPlanStore((state) => state.skip);
   const inBag = (name: string) => {
     const count = certainCount(supply.bag.get(name)!);
@@ -328,7 +384,7 @@ function WaitingRow({ neighbor, gift, pieces, supply, autoCook, unsettled, tests
   };
   return (
     <article className={TODAY} data-gift-for={neighbor.id}>
-      <Face neighbor={neighbor} label={neighborLabel(neighbor)}>
+      <Face onPreferences={onPreferences} neighbor={neighbor} label={neighborLabel(neighbor)}>
         {unsettled && (
           <button type="button" data-gift-not-settled onClick={() => void change({ settled: { [neighbor.id]: false } })} className="underline decoration-dotted underline-offset-2 hover:text-accent" data-mp-tooltip={t('giftPlan.notSettledTip')}>
             {t('giftPlan.notSettled')}
@@ -354,9 +410,20 @@ function WaitingRow({ neighbor, gift, pieces, supply, autoCook, unsettled, tests
           {gift ? (
             <div className="contents" data-gift={gift.name}>
               <Item name={gift.name} label={itemLabel(gift.name)} onOpen={opener(gift.name)} size={40}>
-                <p className={clsx('truncate', gift.fresh ? 'font-semibold text-accent' : 'text-text-secondary')}>
-                  {t(gift.fresh ? (gift.doubtful ? 'giftPlan.maybeNew' : 'giftPlan.new') : `handbook.${gift.match.reaction}`)} · {gift.match.items.size === 1 ? itemLabel(gift.match.name) : tagLabel(gift.match.name)}
-                </p>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {match ? (
+                    <button type="button" data-gift-reason={match.name} aria-haspopup="dialog"
+                      onClick={() => onPreferences(neighbor, { preference: match, item: gift.name })}
+                      className={clsx('mp-detail-link max-w-full truncate rounded-xs text-left', gift.fresh ? 'font-semibold text-accent hover:bg-[var(--mp-accent-soft)]' : 'text-text-secondary')}>
+                      {reason} ›
+                    </button>
+                  ) : <span className="truncate text-text-secondary">{reason}</span>}
+                  {gift.fresh && (
+                    <button type="button" className="mp-btn mp-btn-xs" data-gift-found onClick={() => void markFound()}>
+                      {t('giftPlan.alreadyFound')}
+                    </button>
+                  )}
+                </div>
               </Item>
             </div>
           ) : <p className="text-body text-text-secondary" data-gift-none>{t('giftPlan.none')}</p>}

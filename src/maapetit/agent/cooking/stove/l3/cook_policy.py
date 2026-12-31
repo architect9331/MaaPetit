@@ -11,10 +11,8 @@ is read here from top to bottom, in the order of a round, and tried without a pi
 
 * #352: with the rule on, a dish ends when the game says 今日熟练度已满 above 开始烹饪. Cooking only to get there
   (``CookOrder.singles_after``), the rounds after the day's portions make 1 each: a portion that turned out
-  another dish did not count, and how many did is not read, only that the day is full. That is a wish for the
-  rounds, not a condition: without a batch that reads, or when the game never says that the day is full, the
-  dish is cooked as if nothing had been asked. What else limits its portions is no wish: when the batch cannot be kept
-  within that either, the dish ends (``batch_unsafe``).
+  another dish did not count, and how many did is not read, only that the day is full. After five extra portions without that message, stop this dish.
+  When the threshold is unknown, cook one at a time from the start.
 * A dish below 掌握 has no batch control: 开始烹饪 alone, and each cook makes 1. When the batch is limited and two
   pictures in a row show no control at all, the round makes 1 and counts 1. A control that is there but does
   not read still ends the dish: an unreadable batch is never taken for the target. The account record's word on
@@ -37,7 +35,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Literal, assert_never
 
 from maapetit.agent.cooking.vision import QuestionKind
 from maapetit.agent.cooking.vision.batch import MAX_BATCH
@@ -51,10 +49,7 @@ from maapetit.agent.cooking.stove.l3.cook import CookEnded, CookListener, CookOr
 if TYPE_CHECKING:
     from .cook_start import Shown, SlotCheck
 
-# Portions of a dish that fill its 今日熟练度. One that turns out 奇怪的料理 or a 奇迹盛宴 does not count, so filling the day can
-# take more.
-DAILY_PORTIONS = 5
-# Portions made one by one after those. If the game still does not say that the day is full, its words are
+# Extra portions made one by one after the expected daily limit. If the game still does not say that the day is full, its words are
 # more likely not read than so many portions lost.
 MAKE_UP_PORTIONS = 5
 
@@ -123,13 +118,11 @@ def portions_left(*, target: int, done: int, stock_limit: int | None = None, coo
     return None
 
 
-def day_cap(singles_after: int | None, done: int) -> int | None:
-    """The most one round may cook when a dish is cooked only to fill its 今日熟练度: what is left of
-    the first ``singles_after`` portions, then 1 for ``MAKE_UP_PORTIONS`` more, so that few are made that no
-    longer count, then as many as the batch bar goes to. None (``singles_after`` None): the day sets no cap."""
+def day_cap(singles_after: int | Literal["always"] | None, done: int) -> int | None:
+    """Batch limit until the game confirms the day is full. A negative offset includes earlier ingredients."""
     if singles_after is None:
         return None
-    return MAX_BATCH if done - singles_after >= MAKE_UP_PORTIONS else max(1, singles_after - done)
+    return 1 if singles_after == "always" else max(1, singles_after - done)
 
 
 def round_cap(left: int | None, *held: int) -> int:
@@ -147,7 +140,8 @@ class CookPolicy:
         self._order = order
         self._rules = rules
         self._run = run
-        self._singles_after = after = order.singles_after  # None, too, once the batch could not be set for it
+        after = order.singles_after
+        self._retried_batch = False
         self._stock: int | None = None  # portions the chosen ingredients allowed when their lists were read
         self._kept = frozenset(order.keep)
         chosen = {choice.index for choice in order.choices}
@@ -159,9 +153,7 @@ class CookPolicy:
         self._clicks = 0
         self._batch: int | None = None
         self._stale = 0  # rounds in a row whose picture went stale before the click
-        # Told, each once: rounds of 1 for the day, no more of those, and whether the last batch had no control.
-        self._told_singles = after is not None and after <= 0
-        self._told_make_up = after is not None and after <= -MAKE_UP_PORTIONS
+        self._told_singles = isinstance(after, int) and after <= 0
         self._told_bare: bool | None = None
         self._told_one_by_one = False
 
@@ -185,7 +177,7 @@ class CookPolicy:
     def portions(self, *held: int) -> int | None:
         """Decide the most this round makes (``most``): a full batch, what is left, what the day still wants, or the
         least that a chosen slot holds (``held``). None when nothing that was asked for limits it."""
-        left, day = self.left, day_cap(self._singles_after, self._run.portions)
+        left, day = self.left, day_cap(self._order.singles_after, self._run.portions)
         if self._kept_may_hide:
             held = 1, *held
         if left is None and day is None and not held and not self._order.choices:
@@ -262,6 +254,9 @@ class CookPolicy:
             "daily_room": lambda: self._daily_room(shown),
         }).failed
         if failed is None:
+            after = self._order.singles_after
+            if isinstance(after, int) and self._run.portions - after >= MAKE_UP_PORTIONS:
+                return CookEnded("daily_unconfirmed", says=f"补做 {MAKE_UP_PORTIONS} 份仍未识别到「今日熟练度已满」，可能识别异常，已停止这道菜。")
             return None
         reason, rounds = failed.reason, self._run.rounds
         match failed.fact:
@@ -382,31 +377,22 @@ class CookPolicy:
                                                      f"（已完成 {self._run.rounds} 轮），为免多做已停止。")
 
     def _batch_fails(self, reason: str, says: str) -> CookEnded | RoundAgain:
-        """The batch cannot be brought to what the round may make. Cooked to fill the day, what a round makes matters
-        less than that the day gets full: then that wish is dropped, rather than end a dish, and a plan with it, that needs
-        no batch. What else limits the rounds stays, and counts what was made: past it the game would use what is to be
-        kept or was not chosen. So a batch that cannot be kept within that ends the dish."""
+        """Retry the same cap once. Dropping it could spend a full batch on a single missing portion."""
         if self._order.singles_after is None or self._clicks:
             return CookEnded(reason, says=says)
-        if self._singles_after is None:  # dropped before
-            return CookEnded("batch_unsafe", says=f"{says}做多了会用到要保留或没选的食材，这道菜不再继续做。")
-        self._singles_after = None
-        if self.portions() is not None:
-            return RoundAgain(says="这一轮的份数调不了。不再一份一份补，改为每轮最多 5 份、不超过这道菜能做的份数，再试一次。")
-        self._run.portions = 0  # the rounds from here on do not read theirs, so nobody knows how many in all
-        return RoundAgain(says="这一轮的份数调不了。这道菜只要做到今日熟练度已满，每轮几份不要紧：之后不限份数，接着做。")
+        if self._retried_batch:
+            return CookEnded("batch_unsafe", says=f"{says}无法确认本轮份数，这道菜不再继续做。")
+        self._retried_batch = True
+        return RoundAgain(says="这一轮的份数调不了，按同样的份数再试一次。")
 
     def remarks(self, batch: int | None, *, bare: bool) -> list[str]:
         """What to tell of the portions before the click, when they are not only what is left to make: once per change.
         ``bare``: the dish shows no batch control."""
-        after, done = self._singles_after, self._run.portions
+        after, done = self._order.singles_after, self._run.portions
         said: list[str] = []
-        if after is not None and not self._told_singles and done >= after:
+        if isinstance(after, int) and not self._told_singles and done >= after:
             self._told_singles = True
-            said.append("游戏还没有显示「今日熟练度已满」，之后每轮只做 1 份，直到显示为止。")
-        if after is not None and not self._told_make_up and done - after >= MAKE_UP_PORTIONS:
-            self._told_make_up = True
-            said.append(f"又做了 {MAKE_UP_PORTIONS} 份还是没有显示「今日熟练度已满」，可能没认出来，之后每轮照常最多做 5 份，直到食材用完。")
+            said.append(f"游戏还没有显示「今日熟练度已满」，之后每轮只做 1 份，最多补做 {MAKE_UP_PORTIONS} 份。")
         if self._kept_may_hide and not self._told_one_by_one:
             self._told_one_by_one = True
             said.append("这道菜可能用到设了保留数量的食材：每轮只做 1 份，每次开火前看清槽位里放的是什么。")
@@ -415,7 +401,7 @@ class CookPolicy:
         if bare:
             said.append("画面上没有数量条：这道菜熟练度没到「掌握」，每次开火只做 1 份，按 1 份计数。")
         elif self._told_bare:
-            said.append("数量条出现了（熟练度到了「掌握」），之后每轮按数量条调份数，最多 5 份。")
+            said.append("数量条出现了（熟练度到了「掌握」），之后按本轮上限调份数。")
         elif self._order.bar_expected is False:
             said.append("料理记录里这道菜还没到「掌握」，画面上却有数量条，按数量条上的份数做。")
         self._told_bare = bare
@@ -424,6 +410,7 @@ class CookPolicy:
     # ── the click, and what comes of it ─────────────────────────────────
     def clicked(self, batch: int | None) -> None:
         """A click of 开始烹饪 went out, for ``batch`` portions; None: not limited, so nobody read them."""
+        self._retried_batch = False
         self._clicks += 1
         self._batch, self._stale = batch, 0
         self._looked.clear()

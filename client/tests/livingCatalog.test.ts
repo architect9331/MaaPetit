@@ -4,6 +4,7 @@ import zhCN from '@/i18n/locales/zh-CN';
 import furnitureData from '@/data/handbook/furniture.json';
 import { clothingCatalog } from '@/catalog/clothingCatalog';
 import { craftProfit } from '@/catalog/craftProfit';
+import { livingWayOptions } from '@/catalog/livingWayGroups';
 import { furnitureCatalog } from '@/catalog/furnitureCatalog';
 import { livingGiftReactions } from '@/catalog/giftReactions';
 import { resolveHandbookIcon } from '@/components/items/handbookIcons';
@@ -30,6 +31,24 @@ const find = (catalog: LivingCatalog, filters: Partial<LivingFilters>, owned: st
 const LANGUAGES = ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'];
 
 describe.each([['furniture', furnitureCatalog, 1000], ['clothing', clothingCatalog, 700]] as const)('the %s catalog', (id, catalog, least) => {
+  it('keeps every original source selectable and counts each item once per source group', () => {
+    const groups = livingWayOptions(catalog);
+    const raw = groups.flatMap(({ ways }) => ways.map(([way]) => way));
+    expect(raw.sort()).toEqual([...new Set(catalog.items.flatMap(livingWays))].sort());
+    for (const { group, count, ways } of groups) {
+      const items = find(catalog, { wayGroup: group });
+      const expected = catalog.items.filter(item => ways.some(([way]) => livingWays(item).includes(way)));
+      expect(items).toEqual(expected);
+      expect(items).toHaveLength(count);
+      for (const [way, amount] of ways) {
+        const detail = find(catalog, { wayGroup: group, way });
+        expect(detail).toHaveLength(amount);
+        expect(detail).toEqual(find(catalog, { way }));
+      }
+    }
+    expect(groups.at(-1)?.group).toBe('other');
+  });
+
   it('puts every item into one group, groups in button order', () => {
     expect(catalog.items.length).toBeGreaterThan(least);
     expect(catalog.ids.size).toBe(catalog.items.length);

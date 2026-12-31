@@ -171,6 +171,9 @@
 | 自动做菜和自动探索的清单收哪些菜，一道菜算不算还没学会 | 客户端 `records/cookingPlan/autoCookDishes.ts` | 评审人 |
 | 自动做菜按现在的设置会不会做一道菜，做得了几份 | 客户端 `records/cookingPlan/autoCookServings.ts` | 客户端 `layers.test.ts` 的 `OWNERS` |
 | 往制作队列、自动做菜的清单里加东西 | 客户端两个 store 的 `atLeast`：`records/craftQueue/craftQueueStore.ts`、`records/cookingPlan/cookingAutoCookPlanStore.ts`。只说至少要多少，不到才补，够了不动 | 客户端 `craftQueue.test.ts`、`cookingAutoCookPlan.test.ts`。先看了有几件再自己加，评审人才看得出 |
+| 从愿望单或预设导入制作队列 | `features/furniture-clothing/CraftImport.tsx` 只保留弹窗草稿。`flows/craftImport.ts` 核对账号并衔接背包、愿望单与队列。`records/craftQueue/` 检查容量并在写入前核对队列 | 客户端 `wishlist.test.ts`、`craftQueue.test.ts`，两处入口都要先预览，确认只改队列 |
+| 家具和服饰的来源、清单和成品库存 | 客户端 `catalog/livingCatalog.ts` 定来源分组，`records/wishlist/` 按玩家选择算购买费用。`records/living/` 筛选可添加的物品，`livingShortfall` 问库存的 `heldCount` 和 `certainCount`，愿望单提示和导入抵扣都照它算 | 客户端 `wishlist.test.ts`、`craftQueue.test.ts`。件数不确定不抵扣 |
+| 制作预设 | 客户端 `records/craftQueue/craftPresetStore.ts` 存本机预设，按名字核对再更新或删除。本次制作只减队列 | 客户端 `savedFiles.test.ts`、`twoPages.test.ts`、`craftQueue.test.ts` |
 | 这种食材能不能用、能用几个、为什么不能再多 | 理由都在 `cooking/plans/l4/limits.py`，食材品质范围也在那里，跟着 `CookOrder.max_rank` 到灶台。别处只问它的回答，也就是 `cooking/stock/allowance.py` 的 `Allowance`。客户端是 `records/cookingPlan/cookingPlanStock.ts` 的 `pickLevels`，两边读同一份 `tests/fixtures/stock_cases.json`；页面问同一个文件的 `usableCount`、`sureShortages`，没看清时它们说不知道 | 用例：只改一种语言会报。类型检查：去看理由的，一道菜没说能用多好的食材，还有没人告诉它能用多少的槽位和托盘。`tests/test_cooking_one_bag.py`：有一处没算数的理由 |
 | 一次运行做到一半，知道还剩多少 | `cooking/stock/ledger.py` 的 `Ledger`：列表上看到的扣掉之后用掉的，没看过的按记录。看到、用掉、说不准都告诉它。那是谁的记录、什么时候写，归 `cooking/dish/l4/account.py` 的 `Account` | 类型检查：不告诉它，自己去改账。`tests/test_cooking_one_bag.py`：一道菜用掉的，下一道还当它在 |
 | 每轮以后游戏自己往格子里补什么，放好的格子能不能不动 | `cooking/stock/refill.py`。灶台、槽位和账本都问它 | `tests/test_cooking_refill.py` |
@@ -222,6 +225,7 @@
 | 友邻喜不喜欢一样东西：喜欢、不喜欢、两边都对得上、不知道 | 客户端 `catalog/giftReactions.ts` 的 `opinionOf`。推不推荐送是另一件事：`records/giftPlan/giftPlan.ts` | 客户端 `layers.test.ts` 的 `OWNERS`。礼物推荐（`records/giftPlan/giftSupply.ts`）自己翻名单，还没问这里：花的答案和花朵页不一样，等作者定 |
 | 哪些友邻已经结识，喜好解锁了哪些，今天还要给谁送 | 客户端 `records/neighbors/neighborProgress.ts` 的 `metNeighbors`、`foundState`、`giftDay` | 客户端 `neighborProgress.test.ts`、`neighborRecord.test.ts`。另判断一遍，评审人才看得出 |
 | 今天给谁送什么，每样要几件，背包里拿得出几件 | 客户端 `records/giftPlan/giftPlan.ts` 的 `planGifts`、`giftPieces`、`spareCount`。要加进制作队列时，交给 `atLeast` 的是 `giftPieces`，不减已经排的。手头有什么能送，在 `records/giftPlan/giftSupply.ts` 里凑齐 | 客户端 `giftPlan.test.ts`、`giftSupply.test.ts`。另判断一遍，评审人才看得出 |
+| 礼物会不会解锁打开的喜好标签 | 客户端 `records/giftPlan/giftPlan.ts` 的 `giftUnlockHints` 复用 `opinionsOf` 和 `possibleLikes`。解锁状态不改变提示，反感先于喜爱。`catalog/handbookGiftTags.ts` 的 `observedGiftCredit` 按友邻、物品和标签查实测记录，只用于多重匹配的提示与清单一级排序，不参与自动推荐。`catalog/handbookGiftItems.ts` 的 `giftPrice` 给清单和推荐提供单价。`records/giftPlan/giftSupply.ts` 的 `orderPreferenceItems` 按解锁可能性、背包成品、单件售价排序，成品问 `heldCount` | 客户端 `giftPlan.test.ts`、`giftSupply.test.ts`、`giftTagBackpack.test.ts` |
 | 送出一件礼物要记下什么，撤销时怎么改回去 | 客户端 `flows/giftGiven.ts` 说送了什么、用掉什么。主机端 `neighbors.rs` 一次记下它、从背包减掉、把发现的喜好记成已解锁，撤销时也一起改回去；同一笔再记一次还是一笔。背包重新读到以前，页面推荐时先去掉刚用掉的几样：`records/giftPlan/giftPlanStore.ts` 的 `spentFrom` | 用例 `tests/fixtures/records/neighbors.json`：只改一边会报。客户端 `giftPlanPanel.test.ts` |
 
 ### 花朵和农作物
@@ -243,7 +247,7 @@
 | 种出一种果实的机会有多大，焕彩的又有多大 | 客户端 `catalog/cropPlannerRates.ts`、`catalog/cropRadiant.ts` | 客户端 `cropPlan.test.ts`、`cropRadiant.test.ts` |
 | 手头的种子和移栽株够凑几套果王的阵料，一次种植规划拿什么去算 | 客户端 `records/cropPlan/cropPlan.ts`。库存和保底都由页面交给它，它不自己去看背包 | 客户端 `cropPlan.test.ts` |
 | 种植等级和果王保底 | 客户端 `records/cropNotes/cropNotesStore.ts`，玩家自己记的，留在这台设备上 | 客户端 `cropNotes.test.ts` |
-| 手头有了的花，什么时候标成已收集 | 客户端 `flows/flowerCounted.ts`：玩家填了几株的，和扫描数到的，各走收集标记的一个口子 | 客户端 `flowerPlacementPanel.test.ts` |
+| 花朵株数和收集标记 | 客户端 `flows/flowerCounted.ts` 只记录手填或扫描得到的株数。点图标时由 `features/flowers/useFlowerMarks.ts` 切换收集标记 | 客户端 `flowerPlacementPanel.test.ts` |
 
 ### 账号和记录
 

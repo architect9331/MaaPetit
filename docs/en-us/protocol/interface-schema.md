@@ -229,10 +229,13 @@ Resident Assist items are `switch` options (`Yes` / `No`), each overriding its `
 | Option Key | English Label | Default | Target Override Node |
 | --- | --- | --- | --- |
 | `AssistDialogue` | Auto-Dialogue | `"Yes"` | `MaaPetit_Assist_Dialogue` |
+| `AssistPlanetGift` | Auto gift | `"No"` | `MaaPetit_Assist_PlanetGift` |
 | `AssistPickup` | Auto-Pickup | `"No"` | `MaaPetit_Assist_Pickup` |
 | `AssistFishing` | Auto-Reel Fishing | `"No"` | `MaaPetit_Assist_Fishing` |
 | `AssistAutoEat` | Auto-Eat Food | `"No"` | `MaaPetit_Assist_AutoEat` |
 | `AssistAutoJump` | Auto-Jump | `"No"` | `MaaPetit_Assist_AutoJump` |
+| `AssistItemLabels` | Item labels | `"No"` | `MaaPetit_Assist_ItemLabels` |
+| `AssistFlowerPairs` | Flower pairs | `"No"` | `MaaPetit_Assist_FlowerPairs` |
 | `AssistAutoSprint` | Auto-Sprint | `"No"` | `MaaPetit_Assist_AutoSprint` |
 | `AssistAutoCatch` | Auto-Clamming | `"No"` | `MaaPetit_Assist_AutoCatch` |
 | `AssistAutoBug` | Auto-Bug Catching | `"No"` | `MaaPetit_Assist_AutoBug` |

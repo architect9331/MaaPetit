@@ -428,6 +428,27 @@ pub(crate) async fn debug_incidents(
 mod tests {
     use super::*;
     #[test]
+    fn task_failure_keeps_normal_lines_without_inventory_in_saved_context() {
+        let mut capture = Capture::default();
+        let mut entries = VecDeque::new();
+        let batch = "ready\n__MAAPETIT_LABELS_V1__{\"stock\":{\"青月季株\":106}}\nretry";
+        let mut event = crate::debug_trace::agent_entry("a", "mixed", batch).unwrap();
+        event["at"] = json!(100);
+        event["cursor"] = json!(1);
+        entries.push_back((10, Arc::new(event)));
+        assert!(capture.batch(&entries).is_none());
+        let error = json!({"cursor":2,"at":101,"instance":"a","message":"Tasker.Task.Failed"});
+        entries.push_back((10, Arc::new(error)));
+        let incident = capture.batch(&entries).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(&incident.name);
+        write_batch(dir.path(), incident).unwrap();
+        let text = fs::read_to_string(path).unwrap();
+        assert!(text.contains("ready") && text.contains("retry"));
+        assert!(!text.contains("__MAAPETIT_LABELS") && !text.contains("青月季株"));
+    }
+
+    #[test]
     fn archive_budget_keeps_newest_and_skips_unrelated_files() {
         let dir = tempfile::tempdir().unwrap();
         let old = dir.path().join("incident-1-2-3.jsonl");

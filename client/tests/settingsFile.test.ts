@@ -60,7 +60,7 @@ const CHANGED = {
   },
   tcpCompatMode: true, explorationEnabled: true,
   exploration: {
-    AssistDialogue: true, AssistPickup: true, AssistAutoJump: true, AssistAutoSprint: false, AssistAutoEat: true, AssistFishing: false, AssistAutoCatch: false, AssistAutoBug: true, AssistHarvestStats: true,
+    AssistDialogue: true, AssistPickup: true, AssistPlanetGift: true, AssistAutoJump: true, AssistAutoSprint: false, AssistAutoEat: true, AssistFishing: false, AssistAutoCatch: false, AssistAutoBug: true, AssistHarvestStats: true,
     AssistRhythm: true, AssistCooking: true, AssistCrafting: false, AssistFertilizerReminder: true, AssistFootprints: true, AssistEncyclopedia: false, AssistStarOrder: true,
     starOrderMuted: true, starOrderOptions: { fishing: false, minimum: 600, quiet: false, from: 23, until: 8 },
   },
@@ -214,7 +214,7 @@ const NOT_IN_A_BROWSER: Record<string, (keyof AppSettings)[]> = {
   'every browser has its own': ['windowSize', 'windowPosition', 'sidePanelExpanded', 'connectionPanelExpanded', 'rightPanelWidth', 'rightPanelCollapsed', 'addTaskPanelHeight', 'winterSnowEnabled'],
   'a browser has no window to pin or to put into the tray, and shows nothing over the game': ['windowPinOpacity', 'windowPinClickThrough', 'minimizeToTray', 'fishingOverlay', 'debugOverlay', 'minimap'],
   'only the desktop runs the resident assist, and tidies up': ['explorationEnabled', 'lastLogCleanupAt', 'lastCacheCleanupAt'],
-  'a browser does not decide who else comes in this way, nor what the host does for developers': ['webServerEnabled', 'webServerPort', 'allowLanHttp', 'devMode'],
+  'a browser does not decide who else comes in this way, nor what the host does for developers': ['webServerEnabled', 'webServerPort', 'allowLanHttp', 'publicOrigin', 'devMode'],
   'there may be a password in it, so it has an address of its own and is never shown': ['proxy'],
   'the host makes `gameServer` of it': ['aggregatorSource'],
   // There the page has a switch for each of them as well. The host does not hear of it, and what was chosen is gone when the page is loaded again

@@ -717,6 +717,26 @@ pub fn verify_update_restart(state: &MaaState) -> Result<(), String> {
     Ok(())
 }
 
+/// Cancellation is proven only at a guard before the first native post.
+/// A later stop cannot turn an unsuccessful or uncertain post into a skipped job.
+#[derive(Debug)]
+pub enum SubmissionError {
+    CancelledBeforePost,
+    Failed(String),
+}
+
+impl From<String> for SubmissionError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<&str> for SubmissionError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.to_owned())
+    }
+}
+
 /// Own the originally submitted IDs and native handles through result collection.
 pub struct TaskGroup {
     jobs: Jobs,
@@ -732,7 +752,10 @@ impl TaskGroup {
     ) -> Result<Self, String> {
         Self::submit_inner(reservation, events, request, false)
             .await
-            .map_err(|(_, err)| err)
+            .map_err(|(_, err)| match err {
+                SubmissionError::CancelledBeforePost => "MXU_PRE_ACTION_CANCELLED".into(),
+                SubmissionError::Failed(message) => message,
+            })
     }
 
     /// Submit a continuation segment while returning the `Reservation` on error so
@@ -741,7 +764,7 @@ impl TaskGroup {
         reservation: Reservation,
         events: std::sync::Arc<crate::EventBus>,
         mut request: crate::TaskStart,
-    ) -> Result<Self, (Reservation, String)> {
+    ) -> Result<Self, (Reservation, SubmissionError)> {
         request.reset_state = false;
         Self::submit_inner(reservation, events, request, true).await
     }
@@ -751,25 +774,27 @@ impl TaskGroup {
         events: std::sync::Arc<crate::EventBus>,
         mut request: crate::TaskStart,
         is_continuation: bool,
-    ) -> Result<Self, (Reservation, String)> {
+    ) -> Result<Self, (Reservation, SubmissionError)> {
         if request.instance_id != reservation.instance {
             if is_continuation {
                 reservation.finalize_incomplete(None, false, &events);
             }
             return Err((reservation, "实例与预约不一致".into()));
         }
-        if let Err(err) = reservation.check() {
+        if reservation.check().is_err() {
             if is_continuation {
                 reservation.finalize_incomplete(None, true, &events);
             }
-            return Err((reservation, err));
+            return Err((reservation, SubmissionError::CancelledBeforePost));
         }
         let setup_err = match reservation.state.instances.lock() {
-            Err(err) => Some((err.to_string(), false)),
+            Err(err) => Some(SubmissionError::Failed(err.to_string())),
             Ok(mut instances) => match instances.get_mut(&reservation.instance) {
-                None => Some(("Instance not found".into(), false)),
+                None => Some("Instance not found".into()),
+                // The reservation could have stopped while waiting for the lock.
+                Some(_) if reservation.check().is_err() => Some(SubmissionError::CancelledBeforePost),
                 Some(runtime) => match runtime.check_setup(Some(&reservation.id)) {
-                    Err(err) => Some((err, true)),
+                    Err(err) => Some(err.into()),
                     Ok(()) => {
                         runtime.preparing = false;
                         runtime.connection = None;
@@ -778,9 +803,9 @@ impl TaskGroup {
                 },
             },
         };
-        if let Some((err, check_stopped)) = setup_err {
+        if let Some(err) = setup_err {
             if is_continuation {
-                let stopped = check_stopped && reservation.check().is_err();
+                let stopped = matches!(err, SubmissionError::CancelledBeforePost);
                 reservation.finalize_incomplete(None, stopped, &events);
             }
             return Err((reservation, err));
@@ -818,12 +843,15 @@ impl TaskGroup {
                     Err(join_err) => log::warn!("Agent cleanup join failed: {join_err}"),
                     Ok(Ok(())) => {}
                 }
-                let cancelled = reservation.check();
+                // A stop during cleanup changes the outcome, but never proves that
+                // a continuation failed before attempting its first native post.
+                let stopped = reservation.check().is_err();
                 if is_continuation {
-                    reservation.finalize_incomplete(None, cancelled.is_err(), &events);
+                    reservation.finalize_incomplete(None, stopped, &events);
+                } else if stopped {
+                    return Err((reservation, SubmissionError::Failed("MXU_PRE_ACTION_CANCELLED".into())));
                 }
-                let final_err = cancelled.err().unwrap_or(error);
-                return Err((reservation, final_err));
+                return Err((reservation, error));
             }
         };
         Ok(Self { jobs, reservation })
@@ -1597,6 +1625,54 @@ mod update_activity_tests {
         }
     }
 
+    fn continuation_request() -> crate::TaskStart {
+        crate::TaskStart {
+            instance_id: "i".into(),
+            tasks: vec![],
+            agent_configs: None,
+            cwd: String::new(),
+            tcp_compat_mode: false,
+            pi_envs: None,
+            reset_state: false,
+            controller_info: None,
+            remaining_segments: 0,
+            extra_pending_selected_ids: vec![],
+            all_task_names: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn only_an_explicit_reservation_stop_proves_a_continuation_was_cancelled() {
+        for stopped in [false, true] {
+            let state = Arc::new(MaaState::default());
+            let events = Arc::new(crate::EventBus::new(16));
+            let run = crate::ActiveRun {
+                id: "run-cont".into(),
+                trigger: crate::RunTrigger::Manual,
+                started_at: 1,
+                policy: None,
+            };
+            let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+            if stopped {
+                crate::stop_task(&state, "i", "run-cont").unwrap();
+            } else {
+                // A stale setup yields the legacy cancellation text without a stop.
+                state.instances.lock().unwrap().get_mut("i").unwrap().preparing = false;
+            }
+            let Err((returned, error)) =
+                TaskGroup::submit_continuation(permit, events, continuation_request()).await
+            else {
+                panic!("invalid continuation started")
+            };
+            assert_eq!(returned.signal().requested(), stopped);
+            if stopped {
+                assert!(matches!(error, SubmissionError::CancelledBeforePost));
+            } else {
+                assert!(matches!(error, SubmissionError::Failed(s) if s == "MXU_PRE_ACTION_CANCELLED"));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn submit_continuation_failure_returns_reservation_and_keeps_admission_closed() {
         let state = Arc::new(MaaState::default());
@@ -1620,25 +1696,13 @@ mod update_activity_tests {
                 .insert("t-after".into(), "pending".into());
         }
         // Resource/controller are missing, so start_tasks will fail inside submit_continuation.
-        let request = crate::TaskStart {
-            instance_id: "i".into(),
-            tasks: vec![],
-            agent_configs: None,
-            cwd: String::new(),
-            tcp_compat_mode: false,
-            pi_envs: None,
-            reset_state: false,
-            controller_info: None,
-            remaining_segments: 0,
-            extra_pending_selected_ids: vec![],
-            all_task_names: None,
-        };
+        let request = continuation_request();
         let Err((returned_permit, err)) =
             TaskGroup::submit_continuation(permit, Arc::clone(&events), request).await
         else {
             panic!("expected continuation submission to fail without loaded resource");
         };
-        assert!(!err.is_empty());
+        assert!(matches!(err, SubmissionError::Failed(message) if !message.is_empty()));
 
         // Admission must remain closed while the caller holds the returned Reservation.
         let rival = Reservation::acquire(

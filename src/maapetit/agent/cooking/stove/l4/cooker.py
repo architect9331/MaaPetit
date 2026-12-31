@@ -25,7 +25,6 @@ from maapetit.agent.cooking.recipe_facts import Recipes
 from maapetit.agent.cooking.slots.l3.chosen_slot import SlotChoice
 from maapetit.agent.cooking.stock.allowance import Allowance, Allowances
 from maapetit.agent.cooking.stove.l3.cook import CookOrder, CookRun
-from maapetit.agent.cooking.stove.l3.cook_policy import DAILY_PORTIONS
 from maapetit.agent.layers.l3.failure import MacroFailed
 
 from maapetit.agent.cooking.stove.l4.choices import chosen_slots, slot_choice
@@ -129,8 +128,10 @@ class StoveCooker:
             so_far = replace(run, rounds=made.rounds + run.rounds, portions=made.portions + run.portions)
             dish.say(made_text(so_far, target, t=self._stove.text))
 
+        daily = self._recipes.daily_portions(dish.order.recipe)
         order = CookOrder(
-            portions, singles_after=DAILY_PORTIONS - made.portions if dish.fills_day else None, choices=choices,
+            portions, singles_after=(daily - made.portions if daily is not None else "always") if dish.fills_day else None,
+            choices=choices,
             # A plan's portion count is an upper bound. Apply the stove's per-stack limit
             # to a single choice too, even when there is no replacement to rotate to.
             rotate=bool(choices),

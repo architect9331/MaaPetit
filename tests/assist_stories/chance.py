@@ -20,8 +20,8 @@ from tests.assist_stories.game import CODES, SIZE, Claim, Luck, Reel, Song, Stor
 from tests.assist_stories.screens import Screen, Talk
 
 SWITCHES = (
-    "Dialogue", "Pickup", "Fishing", "AutoEat", "AutoJump", "AutoSprint", "AutoCatch", "AutoBug", "Rhythm", "Cooking", "Crafting",
-    "Footprints", "Encyclopedia", "HarvestStats", "FertilizerReminder",
+    "Dialogue", "PlanetGift", "Pickup", "Fishing", "AutoEat", "AutoJump", "AutoSprint", "AutoCatch", "AutoBug", "Rhythm", "Cooking", "Crafting",
+    "Footprints", "Encyclopedia", "HarvestStats", "FertilizerReminder", "ItemLabels", "FlowerPairs",
 )
 PAIRS = tuple(combinations(SWITCHES, 2))
 BLINKS = 100_000

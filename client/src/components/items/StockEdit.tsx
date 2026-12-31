@@ -42,6 +42,7 @@ export function draftsToCounts(drafts: readonly string[], counts: readonly (numb
  * 各星级的数量输入，从上到下 3 星、2 星、1 星，和只读卡片一致；没有星级时只有一个框。
  * 失焦或回车时提交填过的那几级，填错的框退回原值。不知道有几个的那一级（null）框是空的，
  * 提示沿用的旧数量（`hints`），没有就写「?」；不填就保持原样，不会被当成手动确认。
+ * 数量变了（刚提交的存好了，或者在别的页面改了）时照着变，正在填的那一级留着。
  */
 function CountFields({
   name,
@@ -60,11 +61,14 @@ function CountFields({
   const { t } = useTranslation();
   const initial = () => counts.map((count) => (count === null ? '' : String(count)));
   const [drafts, setDrafts] = useState(initial);
+  /** 正在填的那一级；离开就提交，所以最多一级 */
+  const typing = useRef<number | null>(null);
   const key = `${counts.join(',')}|${hints.join(',')}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setDrafts(initial()), [key]);
+  useEffect(() => setDrafts((shown) => initial().map((count, index) => (index === typing.current ? shown[index] : count))), [key]);
 
   const commit = () => {
+    typing.current = null;
     const entered = draftsToCounts(drafts, counts);
     setDrafts(initial().map((draft, index) => String(entered[index] ?? draft)));
     onCommit(entered);
@@ -80,13 +84,17 @@ function CountFields({
       value={drafts[index] ?? ''}
       placeholder={counts[index] === null ? String(hints[index] || '?') : undefined}
       data-mp-tooltip={counts[index] === null && hints[index] ? t('cookingWorkbench.inventoryCarriedHint', { count: hints[index] }) : undefined}
-      onChange={(event) => setDrafts((prev) => prev.map((value, i) => (i === index ? event.target.value : value)))}
+      onChange={(event) => {
+        typing.current = index;
+        setDrafts((prev) => prev.map((value, i) => (i === index ? event.target.value : value)));
+      }}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
           const entered = commit();
           onSubmit?.(entered);
         } else if (event.key === 'Escape') {
+          typing.current = null;
           setDrafts(initial());
         }
       }}

@@ -1,10 +1,10 @@
 /** 家具「自动制作」的队列：加进来、排顺序、改件数，对照背包看材料够不够，读 agent 的报告 */
-import type { Wishes } from '@/records/wishlist';
+import { groupWishes, type Wishes } from '@/records/wishlist';
 import { checkCrafts, shortBy } from '@/records/crafts';
 import { certainCount, type Inventory } from '@/records/inventory';
 import { craftProfit, type CraftProfit } from '@/catalog/craftProfit';
 import type { LivingCatalog } from '@/catalog/livingCatalog';
-import { groupWishes } from '@/records/wishlist';
+import { livingShortfall } from '@/records/living';
 
 export const CRAFT_QUEUE_KEY = 'maapetit-craft-queue-v1';
 export const CRAFT_RUN_KEY = 'maapetit-craft-run-v1';
@@ -17,6 +17,8 @@ export interface CraftEntry {
   id: string;
   count: number;
 }
+
+export type CraftBatch = readonly CraftEntry[];
 
 /** 家具 id → 几件 */
 export type Pieces = Readonly<Record<string, number>>;
@@ -52,28 +54,28 @@ export function sanitizeCraftQueue(value: unknown): CraftEntry[] {
 }
 
 /** 同一份队列：一样的几种、一样的件数、一样的次序 */
-export const sameCrafts = (one: readonly CraftEntry[], other: readonly CraftEntry[]): boolean =>
+export const sameCrafts = (one: CraftBatch, other: CraftBatch): boolean =>
   one.length === other.length && one.every(({ id, count }, index) => id === other[index].id && count === other[index].count);
 
 /** 这一种在队列里排了几件，没排是 0 */
-export const queuedPieces = (entries: readonly CraftEntry[], id: string): number => entries.find((entry) => entry.id === id)?.count ?? 0;
+export const queuedPieces = (entries: CraftBatch, id: string): number => entries.find((entry) => entry.id === id)?.count ?? 0;
 
 /** 每种至少排这么多件：不到的补到这么多，没有的加在最后，满了就加不进。够了的和别的都不动，次序也不变，所以再来一次什么也不变 */
-export function atLeastCrafts(entries: readonly CraftEntry[], wanted: readonly CraftEntry[]): CraftEntry[] {
+export function atLeastCrafts(entries: CraftBatch, wanted: CraftBatch): CraftEntry[] {
   const counts = new Map(entries.map(({ id, count }) => [id, count]));
   for (const { id, count } of wanted) if (count > (counts.get(id) ?? 0)) counts.set(id, count);
   return sanitizeCraftQueue([...counts].map(([id, count]) => ({ id, count })));
 }
 
 /** 把移出去的放回前面。现在队列里有的都不动，件数以现在的为准；满了时放不下原来排在最后的，`leftOut` 是有几种 */
-export function putBackCrafts(entries: readonly CraftEntry[], removed: readonly CraftEntry[]): { entries: CraftEntry[]; leftOut: number } {
+export function putBackCrafts(entries: CraftBatch, removed: CraftBatch): { entries: CraftEntry[]; leftOut: number } {
   const queued = new Set(entries.map(({ id }) => id));
   const missing = removed.filter(({ id }) => !queued.has(id));
   const back = missing.slice(0, Math.max(0, MAX_CRAFT_KINDS - entries.length));
   return { entries: [...back, ...entries], leftOut: missing.length - back.length };
 }
 
-export function moveCraft(entries: readonly CraftEntry[], id: string, offset: -1 | 1): CraftEntry[] {
+export function moveCraft(entries: CraftBatch, id: string, offset: -1 | 1): CraftEntry[] {
   const from = entries.findIndex((entry) => entry.id === id);
   const to = from + offset;
   if (from < 0 || to < 0 || to >= entries.length) return [...entries];
@@ -82,19 +84,31 @@ export function moveCraft(entries: readonly CraftEntry[], id: string, offset: -1
   return next;
 }
 
-export function setCraftCount(entries: readonly CraftEntry[], id: string, count: number): CraftEntry[] {
+export function setCraftCount(entries: CraftBatch, id: string, count: number): CraftEntry[] {
   return entries.map((entry) => (entry.id === id ? { id, count: clampCount(count) } : entry));
 }
 
 /** 做好了 `made` 件：从要做的里减掉，做完的移出 */
-export function takeCrafted(entries: readonly CraftEntry[], id: string, made: number): CraftEntry[] {
+export function takeCrafted(entries: CraftBatch, id: string, made: number): CraftEntry[] {
   return entries.flatMap((entry) => (entry.id !== id ? [entry] : entry.count > made ? [{ id, count: entry.count - made }] : []));
 }
 
-/** 愿望单里选了「自己做」、还不在队列里的 */
-export function craftWishes(catalog: LivingCatalog, wishes: Wishes, entries: readonly CraftEntry[]): CraftEntry[] {
-  const queued = new Set(entries.map(({ id }) => id));
-  return groupWishes(catalog, wishes).craft.filter(({ id }) => !queued.has(id)).map(({ id, count }) => ({ id, count }));
+/** 导入前保留愿望数量。队列里已有的家具也能改件数，确认时再决定合并还是替换。 */
+export function craftWishes(catalog: LivingCatalog, wishes: Wishes): CraftEntry[] {
+  return groupWishes(catalog, wishes).craft.map(({ id, count }) => ({ id, count }));
+}
+
+/** 从原始愿望中扣除已确认的成品，只生成一次预览，不再扣用户在弹窗里填的数。 */
+export function missingCrafts(entries: CraftBatch, inventory: Inventory): CraftEntry[] {
+  return entries.flatMap(({ id, count }) => {
+    const need = livingShortfall(inventory, { id, count }) ?? count;
+    return need > 0 ? [{ id, count: need }] : [];
+  });
+}
+
+/** 预览与写入都按合并后的种数检查，超限不截断。替换时原队列不计入。 */
+export function fitsCraftQueue(existing: CraftBatch, batch: CraftBatch): boolean {
+  return new Set([...existing, ...batch].map(({ id }) => id)).size <= MAX_CRAFT_KINDS;
 }
 
 export interface CraftNeed {
@@ -119,7 +133,7 @@ export interface CraftEstimate {
 /** 按手头的件数估算，从上往下做（`checkCrafts`） */
 export function estimateCrafts(
   catalog: LivingCatalog,
-  entries: readonly CraftEntry[],
+  entries: CraftBatch,
   inventory: Inventory | null,
 ): CraftEstimate {
   const { pieces, needs } = checkCrafts(entries.map(({ id, count }) => ({ id, count, craft: catalog.byId.get(id)?.craft ?? {} })), inventory);
@@ -145,7 +159,7 @@ export interface CraftEarnings {
 }
 
 /** 整个队列都做完、都卖掉，比直接卖原料多得多少 */
-export function craftEarnings(catalog: LivingCatalog, entries: readonly CraftEntry[]): CraftEarnings {
+export function craftEarnings(catalog: LivingCatalog, entries: CraftBatch): CraftEarnings {
   const profits = new Map<string, number | null>();
   const total: CraftProfit = { sell: 0, materials: 0, starred: false };
   let unpriced = 0;

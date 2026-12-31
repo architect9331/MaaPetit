@@ -24,10 +24,10 @@ describe('system backdrop floating-island canvas contract (#1864)', () => {
       /@media\s*\(min-width:\s*768px\)\s*\{\s*html\[data-system-backdrop\]\s+\[data-window-platform\]:not\(\.has-background-image\):has\(\.mp-nav-rail\)\s+\.mp-page\s*\{\s*background-color:\s*transparent;\s*\}\s*\}/s,
     );
     expect(css).toMatch(
-      /@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*html\.dark\s+\[data-window-platform="macos"\]\s*\{[^}]*--mp-backdrop-tint:\s*84%;/s,
+      /@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*html\.dark\[data-mp-appearance-fallback\]\s+\[data-window-platform="macos"\]\s*\{[^}]*--mp-backdrop-tint:\s*84%;/s,
     );
     expect(css).toMatch(
-      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*html:not\(\.dark\)\s+\[data-window-platform="macos"\]\s*\{[^}]*--mp-backdrop-tint:\s*84%;/s,
+      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*html:not\(\.dark\)\[data-mp-appearance-fallback\]\s+\[data-window-platform="macos"\]\s*\{[^}]*--mp-backdrop-tint:\s*84%;/s,
     );
     expect(css).toMatch(
       /html\[data-system-backdrop="transparent"\]\s*\{[^}]*--mp-backdrop-tint:\s*94%;/s,
