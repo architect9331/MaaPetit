@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "sections": {
+    "ingredients": {
+      "items": {
+        "41002": [
+          30,
+          0,
+          0
+        ],
+        "30161": [
+          2
+        ],
+        "41006": [
+          9,
+          0,
+          0
+        ]
+      },
+      "source": "scan",
+      "updated_at": "2026-12-26T00:26:08Z",
+      "unresolved": [
+        {
+          "rank": 1,
+          "stars": 0,
+          "count": null,
+          "material": "50130"
+        },
+        {
+          "rank": 0,
+          "stars": 2,
+          "count": 7,
+          "name": "神秘果"
+        },
+        {
+          "rank": null,
+          "stars": 0,
+          "count": null
+        }
+      ],
+      "coverage": "partial",
+      "carried": {
+        "41002": [
+          0,
+          0,
+          16
+        ],
+        "50195": [
+          4
+        ]
+      },
+      "carried_at": "2026-12-26T00:26:08Z",
+      "unread_levels": {
+        "41006": [
+          2,
+          3
+        ]
+      }
+    }
+  },
+  "updated_at": "2026-12-26T00:26:08Z"
+}

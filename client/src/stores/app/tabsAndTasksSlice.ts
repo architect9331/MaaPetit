@@ -7,7 +7,25 @@ import {
   stripLockedSecretsFromPreAction,
   stripLockedSecretsFromTask,
 } from '@/utils/lockedSecrets';
-import { isTaskAvailable } from '@/utils/developerTasks';
+import {
+  isTaskAvailable,
+  getMxuSpecialTask,
+  getPretaskItems,
+  buildPretaskDef,
+  pretaskName,
+  isPretaskName,
+  resolveCompatTaskDef,
+  normalizeLegacyTaskName,
+  convertPresetOptionValue,
+  getCurrentControllerAndResource,
+  initializeAllOptionValues,
+  initializeNestedOptionsForChange,
+  isBackgroundModeEnabled,
+  isControllerAllowed,
+  isTaskBackgroundAllowed,
+  isTaskCompatible,
+  cacheTaskEnabledForController,
+} from '@/tasks';
 import type { RecentlyClosedInstance } from '@/types/config';
 import type {
   ActionConfig,
@@ -16,35 +34,11 @@ import type {
   OptionValue,
   SelectedTask,
 } from '@/types/interface';
-import { getMxuSpecialTask } from '@/types/specialTasks';
-import {
-  getPretaskItems,
-  buildPretaskDef,
-  pretaskName,
-  isPretaskName,
-  resolveCompatTaskDef,
-} from '@/types/pretasks';
-import { normalizeLegacyTaskName } from '@/utils/startGameTask';
+import { generateId } from '@/utils/generateId';
+import { mapById, moveItem } from '@/utils/lists';
 import { loggers } from '@/utils/logger';
-import { patchWebUILayout } from '@/services/appearanceStorage';
+import { patchWebUILayout } from '@/stores/appearanceStorage';
 import { isTauri } from '@/utils/paths';
-import {
-  convertPresetOptionValue,
-  generateId,
-  getCurrentControllerAndResource,
-  initializeAllOptionValues,
-  initializeNestedOptionsForChange,
-  isBackgroundModeEnabled,
-  isControllerAllowed,
-  isTaskBackgroundAllowed,
-  isTaskCompatible,
-  mapById,
-  mapInstance,
-  mapInstanceTasks,
-  mapTask,
-  moveItem,
-} from '../helpers';
-import { cacheTaskEnabledForController } from '@/utils/taskControllerCache';
 import type { AppState } from '../types';
 import type { AppStore } from './storeTypes';
 import {
@@ -52,6 +46,7 @@ import {
   restoreOptionValuesFromConfig,
   normalizeSchedulePolicies,
 } from './instanceConfig';
+import { mapInstance, mapInstanceTasks, mapTask } from './mapInstances';
 
 function updateSelectedName(
   selectedNames: Record<string, string>,
@@ -876,9 +871,6 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
           return { ...i, preActions: items };
         }),
       })),
-
-    // 前置动作连接延迟（默认 5 秒）
-    preActionConnectDelaySec: 5,
 
     // 最近关闭的实例
     recentlyClosed: [],

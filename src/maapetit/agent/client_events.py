@@ -75,6 +75,11 @@ def emit_fertilizer_start(started_at: int, bags: int, minutes: int) -> None:
     _write_event_line("__MAAPETIT_FERTILIZER_V1__" + json.dumps(data))
 
 
+def emit_records_written() -> None:
+    """Open pages read an account's records again now, not only when the task has ended."""
+    _write_event_line("__MAAPETIT_RECORDS_V1__")
+
+
 def emit_client_event(kind: str, data: dict[str, Any]) -> None:
     envelope = {
         "v": 1,

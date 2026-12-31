@@ -1,10 +1,9 @@
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '@/utils/paths';
-import { apiGet } from '@/utils/backendApi';
+import { apiGet } from '@/utils/hostClient';
 import i18n from '@/i18n';
-import { SERVER_UTC_HOURS, type GameServer } from '@/types/config';
-export { SERVER_UTC_HOURS };
+import { gameDay, nextCropPrices, nextGameDay, partOfDay, petitServerDayKey, type GameServer } from '@/catalog/gameClock';
+/** Which day it is in the game says the catalog. It is passed on here to those who import it by this name */
+export { gameDay, petitServerDayKey };
 import type { OptionValue } from '@/types/interface';
 
 export interface CollectionKey { name: string; slot: string; color: string }
@@ -75,26 +74,6 @@ const requiredItems: Record<string, string[]> = {
   monthly_crystal_exchange: ['启示水晶', '共鸣水晶'],
   crown: ['challenge'],
 };
-const HOUR_MS = 60 * 60 * 1000;
-export const PETIT_DAILY_RESET_HOUR = 6;
-export const PETIT_CROP_PRICE_HOURS = [12, 20] as const;
-
-export function gameDay(now = Date.now(), server: GameServer = 'cn'): Date {
-  return new Date(now + (SERVER_UTC_HOURS[server] - PETIT_DAILY_RESET_HOUR) * HOUR_MS);
-}
-
-export function petitServerDayKey(now = Date.now(), server: GameServer = 'cn'): string {
-  return gameDay(now, server).toISOString().slice(0, 10);
-}
-
-/** 用 UTC 方法操作已平移到游戏服务器时区的时钟。 */
-function serverTimeUntilHour(now: number, hour: number, server: GameServer): number {
-  const serverNow = now + SERVER_UTC_HOURS[server] * HOUR_MS;
-  const next = new Date(serverNow);
-  next.setUTCHours(hour, 0, 0, 0);
-  if (next.getTime() <= serverNow) next.setUTCDate(next.getUTCDate() + 1);
-  return next.getTime() - serverNow;
-}
 
 function countdownParts(ms: number) {
   const totalMinutes = Math.max(0, Math.ceil(ms / 60000));
@@ -102,7 +81,7 @@ function countdownParts(ms: number) {
 }
 
 export function dailyResetDuration(now: number, server: GameServer = 'cn') {
-  return countdownParts(serverTimeUntilHour(now, PETIT_DAILY_RESET_HOUR, server));
+  return countdownParts(nextGameDay(now, server) - now);
 }
 
 export function formatCountdownMs(ms: number): string {
@@ -113,13 +92,12 @@ export function formatCountdownMs(ms: number): string {
 }
 
 export function nextDailyResetCountdown(now = Date.now(), server: GameServer = 'cn'): string {
-  return formatCountdownMs(serverTimeUntilHour(now, PETIT_DAILY_RESET_HOUR, server));
+  return formatCountdownMs(nextGameDay(now, server) - now);
 }
 
 export function cropMarketWindowInfo(now = Date.now(), server: GameServer = 'cn') {
-  const hour = new Date(now + SERVER_UTC_HOURS[server] * HOUR_MS).getUTCHours();
-  const [midday, evening] = PETIT_CROP_PRICE_HOURS;
-  if (hour >= evening || hour < PETIT_DAILY_RESET_HOUR) {
+  const part = partOfDay(now, server);
+  if (part === 'evening') {
     return {
       label: i18n.t('quickAssist.marketEvening'),
       nextLabel: i18n.t('quickAssist.marketNextMorning'),
@@ -127,19 +105,19 @@ export function cropMarketWindowInfo(now = Date.now(), server: GameServer = 'cn'
       countdown: nextDailyResetCountdown(now, server),
     };
   }
-  if (hour >= midday) {
+  if (part === 'midday') {
     return {
       label: i18n.t('quickAssist.marketMidday'),
       nextLabel: i18n.t('quickAssist.marketNextEvening'),
       nextShortLabel: i18n.t('quickAssist.marketEvening'),
-      countdown: formatCountdownMs(serverTimeUntilHour(now, evening, server)),
+      countdown: formatCountdownMs(nextCropPrices(now, server) - now),
     };
   }
   return {
     label: i18n.t('quickAssist.marketMorning'),
     nextLabel: i18n.t('quickAssist.marketNextMidday'),
     nextShortLabel: i18n.t('quickAssist.marketMidday'),
-    countdown: formatCountdownMs(serverTimeUntilHour(now, midday, server)),
+    countdown: formatCountdownMs(nextCropPrices(now, server) - now),
   };
 }
 
@@ -221,7 +199,7 @@ export const useAccountStateStore = create<{
   refresh: () => {
     if (pending) return pending;
     set({ loading: true });
-    pending = (isTauri() ? invoke<AccountView>('get_account_state') : apiGet<AccountView>('/account-state'))
+    pending = apiGet<AccountView>('/account-state')
       .then((data) => { set({ data, error: null }); return data; })
       .catch((error: unknown) => { set({ error: String(error), data: null }); throw error; })
       .finally(() => { pending = null; set({ loading: false }); });

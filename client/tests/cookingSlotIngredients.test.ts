@@ -14,7 +14,7 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
   }),
 }));
 
-import { CookingSlotIngredients, type SlotIngredientOption } from '@/components/CookingSlotIngredients';
+import { CookingSlotIngredients, type SlotIngredientOption } from '@/components/items/CookingSlotIngredients';
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;

@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "cooking_level": 12,
+  "recipes": {
+    "和煦花果茶": {
+      "state": "unlocked",
+      "proficiency": 0,
+      "source": "scan",
+      "updated_at": "2026-12-26T00:26:07Z"
+    },
+    "时鱼汤": {
+      "state": "unlocked",
+      "proficiency": 1,
+      "source": "scan",
+      "updated_at": "2026-12-26T00:26:07Z"
+    },
+    "天然沙拉": {
+      "state": "unlocked",
+      "proficiency": 2,
+      "source": "scan",
+      "updated_at": "2026-12-26T00:26:07Z"
+    },
+    "菌菇汤": {
+      "state": "unlocked",
+      "proficiency": 3,
+      "source": "scan",
+      "updated_at": "2026-12-26T00:26:07Z"
+    },
+    "海鲜大铺面": {
+      "state": "unlocked",
+      "proficiency": 4,
+      "source": "scan",
+      "updated_at": "2026-12-26T00:26:07Z"
+    },
+    "绵绵麦奶": {
+      "state": "unlocked",
+      "proficiency": null,
+      "source": "scan",
+      "updated_at": "2026-12-26T00:26:07Z"
+    },
+    "烤米布丁": {
+      "state": "unlocked",
+      "proficiency": null,
+      "source": "scan",
+      "updated_at": "2026-12-26T00:26:07Z"
+    }
+  },
+  "inventory": {
+    "items": {
+      "41002": [
+        30,
+        0,
+        0
+      ],
+      "30161": [
+        2
+      ]
+    },
+    "source": "scan",
+    "updated_at": "2026-12-26T00:26:07Z",
+    "unresolved": [
+      {
+        "rank": 1,
+        "stars": 0,
+        "count": null,
+        "material": "50130"
+      },
+      {
+        "rank": 0,
+        "stars": 2,
+        "count": 7,
+        "name": "神秘果"
+      },
+      {
+        "rank": null,
+        "stars": 0,
+        "count": null
+      }
+    ],
+    "coverage": "partial",
+    "carried": {
+      "41002": [
+        0,
+        0,
+        16
+      ],
+      "50195": [
+        4
+      ]
+    },
+    "carried_at": "2026-12-26T00:26:07Z"
+  },
+  "collected": null,
+  "updated_at": "2026-12-26T00:26:07Z"
+}

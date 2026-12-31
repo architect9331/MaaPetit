@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildTilePlan, midiNoteName } from '@/utils/music/tileMapping';
-import type { NoteEvent, TilePlan } from '@/utils/music/types';
+import { buildTilePlan, midiNoteName } from '@/features/mini-games/music/core/tileMapping';
+import type { NoteEvent, TilePlan } from '@/features/mini-games/music/core/types';
 
 function note(midi: number, start: number, duration = 0.2, confidence = 0.95): NoteEvent {
   return {

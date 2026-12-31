@@ -1,22 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { computeEffectiveBreedingRate, evaluateGarden } from '@/catalog/flowerGarden';
 import {
-  EMPIRICAL_NEW_COLOR_SHARE,
-  FLOWER_RECIPES,
+  FLOWER_RECIPES, getFamilyRecipes, getMultiRecipeTopology, TRIAL_RECIPES, type FlowerRecipe,
+} from '@/catalog/flowerHybrid';
+import { solveMultiRecipeFlowerLayout } from '@/catalog/flowerLayout/flowerFromScratch';
+import {
+  createFastEvalContext, createFastMultiEvalContext, fastEvaluateGrid, fastEvaluateMultiGrid,
   FlowerSearchInterrupted,
-  TRIAL_RECIPES,
-  computeEffectiveBreedingRate,
-  createFastEvalContext,
-  createFastMultiEvalContext,
-  evaluateGarden,
-  fastEvaluateGrid,
-  fastEvaluateMultiGrid,
-  getFamilyRecipes,
-  getMultiRecipeTopology,
-  solveMultiRecipeFlowerLayout,
-  type BreedingModel,
-  type FlowerRecipe,
-  type SolveMultiRecipeParams,
-} from '../src/utils/flowerHybrid';
+} from '@/catalog/flowerLayout/flowerEmpiricalEval';
+import type { SolveMultiRecipeParams } from '@/catalog/flowerLayout/flowerRequest';
+import { EMPIRICAL_NEW_COLOR_SHARE, type BreedingModel } from '@/catalog/flowerYield';
 
 // Independent 3×3 empirical oracle (no padded-grid / bitmask optimization).
 // Verifies the zero-allocation fast evaluator reproduces the exact M3 / M1 formulas.

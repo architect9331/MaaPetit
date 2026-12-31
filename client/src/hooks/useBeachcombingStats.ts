@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { query } from '@/services/hostClient';
+import { apiGet } from '@/utils/hostClient';
 import { buildHarvestStatsApiPath, type HarvestStatsResponse } from '@/utils/harvestStats';
 import { getSelectedFishingAccountKey } from '@/utils/fishingAccounts';
 import { withReadTimeout } from '@/utils/harvestSnapshot';
@@ -20,8 +20,8 @@ export function useBeachcombingStats(enabled: boolean) {
       const accountKey = getSelectedFishingAccountKey();
       const current = () => !closed && accountKey === getSelectedFishingAccountKey();
       try {
-        const data = await withReadTimeout(query<HarvestStatsResponse>(
-          'get_harvest_stats', buildHarvestStatsApiPath('/harvest-stats', accountKey, 'shore'), { accountKey },
+        const data = await withReadTimeout(apiGet<HarvestStatsResponse>(
+          buildHarvestStatsApiPath('/harvest-stats', accountKey, 'shore'),
         ));
         if (current()) setSnapshot({ data, now: Date.now() });
       } catch {

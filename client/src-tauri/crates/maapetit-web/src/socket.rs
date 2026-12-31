@@ -5,7 +5,7 @@ use super::*;
 /// WebSocket 升级入口；每个客户端连接后各自获得一个 broadcast Receiver
 pub(super) async fn ws_upgrade(
     ws: WebSocketUpgrade,
-    axum::Extension(lease): axum::Extension<session::Lease>,
+    lease: session::Lease,
     State(state): State<WebState>,
     headers: HeaderMap,
 ) -> impl IntoResponse {

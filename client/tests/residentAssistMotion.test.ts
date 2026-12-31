@@ -47,7 +47,7 @@ vi.mock('@/services/explorationService', async () => {
 });
 
 import i18n from '@/i18n';
-import * as ResidentAssistModule from '@/components/ResidentAssistModal';
+import * as ResidentAssistModule from '@/features/assist/ResidentAssistModal';
 import { useAppStore } from '@/stores/appStore';
 import { useExplorationStore } from '@/services/explorationService';
 import {

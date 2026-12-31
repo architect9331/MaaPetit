@@ -26,6 +26,11 @@ fn main() {
     {
         let _ = file.write_all(PLACEHOLDER_INDEX_HTML.as_bytes());
     }
+    // What is in `tests/` starts Tauri, and that asks Windows for version 6 of its dialogs. The app gets this from its own manifest.
+    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+        println!("cargo:rustc-link-arg-tests=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg-tests=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'");
+    }
     // Generate embedded assets before rustc records their timestamps for the test build.
     let attributes = tauri_build::Attributes::new().codegen(tauri_build::CodegenContext::new());
     tauri_build::try_build(attributes).expect("generate Tauri build context");

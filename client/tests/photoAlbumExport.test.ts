@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
-import { PhotoAlbumPage } from '@/components/PhotoAlbumPage';
-import { usePhotoAlbum } from '@/components/photoAlbum/usePhotoAlbum';
+import { PhotoAlbumPage } from '@/features/photo-album/PhotoAlbumPage';
+import { usePhotoAlbum } from '@/features/photo-album/usePhotoAlbum';
 import {
   exportLocalPhotos,
   getDefaultExportDir,

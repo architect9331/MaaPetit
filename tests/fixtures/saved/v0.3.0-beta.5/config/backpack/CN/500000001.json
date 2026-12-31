@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "sections": {
+    "clothing": {
+      "items": {
+        "60594": 1
+      },
+      "source": "scan",
+      "unknown": 0,
+      "updated_at": "2026-12-26T00:25:41Z"
+    },
+    "furniture": {
+      "carried": {
+        "1103": 2
+      },
+      "carried_at": "2026-12-26T00:25:41Z",
+      "items": {
+        "1101": 4,
+        "1102": null
+      },
+      "source": "scan",
+      "unknown": 1,
+      "updated_at": "2026-12-26T00:25:41Z"
+    },
+    "ingredients": {
+      "items": {
+        "30161": [
+          12
+        ],
+        "41002": [
+          5,
+          0,
+          2
+        ]
+      },
+      "source": "manual",
+      "updated_at": "2026-12-26T00:25:41Z"
+    }
+  },
+  "updated_at": "2026-12-26T00:25:41Z"
+}

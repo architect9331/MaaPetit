@@ -1,5 +1,5 @@
 //! Project HTTP endpoints.
-use super::*;
+use super::{inside::withheld, *};
 
 /// GET /api/interface
 /// 返回已处理的 interface.json 内容、翻译文件及路径信息
@@ -35,7 +35,7 @@ pub(super) async fn get_config(State(state): State<WebState>) -> impl IntoRespon
 
 /// Commit the explicitly editable fields only.
 pub(super) async fn put_config(
-    axum::Extension(access): axum::Extension<session::Access>,
+    access: session::Access,
     State(state): State<WebState>,
     Json(change): Json<maapetit_config::ConfigChange>,
 ) -> impl IntoResponse {
@@ -81,14 +81,15 @@ pub(super) async fn preflight(
 }
 
 /// Return only run timing, task identifiers and statuses.
-pub(super) async fn history(State(state): State<WebState>) -> impl IntoResponse {
+pub(super) async fn history(State(state): State<Host>) -> impl IntoResponse {
     match tokio::task::spawn_blocking(move || {
         maapetit_app::history::records(state.app_config.data())
     })
     .await
     {
         Ok(Ok(records)) => Json(records).into_response(),
-        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Ok(Err(error)) => withheld(StatusCode::INTERNAL_SERVER_ERROR)(error).into_response(),
+        Err(error) => withheld(StatusCode::INTERNAL_SERVER_ERROR)(error).into_response(),
     }
 }
 
@@ -98,23 +99,23 @@ pub(super) struct Export {
     backup: Option<String>,
 }
 
-pub(super) async fn backups(State(state): State<WebState>) -> impl IntoResponse {
+pub(super) async fn backups(State(state): State<Host>) -> impl IntoResponse {
     Json(state.app_config.backup_names())
 }
-pub(super) async fn backup(State(state): State<WebState>) -> impl IntoResponse {
+pub(super) async fn backup(State(state): State<Host>) -> impl IntoResponse {
     state
         .app_config
         .backup()
         .map(Json)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        .map_err(withheld(StatusCode::INTERNAL_SERVER_ERROR))
 }
 pub(super) async fn export(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Json(request): Json<Export>,
 ) -> impl IntoResponse {
     state
         .app_config
         .export_config(request.backup.as_deref())
         .map(Json)
-        .map_err(|_| StatusCode::NOT_FOUND)
+        .map_err(withheld(StatusCode::NOT_FOUND))
 }

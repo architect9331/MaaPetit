@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { setTelemetryEnabled } from '../src/services/telemetryService';
+import { setTelemetryEnabled } from '../src/stores/telemetrySwitch';
 
 const { invoke, isTauri } = vi.hoisted(() => ({
   invoke: vi.fn().mockResolvedValue(undefined),

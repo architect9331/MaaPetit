@@ -1,7 +1,7 @@
 """Shared OpenCV fishing vision helpers for 《星布谷地》(Petit Planet).
 
 Kept in a registration-free module so both `action/fishing.py` and
-`daily/exploration.py` can share it without re-importing `@agent_action`.
+`action/assist/kinds/fishing.py` can share it without re-importing `@agent_action`.
 """
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ from maapetit.paths import app_root
 
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
-    from maapetit.agent.daily.exploration import DialogueHit
+    from maapetit.agent.shared.dialogue import DialogueHit
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.stamina.vision import OCRHitLike
     from maapetit.agent.navigation.controller import ForegroundInput
@@ -653,7 +653,7 @@ def classify_catch_toast_rarity(
     max_c = np.maximum(np.maximum(b, g), red)
     min_c = np.minimum(np.minimum(b, g), red)
 
-    # Consistent with Petit Planet's circular item rarity palette (see `cooking_vision.py`):
+    # Consistent with Petit Planet's circular item rarity palette (see `cooking/vision/slots.py`):
     # gold (warm amber/yellow), purple (violet/magenta), blue (sky/azure), green (emerald), normal (neutral grey).
     is_gold = (red - b >= 70.0) & (g - b >= 45.0) & (red >= 150.0) & (g >= 115.0) & (b <= 125.0)
     is_purple = (b - g >= 16.0) & (red - g >= 14.0) & (max_c >= 95.0) & (max_c <= 235.0)

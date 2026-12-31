@@ -99,6 +99,21 @@ impl Access {
     }
 }
 
+/// A handler takes these as they are. The web service alone has them, so whoever asks for one does not compile on a list for the desktop's
+/// pages as well (`inside`).
+macro_rules! of_the_pairing {
+    ($($part:ty),+) => {$(
+        #[axum::async_trait]
+        impl axum::extract::FromRequestParts<WebState> for $part {
+            type Rejection = StatusCode;
+            async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &WebState) -> Result<Self, StatusCode> {
+                parts.extensions.get().cloned().ok_or(StatusCode::UNAUTHORIZED)
+            }
+        }
+    )+};
+}
+of_the_pairing!(Lease, Access);
+
 /// Only the owning host may issue a new pairing code.
 #[derive(Default)]
 pub(super) struct Sessions {
@@ -494,8 +509,8 @@ pub(super) struct Revocation {
 /// Remove one device or all sessions without issuing a new credential.
 pub(super) async fn revoke(
     State(state): State<WebState>,
-    axum::Extension(access): axum::Extension<Access>,
-    axum::Extension(lease): axum::Extension<Lease>,
+    access: Access,
+    lease: Lease,
     request: Request,
 ) -> axum::response::Response {
     use axum::extract::FromRequest;
@@ -965,7 +980,7 @@ mod tests {
     async fn pairing_is_single_use_and_revocation_ends_leases() {
         let sessions = Arc::new(Sessions::default());
         let api = router(state(sessions.clone()));
-        for &(method, path) in ENDPOINTS.iter().chain(maa::ENDPOINTS) {
+        for (method, path) in every_endpoint() {
             let route = path
                 .replace(":id", "test")
                 .replace(":task_id", "42")

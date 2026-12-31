@@ -41,7 +41,7 @@ vi.mock('@/utils/logger', () => ({ loggers: {} }));
 
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
 import i18n from '@/i18n';
-import { quoteText, useStarOrderReminder } from '@/utils/useStarOrderReminder';
+import { quoteText, useStarOrderReminder } from '@/hooks/app/useStarOrderReminder';
 
 beforeEach(() => { vi.clearAllMocks(); });
 

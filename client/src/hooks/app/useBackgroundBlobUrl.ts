@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { loggers } from '@/utils/logger';
-import { getApiBase } from '@/utils/backendApi';
+import { getApiBase } from '@/utils/hostClient';
 import { isTauri } from '@/utils/windowUtils';
 import type { AppBindings } from './useAppBindings';
 

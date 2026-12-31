@@ -2,7 +2,7 @@ import { autoUpdate } from '@floating-ui/dom';
 import { useCallback } from 'react';
 import { AnchoredPopover, type AnchoredPopoverProps } from '../ui/AnchoredPopover';
 export { popoverSurface as sidebarSurface } from '../ui/AnchoredPopover';
-import { computeAnchoredPopoverStyle } from './popoverPosition';
+import { computeAnchoredPopoverStyle } from '@/components/ui/popoverPosition';
 
 export function positionSidebarPopover(anchor: HTMLElement, panel: HTMLElement, collapsed: boolean) {
   const sidebar = anchor.closest('#desktop-sidebar');

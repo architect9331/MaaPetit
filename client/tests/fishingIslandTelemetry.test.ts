@@ -5,8 +5,8 @@ import {
   buildFishingOverlayViewModel,
   splitRadiantOverlaySpecies,
 } from '@/utils/fishingOverlayStats';
-import { normalizeFishingOverlaySettings, useAppStore } from '@/stores/appStore';
-import { defaultFishingOverlaySettings } from '@/types/config';
+import { useAppStore } from '@/stores/appStore';
+import { defaultFishingOverlaySettings, normalizeFishingOverlaySettings } from '@/types/config';
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
 
 function makeEmptyVm() {

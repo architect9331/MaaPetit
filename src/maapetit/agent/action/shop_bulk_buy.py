@@ -8,7 +8,6 @@ import cv2
 from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import ocr_roi
 from maapetit.agent.img_types import Frame
@@ -20,6 +19,7 @@ from maapetit.agent.network_recovery import (
     NetworkStopped,
 )
 from maapetit.agent.registration import agent_action
+from maapetit.agent.shared.reward_page import RewardPage
 from maapetit.agent.shop_bulk_buy_vision import (
     GROCERY_TAB_KEYWORDS,
     ITEM_CN_NAME,
@@ -180,7 +180,7 @@ def _stock_crop(runtime: Runtime, frame: Frame, modal: PurchaseModal) -> int | N
 
 
 def _verify_missing_reward(
-    runtime: Runtime, vision: ShopBulkBuyVision, cooking_vision: CookingVision | None,
+    runtime: Runtime, vision: ShopBulkBuyVision, reward_page: RewardPage | None,
     key: str, before: int | None,
 ) -> bool:
     # Reopen once for inspection only. Never click Buy here.
@@ -199,7 +199,7 @@ def _verify_missing_reward(
             previous = None
             matches = 0
             continue
-        if vision.is_reward_overlay(frame, cooking_vision=cooking_vision, runtime=runtime):
+        if vision.is_reward_overlay(frame, reward_page=reward_page, runtime=runtime):
             # Inspection never submits a purchase, so this can only be the original reward.
             runtime.log("检测到延迟的获得物品画面，按正常结算处理。")
             return True
@@ -251,7 +251,7 @@ def _verify_missing_reward(
 
 
 def _wait_shop_return(
-    runtime: Runtime, vision: ShopBulkBuyVision, cooking_vision: CookingVision | None,
+    runtime: Runtime, vision: ShopBulkBuyVision, reward_page: RewardPage | None,
     item_key: str, cache: _CardCache | None = None, *, final: bool = False,
 ) -> bool:
     # Never retry purchase. Only dismiss a currently visible reward.
@@ -264,7 +264,7 @@ def _wait_shop_return(
             return False
         if frame is None:
             stable = shop_frames = 0
-        elif vision.is_reward_overlay(frame, cooking_vision=cooking_vision, runtime=runtime):
+        elif vision.is_reward_overlay(frame, reward_page=reward_page, runtime=runtime):
             stable = shop_frames = 0
             if clicks >= 5 or runtime.stopped:
                 return False
@@ -511,7 +511,7 @@ def _prepare_quantity(
 
 
 def _submit_once(
-    runtime: Runtime, vision: ShopBulkBuyVision, cooking_vision: CookingVision | None,
+    runtime: Runtime, vision: ShopBulkBuyVision, reward_page: RewardPage | None,
     _check_network: _NetworkCheck, order: _Round, post_modal: PurchaseModal, before: int | None,
 ) -> None:
     """One submission. Neither the wait nor recovery can resubmit."""
@@ -529,7 +529,7 @@ def _submit_once(
             abort_reason = net_reason
             break
 
-        if vision.is_reward_overlay(chk, cooking_vision=cooking_vision, runtime=runtime):
+        if vision.is_reward_overlay(chk, reward_page=reward_page, runtime=runtime):
             saw_reward = True
             break
 
@@ -570,13 +570,13 @@ def _submit_once(
         runtime.log(f"{order.label}未读到购买前库存，仅等待延迟结算，不补买。")
     else:
         runtime.log(f"{order.label}未见结算，核对购买前库存 {before}。")
-    if not _verify_missing_reward(runtime, vision, cooking_vision, order.key, before):
+    if not _verify_missing_reward(runtime, vision, reward_page, order.key, before):
         runtime.log("未能确认增加 10 份，本轮未计入，停止且不补买。")
         raise _ShopStop("manual_stop" if runtime.stopped else "reward_not_confirmed")
 
 
 def _purchase_item(
-    runtime: Runtime, vision: ShopBulkBuyVision, cooking: CookingVision | None, check_network: _NetworkCheck,
+    runtime: Runtime, vision: ShopBulkBuyVision, reward_page: RewardPage | None, check_network: _NetworkCheck,
     key: str, loops: int, counts: dict[str, int],
 ) -> int:
     cache = _CardCache()
@@ -593,9 +593,9 @@ def _purchase_item(
         modal, frame = _prepare_quantity(runtime, vision, order, modal, frame)
         if before is None and callable(getattr(runtime, "ocr", None)):
             before = _stock_crop(runtime, frame, modal)
-        _submit_once(runtime, vision, cooking, check_network, order, modal, before)
+        _submit_once(runtime, vision, reward_page, check_network, order, modal, before)
         counts[key] += 1
-        if not _wait_shop_return(runtime, vision, cooking, key, cache, final=index == loops):
+        if not _wait_shop_return(runtime, vision, reward_page, key, cache, final=index == loops):
             raise _ShopStop("manual_stop" if runtime.stopped else "shop_return_timeout")
         if index % 5 == 0 or index == loops:
             runtime.log(f"【{ITEM_CN_NAME[key]}】已购买 {index}/{loops} 次。")
@@ -607,7 +607,7 @@ def run_shop_bulk_buy(
     params: dict[str, Any],
     *,
     vision: ShopBulkBuyVision | None = None,
-    cooking_vision=None,
+    reward_page=None,
     network_guard: NetworkReconnectGuard | None = None,
 ) -> ShopBulkBuyResult:
     """Execute the bulk grocery purchase state machine on `runtime`."""
@@ -619,10 +619,10 @@ def run_shop_bulk_buy(
         runtime.log("缺少商店批量购买食材模板（resource/image/exploration/shop_*_icon.png），任务无法启动。")
         return ShopBulkBuyResult(False, 0, 0, {}, stop_reason="missing_templates")
 
-    cooking_vision = (
-        cooking_vision
-        if cooking_vision is not None
-        else vision.get_cooking_vision(cooking_vision_cls=CookingVision)
+    reward_page = (
+        reward_page
+        if reward_page is not None
+        else vision.get_reward_page(reward_page_cls=RewardPage)
     )
     if network_guard is None and getattr(runtime, "context", None) is not None:
         network_guard = NetworkReconnectGuard.from_context(runtime.context, params=params)
@@ -670,7 +670,7 @@ def run_shop_bulk_buy(
     for _ in range(3):
         if runtime.stopped:
             return ShopBulkBuyResult(False, loops, 0, completed_counts, stop_reason="manual_stop")
-        if vision.is_reward_overlay(frame, cooking_vision=cooking_vision, runtime=runtime):
+        if vision.is_reward_overlay(frame, reward_page=reward_page, runtime=runtime):
             runtime.log("检测到残留「获得物品」结算画面，先点击关闭。", detail=True)
             runtime.click(SAFE_DISMISS_XY[0], SAFE_DISMISS_XY[1], post_delay=0.50)
             frame = runtime.capture()
@@ -702,7 +702,7 @@ def run_shop_bulk_buy(
                 runtime.scroll(sx, sy, dy=240 * scroll_offset, steps=3 * scroll_offset, post_delay=0.45)
             try:
                 scroll_offset = _purchase_item(
-                    runtime, vision, cooking_vision, _check_network, key, loops, completed_counts
+                    runtime, vision, reward_page, _check_network, key, loops, completed_counts
                 )
             except _Unavailable as unavailable:
                 scroll_offset = unavailable.offset
@@ -711,7 +711,7 @@ def run_shop_bulk_buy(
                 if key != selected_items[-1]:
                     current = runtime.capture()
                     if (
-                        vision.is_reward_overlay(current, cooking_vision=cooking_vision, runtime=runtime)
+                        vision.is_reward_overlay(current, reward_page=reward_page, runtime=runtime)
                         or vision.detect_purchase_modal(current) is not None
                         or vision.detect_unexpected_dialog_cancel(current) is not None
                         or not _ensure_grocery_tab_active(runtime, vision, current, allow_switch=False)[0]
@@ -760,7 +760,7 @@ class ShopBulkBuyAction(CustomAction):
             horizontal_scale_fn=lambda: runtime_display_scales(runtime)[1],
             vertical_scale_fn=lambda: runtime_display_scales(runtime)[0],
         )
-        cooking_vision = CookingVision(
+        reward_page = RewardPage(
             horizontal_scale_fn=lambda: runtime_display_scales(runtime)[1],
             vertical_scale_fn=lambda: runtime_display_scales(runtime)[0],
         )
@@ -769,7 +769,7 @@ class ShopBulkBuyAction(CustomAction):
             runtime,
             params,
             vision=vision,
-            cooking_vision=cooking_vision,
+            reward_page=reward_page,
             network_guard=network_guard,
         )
 

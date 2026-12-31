@@ -43,7 +43,7 @@ def load(path: Path):
 def item_list() -> str:
     """The text of ``TARGET``."""
     priced = {item["id"]: item for item in load(DATA / "material_prices.json")["items"]}
-    living = {name for section in load(DATA / "living_items.json").values() for name, _ in section}
+    living = {name for section in load(DATA / "living_items.json").values() for _, name, _ in section}
     pairs = load(DATA / "living_alike.json")
     alike = {name for one, other, percent in pairs["furniture"] if percent >= SAME_CARD for name in (one, other)}
     names = {int(number): name for number, name in load(ROOT / "client/src/data/gametaItemNames.json").items()}

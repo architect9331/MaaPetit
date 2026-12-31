@@ -2,44 +2,33 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '@/i18n';
-import { buildFurnitureGroups, furnitureCatalog } from '@/features/furniture/catalog';
-import { craftProfit } from '@/utils/craftProfit';
-import { furnitureCatalog as compatFurnitureCatalog } from '@/utils/furnitureCatalog';
-import { DEFAULT_LIVING_FILTERS, filterLiving, livingWays, UNKNOWN_WAY } from '@/utils/livingCatalog';
-import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/utils/neighborGifts';
-import { groupWishes, wishMaterials, wishPrices } from '@/utils/wishlist';
+import { clothingCatalog } from '@/catalog/clothingCatalog';
+import { buildFurnitureGroups, furnitureCatalog } from '@/catalog/furnitureCatalog';
+import { craftProfit } from '@/catalog/craftProfit';
+import { livingWays, UNKNOWN_WAY } from '@/catalog/livingCatalog';
+import { DEFAULT_LIVING_FILTERS, filterLiving } from '@/records/living/livingFilters';
+import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/catalog/neighborGifts';
+import { groupWishes, wishMaterials, wishPrices } from '@/records/wishlist/wishlist';
+import { freshMarks } from './stubs/marks';
+import { marksHost } from './stubs/marksHost';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
 const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn() }));
 vi.mock('sonner', () => ({ toast: toastMock }));
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
-vi.mock('@/services/backpackService', () => ({
-  fetchBackpack: async () => ({ selected_key: 'default', active_key: null, sections: {} }),
-}));
-vi.mock('@/services/hostClient', async (original) => ({
-  ...(await original<typeof import('@/services/hostClient')>()),
-  watchJournal: () => () => undefined,
-}));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/utils/hostClient', async (original) => (await import('./stubs/marksHost')).withMarks(await original<object>()));
 
-import { FurnitureWorkbenchModal } from '@/components/FurnitureWorkbenchModal';
-import { LivingDetail } from '@/components/living/LivingDetail';
-
-const CLOTHING_KEY = 'maapetit-clothing-owned-v1';
+import { FurnitureWorkbenchModal } from '@/features/furniture-clothing/FurnitureWorkbenchModal';
+import { LivingDetail } from '@/features/furniture-clothing/LivingDetail';
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;
-let store: Map<string, string>;
 
 beforeEach(async () => {
   setLanguage('zh-CN');
   toastMock.mockClear();
   dom = makeWorkbenchDom();
-  store = new Map();
-  vi.stubGlobal('localStorage', {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => { store.set(key, value); },
-    removeItem: (key: string) => { store.delete(key); },
-  });
+  freshMarks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('document', dom.document);
   vi.stubGlobal('window', dom.document.defaultView);
@@ -57,8 +46,7 @@ const elements = () => dom.document.body.elements() as WorkbenchElement[];
 const click = (element: WorkbenchElement) => React.act(async () => element.click());
 
 describe('furniture module catalog, sources and crafting rules', () => {
-  it('keeps catalog identity across the compatibility entry and builds groups in data order', () => {
-    expect(compatFurnitureCatalog).toBe(furnitureCatalog);
+  it('builds groups in data order', () => {
     expect(furnitureCatalog.groups.map((group) => group.id)).toEqual([
       '基础家具', '功能', '硬装', '日用装饰', '绿植', '户外', '其他',
     ]);
@@ -126,7 +114,8 @@ describe('furniture workbench details, shop lookup and clothing isolation', () =
       catalog: furnitureCatalog,
       item: furnitureCatalog.byId.get('1753')!,
       owned: new Set<string>(),
-      bag: undefined,
+      named: false,
+      inventory: null,
       onToggle: vi.fn(),
       onOpen: vi.fn(),
     }));
@@ -136,15 +125,16 @@ describe('furniture workbench details, shop lookup and clothing isolation', () =
       catalog: furnitureCatalog,
       item: furnitureCatalog.byId.get('2519')!,
       owned: new Set<string>(),
-      bag: undefined,
+      named: false,
+      inventory: null,
       onToggle: vi.fn(),
       onOpen: vi.fn(),
     }));
     expect(dom.document.body.textContent).toContain('新春红包封面 ×3');
   });
 
-  it('isolates furniture collection marks and undo from clothing storage', async () => {
-    store.set(CLOTHING_KEY, JSON.stringify(['60270']));
+  it('isolates furniture collection marks and undo from the marks of clothing', async () => {
+    marksHost.mark(clothingCatalog.id, ['60270']);
     const onSearchAggregator = vi.fn();
     await render(React.createElement(FurnitureWorkbenchModal, {
       open: true,
@@ -157,13 +147,13 @@ describe('furniture workbench details, shop lookup and clothing isolation', () =
     const itemId = firstCard.getAttribute('data-living-card')!;
     const collectBtn = firstCard.elements('button').find((el) => el.getAttribute('data-collect-icon') !== null)!;
     await click(collectBtn);
-    expect(JSON.parse(store.get(furnitureCatalog.progressKey)!)).toEqual([itemId]);
-    expect(JSON.parse(store.get(CLOTHING_KEY)!)).toEqual(['60270']);
+    expect(marksHost.marked(furnitureCatalog.id)).toEqual([itemId]);
+    expect(marksHost.marked(clothingCatalog.id)).toEqual(['60270']);
 
     const undo = toastMock.mock.calls.at(-1)?.[1]?.action?.onClick as (() => void) | undefined;
     expect(undo).toBeTypeOf('function');
     await React.act(async () => undo!());
-    expect(JSON.parse(store.get(furnitureCatalog.progressKey)!)).toEqual([]);
-    expect(JSON.parse(store.get(CLOTHING_KEY)!)).toEqual(['60270']);
+    expect(marksHost.marked(furnitureCatalog.id)).toEqual([]);
+    expect(marksHost.marked(clothingCatalog.id)).toEqual(['60270']);
   });
 });

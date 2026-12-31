@@ -1,5 +1,5 @@
 import type { Instance } from '@/types/interface';
-import type { TaskRunFilterOptions } from '@/utils/taskRunFilter';
+import type { TaskRunFilterOptions } from '@/tasks';
 
 export type AutoConnectPhase = 'idle' | 'searching' | 'connecting' | 'loading_resource';
 

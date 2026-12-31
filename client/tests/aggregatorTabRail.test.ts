@@ -83,7 +83,7 @@ describe('normalizeAggregatorRequest source alignment', () => {
       source: 'cn',
       search: '番茄',
     });
-    expect(cn.query.search).toBeUndefined();
+    expect(cn.query).not.toHaveProperty('search');
     expect(cn.key.startsWith('vegetable_prices:')).toBe(true);
 
     const asia = normalizeAggregatorRequest({
@@ -91,7 +91,7 @@ describe('normalizeAggregatorRequest source alignment', () => {
       source: 'gameta_asia',
       search: '番茄',
     });
-    expect(asia.query.search).toBe('番茄');
+    expect(asia.query).toHaveProperty('search', '番茄');
     expect(asia.key.startsWith('gameta_asia:vegetable_prices:')).toBe(true);
   });
 

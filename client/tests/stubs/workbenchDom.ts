@@ -34,7 +34,7 @@ class WorkbenchNode {
   constructor(readonly nodeType: number, public ownerDocument: WorkbenchDocument | null) {}
 
   get firstChild() { return this.childNodes[0] ?? null; }
-  get lastChild() { return this.childNodes.at(-1) ?? null; }
+  get lastChild(): WorkbenchNode | null { return this.childNodes.at(-1) ?? null; }
   get isConnected(): boolean { return this.nodeType === 9 || Boolean(this.parentNode?.isConnected); }
   get textContent(): string { return this.childNodes.map((child) => child.textContent).join(''); }
   set textContent(value: string) {

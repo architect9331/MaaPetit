@@ -8,7 +8,7 @@ import koKR from '@/i18n/locales/ko-KR';
 import viVN from '@/i18n/locales/vi-VN';
 import zhCN from '@/i18n/locales/zh-CN';
 import zhTW from '@/i18n/locales/zh-TW';
-import { TaskItem } from '@/components/TaskItem';
+import { TaskItem } from '@/features/tasks/task-item/TaskItem';
 import { useAppStore } from '@/stores/appStore';
 import type { ProjectInterface, SelectedTask } from '@/types/interface';
 

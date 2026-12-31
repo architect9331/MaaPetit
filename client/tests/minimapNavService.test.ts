@@ -68,16 +68,16 @@ vi.mock('../src/services/maaService', () => ({
   maaService: mocks.maa,
 }));
 
-vi.mock('@/utils/controller', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/utils/controller')>();
+vi.mock('@/services/controller', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/controller')>();
   return {
     ...actual,
     connectPreferredController: (...args: unknown[]) => mocks.connectPreferredController(...args),
   };
 });
 
-vi.mock('@/components/connection/callbackCache', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/components/connection/callbackCache')>();
+vi.mock('@/services/callbackCache', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/callbackCache')>();
   return {
     ...actual,
     startGlobalCallbackListener: () => mocks.startGlobalCallbackListener(),

@@ -7,7 +7,7 @@ from unittest import mock
 import numpy as np
 import pytest
 
-from maapetit.agent.daily.exploration import Exploration
+from maapetit.agent.action.assist.hands import Hands
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import DisplayProfile, GameViewport
 from maapetit.agent.img_types import Frame
@@ -406,24 +406,25 @@ def test_runtime_foreground_swipe_and_scroll_map_ultrawide_and_16x10_without_tru
     assert ctrl_16x10.events[0] == ("touch_move", 640, 740, 0)
 
 
-def test_exploration_assist_swipe_and_scroll_preserve_ultrawide_and_16x10_coords() -> None:
+def test_assist_swipe_and_scroll_preserve_ultrawide_and_16x10_coords() -> None:
     capture = np.full((720, 1720, 3), 60, dtype=np.uint8)
     ctrl = _RecordingController(cached_image=capture)
     context = SimpleNamespace(
         get_node_data=lambda _name: {},
         tasker=SimpleNamespace(controller=ctrl, stopping=False),
     )
-    assist = Exploration(context)
+    assist = Hands(context)
     assist.display_profile = DisplayProfile.ULTRAWIDE
-    assert assist._capture_assist() is not None
-    assist._assist_pause = lambda seconds: True  # type: ignore[method-assign]
+    assert assist.take_picture() is not None
+    assist.pause = lambda seconds: True  # type: ignore[method-assign]
     adapter = _FakeForegroundAdapter()
+    assist._foreground_input = lambda: adapter  # type: ignore[method-assign]
 
-    assert assist._assist_swipe(adapter, 1153, 520, 1153, 180, duration_ms=160, post_delay=0, end_hold_ms=0)
+    assert assist.page_swipe(1153, 520, 1153, 180, duration_ms=160, delay=0, end_hold_ms=0)
     assert ctrl.events[-1] == ("swipe", 1549, 520, 1549, 180, 160, 0)
 
     ctrl.events.clear()
-    assert assist._assist_scroll(adapter, 1153, 360, dy=-120, steps=2, post_delay=0)
+    assert assist.page_scroll(1153, 360, dy=-120, steps=2, delay=0)
     assert ctrl.events == [
         ("touch_move", 1549, 360, 0),
         ("scroll", 0, -120),
@@ -434,19 +435,20 @@ def test_exploration_assist_swipe_and_scroll_preserve_ultrawide_and_16x10_coords
     capture_16x10 = np.zeros((800, 1280, 3), dtype=np.uint8)
     capture_16x10[40:760, :] = 60
     ctrl_16x10 = _RecordingController(cached_image=capture_16x10)
-    assist_16x10 = Exploration(
+    assist_16x10 = Hands(
         SimpleNamespace(
             get_node_data=lambda _name: {},
             tasker=SimpleNamespace(controller=ctrl_16x10, stopping=False),
         )
     )
     assist_16x10.display_profile = DisplayProfile.FULLSCREEN
-    assert assist_16x10._capture_assist() is not None
-    assist_16x10._assist_pause = lambda seconds: True  # type: ignore[method-assign]
-    assert assist_16x10._assist_swipe(adapter, 640, 700, 640, 680, duration_ms=160, post_delay=0, end_hold_ms=0)
+    assert assist_16x10.take_picture() is not None
+    assist_16x10.pause = lambda seconds: True  # type: ignore[method-assign]
+    assist_16x10._foreground_input = lambda: adapter  # type: ignore[method-assign]
+    assert assist_16x10.page_swipe(640, 700, 640, 680, duration_ms=160, delay=0, end_hold_ms=0)
     assert ctrl_16x10.events[-1] == ("swipe", 640, 740, 640, 720, 160, 0)
     ctrl_16x10.events.clear()
-    assert assist_16x10._assist_scroll(adapter, 640, 700, dy=-120, steps=1, post_delay=0)
+    assert assist_16x10.page_scroll(640, 700, dy=-120, steps=1, delay=0)
     assert ctrl_16x10.events[0] == ("touch_move", 640, 740, 0)
 
 
