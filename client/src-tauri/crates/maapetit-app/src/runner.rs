@@ -143,11 +143,15 @@ impl Runner {
                     return None;
                 }
             }
-            ProgressKind::Fishing(FishingScene::Bazaar | FishingScene::SixPond)
-                if native_id.is_none() =>
-            {
-                return None;
+            ProgressKind::Fishing(FishingScene::SixPond) => {
+                // Gate the timer as well as dispatch. A rejected change to route_only
+                // must not accrue time or produce the no-statistics fallback.
+                let current = group.progress_guard(key, Some(native_id?), FishingScene::SixPond.entry());
+                if !current() {
+                    return None;
+                }
             }
+            ProgressKind::Fishing(FishingScene::Bazaar) if native_id.is_none() => return None,
             _ => {}
         }
         *timer = previous;

@@ -57,7 +57,7 @@ Bot 指令 → 回复发起私聊的会话
 1. **确定任务。** `maapetit-app/src/runner.rs` 中的 `Runner::progress_due` 读取当前实例的运行状态和任务选项。`ProgressTimer` 用单调时钟比较截止时间。任务键、原生任务 ID、模式或周期改变时重新计时。跨过多个周期只处理一次。已有进度请求在途时跳过本次发送。
 2. **固定接收方。** `automatic_targets.rs` 的 `Plan::capture` 记录总开关、适用的事件偏好及其修订号，保存合格渠道的身份和版本。没有接收方时不创建计划。进度使用任务自己的间隔选项，不受整轮完成开关控制。
 3. **读取本场数据。** `maapetit-app/src/delivery.rs` 的 `Summary::send_using` 在 `delivery_history::track` 内异步读取统计。`maapetit_account::fishing_report_stats` 按运行 ID、原生任务和模式核对场次。街市绕桥进度必须先取得原生任务 ID。`includeFishingStats` 关闭或统计证据不足时仍保留主报告，不把未知数量填成零。
-4. **复核后发送。** 统计返回后及每次消息提交前，`ProgressInterval` 都会复核实例、任务键、模式、间隔与修订号。`maapetit-maa/src/commands/run.rs` 中的 `TaskGroup::progress_guard` 核对本轮、停止信号、唯一运行项和当前队列映射。读取原生详情时一次核对状态和入口，读取前后都检查归属。已知映射冲突或缺失时跳过。只有海岸和鱼塘可在原生队列与映射均为空、仍有唯一运行项时沿用无统计的提醒。街市和双排六池必须有原生任务 ID。
+4. **复核后发送。** 统计返回后及每次消息提交前，`ProgressInterval` 都会复核实例、任务键、模式、间隔与修订号。`maapetit-maa/src/commands/run.rs` 中的 `TaskGroup::progress_guard` 核对本轮、停止信号、唯一运行项和当前队列映射。读取原生详情时一次核对状态和入口，读取前后都检查归属。已知映射冲突或缺失时跳过。只有海岸和鱼塘可在原生队列与映射均为空、仍有唯一运行项时沿用无统计的提醒。街市和双排六池必须有原生任务 ID。六池在计时前和发送前还会用该 ID 查询当前分段的 `SegmentTasks`。只有已生效的 `route_only` 明确为假时才允许通知。参数覆盖失败时保留上一次已生效的值，仅寻路或状态不明时连「统计暂不可用」提示也不发送。
 5. **生成正文并收集回执。** `report.rs` 的 `RunReport::render_delivery` 根据当前语言、详略和统计偏好生成标题、正文及可选 QQ Markdown。`delivery::dispatch` 调用 `maapetit-notification` 并发投递。`track` 将结果写回原请求。
 
 混合投递用同一组业务事实，分别记录每个目标的结果。以一个有五个接收方的计划为例，统计读取期间若更换 QQ 密钥并关闭桌面通知，两个旧目标都不得提交。未变更的自定义 Webhook、微信和 Server酱 Max 仍可分别受理。用原请求 ID 查询历史，逐个核对渠道、阶段和已受理段数。测试通知写入独立记录。
