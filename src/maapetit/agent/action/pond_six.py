@@ -2016,6 +2016,8 @@ class SixFishing(PairFishing):
         self.skip.clear()
         for attempt in range(2):
             frame = self.check_hud()
+            if pond_limit_reached(self):
+                return True
             r.check_motion()
             if (
                 fv.is_idle_hud(self.fv, frame)
@@ -2061,9 +2063,13 @@ class SixFishing(PairFishing):
                 self.skip.clear()
                 self.rt.sleep(0.18)
                 frame = self.check_hud()
+                if pond_limit_reached(self):
+                    return True
                 if not self.view_ok(frame):
                     self.route.stand(pond)
                     frame = self.check_hud()
+                    if pond_limit_reached(self):
+                        return True
                     if not self.view_ok(frame):
                         raise UnclearWater("复核余鱼时镜头偏离")
                 ready, count = self.retry_scan(
@@ -2107,6 +2113,8 @@ class SixFishing(PairFishing):
                 self.forget_target()
                 self.skip.clear()
                 self.rt.sleep(0.25)
+                if pond_limit_reached(self):
+                    return True
                 self.route.check_motion()
                 self.route.stand(pond)
         return self.defer_pond(pond, reason)
@@ -2208,9 +2216,12 @@ class SixRecovery:
         self.progress = None
         self.meter = EfficiencyMeter(fishing)
 
-    def guard(self):
+    def check_limit(self) -> None:
         if pond_limit_reached(self.s):
             raise _RecoveryLimitReached
+
+    def guard(self):
+        self.check_limit()
         if not self.a.window_alive():
             raise GameWindowClosed("游戏窗口已关闭")
         if self.a.generation != self.generation or not self.a.foreground():
@@ -2252,7 +2263,7 @@ class SixRecovery:
     def crossing_food(self, frame, *, allow_eat):
         """The service owns all food input. Resume only on a fresh, aligned HUD."""
         self.guard()
-        if self.a.buttons or not self.clear_view(frame):
+        if self.a.buttons or self.s.stop.timed_stop() or not self.clear_view(frame):
             return None
         self.r.check_motion()
         start = time.monotonic()
@@ -2458,12 +2469,11 @@ class SixRecovery:
             if self.confirm(frame):
                 return True
         yaw = pair_grid(frame)
+        self.guard()
         if yaw is None:
             # A small look around can make a grid line visible. Do not walk yet.
-            self.guard()
             r.burst(round(15 * r.ppd))
             return False
-        self.guard()
         r.turn(0)
         frame = self.idle_frame(0.12)
         if self.confirm(frame):
@@ -2668,6 +2678,10 @@ class SixPatrol(Patrol):
     def check_motion(self):
         if self.rt.stopped:
             raise TaskStopped("手动停止")
+        # The cast loop owns settlement until it clears its reel callback.
+        # During travel, even a HUD wait can consume the remaining time.
+        if self.recovery is not None and self.rt.reel_frame is None:
+            self.recovery.check_limit()
         if (
             not self.adapter.foreground()
             or self.adapter.generation != self.hold_generation

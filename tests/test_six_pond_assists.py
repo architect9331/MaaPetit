@@ -535,3 +535,97 @@ def test_recovery_respects_deadline_before_more_inputs(session_factory, monkeypa
         s.equip.assert_not_called()
     s.route.burst.assert_not_called()
     s.route.top.assert_not_called()
+
+
+@pytest.mark.parametrize("option,reason", [
+    ("custom_max_duration_minutes", "time_limit"),
+    ("no_catch_stop_minutes", "no_catch"),
+])
+def test_limit_while_waiting_for_arrival_does_not_resume_or_extend_retry(
+    session_factory, monkeypatch, option, reason,
+):
+    now = 0.0
+    s = session_factory(**{option: 1})
+    s.stop = FishingStopController(pond_stop_policy(s.route.params), now_fn=lambda: now)
+    s.stop.start()
+    s.start_session = Mock()
+    s.count.catches = 4
+    r = s.route
+    s.rt.reel_frame = None
+    r.fishing_vision = s.fv
+    r.hold_generation = s.adapter.generation
+    r.movement = s.adapter.held = {87, 160}
+    s.adapter.release.side_effect = lambda: setattr(s.adapter, "held", set())
+    s.rt.pressed_keys.side_effect = AssertionError("movement restarted after expiry")
+    r.run = lambda session: r.advance()
+    r.finish_right = Mock(return_value=False)
+    r.turn, r.burst = Mock(), Mock()
+    recovery = six.SixRecovery(s)
+    recovery.clear_popup = Mock()
+    recovery.clear_view = Mock(return_value=True)
+    recovery.meter.report = Mock()
+    monkeypatch.setattr(six, "time", NS(monotonic=lambda: now))
+    monkeypatch.setattr(six, "pair_grid", lambda frame: 0.0)
+    monkeypatch.setattr(six.fv, "is_idle_hud", lambda *_: True)
+
+    def timeout(*args, **kwargs):
+        nonlocal now
+        assert now == 0, "the expired crossing received another arrival window"
+        now = 8.0
+
+    def expire(delay):
+        nonlocal now
+        assert delay == 0.18 and not s.adapter.held
+        now = 60.0
+
+    s.adapter.wait.side_effect = timeout
+    s.rt.sleep.side_effect = expire
+    assert recovery.run()
+    assert s.count.stop_reason.code == reason
+    assert s.count.catches == 4 and recovery.failures == 0
+    assert not s.adapter.held
+    s.adapter.release.assert_called()
+    s.adapter.wait.assert_called_once()
+    s.rt.sleep.assert_called_once()
+    s.rt.pressed_keys.assert_not_called()
+    r.turn.assert_not_called()
+    r.burst.assert_not_called()
+
+
+@pytest.mark.parametrize("option,reason", [
+    ("custom_max_duration_minutes", "time_limit"),
+    ("no_catch_stop_minutes", "no_catch"),
+])
+@pytest.mark.parametrize("stage", ["recheck", "defer", "unclear"])
+def test_limit_during_school_recheck_prevents_realignment(session_factory, monkeypatch, option, reason, stage):
+    now = 0
+    s = session_factory(**{option: 1})
+    s.stop = FishingStopController(pond_stop_policy(s.route.params), now_fn=lambda: now)
+    s.stop.start()
+    s.route.hold_generation = s.adapter.generation
+    s.route.stand = Mock(side_effect=AssertionError("turned after expiry"))
+    s.view_ok = Mock(return_value=False)
+    s.retry_scan = Mock()
+    s.count.catches = 2
+
+    def expire(*args):
+        nonlocal now
+        now = 60
+        return s.rt.capture()
+
+    if stage == "unclear":
+        monkeypatch.setattr(six.PairFishing, "visit", Mock(side_effect=six.UnclearWater("uncertain")))
+        s.rt.sleep.side_effect = expire
+    else:
+        monkeypatch.setattr(six.PairFishing, "visit", Mock(return_value=False))
+        s.leave_after_catch = Mock(return_value=False)
+        s.check_hud = expire
+        monkeypatch.setattr(six.fv, "is_idle_hud", lambda *_: True)
+    if stage == "defer":
+        assert s.defer_pond("A1", "uncertain")
+    else:
+        assert s.work_pond("A1")
+    assert s.count.stop_reason.code == reason
+    assert s.count.catches == 2
+    s.route.stand.assert_not_called()
+    s.retry_scan.assert_not_called()
