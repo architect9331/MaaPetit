@@ -403,6 +403,8 @@ export default {
     "giftObservedNote": "同时符合多条喜好。实测仅代表当次结果。",
     "giftAlsoMatches": "也符合「{{name}}」",
     "giftBlockedBy": "被「{{name}}」阻塞",
+    "giftBlockedByDislike": "会被「{{name}}」退回（不喜欢）",
+    "giftRuleOrder": "一件礼物同时符合多条偏好时只会结算其中一条：符合「不喜欢」的礼物会被退回（不消耗当日次数），点名的「最喜爱」优先于一般标签；同时符合多条「喜欢」标签时计入哪一条并不固定。",
     "giftMayUnlock": "仍有机会解锁该条目",
     "giftTagInferred": "同色的花 {{count}} 种，可能不全",
     "giving": { "refused": "无法赠送", "unsure": "不确定能否赠送" },

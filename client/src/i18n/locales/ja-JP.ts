@@ -403,6 +403,8 @@ export default {
     "giftObservedNote": "複数の好みに該当します。実測結果はそのときのものです。",
     "giftAlsoMatches": "「{{name}}」にも該当",
     "giftBlockedBy": "「{{name}}」に阻まれます",
+    "giftBlockedByDislike": "「{{name}}」（苦手）により返却されます",
+    "giftRuleOrder": "贈り物が複数の好みに該当する場合、集計されるのは 1 つだけです。「苦手」に該当する贈り物は返却され（当日の回数も消費しません）、名指しの「大好物」は一般的なタグより優先されます。複数の「好き」タグに該当した場合、どれに計上されるかは固定ではありません。",
     "giftMayUnlock": "解放できる可能性あり",
     "giftTagInferred": "同じ色の花 {{count}} 種（漏れあり）",
     "giving": { "refused": "贈れない", "unsure": "贈れるかわからない" },

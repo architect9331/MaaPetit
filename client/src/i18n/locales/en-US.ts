@@ -403,6 +403,8 @@ export default {
     "giftObservedNote": "Matches several preferences. An observed result applies only to that gift attempt.",
     "giftAlsoMatches": "Also matches “{{name}}”",
     "giftBlockedBy": "Blocked by “{{name}}”",
+    "giftBlockedByDislike": "Returned because of \"{{name}}\" (Dislike)",
+    "giftRuleOrder": "When a gift matches multiple preferences, only one counts: gifts matching \"Dislike\" are returned without using the daily limit, named \"Favorite\" items take priority over general tags, and matching multiple \"Like\" tags has no fixed priority.",
     "giftMayUnlock": "May unlock this preference",
     "giftTagInferred": "{{count}} flowers of the same color, may be incomplete",
     "giving": { "refused": "Cannot be given", "unsure": "May not be giftable" },

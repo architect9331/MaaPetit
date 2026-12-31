@@ -403,6 +403,8 @@ export default {
     "giftObservedNote": "여러 선호에 해당합니다. 실제 결과는 해당 선물 시도에 한합니다.",
     "giftAlsoMatches": "「{{name}}」에도 해당",
     "giftBlockedBy": "「{{name}}」에 막힘",
+    "giftBlockedByDislike": "'{{name}}'(싫어함) 때문에 반품됩니다",
+    "giftRuleOrder": "선물이 여러 선호 조건에 해당하면 그중 하나만 반영됩니다. '싫어함'에 해당하는 선물은 돌려보내지며(당일 횟수 미소모), 지정된 '가장 좋아함'이 일반 태그보다 우선합니다. 여러 '좋아함' 태그에 동시에 해당할 때 어느 쪽으로 반영될지는 고정되어 있지 않습니다.",
     "giftMayUnlock": "해금될 수도 있음",
     "giftTagInferred": "같은 색 꽃 {{count}}종, 빠진 것이 있을 수 있음",
     "giving": { "refused": "선물할 수 없음", "unsure": "선물할 수 있는지 알 수 없음" },
