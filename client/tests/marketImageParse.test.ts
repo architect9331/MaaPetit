@@ -137,7 +137,7 @@ describe('parseMarketImage: 异常输入', () => {
       { text: 'uid:100000001', x: 357, y: 308, w: 390, h: 50, score: 0.98 },
     ];
     for (let i = 0; i < 60; i++) {
-      boxes.push({ text: `商品${i}号名称`, x: 375 + (i % 2) * 600, y: 800 + i * 220, w: 281, h: 55, score: 0.99 });
+      boxes.push({ text: `商品${i}号名称`, x: 375 + (i % 2) * 600, y: 800 + Math.floor(i / 2) * 220, w: 281, h: 55, score: 0.99 });
     }
     const r = parseMarketImage(boxes, [], 'shop', 1500);
     expect(r.payload?.shop.items).toHaveLength(50);
@@ -225,6 +225,40 @@ describe('E4 结构门禁与身份文本隔离', () => {
     const noCrops = vegBoxes.filter(b => !['水稻', '茄子', '菠萝'].includes(b.text));
     const r = parseMarketImage(noCrops, [], 'vegetable_price', veg.shape[1], NOW);
     expect(r.issues.map(i => i.code)).toContain('not_market_image');
+  });
+});
+
+describe('F2 双列结构门禁', () => {
+  const anchor: OcrBoxDto[] = [
+    { text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.99 },
+    { text: 'uid:100000001', x: 357, y: 308, w: 390, h: 50, score: 0.98 },
+  ];
+  it('单列长文本宣传图 → not_market_image（双列证据不足）', () => {
+    const promo: OcrBoxDto[] = [...anchor,
+      { text: '全场好物低价来袭', x: 375, y: 900, w: 280, h: 60, score: 0.99 },
+      { text: '限时优惠不容错过', x: 375, y: 1200, w: 280, h: 60, score: 0.99 },
+      { text: '更多惊喜等你发现', x: 375, y: 1500, w: 280, h: 60, score: 0.99 },
+    ];
+    const r = parseMarketImage(promo, [], 'shop', 1500);
+    expect(r.payload).toBeNull();
+    expect(r.issues.map(i => i.code)).toContain('not_market_image');
+  });
+  it('双列存在但行不对齐 → 拒', () => {
+    const skewed: OcrBoxDto[] = [...anchor,
+      { text: '左列商品甲', x: 375, y: 900, w: 280, h: 60, score: 0.99 },
+      { text: '左列商品乙', x: 375, y: 1250, w: 280, h: 60, score: 0.99 },
+      { text: '右列商品丙', x: 984, y: 3000, w: 280, h: 60, score: 0.99 },
+      { text: '右列商品丁', x: 984, y: 3350, w: 280, h: 60, score: 0.99 },
+    ];
+    const r = parseMarketImage(skewed, [], 'shop', 1500);
+    expect(r.issues.map(i => i.code)).toContain('not_market_image');
+  });
+  it('首行页脚漏识（删扫码框）→ 仍 26 件且宣传尾行不混入', () => {
+    const noAnchorLine = shopBoxes.filter(b => !b.text.includes('扫码'));
+    const r = parseMarketImage(noAnchorLine, slotDtos(shopSlots), 'shop', shop.shape[1], NOW);
+    const ns = r.payload?.shop.items.map(i => i.name) ?? [];
+    expect(ns).toHaveLength(26);
+    expect(ns.some(n => n.includes('随心挑') || n.includes('好价钱'))).toBe(false);
   });
 });
 

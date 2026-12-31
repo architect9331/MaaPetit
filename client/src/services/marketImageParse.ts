@@ -43,7 +43,9 @@ const TITLES: Record<MarketImageChannel, string> = {
   shop: '格连商店',
 };
 // '空码' is intentionally absent: it would also match the 星空码 label box.
-const NOISE_WORDS = ['二维码', '扫码', '前往游戏', '拜访我家', '好星友市集', '布谷地'];
+// 随心挑/好价钱 belong to the official share footer even when its first
+// (扫码) line is missed by OCR and cannot act as the footer anchor.
+const NOISE_WORDS = ['二维码', '扫码', '前往游戏', '拜访我家', '好星友市集', '布谷地', '随心挑', '好价钱'];
 const DEADLINE_RE = /(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})前/;
 const UID_RE = /^uid:\s*(\d+)$/i;
 const STAR_RE = /^星空码:\s*([A-Z0-9]{8})$/i;
@@ -163,7 +165,7 @@ function bodyBoxes(boxes: OcrBoxDto[], header: MarketImageHeader): OcrBoxDto[] {
   return boxes.filter(b => b.y >= top && !header.headerBoxes.has(b) && !isIdentityLabel(b.text));
 }
 
-export interface GridSlot { boxes: OcrBoxDto[]; name: string }
+export interface GridSlot { col: 'L' | 'R'; boxes: OcrBoxDto[]; name: string }
 
 /** Two x-column bands + y-gap grouping; vertical fragments join into one name. */
 export function groupShopSlots(body: OcrBoxDto[], width: number): GridSlot[] {
@@ -177,19 +179,19 @@ export function groupShopSlots(body: OcrBoxDto[], width: number): GridSlot[] {
   const slots: GridSlot[] = [];
   // Row/wrap spacing scales with picture width (probe baseline: 1500px → 120px).
   const gapPx = Math.max(60, SLOT_GAP * (width / 1500));
-  for (const col of [left, right]) {
+  for (const [colName, col] of [['L', left], ['R', right]] as const) {
     col.sort((a, b) => a.y - b.y);
     let cur: OcrBoxDto[] = [];
     let lastBottom: number | null = null;
     for (const b of col) {
       if (lastBottom !== null && b.y - lastBottom > gapPx && cur.length) {
-        slots.push({ boxes: cur, name: cur.map(x => x.text).join('') });
+        slots.push({ col: colName, boxes: cur, name: cur.map(x => x.text).join('') });
         cur = [];
       }
       cur.push(b);
       lastBottom = b.y + b.h;
     }
-    if (cur.length) slots.push({ boxes: cur, name: cur.map(x => x.text).join('') });
+    if (cur.length) slots.push({ col: colName, boxes: cur, name: cur.map(x => x.text).join('') });
   }
   // Single-glyph slots are OCR strays (e.g. a dash under the last card): keeping them
   // would shift slot/ROI alignment and duplicate the neighboring item.
@@ -297,8 +299,14 @@ export function parseMarketImage(
   let rows: { crop: string; price: number }[] = [];
   if (channel === 'shop') {
     const slotsGrouped = groupShopSlots(body, width);
-    const hanSlots = slotsGrouped.filter(s => /\p{Script=Han}/u.test(s.name)).length;
-    if (hanSlots < 3) return { payload: null, issues: [{ code: 'not_market_image' }] };
+    // Positive two-column evidence: each side needs >=2 CJK slots and at least
+    // one left/right pair on the same text row; single-column promo text fails.
+    const cjk = (slot: GridSlot) => /\p{Script=Han}/u.test(slot.name);
+    const leftSlots = slotsGrouped.filter(s => s.col === 'L' && cjk(s));
+    const rightSlots = slotsGrouped.filter(s => s.col === 'R' && cjk(s));
+    const rowTol = Math.max(60, SLOT_GAP * (width / 1500));
+    const aligned = leftSlots.some(l => rightSlots.some(r => Math.abs(l.boxes[0].y - r.boxes[0].y) < rowTol));
+    if (leftSlots.length < 2 || rightSlots.length < 2 || !aligned) return { payload: null, issues: [{ code: 'not_market_image' }] };
     names = slotsGrouped.map(s => s.name).filter(Boolean);
   } else {
     const vegRows = parseVegRows(body);
