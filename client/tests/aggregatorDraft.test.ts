@@ -151,7 +151,8 @@ describe('R96 storage and recovery', () => {
   it('sanitizes length, row count, crop and flower enumerations and counts', () => {
     useStorage();
     savePublishDraft('shop', { names: 'x'.repeat(5000), identity: { starCode: 'ab-12cd34', authorName: 'n'.repeat(40), authorUid: '123456789012' } });
-    expect(savedPublishDraft('shop')).toMatchObject({ names: 'x'.repeat(4000), identity: { starCode: 'AB12CD34', authorName: 'n'.repeat(30), authorUid: '123456789' } });
+    // F3: an over-length UID is dropped whole (never sliced) and flagged for review
+    expect(savedPublishDraft('shop')).toMatchObject({ names: 'x'.repeat(4000), identity: { starCode: 'AB12CD34', authorName: 'n'.repeat(30), authorUid: '' }, uidNeedsReview: true });
     savePublishDraft('vegetable_price', { vegetables: Array.from({ length: 55 }, (_, i) => ({ ...saved, gameUid: saved.authorUid, cropName: i ? '小麦' : '__proto__', price: '6'.repeat(50), note: 'n'.repeat(600) })) });
     const vegetables = savedPublishDraft('vegetable_price');
     expect(vegetables?.channel === 'vegetable_price' && vegetables.vegetables).toHaveLength(50);

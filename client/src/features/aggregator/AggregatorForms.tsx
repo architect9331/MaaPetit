@@ -52,7 +52,7 @@ export function IdentityFields({ value, onChange }: { value: AggregatorIdentity;
   return <div className="grid grid-cols-1 sm:grid-cols-3 items-end gap-3">
     <Field label={t('aggregator.starCode')}><input className={inputClass} value={value.starCode} placeholder="AB12CD34" maxLength={20} onChange={e => onChange({ ...value, starCode: normalizeStarCode(e.target.value) })} autoComplete="off" /></Field>
     <Field label={t('aggregator.authorName')}><input className={inputClass} value={value.authorName} maxLength={30} onChange={e => onChange({ ...value, authorName: e.target.value })} /></Field>
-    <Field label={t('aggregator.authorUid')}><input className={inputClass} inputMode="numeric" value={value.authorUid} maxLength={9} onChange={e => onChange({ ...value, authorUid: e.target.value })} /></Field>
+    <Field label={t('aggregator.authorUid')}><input className={inputClass} inputMode="numeric" value={value.authorUid} maxLength={32} onChange={e => onChange({ ...value, authorUid: e.target.value })} /></Field>
   </div>;
 }
 
@@ -271,6 +271,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const [flowers, setFlowers] = useState<KeyedFlowerRow[]>(() => initialDraft?.channel === 'featured_flower' ? initialDraft.flowers.map(withRowId) : [withRowId({ flower: FEATURED_FLOWER_TYPES[0] as string, starCode: savedIdentityRef.current.starCode })]);
   const [consignments, setConsignments] = useState<KeyedConsignmentRow[]>(() => initialDraft?.channel === 'consignment' ? initialDraft.consignments.map(withRowId) : [withRowId({ itemName: '', itemCount: '1' })]);
   const [restoredFromDraft, setRestoredFromDraft] = useState(initialDraft !== null);
+  const [uidDraftReview, setUidDraftReview] = useState(initialDraft?.uidNeedsReview === true);
   const [catalogChecks, setCatalogChecks] = useState<CatalogItemCheckResult[]>([]);
   const [catalogChecking, setCatalogChecking] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
@@ -463,7 +464,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
     setIdentity(latestIdentity); setNames(''); setVegetables([withRowId({ starCode: latestIdentity.starCode, authorName: latestIdentity.authorName, gameUid: latestIdentity.authorUid, cropName: '小麦', price: '', note: '' })]);
     setFlowers([withRowId({ flower: FEATURED_FLOWER_TYPES[0], starCode: latestIdentity.starCode })]); setConsignments([withRowId({ itemName: '', itemCount: '1' })]);
     setItemName(''); setItemCount('1'); setPost(''); setError(''); setCatalogChecks([]); setCatalogChecking(false); setRestoredFromDraft(false); keepPublishDraft(channel, null);
-    marketImport.bump();
+    marketImport.bump(); setUidDraftReview(false);
   };
   const changeVegetable = (rowId: string, patch: Partial<VegetableRowInput>) => setVegetables(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeFlower = (rowId: string, patch: Partial<{ flower: string; starCode: string }>) => setFlowers(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
@@ -577,6 +578,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
     <form id={id} onSubmit={event => { event.preventDefault(); void publish(); }}>
       <fieldset disabled={busy || marketImport.importing} className="@container space-y-4 min-w-0">
         {restoredFromDraft && <p role="status" className="text-xs text-accent">{t('aggregator.draftRestored')}</p>}
+        {uidDraftReview && <p role="alert" className="text-xs text-warning">{t('aggregator.uidDraftDropped')}</p>}
         {channel === 'shop' && <div className="space-y-2">
           <div className="flex items-center gap-2 text-xs text-text-secondary">
             <label htmlFor={id + '-names'} className="font-medium">{t('aggregator.batchNames')}</label>

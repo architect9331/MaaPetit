@@ -732,6 +732,7 @@ export default {
     "addShoppingItem": "쇼핑 목록에 추가",
     "removeShoppingItem": "쇼핑 목록에서 삭제",
     "draftRestored": "이 기기에 저장된 임시 글을 복원했습니다.",
+      "uidDraftDropped": "초안의 UID가 9자리를 넘어 비워 두었습니다. 다시 입력해 주세요",
     "clearDraft": "임시 글 지우기",
     "backdropCloseHint": "아직 게시되지 않았습니다. 취소 또는 오른쪽 위 닫기 버튼을 누르면 내용이 보존됩니다.",
     "cardView": "카드 보기",

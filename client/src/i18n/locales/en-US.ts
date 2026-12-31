@@ -732,6 +732,7 @@ export default {
     "addShoppingItem": "Add to shopping list",
     "removeShoppingItem": "Remove from shopping list",
     "draftRestored": "Restored the draft saved on this device.",
+      "uidDraftDropped": "A UID longer than 9 digits in the draft was left empty; please fill it in again",
     "clearDraft": "Clear draft",
     "backdropCloseHint": "This draft is not published. Use Cancel or the close button to keep it.",
     "cardView": "Card view",

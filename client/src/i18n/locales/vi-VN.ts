@@ -608,6 +608,7 @@ export default {
     "addShoppingItem": "Thêm vào danh sách mua sắm",
     "removeShoppingItem": "Xóa khỏi danh sách mua sắm",
     "draftRestored": "Đã khôi phục bản nháp lưu trên thiết bị này.",
+      "uidDraftDropped": "UID trong bản nháp dài quá 9 chữ số đã để trống; hãy nhập lại",
     "clearDraft": "Xóa bản nháp",
     "backdropCloseHint": "Bản nháp này chưa được đăng. Dùng Hủy hoặc nút đóng để giữ lại.",
     "cardView": "Dạng thẻ",

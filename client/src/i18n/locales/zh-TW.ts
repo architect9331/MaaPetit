@@ -732,6 +732,7 @@ export default {
     "addShoppingItem": "加入購物清單",
     "removeShoppingItem": "從購物清單移除",
     "draftRestored": "已還原此裝置儲存的草稿。",
+      "uidDraftDropped": "草稿中的 UID 超過 9 位，已留空，請重新填寫",
     "clearDraft": "清除草稿",
     "backdropCloseHint": "草稿尚未發佈；點擊「取消」或右上角關閉可保留內容。",
     "cardView": "卡片檢視",

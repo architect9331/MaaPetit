@@ -20,3 +20,12 @@ export function maskUidInText(text: string): string {
 
 /** Nine digits, or nothing at all */
 export const isValidGameUid = (value: string) => value === '' || /^\d{9}$/.test(value);
+
+/**
+ * Keep only a valid game UID whole: over-length or malformed values are
+ * dropped (returned empty) instead of silently sliced to nine digits.
+ */
+export const keepValidUid = (value: unknown): string => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return isValidGameUid(text) ? text : '';
+};
