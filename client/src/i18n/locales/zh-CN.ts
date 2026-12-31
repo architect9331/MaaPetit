@@ -924,6 +924,7 @@ export default {
       "no_data": "图中未识别到可导入数据",
       "expired": "分享图已过期，请在好星友市集重新生成最新分享图",
       "truncated": "超出 50 件上限，已截断",
+      "identity_conflict": "分享图星空码与当前身份不同，已保留原身份，请核对",
       "uid_invalid": "识别到的 UID 不是 9 位数字，已留空，请核对",
       "copiedShop": "已导入 {{count}} 件商品",
       "copiedVegetable": "已导入 {{count}} 条菜价",

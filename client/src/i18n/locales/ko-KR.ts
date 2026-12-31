@@ -924,6 +924,7 @@ export default {
       "no_data": "이미지에서 가져올 데이터를 인식하지 못했습니다",
       "expired": "공유 이미지의 기간이 만료되었습니다. 호성우 마켓에서 새 공유 이미지를 생성하세요",
       "truncated": "50개 제한을 초과하여 잘랐습니다",
+      "identity_conflict": "이미지의 스타 코드가 현재 신분과 달라 기존 신분을 유지했습니다. 확인해 주세요",
       "uid_invalid": "인식된 UID가 9자리 숫자가 아니어서 비워 두었습니다. 확인해 주세요",
       "copiedShop": "상점 상품 {{count}}개 가져옴",
       "copiedVegetable": "채소 가격 {{count}}건 가져옴",

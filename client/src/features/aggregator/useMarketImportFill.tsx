@@ -78,8 +78,28 @@ export function planVegetableFill(prev: readonly KeyedVegetableRow[], rows: read
  * into empty fields, shop names merge through the same dedupe helper the
  * clipboard-era flow used, and vegetable rows prepend onto a blank starter row.
  */
-export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity }: {
+/**
+ * Identity card fill as one unit: an invalid payload star code changes
+ * nothing; a different star code than the form already holds is treated as
+ * another player's picture — keep the original and ask the user to verify.
+ */
+export function resolveIdentityFill(current: AggregatorIdentity, id: MarketImportIdentity): { next: AggregatorIdentity; changed: boolean; conflict: boolean } {
+  const star = normalizeStarCode(id.starCode);
+  if (!isValidStarCode(star)) return { next: current, changed: false, conflict: false };
+  const mine = normalizeStarCode(current.starCode);
+  if (mine && mine !== star) return { next: current, changed: false, conflict: true };
+  const nickname = Array.from(id.nickname.trim()).slice(0, 15).join('');
+  const next = {
+    starCode: current.starCode || star,
+    authorName: current.authorName || nickname,
+    authorUid: current.authorUid || id.uid.trim(),
+  };
+  return { next, changed: next.starCode !== current.starCode || next.authorName !== current.authorName || next.authorUid !== current.authorUid, conflict: false };
+}
+
+export function useMarketImportFill({ t, identity, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity }: {
   t: TFunction;
+  identity: AggregatorIdentity;
   setIdentity: Dispatch<SetStateAction<AggregatorIdentity>>;
   setNames: Dispatch<SetStateAction<string>>;
   namesRef: { current: string };
@@ -87,24 +107,24 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
   vegetables: readonly KeyedVegetableRow[];
   starterIdentity: AggregatorIdentity;
 }) {
-  const fillIdentityIfEmpty = useCallback((id: MarketImportIdentity) => {
-    setIdentity(prev => ({
-      starCode: prev.starCode || normalizeStarCode(id.starCode),
-      authorName: prev.authorName || Array.from(id.nickname.trim()).slice(0, 15).join(''),
-      authorUid: prev.authorUid || id.uid.trim(),
-    }));
-  }, [setIdentity]);
+  const applyIdentity = useCallback((id: MarketImportIdentity) => {
+    const fill = resolveIdentityFill(identity, id);
+    if (fill.conflict) toast.warning(t('aggregator.marketImage.identity_conflict'));
+    else if (fill.changed) setIdentity(fill.next);
+  }, [identity, setIdentity, t]);
 
-  const onNames = useCallback((names: string[], identity: MarketImportIdentity) => {
+  const onNames = useCallback((names: string[], id: MarketImportIdentity) => {
     const plan = planShopFill(namesRef.current, names);
-    namesRef.current = plan.next;
-    setNames(plan.next);
-    fillIdentityIfEmpty(identity);
+    if (plan.added > 0) {
+      namesRef.current = plan.next;
+      setNames(plan.next);
+      applyIdentity(id);
+    }
     if (plan.capacityFull) toast.warning(t('aggregator.marketImage.capacityFullShop'));
     if (plan.added) toast.success(t('aggregator.marketImage.copiedShop', { count: plan.added }));
     if (plan.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: plan.duplicates }));
     if (plan.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: plan.dropped }));
-  }, [namesRef, setNames, fillIdentityIfEmpty, t]);
+  }, [namesRef, setNames, applyIdentity, t]);
 
   const vegetablesRef = useRef(vegetables);
   vegetablesRef.current = vegetables;
@@ -113,12 +133,12 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
     setVegetables(next);
   }, [setVegetables]);
 
-  const onRows = useCallback((rows: MarketImportVegRow[], identity: MarketImportIdentity) => {
+  const onRows = useCallback((rows: MarketImportVegRow[], id: MarketImportIdentity) => {
     // Plan from the freshest known rows; no updater side effects, toasts fire
     // synchronously so a capacityFull is shown even when state does not change.
     const plan = planVegetableFill(vegetablesRef.current, rows, starterIdentity);
     if (plan.added === 0) { toast.warning(t('aggregator.marketImage.capacityFullVeg')); return; }
-    const owner = buildVegetableOwner(identity);
+    const owner = buildVegetableOwner(id);
     const filled = plan.filled.map(r => withRowId({
       starCode: owner.starCode,
       authorName: owner.authorName,
@@ -128,9 +148,10 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
       note: '',
     }));
     commitVegetables([...plan.base, ...filled]);
+    applyIdentity(id);
     if (plan.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: plan.dropped }));
     toast.success(t('aggregator.marketImage.copiedVegetable', { count: plan.added }));
-  }, [starterIdentity, commitVegetables, t]);
+  }, [starterIdentity, commitVegetables, applyIdentity, t]);
 
   return { onNames, onRows };
 }
@@ -140,8 +161,9 @@ export function useMarketImportFill({ t, setIdentity, setNames, namesRef, setVeg
  * (reset, close, publish) that invalidate in-flight recognitions, and the
  * importing busy flag used to disable submission while a picture is parsed.
  */
-export function useMarketImportLifecycle({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity, busy }: {
+export function useMarketImportLifecycle({ t, identity, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity, busy }: {
   t: TFunction;
+  identity: AggregatorIdentity;
   setIdentity: Dispatch<SetStateAction<AggregatorIdentity>>;
   setNames: Dispatch<SetStateAction<string>>;
   namesRef: { current: string };
@@ -157,7 +179,7 @@ export function useMarketImportLifecycle({ t, setIdentity, setNames, namesRef, s
   const [importGen, setImportGen] = useState(0);
   const [importing, setImporting] = useState(false);
   const bump = useCallback(() => setImportGen(gen => gen + 1), []);
-  const fill = useMarketImportFill({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity });
+  const fill = useMarketImportFill({ t, identity, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity });
   const node = (channel: 'shop' | 'vegetable_price') => enabled
     ? <MarketImageImport
       channel={channel}

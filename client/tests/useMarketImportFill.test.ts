@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildVegetableOwner, planShopFill, planVegetableFill, type KeyedVegetableRow } from '@/features/aggregator/useMarketImportFill';
+import { buildVegetableOwner, planShopFill, planVegetableFill, resolveIdentityFill, type KeyedVegetableRow } from '@/features/aggregator/useMarketImportFill';
 import { isStaleRequest } from '@/services/marketImageParse';
 import type { AggregatorIdentity } from '@/records/aggregator';
 
@@ -124,6 +124,31 @@ describe('E3 身份整体处理', () => {
   it('完整身份原样带出（昵称截 15 字）', () => {
     const owner = buildVegetableOwner({ starCode: 'AB12CD34', nickname: '一二三四五六七八九十一二三四五六', uid: '100000001' });
     expect(owner).toEqual({ starCode: 'AB12CD34', authorName: '一二三四五六七八九十一二三四五', gameUid: '100000001' });
+  });
+});
+
+describe('F1 身份整体化与跨玩家保护', () => {
+  const cur = { starCode: 'AAAAAAAA1', authorName: '甲', authorUid: '111111111' };
+  it('甲身份 + 乙分享图 → 原身份保留并报 conflict', () => {
+    const r = resolveIdentityFill(cur, { starCode: 'BBBBBBBB2', uid: '222222222', nickname: '乙' });
+    expect(r.conflict).toBe(true);
+    expect(r.changed).toBe(false);
+    expect(r.next).toBe(cur);
+  });
+  it('同玩家空位补全', () => {
+    const r = resolveIdentityFill({ starCode: '', authorName: '', authorUid: '' }, { starCode: 'ab12cd34', uid: '100000001', nickname: '示例昵称' });
+    expect(r).toEqual({ next: { starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001' }, changed: true, conflict: false });
+  });
+  it('payload 星空码无效 → 整体不动', () => {
+    const r = resolveIdentityFill({ starCode: '', authorName: '', authorUid: '' }, { starCode: '短', uid: '123', nickname: '丙' });
+    expect(r.changed).toBe(false);
+    expect(r.conflict).toBe(false);
+  });
+  it('已有同码身份 → 不重复改写', () => {
+    const same = { starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001' };
+    const r = resolveIdentityFill(same, { starCode: 'AB12CD34', uid: '100000001', nickname: '示例昵称' });
+    expect(r.changed).toBe(false);
+    expect(r.conflict).toBe(false);
   });
 });
 

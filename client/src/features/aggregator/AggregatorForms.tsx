@@ -468,7 +468,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const changeVegetable = (rowId: string, patch: Partial<VegetableRowInput>) => setVegetables(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeFlower = (rowId: string, patch: Partial<{ flower: string; starCode: string }>) => setFlowers(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeConsignment = (rowId: string, patch: Partial<{ itemName: string; itemCount: string }>) => setConsignments(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
-  const marketImport = useMarketImportLifecycle({ t, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity: savedIdentityRef.current, busy });
+  const marketImport = useMarketImportLifecycle({ t, identity, setIdentity, setNames, namesRef, setVegetables, vegetables, starterIdentity: savedIdentityRef.current, busy });
   const publish = async () => {
     if (lock.current) return; setError('');
     // Anything recognized in flight must not land into a form being submitted.
