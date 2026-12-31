@@ -1,0 +1,118 @@
+import { thumbnailProps } from '@/components/ui/thumbnail';
+import { useState } from 'react';
+import { Package } from 'lucide-react';
+import type { ItemPicture } from '@/components/items/itemIcons';
+import { tryIconFallback } from '@/components/items/itemIcons';
+import { gameItemName } from '@/catalog/itemNames';
+
+type ItemVisualVariant = 'card' | 'list' | 'inline' | 'compact';
+
+export function getItemVisualLayout(icons: readonly ItemPicture[], _variant: ItemVisualVariant) {
+  const count = icons.length;
+  const maximum = count > 4 ? 3 : 4;
+  return { shown: icons.slice(0, maximum), remaining: Math.max(0, count - maximum) };
+}
+
+export function AggregatorItemVisual({
+  icons,
+  variant = 'card',
+  language = 'zh-CN',
+}: {
+  icons: readonly ItemPicture[];
+  variant?: ItemVisualVariant;
+  language?: string;
+}) {
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  const available = icons.filter((icon) => !failed.has(icon.url));
+
+  if (variant === 'compact' && !available.length) {
+    return <div aria-hidden className="size-9 shrink-0 flex items-center justify-center text-text-muted"><Package size={18} /></div>;
+  }
+
+  if (!available.length) {
+    if (variant === 'card') {
+      return (
+        <div
+          data-item-visual="card"
+          data-item-visual-empty="true"
+          aria-hidden="true"
+          className="hidden sm:flex shrink-0 w-[72px] h-[72px] rounded-panel border border-dashed border-border/80 bg-bg-canvas items-center justify-center text-text-muted/50"
+        >
+          <Package className="w-5 h-5" strokeWidth={1.5} />
+        </div>
+      );
+    }
+    return null;
+  }
+
+  const { shown, remaining } = getItemVisualLayout(available, variant);
+  const count = available.length;
+  const sep = language.toLowerCase().startsWith('zh') ? '、' : ', ';
+  const localLabel = (label: string) => gameItemName(label, language);
+  const title = available.map((icon) => localLabel(icon.label)).join(sep);
+
+  const size =
+    variant === 'compact'
+      ? 'size-9 p-0.5 rounded-md grid grid-cols-[repeat(auto-fit,minmax(13px,1fr))] auto-rows-fr [&>:only-child]:col-span-full [&>*]:size-full'
+      : variant === 'list'
+      ? 'size-[50px] rounded-md p-[3px] ' + (count === 1
+        ? 'flex items-center justify-center'
+        : 'grid grid-cols-2 items-center justify-items-center gap-0.5' + (count > 2 ? ' grid-rows-2' : ''))
+      : count === 1
+        ? 'w-[72px] h-[72px] rounded-panel p-1 flex items-center justify-center'
+        : count === 2
+          ? 'w-[72px] h-[72px] rounded-panel p-1 grid grid-cols-2 items-center justify-items-center gap-1'
+          : 'w-[72px] h-[72px] rounded-panel p-1 grid grid-cols-2 grid-rows-2 items-center justify-items-center gap-1';
+
+  return (
+    <div
+      data-item-visual={variant}
+      data-mp-tooltip={title}
+      className={variant === 'inline' ? 'shrink-0 size-5' : `shrink-0 ${size} border border-border bg-bg-canvas overflow-hidden`}
+    >
+      {shown.map((icon, index) => {
+        const displayLabel = localLabel(icon.label);
+        return (
+        <img
+          {...thumbnailProps}
+          key={icon.url}
+          src={icon.url}
+          alt={displayLabel}
+          data-mp-tooltip={displayLabel}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className={`object-contain min-w-0 min-h-0 mp-sprite-shadow ${
+            variant === 'list'
+              ? count === 1
+                ? 'w-full h-full'
+                : count === 2
+                  ? 'size-5'
+                  : `size-[19px] ${count === 3 && index === 2 ? 'col-span-2 justify-self-center' : ''}`
+              : count === 1
+                ? 'w-full h-full'
+                : `w-7 h-7 ${count === 3 && index === 2 ? 'col-span-2 justify-self-center' : ''}`
+          }`}
+          onError={({ currentTarget }) => {
+            if (tryIconFallback(currentTarget, icon)) return;
+            currentTarget.hidden = true;
+            setFailed(previous => new Set([...previous, icon.url]));
+          }}
+        />
+        );
+      })}
+      {remaining > 0 && (
+        <span
+          className={`flex items-center justify-center font-semibold tabular-nums rounded-xs bg-bg-panel border border-border text-text-secondary leading-none ${
+            variant === 'list'
+              ? 'size-[19px] text-micro'
+              : 'w-7 h-7 text-caption'
+          }`}
+          data-mp-tooltip={title}
+        >
+          +{remaining}
+        </span>
+      )}
+    </div>
+  );
+}

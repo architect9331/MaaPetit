@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-26T00:25:41Z",
+  "wishes": {
+    "1101": {
+      "count": 3,
+      "way": "craft"
+    },
+    "1142": {
+      "count": 1
+    },
+    "1836": {
+      "count": 999,
+      "way": "glenn"
+    }
+  }
+}

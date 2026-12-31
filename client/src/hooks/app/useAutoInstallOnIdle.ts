@@ -1,13 +1,13 @@
 import { useExplorationStore } from '@/services/explorationService';
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/stores/appStore';
-import { isDebugVersion } from '@/services/updateService';
 import {
   checkForSilentUpdate,
   MANDATORY_AUTO_UPDATE_INTERVAL_MINUTES,
   scheduleAutoUpdateChecks,
   tryAutoInstallUpdate,
 } from '@/services/silentUpdater';
+import { isDebugVersion } from '@/utils/version';
 import { isTauri } from '@/utils/windowUtils';
 import type { AppBindings } from './useAppBindings';
 

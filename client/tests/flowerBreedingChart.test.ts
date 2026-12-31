@@ -3,16 +3,16 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import { FlowerBreedingChart, buildFamilyTree } from '../src/components/FlowerBreedingChart';
+import { FlowerBreedingChart, buildFamilyTree } from '../src/features/flowers/FlowerBreedingChart';
 import {
   FLOWER_FAMILIES,
   canToggleMultiRecipe,
   getFamilyRecipes,
   type FlowerRecipe,
-} from '../src/utils/flowerHybrid';
+} from '../src/catalog/flowerHybrid';
 
 describe('buildFamilyTree', () => {
-  it('covers every flower family and returns an empty tree for recipe-less petunia', () => {
+  it('covers every flower family, including petunia recipes', () => {
     for (const fam of FLOWER_FAMILIES) {
       const recipes = getFamilyRecipes(fam.id);
       const tree = buildFamilyTree(fam.id);
@@ -32,8 +32,14 @@ describe('buildFamilyTree', () => {
       expect(maxCol).toBeGreaterThanOrEqual(0);
       expect(new Set(gens).size).toBe(maxCol + 1);
     }
-    expect(getFamilyRecipes('petunia')).toEqual([]);
-    expect(buildFamilyTree('petunia')).toEqual({ nodes: [], edges: [] });
+    expect(getFamilyRecipes('petunia').map((r) => [r.parentA, r.parentB, r.result])).toEqual([
+      ['white', 'red', 'morning_glory'],
+      ['purple', 'purple', 'light_purple'],
+      ['morning_glory', 'light_purple', 'light_blue'],
+    ]);
+    const petuniaTree = buildFamilyTree('petunia');
+    expect(petuniaTree.edges).toHaveLength(6);
+    expect(new Set(petuniaTree.edges.map((e) => e.to.color))).toEqual(new Set(['morning_glory', 'light_purple', 'light_blue']));
   });
 
   it('attaches recipes to stub product nodes so they stay selectable', () => {
@@ -50,7 +56,7 @@ describe('buildFamilyTree', () => {
 });
 
 describe('FlowerBreedingChart multi-recipe UI', () => {
-  it('shows pending formula for petunia', () => {
+  it('renders petunia recipes instead of the pending formula placeholder', () => {
     const html = renderToStaticMarkup(
       createElement(FlowerBreedingChart, {
         family: 'petunia',
@@ -58,7 +64,10 @@ describe('FlowerBreedingChart multi-recipe UI', () => {
         onSelectRecipe: () => undefined,
       }),
     );
-    expect(html).toContain(i18n.t('handbook.pendingFormula'));
+    expect(html).not.toContain(i18n.t('handbook.pendingFormula'));
+    expect(html).toContain('Morning Glory');
+    expect(html).toContain('Light Purple');
+    expect(html).toContain('Light Blue');
   });
 
   it('keeps single-select body click and exposes multi toggle affordance', () => {

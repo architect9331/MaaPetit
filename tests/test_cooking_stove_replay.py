@@ -1,7 +1,7 @@
 """自动做菜: whole cooking runs on the stove macros, frame by frame.
 
 These scenarios come from the earlier auto-cook loop (``test_cooking_vision``, 854ebd5e). Two of them
-behave differently on purpose and have tests of their own in ``test_cooking_auto_cook_next``: the Esc
+behave differently on purpose and have tests of their own in ``test_cooking_auto_cook``: the Esc
 after a missed skip (#687, ``UpstreamFixesTest``) and the picture each parking move is aimed from
 (``ParkAfterAdjustingTest``).
 """
@@ -16,20 +16,19 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from maapetit.agent.cooking_vision import (
-    CookingSkipController,
-    SAFE_CONTINUE_CLICK,
+from maapetit.agent.cooking.after_start import SAFE_CONTINUE_CLICK, CookingSkipController
+from maapetit.agent.cooking.vision import normalize_cook_max_quality
+from maapetit.agent.cooking.vision.slots import (
     SLOT_SWATCH_BLUE_BGR,
     SLOT_SWATCH_GOLD_BGR,
     SLOT_SWATCH_NORMAL_BGR,
     SLOT_SWATCH_PURPLE_BGR,
-    normalize_cook_max_quality,
 )
-from maapetit.agent.next.l1 import Observation
-from maapetit.agent.next.l1.runtime_adapter import RuntimeOps
-from maapetit.agent.next.l2 import CookingStoveVision
-from maapetit.agent.next.l3 import CookRun, StoveMacros
-from maapetit.agent.next.l3.cooking_stove import _Showcase, slot_block_message
+from maapetit.agent.cooking.stove.l3.cook import CookRules
+from maapetit.agent.cooking.stove.l3.cook_policy import slot_block_message
+from maapetit.agent.cooking.stove.l3.cook_round import _FeastPicture
+from maapetit.agent.layers.l1 import Observation
+from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
 from tests.cooking_stove_screens import (
     FakeStoveRuntime,
     StallScreens,
@@ -39,6 +38,7 @@ from tests.cooking_stove_screens import (
     draw_quantity_bar,
     draw_slot,
     paste_rgba,
+    stove_vision,
 )
 
 
@@ -158,9 +158,9 @@ class StoveReplayTest(StoveScreens, unittest.TestCase):
 
     def _showcase(self, runtime: FakeStoveRuntime, directory: Path):
         """What a round does with one picture of the result page."""
-        macros = StoveMacros(CookingStoveVision(RuntimeOps(runtime), self.vision))
-        run, kept = CookRun(), _Showcase(directory)
-        return lambda picture: macros._showcase(run, kept, Observation(picture))
+        cook = SimpleNamespace(stove=stove_vision(RuntimeOps(runtime), self.vision), rules=CookRules(screenshots=directory))
+        kept = _FeastPicture(cook)
+        return lambda picture: kept.holds(Observation(picture))
 
     def test_waiting_for_the_result_title_is_bounded(self) -> None:
         blank = np.zeros((720, 1280, 3), np.uint8)
@@ -495,7 +495,7 @@ class StoveReplayTest(StoveScreens, unittest.TestCase):
 
         # Resident assist skip controller also disarms Stage 2 immediately when `食材不足` returns.
         ctrl = CookingSkipController(self.vision)
-        ctrl.arm_from_cook_menu(0.9)
+        ctrl.arm(0.9)
         ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
         d_ins = ctrl.step(f_insufficient, 1.3)
         self.assertEqual((d_ins.action, d_ins.kind), ("none", "done"))
@@ -896,7 +896,7 @@ class StallReplayTest(StallScreens, unittest.TestCase):
 
         # Resident assist (`allow_standalone_reward=False`) must continue ignoring title-only reward in idle.
         resident_ctrl = CookingSkipController(self.vision_16x9, require_menu_gate=True)
-        resident_ctrl.arm_from_cook_menu(0.0)
+        resident_ctrl.arm(0.0)
         self.assertEqual(resident_ctrl.step(f_reward_title_only, 1.0).action, "none")
         self.assertEqual(resident_ctrl.step(f_reward_title_only, 2.5).action, "none")
 

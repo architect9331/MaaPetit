@@ -1,16 +1,19 @@
 """Cooking picker readings refresh individual levels without replacing the scan."""
 
 import json
+from types import SimpleNamespace
 
-from maapetit.agent import cuisine_record as record
-from maapetit.agent.backpack_record import INGREDIENTS, read_backpack
+from maapetit.agent.cooking import record
+from maapetit.agent.shared import account_files
+from maapetit.agent.shared.backpack_record import INGREDIENTS, read_file
+from tests.backpack_file import put_stock
 
 
 def test_unseen_levels_remain_unknown_until_read(tmp_path, monkeypatch):
     monkeypatch.setattr(record, "_now", lambda: "2026-12-21T00:00:00Z")
     record.merge_inventory_levels("default", {"41002": {2: 8}, "30161": {0: 0}}, root=tmp_path)
     inventory = record.read_record("default", root=tmp_path)["inventory"]
-    assert read_backpack(tmp_path, "default")["sections"][INGREDIENTS] == inventory
+    assert read_file("default", tmp_path)["sections"][INGREDIENTS] == inventory
     assert not record.record_path("default", tmp_path).exists()
     assert inventory["coverage"] == "partial"
     assert "unresolved" not in inventory
@@ -38,7 +41,7 @@ def test_picker_moves_legacy_inventory_before_the_next_round_deducts_it(tmp_path
     own = json.loads(path.read_text(encoding="utf-8"))
     assert own["cooking_level"] == 7
     assert "inventory" not in own
-    assert read_backpack(tmp_path, key)["sections"][INGREDIENTS]["items"]["41002"] == [12, 4, 7]
+    assert read_file(key, tmp_path)["sections"][INGREDIENTS]["items"]["41002"] == [12, 4, 7]
 
     record.consume_inventory(key, {"41002": {1: 2}}, root=tmp_path)
     assert record.read_record(key, tmp_path)["inventory"]["items"]["41002"] == [10, 4, 7]
@@ -46,7 +49,7 @@ def test_picker_moves_legacy_inventory_before_the_next_round_deducts_it(tmp_path
 
 def test_picker_preserves_other_levels_and_unrelated_unknowns(tmp_path):
     pending = [{"material": key, "rank": 0, "stars": 1, "count": None} for key in ("41002", "41019")]
-    record.replace_inventory("default", {"41002": [0, 10, 8]}, unresolved=pending, root=tmp_path)
+    put_stock("default", {"41002": [0, 10, 8]}, unresolved=pending, root=tmp_path)
     record.merge_inventory_levels("default", {"41002": {1: 7}}, root=tmp_path)
     inventory = record.read_record("default", root=tmp_path)["inventory"]
     assert inventory["unresolved"] == pending[1:]
@@ -54,8 +57,7 @@ def test_picker_preserves_other_levels_and_unrelated_unknowns(tmp_path):
 
 
 def test_partial_picker_preserves_carried_without_creating_scan_failures(tmp_path):
-    record.replace_inventory("default", {"41002": [2, 7, 16]}, root=tmp_path)
-    record.replace_inventory("default", {}, root=tmp_path, complete=False)
+    put_stock("default", {}, root=tmp_path, whole=False, carried={"41002": [2, 7, 16]})
     record.merge_inventory_levels("default", {"41002": {1: 34}}, root=tmp_path)
     inventory = record.read_record("default", root=tmp_path)["inventory"]
     assert inventory["items"] == {"41002": [34, 0, 0]}
@@ -67,25 +69,34 @@ def test_partial_picker_preserves_carried_without_creating_scan_failures(tmp_pat
 
 
 def test_a_full_scan_already_knows_the_other_levels_are_zero(tmp_path):
-    record.replace_inventory("default", {}, root=tmp_path)
+    put_stock("default", {}, root=tmp_path)
     record.merge_inventory_levels("default", {"41002": {1: 3}}, root=tmp_path)
     inventory = record.read_record("default", root=tmp_path)["inventory"]
     assert inventory["items"]["41002"] == [3, 0, 0]
     assert not {"unread_levels", "unresolved", "coverage"}.intersection(inventory)
 
 
-def test_a_partial_sum_never_replaces_the_previous_level(tmp_path, monkeypatch):
-    from maapetit.agent.next.l3.cooking_slots import Survey
-    from maapetit.agent.next.l4.cooking_auto_cook import Account
+def test_an_ingredient_with_other_star_levels_on_record_does_not_keep_the_others_from_being_refreshed(tmp_path):
+    put_stock("default", {"41002": [5], "41012": [1, 0, 0]}, root=tmp_path)
+    assert record.merge_inventory_levels("default", {"41002": {1: 7}, "41012": {1: 7}}, root=tmp_path) == ["41002"]
+    assert record.read_record("default", root=tmp_path)["inventory"]["items"] == {"41002": [5], "41012": [7, 0, 0]}
 
-    monkeypatch.setattr(record, "_root", lambda root=None: tmp_path)
-    account = Account(None)
-    monkeypatch.setattr(account, "key", lambda: "default")
+
+def test_a_partial_sum_never_replaces_the_previous_level(tmp_path, monkeypatch):
+    from maapetit.agent.cooking.dish.l4.account import Account
+    from maapetit.agent.layers.l3.coverage import Part, Whole
+    from tests.cooking_stock_parts import survey
+
+    monkeypatch.setattr(account_files, "_root", lambda root=None: tmp_path)
+    account = Account(SimpleNamespace(account_key=lambda: None))  # type: ignore[arg-type]
     pending = [{"material": "41002", "rank": 0, "stars": 1, "count": None}]
     for counts in ((7, None), (None, 7)):
-        record.replace_inventory("default", {"41002": [42, 0, 0]}, root=tmp_path, unresolved=pending)
-        stacks = ((1, 0, counts[0]), (1, 0, counts[1]), (2, 0, 8), (2, 0, 3))
-        account.update_stock({"草鱼": Survey(3, stacks)}, lambda _: None)
+        put_stock("default", {"41002": [42, 0, 0]}, root=tmp_path, unresolved=pending)
+        there = survey("草鱼", (1, 0, counts[0]), (1, 0, counts[1]), (2, 0, 8), (2, 0, 3))
+        account.update_stock({"草鱼": Whole(there)}, lambda _: None)
         inventory = record.read_record("default", root=tmp_path)["inventory"]
         assert inventory["items"] == {"41002": [42, 11, 0]}
         assert inventory["unresolved"] == pending
+    account.saw({"草鱼": Part(survey("草鱼", (2, 0, 5)), "没有确认列表的底部")}, lambda _: None)  # there may be more of them
+    assert record.read_record("default", root=tmp_path)["inventory"]["items"] == {"41002": [42, 11, 0]}
+    assert account.stock.shown("草鱼") is None

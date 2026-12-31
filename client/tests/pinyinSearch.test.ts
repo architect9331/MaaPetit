@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { pinyin } from 'pinyin-pro';
-import { CROP_CATALOG } from '@/utils/cropPlanting';
-import { CUISINE_RECIPES, filterRecipes } from '@/utils/cuisineRecipes';
-import { FLOWER_FAMILIES, getFamilyColorTiers, getFlowerIconName } from '@/utils/flowerHybrid';
-import { matchesHandbookQuery } from '@/utils/handbook';
-import { creatures, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
-import { filterNeighbors, neighbors } from '@/utils/handbookNeighbors';
-import { filterIslets, islets, starItems } from '@/utils/handbookStarsea';
-import { MATERIAL_PRICES } from '@/utils/materialPrices';
+import { CROP_CATALOG } from '@/catalog/cropPlanting';
+import { RECIPES, filterRecipes } from '@/catalog/recipes';
+import { FLOWER_FAMILIES, getFamilyColorTiers, getFlowerIconName } from '@/catalog/flowerHybrid';
+import { matchesHandbookQuery } from '@/catalog/gameNames';
+import { creatures } from '@/catalog/handbookCreatures';
+import { filterCreatures, type CreatureFilters } from '@/records/creaturePlan/creatureFilters';
+import { filterNeighbors, neighbors } from '@/catalog/handbookNeighbors';
+import { filterIslets, islets, starItems } from '@/catalog/handbookStarsea';
+import { MATERIAL_PRICES } from '@/catalog/materialPrices';
 import { isPinyinSearchQuery, matchesPinyinQuery, matchesPinyinText } from '@/utils/pinyinSearch';
-import { filterClientItems } from '@/components/aggregator/aggregatorUtils';
+import { filterClientItems } from '@/catalog/listingSearch';
 
 describe('pinyinSearch core matching', () => {
   it('uses local pinyin filtering for shop initials and keeps IDs on server search', () => {
@@ -100,7 +101,7 @@ describe('pinyinSearch core matching', () => {
   it('covers 100% of CJK characters across all handbook catalogs with valid pinyin', () => {
     const texts = [
       ...creatures.flatMap((c) => [c.names['zh-CN'], c.names['zh-TW']]),
-      ...CUISINE_RECIPES.map((r) => r.name),
+      ...RECIPES.map((r) => r.name),
       ...FLOWER_FAMILIES.flatMap(({ id }) => getFamilyColorTiers(id).map(({ color }) => getFlowerIconName(id, color))),
       ...CROP_CATALOG.flatMap((c) => [c.name, ...c.fruits.map((f) => f.name)]),
       ...neighbors.flatMap((n) => [n.names['zh-CN'], n.names['zh-TW'], n.nickname, ...n.hobbies]),
@@ -149,9 +150,9 @@ describe('pinyin search integration across handbooks and query surfaces', () => 
   });
 
   it('filters neighbors, starsea islets, flowers, crops, materials, and aggregator items by pinyin initials', () => {
-    expect(filterNeighbors('yg', 'all', new Set()).map((n) => n.id)).toEqual(['yunguo']); // 仅云果，不误匹配萨飞里的「钓鱼高手」
-    expect(filterNeighbors('qk', 'all', new Set()).length).toBeGreaterThan(0); // 敲矿
-    expect(filterNeighbors('dy', 'all', new Set()).length).toBeGreaterThan(0); // 钓鱼
+    expect(filterNeighbors('yg').map((n) => n.id)).toEqual(['yunguo']); // 仅云果，不误匹配萨飞里的「钓鱼高手」
+    expect(filterNeighbors('qk').length).toBeGreaterThan(0); // 敲矿
+    expect(filterNeighbors('dy').length).toBeGreaterThan(0); // 钓鱼
     expect(filterIslets('hexia-h83', 'hky').map((i) => i.id)).toContain('ashen-ore'); // 灰矿屿
     expect(filterIslets('encounter', 'bk').map((i) => i.id)).toContain('duskshore'); // 贝壳
     expect(matchesHandbookQuery('hryj', '黑绒月季')).toBe(true);

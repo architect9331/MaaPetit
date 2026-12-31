@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createInstance } from 'i18next';
@@ -19,10 +18,10 @@ import {
   formatDialogueHotkey,
   toggleBazaarDance,
   toggleBazaarRhythmAudio,
-} from '@/components/starlightBazaar';
-import { StoryAuctionPanel } from '@/modules/storyAuction';
-import { MusicResultSection } from '@/components/music/MusicResultSection';
-import type { TilePlan } from '@/utils/music/types';
+} from '@/features/mini-games/starlightBazaar';
+import { StoryAuctionPanel } from '@/features/mini-games/storyAuction/StoryAuctionPanel';
+import { MusicResultSection } from '@/features/mini-games/music/MusicResultSection';
+import type { TilePlan } from '@/features/mini-games/music/core/types';
 
 vi.mock('@tauri-apps/plugin-global-shortcut', () => ({
   register: vi.fn(),
@@ -164,21 +163,6 @@ describe('Starlight Bazaar fusion UI', () => {
     expect(html).toContain('story-auction-inline');
     expect(html).not.toContain('aria-haspopup="dialog"');
     expect(html).toContain('梗力收购');
-  });
-
-  it('keeps minigames persistently mounted in DesktopAppShell and normalizes SelectionIndicator for music route', () => {
-    const appShell = readFileSync(
-      new URL('../src/components/shell/DesktopAppShell.tsx', import.meta.url),
-      'utf8',
-    );
-    const sidebar = readFileSync(
-      new URL('../src/components/shell/DesktopSidebar.tsx', import.meta.url),
-      'utf8',
-    );
-    const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
-    expect(appShell).toContain('visitedWorkbenches.minigames');
-    expect(sidebar).toContain("activeKey={currentPage === 'music' ? 'minigames' : currentPage}");
-    expect(css).not.toContain('.mp-nav-row-music');
   });
 
   it('renders tone-colored top accents and ratio bars on MusicResultSection tile count cards', () => {

@@ -5,8 +5,8 @@ import {
   BenchmarkSection,
   benchmarkErrorMessage,
   selectedDirectMLDevice,
-} from '@/components/settings/system/BenchmarkSection';
-import { resolveSettingsTarget, settingsPages } from '@/components/settings/navigation';
+} from '@/features/settings/system/BenchmarkSection';
+import { resolveSettingsTarget, settingsPages } from '@/features/settings/navigation';
 
 const STORAGE_KEY = 'maapetit.inference-benchmark.v1';
 

@@ -2,17 +2,15 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n, { setLanguage } from '@/i18n';
-import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
-import { CreaturePlannerPanel } from '@/components/handbook/CreaturePlannerPanel';
-import { buildPlanFromFilters } from '@/utils/creaturePlanner';
-import {
-  createDefaultCreatureFilters,
-  creatures,
-  isCreatureAvailableInSeason,
-} from '@/utils/handbookCreatures';
+import { CreatureWorkbenchModal } from '@/features/creatures/CreatureWorkbenchModal';
+import { CreaturePlannerPanel } from '@/features/creatures/CreaturePlannerPanel';
+import { createDefaultCreatureFilters } from '@/records/creaturePlan/creatureFilters';
+import { buildPlanFromFilters } from '@/records/creaturePlan/creaturePlanner';
+import { creatures, isCreatureAvailableInSeason } from '@/catalog/handbookCreatures';
 import { makeWorkbenchDom, WorkbenchElement } from './stubs/workbenchDom';
 
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/utils/hostClient', async (original) => (await import('./stubs/marksHost')).withMarks(await original<object>()));
 
 const SUMMER_DATE_MS = new Date(2026, 6, 15, 12, 0, 0).getTime();
 const WINTER_DATE_MS = new Date(2026, 0, 15, 12, 0, 0).getTime();
@@ -217,6 +215,7 @@ describe('CreatureWorkbenchModal exclusion filter UI', () => {
     );
     dom.flushFrames();
 
+    await click(findByAttr('data-creature-filters-toggle'), 'advanced filters'); // time and weather are chosen there
     await click(findByAttr('data-creature-exclude-toggle'), 'exclude toggle');
 
     const weatherLabel = i18n.t('handbook.labels.weather');

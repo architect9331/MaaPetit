@@ -1,19 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { creatureTimeOfDay } from '@/features/creatures/creatureTimeOfDay';
 import {
-  CONCRETE_SEASONS,
-  CONCRETE_TIMES,
-  CONCRETE_WEATHERS,
+  creatureSeasons,
+  creatureTimes,
+  creatureWeathers,
   creatureById,
-  creatureTimeOfDay,
   creatures,
-  createDefaultCreatureFilters,
-  filterCreatures,
   getHabitatsForKind,
   matchesCreatureSeason,
   matchesCreatureTime,
   matchesCreatureWeather,
   type Creature,
-} from '@/utils/handbookCreatures';
+} from '@/catalog/handbookCreatures';
+import { createDefaultCreatureFilters, filterCreatures } from '@/records/creaturePlan/creatureFilters';
 import {
   buildPlanFromFilters,
   buildTargetPlans,
@@ -23,7 +22,7 @@ import {
   matchesPlannerConditionFilter,
   refreshPlanOwnedStats,
   summarizeCreaturePool,
-} from '@/utils/creaturePlanner';
+} from '@/records/creaturePlan/creaturePlanner';
 import {
   ALL_EXCLUDE_DIMENSIONS,
   BROWSE_EXCLUDE_DIMENSIONS,
@@ -33,8 +32,8 @@ import {
   clearConditionExclusions,
   countCreatureExclusions,
   getCreatureExclusions,
-} from '@/utils/creatureConditionFilters';
-import { getIsletCreatureIds, isletById } from '@/utils/handbookStarsea';
+} from '@/records/creaturePlan/creatureConditionFilters';
+import { getIsletCreatureIds, isletById } from '@/catalog/handbookStarsea';
 
 describe('enhanced creature condition filters', () => {
   it('uses server time and valid custom sunrise/sunset with a fallback to 07:00–16:00', () => {
@@ -351,7 +350,7 @@ describe('creature condition exclusion filters and planner linkage (#1726)', () 
     expect(filterCreatures({ ...base, season: 'winter', excludeSeasons: ['winter'] }, new Set())).toEqual([]);
 
     // Excluding every concrete value of any dimension -> clean empty set with zero throws/NaNs
-    const allWeatherExcluded = filterCreatures({ ...base, excludeWeathers: [...CONCRETE_WEATHERS] }, new Set());
+    const allWeatherExcluded = filterCreatures({ ...base, excludeWeathers: [...creatureWeathers] }, new Set());
     expect(allWeatherExcluded).toEqual([]);
     expect(summarizeCreaturePool(allWeatherExcluded, new Set())).toEqual({
       totalCount: 0,
@@ -360,8 +359,8 @@ describe('creature condition exclusion filters and planner linkage (#1726)', () 
       avgPrice: 0,
       byKind: { fish: 0, shore: 0, insect: 0 },
     });
-    expect(filterCreatures({ ...base, excludeTimes: [...CONCRETE_TIMES] }, new Set())).toEqual([]);
-    expect(filterCreatures({ ...base, excludeSeasons: [...CONCRETE_SEASONS] }, new Set())).toEqual([]);
+    expect(filterCreatures({ ...base, excludeTimes: [...creatureTimes] }, new Set())).toEqual([]);
+    expect(filterCreatures({ ...base, excludeSeasons: [...creatureSeasons] }, new Set())).toEqual([]);
   });
 
   it('prevents home and starsea planner scenarios from generating excluded weather, time, or season options', () => {
@@ -422,17 +421,17 @@ describe('creature condition exclusion filters and planner linkage (#1726)', () 
     expect(buildTargetPlans({
       targetIds: [riverFish.id],
       owned: new Set(),
-      excludeWeathers: [...CONCRETE_WEATHERS],
+      excludeWeathers: [...creatureWeathers],
     })).toEqual([]);
     expect(buildTargetPlans({
       targetIds: [riverFish.id],
       owned: new Set(),
-      excludeTimes: [...CONCRETE_TIMES],
+      excludeTimes: [...creatureTimes],
     })).toEqual([]);
     expect(buildTargetPlans({
       targetIds: [riverFish.id],
       owned: new Set(),
-      excludeSeasons: [...CONCRETE_SEASONS],
+      excludeSeasons: [...creatureSeasons],
     })).toEqual([]);
   });
 
@@ -515,7 +514,7 @@ describe('creature condition exclusion filters and planner linkage (#1726)', () 
 
     // Programmatic empty-allowed snapshot returns clean empty stats with zero NaNs
     const allWeatherExcludedPlan = buildPlanFromFilters(
-      { ...createDefaultCreatureFilters('all'), excludeWeathers: [...CONCRETE_WEATHERS] },
+      { ...createDefaultCreatureFilters('all'), excludeWeathers: [...creatureWeathers] },
       new Set(),
     );
     const contradictoryWeatherPlan = buildPlanFromFilters(

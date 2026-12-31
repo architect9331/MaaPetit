@@ -1,17 +1,17 @@
-import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/utils/cuisineRecipesLocales';
-import { VI_MATERIAL_FALLBACK_NAMES } from '@/utils/cuisineRecipesVi';
-import { cookingItems } from '@/utils/handbookCooking';
-import { cookingMaterialName } from '@/utils/cookingMaterialName';
+import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/catalog/recipesLocales';
+import { VI_MATERIAL_FALLBACK_NAMES } from '@/catalog/recipesVi';
+import { cookingItems } from '@/catalog/handbookCooking';
+import { cookingMaterialName } from '@/catalog/cookingMaterialName';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CookingHandbookDetail } from '../src/components/handbook/CookingHandbookDetail';
+import { CookingHandbookDetail } from '../src/features/cooking/CookingHandbookDetail';
 import { expect, it } from 'vitest';
-import { CUISINE_RECIPES } from '../src/utils/cuisineRecipes';
-import { perfectSale, saleIngredients } from '../src/utils/cookingSale';
-import { MATERIAL_PRICES, getMaterialSellPrice } from '../src/utils/materialPrices';
+import { RECIPES } from '../src/catalog/recipes';
+import { perfectSale, saleIngredients } from '../src/catalog/cookingSale';
+import { MATERIAL_PRICES, getMaterialSellPrice } from '../src/catalog/materialPrices';
 
 it('rounds once after summing the two-star fish and apple', () => {
-  const recipe = CUISINE_RECIPES.find(r => r.id === '果香鱼壶')!;
+  const recipe = RECIPES.find(r => r.id === '果香鱼壶')!;
   const [apple, fish] = saleIngredients(recipe, { 0: 30161, 1: 41010 });
   expect(perfectSale(getMaterialSellPrice(apple!) + getMaterialSellPrice(fish!, 2)))
     .toEqual({ tenths: 516, sale: 52, adjustment: 0.4 });
@@ -28,7 +28,7 @@ it('finds optimal rounding across all fish and star prices with a 2 Dough fruit'
 });
 
 it('renders one ingredient picker per slot in the sale estimate', () => {
-  const recipe = CUISINE_RECIPES.find(r => r.id === '果香鱼壶')!;
+  const recipe = RECIPES.find(r => r.id === '果香鱼壶')!;
   const html = renderToStaticMarkup(createElement(CookingHandbookDetail, {
     recipe, owned: new Set<string>(), buff: null,
     onToggleOwned: () => {}, onRecipe: () => {}, onIngredient: () => {},

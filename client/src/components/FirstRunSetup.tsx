@@ -15,18 +15,23 @@ import {
 import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
+import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
+import { markdownToHtml } from '@/services/contentResolver';
+import { lookupInterfaceI18n } from '@/stores/app/interfaceI18n';
+import { loggers } from '@/utils/logger';
+import './WelcomeDialog.css';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { getInterfaceLangKey } from '@/i18n';
 import { maaService } from '@/services/maaService';
 import { syncDisplayProfile } from '@/services/displayProfileService';
-import { buildDesktopWindowControllerConfig } from '@/utils/controller';
-import { isLinuxOS } from '@/utils/paths';
+import { buildDesktopWindowControllerConfig } from '@/services/controller';
+import { isLinuxOS, isTauri } from '@/utils/paths';
 import {
   autoReconnectAttempted,
   startGlobalCallbackListener,
   waitForCtrlResult,
-} from './connection';
+} from '@/services/callbackCache';
 import type { Win32Window } from '@/types/maa';
 import type { PresetItem } from '@/types/interface';
 
@@ -80,6 +85,7 @@ export function FirstRunSetup() {
   const newUser = useAppStore((state) => !state.onboardingCompleted);
   const setSetupVersion = useAppStore((state) => state.setSetupVersion);
   const projectInterface = useAppStore((state) => state.projectInterface);
+  const interfaceTranslations = useAppStore((state) => state.interfaceTranslations);
   const language = useAppStore((state) => state.language);
   const resolveI18nText = useAppStore((state) => state.resolveI18nText);
   const cachedWin32Windows = useAppStore((state) => state.cachedWin32Windows) ?? EMPTY_WINDOWS;
@@ -93,6 +99,14 @@ export function FirstRunSetup() {
     [projectInterface],
   );
   const langKey = getInterfaceLangKey(language);
+  const welcome = projectInterface?.welcome;
+  const welcomeNoticeHtml = useMemo(() => {
+    if (!welcome) return '';
+    const key = welcome.startsWith('$') ? welcome.slice(1) : '';
+    const raw = lookupInterfaceI18n(welcome, langKey, interfaceTranslations);
+    if (!raw || (key && raw === key)) return '';
+    return markdownToHtml(raw);
+  }, [welcome, langKey, interfaceTranslations]);
 
   const steps: WizardStep[] = useMemo(() => {
     if (!newUser) return ['notice'];
@@ -451,37 +465,65 @@ export function FirstRunSetup() {
                   />
                 </div>
 
-                <div className="rounded-lg border border-border bg-bg-secondary px-4 py-3 flex flex-col gap-1.5 text-body leading-[19px] text-text-secondary">
-                  <div className="text-reading font-semibold text-text-primary flex items-center gap-1.5">
-                    <span className="text-warning text-sm leading-none">✦</span>
-                    <span>
-                      {t('firstRun.freeNoticeTitle')} · {t('firstRun.stepNotice')}
-                    </span>
-                  </div>
-                  <p>1. {t('firstRun.freeNoticeBody')}</p>
-                  <p>
-                    2. {t('firstRun.freeNoticeMirrorNote')} {t('firstRun.disclaimerBody')}
-                    <strong className="font-medium text-text-primary">
-                      {t('firstRun.disclaimerRisk')}
-                    </strong>
-                  </p>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={openRepo}
-                      className="inline-flex items-center gap-1 text-accent font-semibold hover:underline"
+                {welcomeNoticeHtml ? (
+                  <div className="mp-first-run-notice shrink-0 rounded-lg border border-border bg-bg-secondary flex flex-col overflow-hidden">
+                    <FloatingScroll
+                      frameClassName="max-h-[min(220px,38vh)]"
+                      className="px-4 py-3"
                     >
-                      <span>{t('firstRun.githubRepo', 'GitHub 官方仓库')}</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="text-text-secondary font-medium tabular-nums">
-                      {t(
-                        'firstRun.qqGroup',
-                        '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
-                      )}
-                    </span>
+                      <div
+                        className="max-w-none mp-welcome-prose"
+                        onClick={(event) => {
+                          if (!isTauri()) return;
+                          const target = event.target as HTMLElement | null;
+                          const anchor = target?.closest('a');
+                          const href = anchor?.getAttribute('href');
+                          if (href && /^https?:\/\//i.test(href)) {
+                            event.preventDefault();
+                            void import('@tauri-apps/plugin-opener')
+                              .then(({ openUrl }) => openUrl(href))
+                              .catch((err) => {
+                                loggers.ui.error('打开首次启动引导链接失败:', err);
+                              });
+                          }
+                        }}
+                        dangerouslySetInnerHTML={{ __html: welcomeNoticeHtml }}
+                      />
+                    </FloatingScroll>
                   </div>
-                </div>
+                ) : (
+                  <div className="rounded-lg border border-border bg-bg-secondary px-4 py-3 flex flex-col gap-1.5 text-body leading-[19px] text-text-secondary">
+                    <div className="text-reading font-semibold text-text-primary flex items-center gap-1.5">
+                      <span className="text-warning text-sm leading-none">✦</span>
+                      <span>
+                        {t('firstRun.freeNoticeTitle')} · {t('firstRun.stepNotice')}
+                      </span>
+                    </div>
+                    <p>1. {t('firstRun.freeNoticeBody')}</p>
+                    <p>
+                      2. {t('firstRun.freeNoticeMirrorNote')} {t('firstRun.disclaimerBody')}
+                      <strong className="font-medium text-text-primary">
+                        {t('firstRun.disclaimerRisk')}
+                      </strong>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={openRepo}
+                        className="inline-flex items-center gap-1 text-accent font-semibold hover:underline"
+                      >
+                        <span>{t('firstRun.githubRepo', 'GitHub 官方仓库')}</span>
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-text-secondary font-medium tabular-nums">
+                        {t(
+                          'firstRun.qqGroup',
+                          '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </>
             )}
 

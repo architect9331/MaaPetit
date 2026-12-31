@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CROP_CATALOG } from '@/utils/cropPlantingData';
-import { evaluateRadiantProbabilities } from '@/utils/cropRadiant';
-import { evaluateRadiantProbabilities as workbenchEvaluator } from '@/utils/cropPlanting';
+import { CROP_CATALOG } from '@/catalog/cropPlantingData';
+import { evaluateRadiantProbabilities } from '@/catalog/cropRadiant';
+import { evaluateRadiantProbabilities as workbenchEvaluator } from '@/catalog/cropPlanting';
 
 const wheat = CROP_CATALOG.find(crop => crop.seedId === 30212)!;
 

@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { getIntegrityBadgeLabel, getIntegrityWarningText } from '@/components/shell/IntegrityNotice';
-import * as hostClient from '@/services/hostClient';
+import * as hostClient from '@/utils/hostClient';
 import { loggers } from '@/utils/logger';
 import {
   dismissKeyFor,
@@ -94,7 +95,7 @@ describe('integrity helpers and diagnostic pipeline', () => {
     resetIntegrityStoreForTests();
     let resolveRefresh!: (value: IntegrityReport | null) => void;
     const refreshSpy = vi
-      .spyOn(hostClient, 'query')
+      .spyOn(hostClient, 'apiGet')
       .mockImplementationOnce(
         () =>
           new Promise<IntegrityReport | null>((resolve) => {
@@ -103,7 +104,7 @@ describe('integrity helpers and diagnostic pipeline', () => {
       )
       .mockRejectedValueOnce(new Error('ipc offline'));
     const freshClean = makeReport({ status: 'official_clean', reason: 'ok', mode: 'full' });
-    const recheckSpy = vi.spyOn(hostClient, 'command').mockResolvedValueOnce(freshClean);
+    const recheckSpy = vi.spyOn(hostClient, 'apiPost').mockResolvedValueOnce(freshClean);
 
     try {
       const refreshPromise = useIntegrityStore.getState().refresh();
@@ -192,7 +193,7 @@ describe('integrity helpers and diagnostic pipeline', () => {
       extraCount: 0,
     });
     const querySpy = vi
-      .spyOn(hostClient, 'query')
+      .spyOn(hostClient, 'apiGet')
       .mockResolvedValueOnce(clean)
       .mockResolvedValueOnce(modified)
       .mockResolvedValueOnce(modified);
@@ -211,5 +212,28 @@ describe('integrity helpers and diagnostic pipeline', () => {
       warnSpy.mockRestore();
       resetIntegrityStoreForTests();
     }
+  });
+
+  it('mounts IntegrityBanner inside the LogsPanel drawer header instead of App desktopTopBanner', () => {
+    const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+    const workspaceSource = readFileSync(
+      new URL('../src/features/tasks/TasksPage.tsx', import.meta.url),
+      'utf8',
+    );
+    const logsPanelSource = readFileSync(new URL('../src/features/tasks/LogsPanel.tsx', import.meta.url), 'utf8');
+    const noticeSource = readFileSync(
+      new URL('../src/components/shell/IntegrityNotice.tsx', import.meta.url),
+      'utf8',
+    );
+
+    expect(appSource).not.toContain('<IntegrityBanner');
+    expect(appSource).toContain('canShowIntegrityBanner={canShowIntegrityBanner}');
+    expect(workspaceSource).toContain('canShowIntegrityBanner={canShowIntegrityBanner}');
+    expect(logsPanelSource).toContain('{canShowIntegrityBanner && <IntegrityBanner />}');
+    expect(logsPanelSource).toContain('!drawerOpen && !showIntegrityBanner && latestLog');
+    expect(noticeSource).toContain('data-testid="integrity-log-banner"');
+    expect(noticeSource).toContain('min-w-0 max-w-full mr-auto overflow-hidden');
+    expect(noticeSource).toContain('e.stopPropagation()');
+    expect(noticeSource).not.toContain('data-testid="integrity-top-banner"');
   });
 });

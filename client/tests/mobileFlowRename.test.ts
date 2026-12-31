@@ -1,16 +1,16 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DesktopMainWorkspace } from '@/components/shell/DesktopMainWorkspace';
+import { TasksPage } from '@/features/tasks/TasksPage';
 import { ShellProvider } from '@/components/shell/ShellContext';
 import en from '@/i18n/locales/en-US';
 import { useAppStore } from '@/stores/appStore';
 import { makeWorkbenchDom, WorkbenchElement, WorkbenchEvent } from './stubs/workbenchDom';
 
-vi.mock('@/components', () => ({ TaskList: () => null, LogsPanel: () => null }));
-vi.mock('@/components/TaskList', () => ({ EmptyInstanceGuide: () => null }));
-vi.mock('@/components/TaskItem', () => ({ TaskDetailPanel: () => null }));
-vi.mock('@/utils/tabExportImport', () => ({
+vi.mock('@/features/tasks/LogsPanel', () => ({ LogsPanel: () => null }));
+vi.mock('@/features/tasks/TaskList', () => ({ EmptyInstanceGuide: () => null, TaskList: () => null }));
+vi.mock('@/features/tasks/task-item/TaskDetailPanel', () => ({ TaskDetailPanel: () => null }));
+vi.mock('@/features/tasks/tabExportImport', () => ({
   exportWithToast: vi.fn(),
   exportFileWithToast: vi.fn(),
   importTabConfigFromClipboard: vi.fn().mockResolvedValue(null),
@@ -75,7 +75,7 @@ beforeEach(async () => {
   const app = React.createElement(ShellProvider, {
     showAddTaskPanel: false,
     setShowAddTaskPanel: vi.fn(),
-    children: React.createElement(DesktopMainWorkspace),
+    children: React.createElement(TasksPage),
   });
   await React.act(async () => root.render(app));
 });

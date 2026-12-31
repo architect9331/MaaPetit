@@ -1,12 +1,12 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DirectMLDevicePicker } from '@/components/DirectMLDevicePicker';
+import { DirectMLDevicePicker } from '@/components/options/DirectMLDevicePicker';
 import i18n from '@/i18n';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
-const host = vi.hoisted(() => ({ backendOS: 'windows', query: vi.fn() }));
-vi.mock('@/services/hostClient', () => ({ query: host.query }));
+const host = vi.hoisted(() => ({ backendOS: 'windows', apiGet: vi.fn() }));
+vi.mock('@/utils/hostClient', () => ({ apiGet: host.apiGet }));
 vi.mock('@/stores/appStore', () => ({
   useAppStore: (select: (state: { backendOS: string }) => unknown) => select(host),
 }));
@@ -19,7 +19,7 @@ describe('DirectMLDevicePicker', () => {
 
   beforeEach(async () => {
     host.backendOS = 'windows';
-    host.query.mockReset();
+    host.apiGet.mockReset();
     onChange.mockClear();
     dom = makeWorkbenchDom();
     const { document } = dom;
@@ -58,13 +58,13 @@ describe('DirectMLDevicePicker', () => {
     host.backendOS = 'linux';
     await render();
     expect(dom.document.body.elements('button')).toHaveLength(0);
-    expect(host.query).not.toHaveBeenCalled();
+    expect(host.apiGet).not.toHaveBeenCalled();
   });
 
   it('selects a same-name GPU by fingerprint and allows switching back to automatic', async () => {
-    host.query.mockResolvedValue([{ ...gpu, index: 0, id: 'other' }, gpu]);
+    host.apiGet.mockResolvedValue([{ ...gpu, index: 0, id: 'other' }, gpu]);
     await render();
-    expect(host.query).toHaveBeenCalledWith('directml_adapters', '/system/directml-adapters');
+    expect(host.apiGet).toHaveBeenCalledWith('/system/directml-adapters');
     await act(async () => trigger().click());
     const target = byRole('option').find(el => el.textContent === 'GPU 2 - Twin')!;
     await act(async () => target.click());
@@ -80,7 +80,7 @@ describe('DirectMLDevicePicker', () => {
   it('marks each indirect display even when the driver repeats the integrated GPU name', async () => {
     const intel = 'Intel(R) UHD Graphics';
     const indirect = i18n.t('optionEditor.directmlIndirectDisplay');
-    host.query.mockResolvedValue([
+    host.apiGet.mockResolvedValue([
       { id: 'rtx', index: 0, name: 'NVIDIA GeForce RTX 4050 Laptop GPU' },
       { id: 'intel', index: 1, name: intel },
       { id: 'remote', index: 2, name: 'GameViewer Virtual Display Adapter', indirectDisplay: true },
@@ -97,7 +97,7 @@ describe('DirectMLDevicePicker', () => {
   });
 
   it('disables ambiguous and unidentified GPUs without overwriting a saved selection', async () => {
-    host.query.mockResolvedValue([gpu, { ...gpu, index: 3 }, { ...gpu, index: 4, id: null }]);
+    host.apiGet.mockResolvedValue([gpu, { ...gpu, index: 3 }, { ...gpu, index: 4, id: null }]);
     await render(gpu.id);
     expect(trigger().textContent).toBe(i18n.t('optionEditor.directmlSaved'));
     expect(byRole('status')[0].textContent).toBe(i18n.t('optionEditor.directmlMissing'));
@@ -110,7 +110,7 @@ describe('DirectMLDevicePicker', () => {
 
   it('retries a failed query and restores the saved GPU without changing the setting', async () => {
     let resolve!: (devices: typeof gpu[]) => void;
-    host.query.mockRejectedValueOnce(new Error('offline'))
+    host.apiGet.mockRejectedValueOnce(new Error('offline'))
       .mockReturnValueOnce(new Promise(done => { resolve = done; }));
     await render(gpu.id);
     expect(byRole('status')[0].textContent).toBe(i18n.t('optionEditor.directmlFailed'));
@@ -125,7 +125,7 @@ describe('DirectMLDevicePicker', () => {
   });
 
   it('reports an empty list and respects disabled controls after loading', async () => {
-    host.query.mockResolvedValue([]);
+    host.apiGet.mockResolvedValue([]);
     await render('auto', true);
     expect(byRole('status')[0].textContent).toBe(i18n.t('optionEditor.directmlEmpty'));
     expect(trigger().matches(':disabled')).toBe(true);

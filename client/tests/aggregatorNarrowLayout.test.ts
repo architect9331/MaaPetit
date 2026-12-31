@@ -2,10 +2,10 @@ import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ShoppingList } from '../src/components/aggregator/ShoppingList';
-import AggregatorPage from '../src/components/AggregatorPage';
-import { aggregatorWindowKey } from '../src/services/aggregatorService';
-import type { AggregatorChannel, AggregatorItem } from '../src/market/contract';
+import { ShoppingList } from '../src/features/aggregator/ShoppingList';
+import AggregatorPage from '../src/features/aggregator/AggregatorPage';
+import { aggregatorWindowKey, type AggregatorChannel, type AggregatorItem } from '@/catalog/listing';
+import type { ShoppingItem, ShoppingReminder } from '@/records/shoppingList';
 
 const fixture = vi.hoisted(() => ({
   channel: 'shop' as AggregatorChannel,
@@ -16,7 +16,8 @@ const fixture = vi.hoisted(() => ({
   response: null as unknown,
   owners: {} as Record<string, string>,
   offers: [] as string[],
-  shoppingList: [] as { itemName: string; catalogCategory?: string; catalogQuality?: string; quantity: number }[],
+  shoppingList: [] as ShoppingItem[],
+  reminders: [] as ShoppingReminder[],
   now: Date.parse('2026-12-14T14:00:00+08:00'),
 }));
 
@@ -38,8 +39,8 @@ vi.mock('../src/hooks/useIsMobile', () => ({
   useMediaQuery: () => fixture.isBelowLg,
 }));
 
-vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/components/aggregator/useAggregatorFeed')>();
+vi.mock('../src/features/aggregator/useAggregatorFeed', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/features/aggregator/useAggregatorFeed')>();
   return {
     ...actual,
     useAggregatorFeed: () => ({
@@ -66,22 +67,17 @@ vi.mock('../src/services/aggregatorService', async importOriginal => {
   };
 });
 
-vi.mock('../src/components/aggregator/aggregatorUtils', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/components/aggregator/aggregatorUtils')>();
-  return {
-    ...actual,
-    loadSavedViewMode: () => fixture.view,
-    getMyWantedOfferIds: () => fixture.offers,
-  };
-});
+vi.mock('@/records/aggregator/store', async importOriginal => ({
+  ...await importOriginal<typeof import('@/records/aggregator/store')>(),
+  savedViewMode: () => fixture.view,
+  savedOffers: () => fixture.offers,
+}));
 
-vi.mock('@/aggregator/shoppingList', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/aggregator/shoppingList')>();
-  return {
-    ...actual,
-    loadShoppingList: () => fixture.shoppingList,
-  };
-});
+vi.mock('@/records/shoppingList/store', async importOriginal => ({
+  ...await importOriginal<typeof import('@/records/shoppingList/store')>(),
+  useShoppingList: () => fixture.shoppingList,
+  useShoppingReminders: () => fixture.reminders,
+}));
 
 function makeResponse(endpoint: string, items: AggregatorItem[]) {
   return {
@@ -104,6 +100,7 @@ beforeEach(() => {
   fixture.owners = {};
   fixture.offers = [];
   fixture.shoppingList = [];
+  fixture.reminders = [];
 });
 
 describe('Issue #535 narrow-screen aggregator card density and hierarchy', () => {
@@ -180,17 +177,16 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
   });
 
   it('shows pending counts on cart items and limits the separate panel to the selected product', () => {
+    fixture.shoppingList = [{ itemName: '蓝莓', quantity: 4 }];
+    fixture.reminders = [
+      { id: 'a', itemName: '蓝莓', remindAt: fixture.now },
+      { id: 'b', itemName: ' 蓝莓 ', remindAt: fixture.now + 1000, sentAt: fixture.now },
+      { id: 'c', itemName: '小麦', remindAt: fixture.now },
+    ];
     const render = (panelOpen: boolean) => renderToStaticMarkup(createElement(ShoppingList, {
       shopWindow: 0,
       selected: panelOpen ? '蓝莓' : null, closePanel: vi.fn(), notificationConfigured: true, onOpenNotificationSettings: vi.fn(),
-      items: [{ itemName: '蓝莓', quantity: 4 }],
-      nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(),
-      onReminder: vi.fn(), onSaveReminders: () => true,
-      reminders: [
-        { id: 'a', itemName: '蓝莓', remindAt: fixture.now },
-        { id: 'b', itemName: ' 蓝莓 ', remindAt: fixture.now + 1000, sentAt: fixture.now },
-        { id: 'c', itemName: '小麦', remindAt: fixture.now },
-      ],
+      nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(), onReminder: vi.fn(),
     }));
     const cart = render(false);
     expect(cart.match(/<article/g)).toHaveLength(1);
@@ -366,11 +362,7 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
 
   it('drops the 375px shell min-width floor when rendering the aggregator page so 320px viewports stay overflow-free', async () => {
     const fs = await import('node:fs');
-    const path = await import('node:path');
-    const shellSource = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/components/shell/DesktopAppShell.tsx'),
-      'utf8',
-    );
+    const shellSource = fs.readFileSync('src/components/shell/DesktopAppShell.tsx', 'utf8');
     expect(shellSource).toContain("currentPage === 'aggregator' ? 'min-w-0' : 'min-w-[375px] md:min-w-0'");
   });
 });

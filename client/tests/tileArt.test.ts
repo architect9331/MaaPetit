@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pickDrawing, readDrop, saveDrawing } from '@/utils/tileArtDesktop';
-import { Beads } from '@/components/tileArt/engine';
-import { importDesign, TextureError, exportName } from '@/components/tileArt/files';
-import { Drawing } from '@/components/tileArt/render';
-import { tiles } from '@/components/tileArt/tiles';
-import { defaults, selectedLayer, toggleMaterial } from '@/components/tileArt/design';
+import { Beads } from '@/features/tile-art/engine';
+import { importDesign, TextureError, exportName } from '@/features/tile-art/files';
+import { Drawing } from '@/features/tile-art/render';
+import { tiles } from '@/features/tile-art/tiles';
+import { PAGES } from '@/components/shell/pages';
+import { GAME_ICONS } from '@/assets/gameIcons';
+import { defaults, selectedLayer, toggleMaterial } from '@/features/tile-art/design';
 
 describe('native tile art workbench', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -157,8 +159,9 @@ describe('native tile art workbench', () => {
   });
 
   it('uses the square red brick texture for the sidebar entry between album and statistics', () => {
-    const sidebar = readFileSync(new URL('../src/components/shell/DesktopSidebar.tsx', import.meta.url), 'utf8');
-    expect(sidebar).toMatch(/page: 'album'[^]*page: 'tileArt'.*iconSrc: GAME_ICONS.tileArt[^]*page: 'statistics'/);
+    const pages = Object.keys(PAGES);
+    expect(pages.filter((page) => ['album', 'tileArt', 'statistics'].includes(page))).toEqual(['album', 'tileArt', 'statistics']);
+    expect(PAGES.tileArt.icon).toBe(GAME_ICONS.tileArt);
     const icon = readFileSync(new URL('../src/assets/icons/nav-tile-art.webp', import.meta.url));
     const texture = tiles.find(tile => tile.name === '波纹红砖路')?.tex;
     expect(texture).toBe('data:image/webp;base64,' + icon.toString('base64'));

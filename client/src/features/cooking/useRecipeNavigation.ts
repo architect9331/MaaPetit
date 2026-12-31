@@ -1,23 +1,29 @@
+/** Where the player is in the workbench: which tab is open, and which dish over it. Another page may lead to a dish */
 import { useEffect, useRef, useState } from 'react';
-import { cuisineById } from '@/utils/handbookCooking';
+import { recipeById } from '@/catalog/handbookCooking';
 
+export type CookingTab = 'recipes' | 'inventory' | 'autoCook' | 'explore';
+
+/** `jumpSeq` goes up with every jump to this page from another one, so that the same dish can be asked for again */
 export function useRecipeNavigation(open: boolean, isPage: boolean, initialRecipeId?: string | null, jumpSeq?: number) {
-  const [tab, setTab] = useState<'recipes' | 'inventory' | 'autoCook' | 'explore'>('recipes');
-  const [detailStack, setDetailStack] = useState<string[]>(() => (initialRecipeId ? [initialRecipeId] : []));
-  const detailId = detailStack[detailStack.length - 1] ?? null;
-  const previousDetailId = detailStack.length > 1 ? detailStack[detailStack.length - 2] : null;
-  const detailRecipe = detailId ? cuisineById.get(detailId) : undefined;
-  const previousDetailRecipe = previousDetailId ? cuisineById.get(previousDetailId) : undefined;
+  const [tab, setTab] = useState<CookingTab>('recipes');
+  /** 打开着的菜和它前面依次点过来的几道，最后一道显示着 */
+  const [detailStack, setDetailStack] = useState<readonly string[]>(initialRecipeId ? [initialRecipeId] : []);
+  const detailRecipe = recipeById.get(detailStack[detailStack.length - 1] ?? '');
+  const previousDetailRecipe = recipeById.get(detailStack[detailStack.length - 2] ?? '');
 
   const openDetail = (id: string) => setDetailStack([id]);
-  const pushDetail = (id: string) =>
-    setDetailStack((prev) => {
-      if (prev[prev.length - 1] === id) return prev;
-      if (prev.length >= 2 && prev[prev.length - 2] === id) return prev.slice(0, -1);
-      return [...prev, id];
-    });
-  const popDetail = () => setDetailStack((prev) => prev.slice(0, -1));
+  /** 从一道菜点到另一道；点回来的那道就是退一步 */
+  const pushDetail = (id: string) => setDetailStack((stack) => {
+    if (stack[stack.length - 1] === id) return stack;
+    return stack[stack.length - 2] === id ? stack.slice(0, -1) : [...stack, id];
+  });
+  const popDetail = () => setDetailStack((stack) => stack.slice(0, -1));
   const closeDetail = () => setDetailStack([]);
+  const openTab = (next: CookingTab) => {
+    closeDetail();
+    setTab(next);
+  };
 
   const lastAppliedJumpSeqRef = useRef<number>(0);
   const initializedModalRef = useRef(false);
@@ -35,5 +41,5 @@ export function useRecipeNavigation(open: boolean, isPage: boolean, initialRecip
     if (initialRecipeId) setTab('recipes');
   }, [open, isPage, jumpSeq, initialRecipeId]);
 
-  return { tab, setTab, detailRecipe, previousDetailRecipe, openDetail, pushDetail, popDetail, closeDetail };
+  return { tab, openTab, detailRecipe, previousDetailRecipe, openDetail, pushDetail, popDetail, closeDetail };
 }

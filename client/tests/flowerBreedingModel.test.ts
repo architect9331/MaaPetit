@@ -1,27 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_BREEDING_MODEL,
-  EMPIRICAL_HISTORICAL_PER_NEIGHBOR,
-  EMPIRICAL_NEW_COLOR_SHARE,
-  MODEL_DEFAULT_BASE_RATE_PCT,
-  computeEffectiveBreedingRate,
-  estimateYieldDistribution,
-  evaluateGarden,
-  getFamilyRecipes,
-  solveMultiRecipeFlowerLayout,
-  type BreedingModel,
-  type FlowerColorId,
-  type FlowerFamilyId,
-  type FlowerPlantCell,
-  type SolveMultiRecipeParams,
-} from '@/utils/flowerHybrid';
+  cappedSharedYield, cappedYield, COMMUNITY_DAILY_CAPS, computeEffectiveBreedingRate,
+  estimateYieldDistribution, evaluateGarden, type FlowerPlantCell, type GardenSnapshot,
+} from '@/catalog/flowerGarden';
+import { getFamilyRecipes, type FlowerColorId, type FlowerFamilyId } from '@/catalog/flowerHybrid';
+import { exceedsStockYield } from '@/catalog/flowerLayout/flowerCandidates';
+import { solveMultiRecipeFlowerLayout } from '@/catalog/flowerLayout/flowerFromScratch';
+import { searchFlowerExact } from '@/catalog/flowerLayout/flowerExact';
+import type { SolveMultiRecipeParams } from '@/catalog/flowerLayout/flowerRequest';
+import { inspectFlowerLayout, preservesLayout, solveFlowerPlan } from '@/catalog/flowerLayout/flowerSolver';
 import {
-  COMMUNITY_DAILY_CAPS, cappedSharedYield, cappedYield, summarizeJournal,
-  type GardenSnapshot, type Observation,
-} from '@/utils/flowerJournal';
-import { exceedsStockYield } from '@/utils/flowerCandidates';
-import { searchFlowerExact } from '@/utils/flowerExact';
-import { inspectFlowerLayout, preservesLayout, solveFlowerPlan } from '@/utils/flowerSolver';
+  DEFAULT_BREEDING_MODEL, EMPIRICAL_HISTORICAL_PER_NEIGHBOR, EMPIRICAL_NEW_COLOR_SHARE,
+  MODEL_DEFAULT_BASE_RATE_PCT, type BreedingModel,
+} from '@/catalog/flowerYield';
+import { summarizeJournal, type Observation } from '@/records/flowerJournal/flowerJournal';
 
 function makeGrid(
   rows: number,
@@ -600,7 +592,7 @@ describe('empirical flower breeding models (M3 / M1)', () => {
       obstacles: Array(9).fill(false), targets: ['cream'],
     };
     const baseRow: Observation = {
-      day: '2026-12-28', version: '1.0', weather: '', stage: '', watered: true,
+      id: 'a', day: '2026-12-28', version: '1.0', weather: '', stage: '', watered: true,
       guest: 4, npc: 0, rate: 0.28, garden: g, predicted: 0.11, actual: [0, 1, 0, 0],
       byproducts: 0, interference: false,
     };

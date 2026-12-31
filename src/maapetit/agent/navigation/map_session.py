@@ -20,10 +20,11 @@ import numpy as np
 
 from maapetit.agent.daily.catalog import resident_name_candidates
 from maapetit.agent.game_view import (
-    click_hud, click_natural, horizontal_scale_of, left_scaled_roi, panel_roi,
+    click_hud, click_natural, horizontal_scale_of, left_scaled_roi, scales_of,
 )
 from maapetit.agent.vision import anisotropic_scale
 from maapetit.agent.img_types import Frame
+from maapetit.agent.shared.dialogue import shows_dialogue
 from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.zh_text import normalize_zh_ocr
 
@@ -64,7 +65,6 @@ MAP_NPC_TEMPLATES: dict[str, str] = {
     "艾莎莎尼": "nav/npc_aisashani.png",
 }
 
-_DIALOGUE_BUBBLE_ROI = (360, 535, 560, 145)
 _SLOT_NAME_SKIP_KEYWORDS = ("亲密度", "每日", "寻找", "取消", "等级", "探しにいく", "キャンセル")
 _NAME_STRIP_CHARS = "[]()【】<>《》·•:：,，.。!！?？-_+/\\|"
 _STOP_REASON_LABELS: dict[str, str] = {
@@ -271,19 +271,6 @@ def _default_match_template(
     return (rx + int(max_loc[0]) + tw // 2, ry + int(max_loc[1]) + th // 2, float(max_val))
 
 
-def _default_is_dialogue_open(frame: Frame | None, *, horizontal_scale: float = 1.0) -> bool:
-    """快速暖米色对话气泡检测（与 `beacon_nav._is_dialogue_open` 保持一致）。"""
-    if frame is None:
-        return False
-    rx, ry, rw, rh = panel_roi(_DIALOGUE_BUBBLE_ROI, horizontal_scale)
-    roi = frame[ry : ry + rh, rx : rx + rw]
-    if roi.size == 0:
-        return False
-    b, g, r = roi[:, :, 0], roi[:, :, 1], roi[:, :, 2]
-    cream = (r >= 220) & (g >= 210) & (b >= 175) & (r >= b)
-    return float(np.mean(cream)) >= 0.55
-
-
 def dedupe_target_names(target_name: str, aliases: tuple[str, ...] = ()) -> tuple[str, ...]:
     """按出现顺序去重目标名与别名，过滤空白字符串。"""
     ordered: list[str] = []
@@ -402,21 +389,14 @@ def open_map(
     runtime: Any,
     *,
     is_map_open_fn: Callable[[Any, Any], bool] | None = None,
-    is_dialogue_open_fn: Callable[[Any], bool] | None = None,
 ) -> bool:
-    """确保星球大地图打开（最多 4 试：前 2 次 `VK_M`，后 2 次 `ESC`+点「地图」兜底）。"""
+    """确保星球大地图打开（最多 4 试：前 2 次 `VK_M`，后 2 次 `ESC`+点「地图」兜底）。正在对话时不按键，返回 False。"""
     open_chk = is_map_open if is_map_open_fn is None else is_map_open_fn
-    hs = horizontal_scale_of(runtime)
-    dlg_chk = (
-        (lambda fr: _default_is_dialogue_open(fr, horizontal_scale=hs))
-        if is_dialogue_open_fn is None
-        else is_dialogue_open_fn
-    )
     for attempt in range(4):
         if runtime.stopped:
             return False
         frame = runtime.capture()
-        if dlg_chk(frame):
+        if shows_dialogue(frame, scales_of(runtime)):
             return False
         if open_chk(runtime, frame):
             return True

@@ -11,11 +11,11 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async () => undefined),
 }));
 
-vi.mock('@/services/configService', () => ({
+vi.mock('@/stores/configFile', () => ({
   saveConfig: vi.fn(async () => true),
 }));
 
-vi.mock('@/services/credentialService', () => ({
+vi.mock('@/stores/credentials', () => ({
   setCredential: vi.fn(),
   deleteCredential: vi.fn(),
   getCredentialStatus: vi.fn(),

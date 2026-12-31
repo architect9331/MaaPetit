@@ -14,7 +14,7 @@ import DOMPurify from 'dompurify';
 import { PURIFY_CONFIG } from '@/utils/htmlPurify';
 import { cachedFetch } from './cacheService';
 import { isTauri, joinPath } from '@/utils/paths';
-import { getApiBase } from '@/utils/backendApi';
+import { getApiBase } from '@/utils/hostClient';
 import { hasInlineRichText } from '@/utils/richText';
 
 const log = loggers.app;
@@ -457,6 +457,17 @@ const tailwindRenderer: RendererObject = {
 
   blockquote({ tokens }) {
     const text = this.parser.parse(tokens);
+    const alertMatch = text.match(
+      /^\s*<p(?:\s[^>]*)?>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:<br\s*\/?>\s*([\s\S]*?)<\/p>|\s*<\/p>)/i,
+    );
+    if (alertMatch) {
+      const kind = alertMatch[1].toLowerCase();
+      const label = kind.charAt(0).toUpperCase() + kind.slice(1);
+      const inlineRest = alertMatch[2]?.trim();
+      const restHtml = text.slice(alertMatch[0].length);
+      const bodyHtml = `${inlineRest ? `<p class="my-1">${inlineRest}</p>` : ''}${restHtml}`;
+      return `<blockquote class="rounded-md border border-border bg-bg-canvas px-4 py-3 my-2 text-text-secondary mp-callout mp-callout-${kind}" data-callout="${kind}"><p class="mp-callout-title">${label}</p>${bodyHtml}</blockquote>`;
+    }
     return `<blockquote class="rounded-md border border-border bg-bg-canvas px-4 py-3 my-2 text-text-secondary">${text}</blockquote>`;
   },
 
@@ -763,4 +774,3 @@ export function useResolvedContent(
 
   return result;
 }
-

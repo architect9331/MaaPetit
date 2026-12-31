@@ -128,6 +128,6 @@ gamescope -W 1280 -H 720 -w 1280 -h 720 --expose-wayland -- flatpak run moe.laun
 | 环境 / 链路 | 当前状态 | 说明 |
 | --- | --- | --- |
 | **GNOME Wayland + `anime-games-launcher`（Flatpak）+ `petit_linux_portal`（ScreenCast + `/dev/uinput`，16:10 全屏）** | **已实机验证** | 已验收客户端启停与配置读写、Python Agent 握手与 `libonnxruntime.so.1` 原生推理、截图与 OCR（含鱼种识别）、海岸巡逻自动钓鱼（3/3 抛竿收竿 + 红线控线 + 3D 俯视瞄准）、常驻辅助（自动提竿 / 拾取 / 跳跃 / 赶海 / 捕虫）、日常领奖（飞件箱 / 活动中心 / 络米足迹 / 万象收藏） |
-| **`petit_linux_gamescope`（PipeWire + `libei`）** | **接口已验证，完整游戏运行待补充** | 已验证 `maa_find_gamescope_instances` 发现调用与自动化单测；完整挂机联调待后续补充 |
+| **`petit_linux_gamescope`（PipeWire + `libei`）** | **接口已验证，完整游戏运行待补充** | 已验证 `GET /maa/gamescope-instances` 发现调用与自动化单测；完整挂机联调待后续补充 |
 | **KDE Plasma / wlroots（Sway / Hyprland）/ X11 / SteamOS / `TwintailLauncher` / Steam·Heroic·Lutris 原生 Proton** | **未实机覆盖** | 尚未在对应桌面环境或启动方案中实机验证 |
 | **Linux 下的「启动游戏」与「关闭游戏」** | **暂不支持（预期隐藏）** | 依赖 Windows 启动器路径与 Win32 窗口/进程枚举，Linux 客户端默认隐藏 |

@@ -5,6 +5,7 @@
 ## 适用范围
 
 - 进入星空街市阿莱舞台的「节奏挑战」后，常驻辅助检测到节奏挑战 banner 时启动一场会话。
+- 开唱前的自由按键阶段（屏幕底部显示「按W键，做向上动作」等按键提示）里，常驻辅助识别该提示后每隔一段随机时间随机按一次 A/W/D，提示自动节奏已生效；提示在正式 LISTEN 开始时消失，之后照常按 banner 启动会话（见下文「自由按键阶段」）。
 - 开启音频识别时，主持人示范音效的模板匹配给出每一轮 LISTEN 听到的音。谱面追踪器把它对齐到谱库里某张谱的某一轮：位置按谱面，方向按每个音位置上的 A/W/D 得分在同键谱型下选出（见下文「谱面锁定」）。
 - 开唱前，屏幕中间会显示「本场曲目」卡片（曲名和难度）。常驻辅助看到卡片的标题（开启音频识别时，听到卡片的音效也算）就读出曲名，这首歌的会话只按它的谱面对齐，音频和视觉都一样；没读到卡片时按全部谱面识别（见下文「曲目识别」）。
 - 某一轮对不上谱面时，改按这一轮检出的音符回放，日志写明原因；没有检出音符时这一轮不按，不会切回视觉姿态解析，PLAY 期间会继续补入晚到的音符。音频会话启动失败、或开局前录不到游戏声音（游戏被静音）时，这一场改用视觉识别。
@@ -22,13 +23,15 @@
 | `src/maapetit/agent/rhythm_charts.py` | 预编码谱库：读取 `charts.json`、同键谱型、方向分配（调试 UI 共用） |
 | `src/maapetit/agent/rhythm_chart_tracker.py` | 现场谱面对齐（音频与视觉共用）：谱面假设打分、出谱与锁定、各曲速的轮次网格与网格拟合 |
 | `src/maapetit/agent/rhythm_song_card.py` | 曲目识别：「本场曲目」标题的模板匹配、卡片音效 `SongCardCue`、曲名与难度的 OCR 和谱库匹配 |
-| `src/maapetit/agent/rhythm_vision.py` | `run_rhythm_session` 的相位机与按键调度，`RhythmAudioSource` 接口，谱面回放与逐键定向，视觉对齐谱面（`_VisionChart`） |
+| `src/maapetit/agent/rhythm_vision.py` | `run_rhythm_session` 的相位机与按键调度，`RhythmAudioSource` 接口，谱面回放与逐键定向，视觉对齐谱面（`_VisionChart`），自由按键提示识别（`detect_free_press`）与单键点击 `tap_rhythm_key` |
+| `src/maapetit/agent/rhythm_free_press.py` | 自由按键阶段的试按状态机：连续确认、随机间隔、随机按键与退出 |
 | `src/maapetit/agent/rhythm_report.py` | 一场的失败报告：会话运行时记录的类别、计数与时长，出错时生成匿名事件 `rhythm_session`（见「失败遥测」） |
-| `src/maapetit/agent/daily/exploration.py` | 读取 `MaaPetit_Assist_Rhythm_Audio`，按游戏窗口所属进程启动和停止采集，读取谱库，在截屏循环里读曲目卡并交给会话（音频与视觉都用），记录降级日志，为出错的一场发送失败遥测 |
+| `src/maapetit/agent/action/assist/kinds/rhythm.py` | 读取 `MaaPetit_Assist_Rhythm_Audio`，按游戏窗口所属进程启动和停止采集，读取谱库，在截屏循环里读曲目卡并交给会话（音频与视觉都用），检测自由按键阶段并随机试按，记录降级日志，为出错的一场发送失败遥测 |
 | `resource/audio/rhythm/` | `a.npy`、`w.npy`、`d.npy`、`whoosh.npy`、`countdown_beep.npy`、曲目卡音效 `song_card.npy`，以及 24 张预编码谱面 `charts.json` |
 | `resource/image/rhythm/song_card_header.png` | 曲目卡标题「本场曲目」的模板 |
+| `resource/image/rhythm/free_press_w.png` | 自由按键阶段 W 按键提示条「按W键，做向上动作」的模板（透明背景，只保留提示条与文字） |
 | `tests/rhythm_audio_debug/` | 录屏调试 UI：把预编码谱库对齐到录屏，核对逐轮选键并编辑谱面 |
-| `client/src/components/ResidentAssistModal.tsx` | 「自动节奏挑战」卡片里的「音频识别」开关 |
+| `client/src/features/assist/ResidentAssistModal.tsx` | 「自动节奏挑战」卡片里的「音频识别」开关 |
 
 ## 运行链路
 
@@ -174,6 +177,16 @@ whoosh 或倒数给出的起点精确到几毫秒，但 banner 看得晚时，�
 
 卡片可能读错。锁定谱面之前，已知谱面连续 `KNOWN_MISFIT_ROUNDS = 3` 轮对不上（没听到、多出、一个都没听到、网格定不下来，或者没有明显领先且漏了不止 1 个音）时，追踪器放弃卡片，改按全部谱面识别，日志写明曲名可能读错。之前听过的轮次只有按键证据还在的（最近 7 s）才重新打分。曲名不在谱库里、曲目识别初始化失败、缺少标题模板或识别出错时，日志写明，按全部谱面识别；读不到音效模板时只看画面读卡。
 
+## 自由按键阶段
+
+开唱前舞台底部显示三个按键提示条（「按W键，做向上动作」「按A键，做向左动作」「按D键，做向右动作」），玩家可以随意按 A/W/D 试动作；正式 LISTEN 开始后这排提示消失。常驻辅助每 0.1 s 截屏时在 `detect_banner` 未命中后检测它（`RhythmVision.detect_free_press`）：
+
+- 模板与阈值：只匹配居中的 W 提示条。`free_press_w.png` 是 1280×720 参考尺度的 184×51 RGBA 图，alpha 遮罩只保留圆角提示条和文字，透明背景不参与匹配。在参考坐标 ROI（x 520–760、y 495–590）里做 masked `TM_CCOEFF_NORMED`，不低于 `FREE_PRESS_MATCH_THRESHOLD = 0.85` 算命中。实机 16:9 窗口截图命中 0.987–0.990，21:9 超宽屏 0.996；W 模板匹配 A/D 提示条最高 0.74，提示行以外最高 0.40。提示条有上下/左右浮动动画，匹配本身按平移处理，ROI 留了余量。模板目前只适配简体中文提示条，其他语言界面不识别该阶段。
+- 显示比例：提示条居中，横向按 `panel_roi` 映射（21:9 压缩 0.75，模板同步按 `horizontal_scale` 缩放），纵向按底部锚定 `scale_bottom_anchored_roi` 映射（16:10 用 `vertical_scale`）。
+- 状态与去抖：先看 `detect_banner_fast`，有 LISTEN/PLAY 相位时直接不命中，正式阶段让位给 banner。连续 2 次轮询命中才进入自由按键阶段；连续 `FREE_PRESS_EXIT_SEC = 1.5 s` 不命中退出；动画过渡帧不会让状态抖动。banner 命中启动会话时立即复位。
+- 试按：阶段确认后先等 `0.2–0.5 s`（`FREE_PRESS_FIRST_DELAY_SEC`）按第一下，之后每次手势间隔随机 `0.6–1.4 s`（`FREE_PRESS_INTERVAL_SEC`）。每次手势是 1–3 个键的随机组合：单键、同键连按（如 A-A）或短连招（如 W-A-D），连招内相邻两键间隔 `0.10–0.18 s`（`FREE_PRESS_COMBO_GAP_SEC`）。手势首键从洗牌袋里抽，每 3 次手势内 A/W/D 各出现一次，W 不会被长期跳过；连招内后续键一半概率重复上一键，其余随机。按键用 `tap_rhythm_key` 做 22 ms 短按，只在游戏窗口处于前台时按，且显式禁用后台回退（外层检查后瞬间切窗也不会用 `click_window_key` 向后台发键）；发键前再用 `Hands` 的 `stopped_by_now` 做一次新鲜停止核验，避开常驻循环 0.2 s 的停止查询缓存。试按以后 `look` 仍返回 `Look.NOTHING`，避免 `cooldown = 2.0` 秒拖慢下一次 banner 检测和下一次试按。
+- 音频与视觉模式都用这套检测：音频模式下常驻辅助在会话外仍每 0.1 s 截屏，试按的玩家键音与主持人示范音模板不匹配，不会影响随后 `begin_session` 的预卷。缺少 `free_press_w.png` 时只记录日志并跳过试按，不影响自动节奏挑战本身。
+
 ## 视觉对齐谱面
 
 关闭音频识别、或这一场改用视觉时，`run_rhythm_session` 照旧截屏识别 banner 和主持人的动作，每个 PLAY 开始时把这一轮 LISTEN 小节解析出的动作交给谱面追踪器（`rhythm_vision._VisionChart`）。谱库、打分、出谱和锁定规则都与音频相同（见「谱面锁定」）。视觉没有 whoosh，也听不到 3-2-1，所以追踪器的输入换成屏幕上的：
@@ -205,7 +218,13 @@ whoosh 或倒数给出的起点精确到几毫秒，但 banner 看得晚时，�
 - 它不计入「至少开启一个辅助功能」的判断，只开这一项不会启动空任务。
 - 关闭后不启动音频采集，节奏挑战走视觉识别，同样读曲目卡、对齐谱库（见「视觉对齐谱面」）。
 
-任务侧由 `AssistRhythmAudio` 的 `Yes` / `No` 写入 `MaaPetit_Assist_Rhythm_Audio` 的 `custom_action_param.value`。该节点在 `resource/pipeline/exploration.json` 中默认为 `true`，agent 用 `_feature_enabled("MaaPetit_Assist_Rhythm_Audio", True)` 读取。
+任务侧由 `AssistRhythmAudio` 的 `Yes` / `No` 写入 `MaaPetit_Assist_Rhythm_Audio` 的 `custom_action_param.value`。该节点在 `resource/pipeline/exploration.json` 中默认为 `true`，agent 用 `switched_on("MaaPetit_Assist_Rhythm_Audio", True)` 读取。
+
+同一张卡片里还有「自由按键阶段随机试按」开关（`AssistRhythmFreePress`，默认关闭）：
+
+- 默认关闭，只有显式开启才创建 `RhythmFreePress` 并检测自由按键阶段；关闭时不做该阶段的模板匹配，也不试按。
+- 同样属于 `tasks/Exploration.json` 的全局选项，和音频识别一起放在「设置 → 运行与快捷键 → 自动节奏挑战」分组里；不计入「至少开启一个辅助功能」的判断。
+- 写入 `MaaPetit_Assist_Rhythm_FreePress` 的 `custom_action_param.value`，该节点在 `resource/pipeline/exploration.json` 中默认为 `false`，agent 用 `switched_on("MaaPetit_Assist_Rhythm_FreePress", False)` 读取。它只依赖自动节奏挑战本身开启，与音频/视觉识别方式无关。
 
 降级顺序：
 
@@ -370,8 +389,9 @@ uv run --frozen pytest tests/test_rhythm_dsp.py tests/test_rhythm_audio.py tests
 - `test_rhythm_charts.py`：谱库的曲目与难度、格位与谱型格式、读取时拒绝不合模型的谱库（没有谱面或回合、bar 不是正数、没有音、格位越界或不在半格上、谱型对不上格位或超过三个键）、运行时与调试 UI 共用同一模型、同键谱型下的方向分配、每首歌的倒数拍位、首个 banner 落在最后一声倒数之后一个数、调试 UI 保存谱库失败时不丢弃未保存的修改，以及调试 UI 的音频缓存只在来源不变时复用。
 - `test_rhythm_chart_tracker.py`：在模拟的 LISTEN 小节上验证从开头锁定每张谱、中途进场不出错位谱面、听不到的音照样回放、同曲速的歌分得开、晚到的主持人轮次不挪网格、高置信音推翻谱型、谱库外的歌不出谱、临时谱面、倒数与轮次定下曲速、倒数间隔对应每小节 4 声还是 8 声、会话相位漂移不挪格子、拒绝原因、从 banner 或 PLAY 进场时按音符对齐网格、whoosh 定准看得晚的 banner 起点（单个像 whoosh 的音不算）、whoosh 把偏了一个数的精确起点挪对（对上起点的 whoosh 一样多时不动）、whoosh 把锁定曲速定在别处时解除锁定、从 PLAY banner 起步时第一轮的偏向顺延一轮、晚定下的曲速跳过证据已丢失的轮次、锁定谱面后连续没听到音的轮数、剪枝只在打过分的曲速里、倒数曲速的谱全被淘汰后不再给出曲速，以及读到曲目卡时：从第一轮跟上已知谱面、只收同一曲速的谱、从 banner 起步时按主持人的音定位网格（banner 晚 0.27 s 也一样，晚 0.4 s 时从第二轮起）、开头的音把偏了一个数的精确起点挪对（对的起点不动，中途进场不核对）、网格挪动前出谱的轮次不进锁定拟合、挪动前打过分的轮次重新打分、读错的卡片让位给全部谱面（音符否决的轮次不锁定它，同一轮重复询问只算一次不合）；视觉的用法：看到 LISTEN 小节后从 PLAY banner 起步时第 0 轮就是这一轮、每小节一个的 banner 单独拟合锁定网格（音符整体偏晚也不带偏）、碰巧对上错误曲速的 whoosh 不让已全部淘汰的曲速恢复、whoosh 只能隔一或两个小节。
 - `test_rhythm_audio_runtime.py`：在假采集上验证读游标的预卷与跟读（从 PLAY banner 进场时回放到它的 LISTEN 小节的 whoosh 之前）、结束会话与采集中断时检测线程退出、丢失音频补静音、HPSS 复核在锁外且每个检测块单独持锁、3-2-1 时间轴、谱面窗口与最近 whoosh 锚点、谱面窗口吸附到 LISTEN 起点、拍子重锚与 0.3 s 容差、whoosh 加权拍长、无截屏的相位时钟（从 banner 所在小节的 whoosh 或 banner 起步；从 PLAY banner 进场时找它的 LISTEN 小节的 whoosh，曲速已知时只在早一个 bar 的同一个窗口里找）、从倒数推起点（对上的拍数、容差、whoosh 窗口、banner 看得晚时仍取全部三声、一样多时取离 banner 近的、慢歌的半拍）、谱库曲速吸附、半拍倒数时 `bar_period` 仍是整小节、追踪器网格驱动相位与收尾、开局静音宽限、开局前录不到声音时改用视觉、采集中断或检测线程退出后不再给相位、没检出过音符时从相位起点计静音、锁定谱面连续两轮没听到音时结束、会话读取检测器的音符与 whoosh 时持锁、从 LISTEN 进场的会话在第一个 LISTEN 起点之前不报 PLAY，以及曲目卡点名会话的谱面、只有卡片后的首场算第一轮（从 PLAY 进场时不按倒数起步）、没有卡片时不限定谱面、会话之间听曲目卡音效，以及 whoosh 被盖住时卡片后的首场按倒数起步、whoosh 仍然优先、慢歌首场的 banner 晚半拍；失败报告用的诊断数字：会话没启动的原因、喂块耗时与落后时长（只算会话的块，不算预卷）、丢失块数、新会话重新计数。
-- `test_rhythm_vision.py`：视觉解析与调度、音频谱面与晚到音符补入、音频独占模式、异常小节替换（参照只取实测间隔、攒够 3 个才核对，半拍倒数按整小节核对）、相位时钟中断或出错后退出、标准 bar 按键排程、banner 延迟与每轮日志、还没锁定时的网格校正、从 banner 或倒数起步的日志、谱面回放与临时谱面复核、逐键定向（取 `chart_keys` 给出的计划）、迟到的谱面音与检出音跳过、PLAY 开始后才检出的音沿用本轮的 LISTEN 起点与 bar 修正、收尾与开局等待、虚拟时钟在小节尾不空转、音频模式的 LISTEN 轮询在真实时钟上休眠而不空转、音频不可用时整场改用视觉、会话抛出异常（游戏窗口关闭、停止）时仍结束音频会话、常驻辅助停止音频出错时仍松开按键，以及曲目卡交给音频源、只读到曲名时按这首歌的谱面对齐、用不上的卡片与被放弃的卡片各写一次日志；视觉对齐谱面：证据的三种得分、在 banner 网格上按谱型的键按下（看错一个键、漏看一个音也一样）、首轮入口晚时从它的 PLAY banner 放网格、没有会话自己截到的 banner 时不出谱、谱面的音一个都没对上看到的动作时这一轮不用谱面、首轮按谱面时不做慢歌首轮校准，以及整场视觉会话读到曲目卡时从第一轮按谱面、被防抖推迟的 PLAY 或 LISTEN 切换不放网格、锁定谱面打完整首时不报失败；会话填写失败报告（不写日志时也一样）：谱面与检出音符的轮数、锁定轮次、未用谱面的原因、放弃的谱面、没有音可按的轮次、迟到跳过与没能发出的按键、相位钟的起步、曲目卡状态、音频没运行的原因、视觉采样帧率。
-- `test_rhythm_report.py`：失败报告：顺利的一场不生成事件、每种失败类别单独触发、打到锁定谱面最后一轮的场次不算提前结束（最后一轮按动作回放也一样）而没打到的算、锁定让位后再锁记为 `relock`（事件里是最后的锁定）、音频与视觉事件的内容、事件里只有 ASCII 代码和数字、最大的事件原样通过遥测清洗且远小于大小上限，以及常驻辅助只发出错的一场、每次运行最多 `EVENTS_PER_RUN` 条、没发出去的不计数。
+- `test_rhythm_vision.py`：视觉解析与调度、音频谱面与晚到音符补入、音频独占模式、异常小节替换（参照只取实测间隔、攒够 3 个才核对，半拍倒数按整小节核对）、相位时钟中断或出错后退出、标准 bar 按键排程、banner 延迟与每轮日志、还没锁定时的网格校正、从 banner 或倒数起步的日志、谱面回放与临时谱面复核、逐键定向（取 `chart_keys` 给出的计划）、迟到的谱面音与检出音跳过、PLAY 开始后才检出的音沿用本轮的 LISTEN 起点与 bar 修正、收尾与开局等待、虚拟时钟在小节尾不空转、音频模式的 LISTEN 轮询在真实时钟上休眠而不空转、音频不可用时整场改用视觉、会话抛出异常（游戏窗口关闭、停止）时仍结束音频会话，以及曲目卡交给音频源、只读到曲名时按这首歌的谱面对齐、用不上的卡片与被放弃的卡片各写一次日志；视觉对齐谱面：证据的三种得分、在 banner 网格上按谱型的键按下（看错一个键、漏看一个音也一样）、首轮入口晚时从它的 PLAY banner 放网格、没有会话自己截到的 banner 时不出谱、谱面的音一个都没对上看到的动作时这一轮不用谱面、首轮按谱面时不做慢歌首轮校准，以及整场视觉会话读到曲目卡时从第一轮按谱面、被防抖推迟的 PLAY 或 LISTEN 切换不放网格、锁定谱面打完整首时不报失败；会话填写失败报告（不写日志时也一样）：谱面与检出音符的轮数、锁定轮次、未用谱面的原因、放弃的谱面、没有音可按的轮次、迟到跳过与没能发出的按键、相位钟的起步、曲目卡状态、音频没运行的原因、视觉采样帧率。
+- `test_rhythm_report.py`：失败报告：顺利的一场不生成事件、每种失败类别单独触发、打到锁定谱面最后一轮的场次不算提前结束（最后一轮按动作回放也一样）而没打到的算、锁定让位后再锁记为 `relock`（事件里是最后的锁定）、音频与视觉事件的内容、事件里只有 ASCII 代码和数字，以及最大的事件原样通过遥测清洗且远小于大小上限。
+- `test_assist_stories.py`：常驻辅助在一首歌前后做的事：从第一小节的那张画面开始打、交出曲目卡、没有声音、谱面或曲目卡时用手上有的打、只发出错的一场、每次运行最多 `EVENTS_PER_RUN` 条、没发出去的不计数，以及停止音频出错时仍松开按键。
 - `test_rhythm_song_card.py`：曲名与难度的匹配（OCR 错字与标点、读不出难度、读不出曲名）、标题模板分数、每张卡只读一次并保留到这首歌结束、难度晚于曲名出现时补读难度、只有第一场会话拿到开场卡、占位文字重读、看不到卡片时不跑 OCR、听到音效后不看标题也读卡、16:10 画面；`SongCardCue` 在合成音效上：混在音乐里也能听到（误差 ±0.04 s 内）、只有音乐或静音不触发、丢失音频后重新累积、每张卡只触发一次、内置模板可读且坏模板报错。
 
 离线验证使用一局困难曲的实机录屏（13 个回合）：谱面 13/13 回合、47 个音符与手工核对表逐格一致。
@@ -409,7 +429,7 @@ uv run --frozen pytest tests/test_rhythm_dsp.py tests/test_rhythm_audio.py tests
 - `src/maapetit/agent/rhythm_song_card.py`：`SongCardReader`、`SongCardCue`、`SongCard`、`match_card`。
 - `src/maapetit/agent/rhythm_vision.py`：`run_rhythm_session`、`RhythmAudioSource`、`sanitize_bar_duration`、`parse_listen_notes`、`listen_parse_window`、`_VisionChart`、`VisionEvidence`。
 - `src/maapetit/agent/rhythm_report.py`：`RhythmSessionReport`（`failures`、`event`）、`EVENTS_PER_RUN`。
-- `src/maapetit/agent/daily/exploration.py`：`_open_rhythm_audio`、`_load_rhythm_charts`、`_open_rhythm_song_card`、`_read_rhythm_song_card`、`_feature_enabled("MaaPetit_Assist_Rhythm_Audio", True)`。
-- `tasks/Exploration.json`：`AssistRhythmAudio` 选项与 `rhythm_assist` 设置分组。
+- `src/maapetit/agent/action/assist/kinds/rhythm.py`：`begin` 和 `_open_audio`、`_load_charts`、`_open_card_reader`、`_open_free_press`、`_read_the_card`、`_try_a_key`、`by_ear`。
+- `tasks/Exploration.json`：`AssistRhythmAudio`、`AssistRhythmFreePress` 选项与 `rhythm_assist` 设置分组。
 - `tests/rhythm_audio_debug/charts.py`：谱库保存、整段录屏上的谱面识别与对齐、逐轮选键、待核对规则。
 - `tests/rhythm_audio_debug/README.md`：调试 UI 的详细说明。

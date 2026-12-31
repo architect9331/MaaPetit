@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { testExternalNotification, testWeixinNotification } from '@/utils/sendExternalNotification';
+import { testExternalNotification, testWeixinNotification } from '@/services/sendExternalNotification';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@/utils/paths', async (original) => ({

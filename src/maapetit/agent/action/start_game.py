@@ -18,8 +18,9 @@ from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.game_view import GameFrameSizeError, parse_game_frame
+from maapetit.agent.game_view import GameFrameSizeError, parse_game_frame, scales_of
 from maapetit.agent.img_types import Frame
+from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
 from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.network_recovery import (
     NetworkFatal,
@@ -30,6 +31,8 @@ from maapetit.agent.network_recovery import (
     NetworkStopped,
 )
 from maapetit.agent.registration import agent_action
+from maapetit.agent.shared.phone import shows_phone
+from maapetit.agent.shared.world_hud import shows_world
 from maapetit.agent.task_control import TaskStopped, active_session, task_time as time
 from maapetit.agent.ui_overlays import (
     BLOCKING_OVERLAY_FORBID_KEYWORDS,
@@ -42,16 +45,11 @@ from maapetit.agent.zh_text import normalize_zh_ocr
 
 
 TITLE_BTN_ROI = (480, 545, 320, 95)
-TOP_RIGHT_HUD_ROI = (860, 0, 420, 120)
-BOTTOM_LEFT_HUD_ROI = (0, 610, 220, 110)
-PHONE_APPS_ROI = (90, 140, 410, 440)
 CENTER_DIALOG_ROI = (320, 180, 640, 380)
 LOGIN_TOAST_ROI = (380, 70, 520, 140)
 # Covers bottom claim/continue prompts down to y=720 (e.g. combined monthly/season pass prompt at y=682..719).
 POPUP_DISMISS_ROI = (300, 520, 680, 200)
 
-MAIN_HUD_KEYWORDS = ("活动中心", "星海唤舟", "星湾", "络米足迹", "背包", "街市导览")
-PHONE_APP_KEYWORDS = ("奇物商城", "星海唤舟", "络米足迹", "万象收藏", "星订单", "小栖地")
 START_KEYWORDS = ("开始游戏",)
 ENTER_KEYWORDS = ("进入游戏", "点击进入")
 RESTART_KEYWORDS = ("重新启动", "重启游戏", "需要重启", "请重启")
@@ -91,11 +89,9 @@ def _is_reward_blank_dismiss_text(text: str) -> bool:
 
 
 def _is_in_game_ready(runtime: Runtime, frame: Frame) -> bool:
-    if runtime.find_text(MAIN_HUD_KEYWORDS, roi=TOP_RIGHT_HUD_ROI, frame=frame) is not None:
+    if shows_world(frame, scales_of(runtime), RuntimeOps(runtime).read):
         return True
-    if runtime.find_text("显示鼠标", roi=BOTTOM_LEFT_HUD_ROI, frame=frame) is not None:
-        return True
-    if runtime.find_text(PHONE_APP_KEYWORDS, roi=PHONE_APPS_ROI, frame=frame) is not None:
+    if shows_phone(frame, scales_of(runtime), RuntimeOps(runtime).read):
         return True
     return False
 

@@ -1,17 +1,20 @@
-import { invoke } from '@tauri-apps/api/core';
 import i18n from '@/i18n';
 import { sanitizeNotificationText } from '@/utils/notificationText';
 import type { FishingSessionEntry, FishingStatsResponse } from '@/components/FishingReportPanel';
 import { useAccountStateStore } from '@/stores/accountStateStore';
 import { getFishRarity } from '@/utils/fishRarity';
+import { buildFishingStatsApiPath } from '@/utils/fishingAccounts';
+import { apiGet } from '@/utils/hostClient';
 import { loggers } from '@/utils/logger';
 
 const log = loggers.app;
 
+const readStats = (accountKey: string | null) => apiGet<FishingStatsResponse>(buildFishingStatsApiPath('/fishing-stats', accountKey));
+
 /**
  * 挂机钓鱼场景：运行结束通知附带本轮钓鱼小结。
  *
- * 数据来自渔获统计（get_fishing_stats，与统计页同一数据源）：按时间窗挑出与本轮运行
+ * 数据来自渔获统计（`/fishing-stats`，与统计页同一数据源）：按时间窗挑出与本轮运行
  * 重叠的钓鱼场次并聚合。统计是账号级全局数据而非按实例隔离，多实例同时钓鱼时
  * 小结可能混入其他实例的场次——当前产品形态以单实例挂机为主，接受这一近似。
  * 统计读取失败或本轮没有钓鱼场次时返回 null，通知正文不附小结，不影响主通知。
@@ -625,9 +628,8 @@ async function loadTaskProgress(
   taskStart: number, end: number, accountKey: string | null, task?: ProgressTask,
 ): Promise<FishingSessionEntry | null> {
   if (!accountKey && !task) return null;
-  const read = (key: string) => invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: key });
   const key = accountKey ?? 'default';
-  const first = await read(key);
+  const first = await readStats(key);
   if (first.selected_key !== key) return null;
   const start = task?.runStartedAt ?? taskStart;
   const live = (stats: FishingStatsResponse) => collectFishingSessions(stats, start, end, scope);
@@ -644,7 +646,7 @@ async function loadTaskProgress(
     const found = current.filter(matches);
     for (const account of first.accounts) {
       if (account.key === key || (parseTime(account.updated_at) ?? 0) < startSecond) continue;
-      const stats = await read(account.key);
+      const stats = await readStats(account.key);
       if (stats.selected_key !== account.key) return null;
       found.push(...live(stats).filter(matches));
     }
@@ -671,7 +673,7 @@ export async function loadFishingAggregate(
       if (!session || (useAccountStateStore.getState().data?.account_key ?? null) !== accountKey) return null;
       return aggregateFishingSessions([session]);
     }
-    const first = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey });
+    const first = await readStats(accountKey);
     let sessions = collectFishingSessions(first, startMs, runEndMs);
     if (sessions.length === 0) {
       // 优先查最近有记录的账号，最后检查没有更新时间的旧账本。
@@ -683,7 +685,7 @@ export async function loadFishingAggregate(
         }))
         .sort((a, b) => b.updatedAt - a.updatedAt);
       for (const { key } of accounts) {
-        const stats = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: key });
+        const stats = await readStats(key);
         sessions = collectFishingSessions(stats, startMs, runEndMs);
         if (sessions.length > 0) break;
       }

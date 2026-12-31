@@ -4,7 +4,7 @@ import {
   buildTabConfigExportText,
   importTabConfigFromText,
   materializeImportedTabTasks,
-} from '@/utils/tabExportImport';
+} from '@/features/tasks/tabExportImport';
 
 const privacyOptions: Record<string, OptionDefinition> = {
   ShopItemScan_PublishIdentity: {

@@ -31,9 +31,11 @@ from maapetit.agent.img_types import F32Array, Frame, MaskBool
 # --------------------------------------------------------------------------------------
 LEVEL_M: float = 0.60               # 实测：高度直方图 0.6 m 成峰（层数残差 p50 = 25 mm）
 WALK_STEP_TOL: float = 0.33         # 实测：12,363 对 navmesh 连通多边形 max|Δh| = 0.325 m
-STEP_DOWN_FREE: float = LEVEL_M + WALK_STEP_TOL        # 0.93 推导 step_down_levels=1：可直接走下去
+STEP_DOWN_FREE: float = WALK_STEP_TOL                  # 0.33 实机验证：0.6 m 跌落亦受空气墙阻挡并点亮 [␣] 跳跃提示，不可直接走下
 JUMP_UP_MAX: float = LEVEL_M + WALK_STEP_TOL           # 0.93 **用户实机确认** jump_up_levels=1：只能跳上一格台阶
 JUMP_DOWN_MAX: float = 2.0 * LEVEL_M + WALK_STEP_TOL   # 1.53 推导 jump_down_levels=2：>2 层落差不可恢复
+# 跳边生成规则版本号：v1 为旧版 STEP_DOWN_FREE=0.93（不含单层 0.6 m 下跳边），v2 起要求单层下阶同样生成显式跳边。
+JUMP_RULES_VERSION: int = 2
 GAP_CELLS: int = 1                  # 用户实机确认：跳跃水平跨度上限 1 格（0.6 m）。r>=2 才存在"中间不可走格"，
                                     # 故 0.6 m 栅格上跨缝跳事实上关闭（只剩上下台阶跳），保守优先。
 JUMP_TAKEOFF_S: float = 0.23        # 实测：骤停 0.10 s + 下蹲蓄力 0.13 s（起跳不是瞬时，是两段）
@@ -83,6 +85,7 @@ class HeightTerrain:
     height: F32Array
     cell_meters: float
     jumps: JumpTable | None = None
+    rules_version: int = JUMP_RULES_VERSION
 
     def step_ok(self, h0: float, h1: float) -> bool:
         """单步高度是否可直接走（NaN 参与比较恒为 False，故未知高度不阻塞）。"""
@@ -97,6 +100,7 @@ class HeightTerrain:
         out: dict[str, Frame] = {
             "terrain_height": self.height.astype(np.float32),
             "terrain_cell_m": np.asarray([self.cell_meters], dtype=np.float32),
+            "jump_rules_version": np.asarray([int(self.rules_version)], dtype=np.int32),
         }
         if self.jumps is None or not self.jumps.edges:
             return out
@@ -116,8 +120,17 @@ class HeightTerrain:
             return None
         if height.ndim != 2 or not np.isfinite(cell_m) or cell_m <= 0.0:
             return None
+        raw_ver = 1
+        if "jump_rules_version" in data:
+            try:
+                raw_ver = int(np.asarray(data["jump_rules_version"], dtype=np.int32).reshape(-1)[0])
+            except (IndexError, TypeError, ValueError):
+                raw_ver = 1
+        if raw_ver != JUMP_RULES_VERSION:
+            # 旧版规则序列化的跳边表缺少单层下跳边，保留高程场并清空跳边表以触发加载侧自动重建。
+            return cls(height, cell_m, None, rules_version=raw_ver)
         if not all(k in data for k in ("jump_u", "jump_v", "jump_cost")):
-            return cls(height, cell_m, None)
+            return cls(height, cell_m, None, rules_version=raw_ver)
         kinds = data["jump_kind"] if "jump_kind" in data else np.full(len(data["jump_u"]), _KIND_GAP, np.int8)
         by_src: dict[int, list[tuple[int, float, int]]] = {}
         counts: dict[str, int] = {"up": 0, "down": 0, "gap": 0}
@@ -129,7 +142,7 @@ class HeightTerrain:
                           frozenset((int(u), int(v)) for u, v, _c, _k in
                                     zip(data["jump_u"].tolist(), data["jump_v"].tolist(),
                                         data["jump_cost"].tolist(), kinds.tolist())), counts)
-        return cls(height, cell_m, table)
+        return cls(height, cell_m, table, rules_version=raw_ver)
 
 
 def _shift[T: np.generic](arr: NDArray[T], dy: int, dx: int, fill: float) -> NDArray[T]:
@@ -186,7 +199,7 @@ def build_jump_edges(
     height: F32Array, walkable: MaskBool, *, min_walk_nb: int = LANDING_MIN_WALK_NB,
     min_comp: int = LANDING_MIN_COMP,
 ) -> WorldJumpEdges:
-    """在 world grid 上生成跳边：上跳 1 层 / 跳下 2 层 / 跨缝（起跳点与落点都必须安全）。
+    """在 world grid 上生成跳边：上跳 1 层 / 下跳 1~2 层 / 跨缝（起跳点与落点都必须安全）。
 
     游戏**无耐力、无跳跃冷却**（用户实机确认），所以不需要任何连跳状态机或耐力预算，
     跳边可以全量生成、A* 里可以连续使用。
@@ -310,11 +323,12 @@ def remap_jump_edges(
 
 
 def load_or_build_jump_edges(cache_path: Path | str | None, key: str, builder: Callable[[], WorldJumpEdges]) -> WorldJumpEdges:
-    """按 `key`（navmesh 路径 + mtime + size + 栅格参数）读写 npz，避免每次重建图都重算。"""
+    """按 `key`（含跳边规则版本 + navmesh 路径 + mtime + size + 栅格参数）读写 npz，避免每次重建图都重算。"""
+    versioned_key = f"jv{JUMP_RULES_VERSION}:{key}"
     if cache_path is not None:
         try:
             with np.load(Path(cache_path), allow_pickle=False) as data:
-                if str(data["key"].tobytes().decode("utf-8")) == str(key):
+                if str(data["key"].tobytes().decode("utf-8")) == versioned_key:
                     return WorldJumpEdges(data["u"].astype(np.int32), data["v"].astype(np.int32),
                                           data["kind"].astype(np.int8), data["dh"].astype(np.float32))
         except (OSError, KeyError, ValueError, TypeError):
@@ -326,12 +340,46 @@ def load_or_build_jump_edges(cache_path: Path | str | None, key: str, builder: C
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.name + ".tmp")
             with open(tmp, "wb") as stream:
-                np.savez_compressed(stream, key=np.frombuffer(str(key).encode("utf-8"), dtype=np.uint8),
+                np.savez_compressed(stream, key=np.frombuffer(versioned_key.encode("utf-8"), dtype=np.uint8),
                                     u=edges.u, v=edges.v, kind=edges.kind, dh=edges.dh)
             tmp.replace(path)
         except OSError:
             pass
     return edges
+
+
+def rebuild_terrain_jumps(terrain: HeightTerrain, walkable: MaskBool) -> HeightTerrain:
+    """当旧版缓存 `HeightTerrain` 规则版本过期时，基于已持久化高程与可走掩码自动重建新版跳边表。
+
+    对非 1:1 细粒度栅格（如默认 `16 px` 世界格 / `6 px` 导航格，`cell_meters ≈ 0.225 m < 0.6 m`），
+    先降采样回 `0.6 m` 世界格空间生成跳边再经 `remap_jump_edges` 吸附映射回导航栅格，
+    保证台阶跨 1 细格缝隙不断连且跳跃代价与 `build_grid_terrain` 一致。
+    """
+    walk = np.asarray(walkable, dtype=bool)
+    h = np.asarray(terrain.height, dtype=np.float32)
+    cell_m = float(terrain.cell_meters)
+    if walk.shape != h.shape or not np.isfinite(h).any() or not (np.isfinite(cell_m) and cell_m > 0.0):
+        return HeightTerrain(h, cell_m, None, rules_version=JUMP_RULES_VERSION)
+    gh, gw = int(h.shape[0]), int(h.shape[1])
+    if cell_m < LEVEL_M * 0.85:
+        src_h = max(1, int(round(gh * cell_m / LEVEL_M)))
+        src_w = max(1, int(round(gw * cell_m / LEVEL_M)))
+        world_h = resample_height(h, (src_h, src_w))
+        world_walk = np.zeros((src_h, src_w), dtype=bool)
+        for wr in range(src_h):
+            r0 = int(np.floor(wr * gh / float(src_h)))
+            r1 = max(r0 + 1, int(np.ceil((wr + 1) * gh / float(src_h))))
+            for wc in range(src_w):
+                c0 = int(np.floor(wc * gw / float(src_w)))
+                c1 = max(c0 + 1, int(np.ceil((wc + 1) * gw / float(src_w))))
+                if np.isfinite(world_h[wr, wc]) and bool(np.any(walk[r0:r1, c0:c1])):
+                    world_walk[wr, wc] = True
+        edges = build_jump_edges(world_h, world_walk)
+        jumps = remap_jump_edges(edges, (src_h, src_w), (gh, gw), walk, h, cell_m)
+    else:
+        edges = build_jump_edges(h, walk)
+        jumps = remap_jump_edges(edges, (gh, gw), (gh, gw), walk, h, cell_m)
+    return HeightTerrain(h, cell_m, jumps, rules_version=JUMP_RULES_VERSION)
 
 
 def height_cover(height: Frame, walkable: MaskBool) -> float:
@@ -369,8 +417,8 @@ def build_grid_terrain(
 
 __all__ = [
     "DEGRADE_NOTE", "FALL_PEN_PER_M", "GAP_CELLS", "HeightTerrain", "JUMP_DOWN_MAX", "JUMP_LANDING_S",
-    "JUMP_RISK_S", "JUMP_SPEED_MPS", "JUMP_TAKEOFF_S", "JUMP_UP_MAX", "JumpTable", "LANDING_MIN_COMP",
-    "LANDING_MIN_WALK_NB", "LEVEL_M", "MIN_HEIGHT_COVER", "STEP_DOWN_FREE", "WALK_STEP_TOL",
+    "JUMP_RISK_S", "JUMP_RULES_VERSION", "JUMP_SPEED_MPS", "JUMP_TAKEOFF_S", "JUMP_UP_MAX", "JumpTable",
+    "LANDING_MIN_COMP", "LANDING_MIN_WALK_NB", "LEVEL_M", "MIN_HEIGHT_COVER", "STEP_DOWN_FREE", "WALK_STEP_TOL",
     "WorldJumpEdges", "build_grid_terrain", "build_jump_edges", "height_cover", "jump_cost_units",
-    "load_or_build_jump_edges", "remap_jump_edges", "resample_height",
+    "load_or_build_jump_edges", "rebuild_terrain_jumps", "remap_jump_edges", "resample_height",
 ]
