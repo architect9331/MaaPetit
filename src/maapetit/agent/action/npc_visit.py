@@ -20,6 +20,7 @@ from maapetit.agent.action.visit_actions import _result_status, execute
 from maapetit.agent.action.visit_navigation import _scan_neighbors, track_neighbor
 from maapetit.agent.action.visit_plan import BATCH_TARGETS, Visit, _enabled_tasks, _prepare_visits, _visit_config, pending
 from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.file_io import RecordError
 from maapetit.agent.navigation import beacon_nav as nav
 from maapetit.agent.navigation import map_session as maps
 from maapetit.agent.registration import agent_action
@@ -378,7 +379,7 @@ class NpcVisitAction(CustomAction):
             visits = _prepare_visits(runtime, ledger, params)
         except (TaskStopped, GameWindowClosed):
             raise
-        except (ValueError, OSError) as err:
+        except (ValueError, OSError, RecordError) as err:
             runtime.log(f"【友邻任务】{err}")
             return False
 

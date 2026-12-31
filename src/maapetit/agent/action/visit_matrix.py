@@ -12,7 +12,7 @@ import cv2
 from maapetit.agent.account_state import account_state_path, load_account_state
 from maapetit.agent.daily.catalog import RESIDENT_NAME_ALIASES
 from maapetit.agent.daily.clock import server_day_key
-from maapetit.agent.file_io import process_file_lock, write_json
+from maapetit.agent.file_io import locked_store, read_stored, save_stored
 from maapetit.paths import app_root
 
 TASKS = {"special": "友邻能力", "chat": "闲聊", "gift": "送礼"}
@@ -108,7 +108,7 @@ class Ledger:
 
     def _load(self):
         stamp = self._file_stamp()
-        store = json.loads(self.path.read_text("utf-8-sig")) if stamp is not None else {}
+        store = read_stored(self.path, "友邻日报", {}) if stamp is not None else {}
         self._stamp = stamp
         self.store = store
         data = store.setdefault(self.uid, {"days": {}, "people": {}, "plan": {}})
@@ -120,7 +120,7 @@ class Ledger:
         return _load_roster()
 
     def update(self, edit):
-        with process_file_lock(self.path.with_suffix(".lock")):
+        with locked_store(self.path.with_suffix(".lock"), "友邻日报"):
             if not self.valid():
                 return False
             self.data = self._load()
@@ -128,7 +128,7 @@ class Ledger:
                 return False
             for key in sorted(self.data["days"])[:-14]:
                 del self.data["days"][key]
-            write_json(self.path, self.store)
+            save_stored(self.path, "友邻日报", self.store)
             return True
 
     def valid(self):
