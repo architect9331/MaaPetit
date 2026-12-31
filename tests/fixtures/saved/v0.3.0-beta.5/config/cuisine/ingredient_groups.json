@@ -1,0 +1,28 @@
+{
+  "groups": [
+    {
+      "id": "u-soup",
+      "items": [
+        {
+          "id": "41001",
+          "max_stars": 2
+        },
+        {
+          "id": "30220"
+        }
+      ],
+      "name": "汤底"
+    },
+    {
+      "id": "u-fish",
+      "items": [
+        {
+          "id": "41002"
+        }
+      ],
+      "name": "下饭鱼"
+    }
+  ],
+  "schema_version": 1,
+  "updated_at": "2026-12-26T00:25:41Z"
+}

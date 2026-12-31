@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadConfig } from '@/services/configService';
-import { commitConfig, importHostConfig, query } from '@/services/hostClient';
-import { getCredentialStatus, setCredential, deleteCredential } from '@/services/credentialService';
+import { loadConfig } from '@/stores/configFile';
+import { commitConfig, importHostConfig, query } from '@/utils/hostClient';
+import { getCredentialStatus, setCredential, deleteCredential } from '@/stores/credentials';
+import { ApiGetError, apiDelete, apiGet, apiPost, apiPut } from '@/utils/backendApi';
 
 import { classifyWebHeartbeat } from '@/utils/webHeartbeat';
 import enUS from '@/i18n/locales/en-US';
@@ -32,6 +33,36 @@ describe.each([true, false])('host client with desktop=%s', desktop => {
     }
     return fetch;
   }
+
+  it('asks at the same address with the same body', async () => {
+    const fetch = connect(['a'], 'b', 'c', null);
+    expect(await apiGet('/maa/windows?window_regex=无限 暖暖')).toEqual(['a']);
+    expect(await apiPost('/notifications/qq/botkey/poll', { sessionId: 'x', left: undefined })).toBe('b');
+    expect(await apiPut('/maa/instances/i', {})).toBe('c');
+    await apiDelete('/maa/instances/i');
+    const asked = desktop
+      ? host.invoke.mock.calls.map(([, { method, address, body }]) => [method, address, body && JSON.stringify(body)])
+      : fetch.mock.calls.map(([url, { method = 'GET', body } = {} as RequestInit]) => [method, new URL(url, 'http://localhost').href.replace('http://localhost/api', ''), body]);
+    expect(asked).toEqual([
+      ['GET', '/maa/windows?window_regex=%E6%97%A0%E9%99%90%20%E6%9A%96%E6%9A%96', undefined],
+      ['POST', '/notifications/qq/botkey/poll', '{"sessionId":"x"}'],
+      ['PUT', '/maa/instances/i', '{}'],
+      ['DELETE', '/maa/instances/i', undefined],
+    ]);
+    if (desktop) {
+      expect(new Set(host.invoke.mock.calls.map(([command]) => command))).toEqual(new Set(['api']));
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  });
+
+  it('shows the words of the host for a failure on the desktop, and in a browser what it always said', async () => {
+    const fetch = connect();
+    if (desktop) host.invoke.mockRejectedValueOnce('Access is denied. (os error 5)');
+    else fetch.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    // A page puts one of its own sentences for whatever is no Error (`useConnectionPanel.ts`), so this stays the bare text
+    const failure = await apiGet('/runs').catch((error: unknown) => error);
+    expect(failure).toEqual(desktop ? 'Access is denied. (os error 5)' : new ApiGetError(500, 'API GET /runs failed (500): '));
+  });
 
   it('preserves config validation errors across both transports', async () => {
     const error = { kind: 'invalid', detail: 'mixedKeyRejected' };
@@ -74,7 +105,7 @@ describe.each([true, false])('host client with desktop=%s', desktop => {
     const calls = desktop ? host.invoke.mock.calls : fetch.mock.calls;
     expect(calls.map(args => JSON.stringify(args).includes('fixture-test'))).toEqual([false, true, false]);
     expect(calls.map(args => args[0])).toEqual(desktop
-      ? ['credential_status', 'set_credential', 'delete_credential']
+      ? ['api', 'set_credential', 'delete_credential']
       : ['/api/credentials', '/api/credentials/set', '/api/credentials/remove']);
   });
 });

@@ -6,7 +6,7 @@ import { makeWorkbenchDom } from './stubs/workbenchDom';
 import i18n from '@/i18n';
 
 it.each([false, true])('keeps permission, test and delete actions inside the desktop editor (expanded=%s)', async expanded => {
-  const { DesktopNotificationCard } = await import('@/components/settings/notification/DesktopNotificationCard');
+  const { DesktopNotificationCard } = await import('@/features/settings/notification/DesktopNotificationCard');
   const html = renderToStaticMarkup(createElement(DesktopNotificationCard, {
     expanded, onToggle: () => {}, enabled: false, capability: 'ready', busy: false, update: async () => {},
   }));
@@ -22,7 +22,7 @@ it.each([false, true])('keeps permission, test and delete actions inside the des
 });
 
 it('blocks deletion while a desktop operation is pending', async () => {
-  const { DesktopNotificationCard } = await import('@/components/settings/notification/DesktopNotificationCard');
+  const { DesktopNotificationCard } = await import('@/features/settings/notification/DesktopNotificationCard');
   const html = renderToStaticMarkup(createElement(DesktopNotificationCard, {
     expanded: true, onToggle: () => {}, enabled: true, capability: 'ready', busy: true, update: async () => {},
   }));
@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 async function openEditor() {
-  const { useDesktopNotification } = await import('@/components/settings/notification/useDesktopNotification');
+  const { useDesktopNotification } = await import('@/features/settings/notification/useDesktopNotification');
   const { document } = makeWorkbenchDom();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('document', document);
@@ -104,7 +104,7 @@ it('reports a failed enable write and clears it when the host confirms the retry
 });
 
 it('keeps an initially enabled collapsed card visible after turning off automatic delivery', async () => {
-  const { useDesktopNotification } = await import('@/components/settings/notification/useDesktopNotification');
+  const { useDesktopNotification } = await import('@/features/settings/notification/useDesktopNotification');
   const { document } = makeWorkbenchDom();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('document', document);

@@ -54,8 +54,14 @@ class AutoRecoveryPhoneTests(TestCase):
             state.selected = None
             return True
 
+        looks = iter(frames)
+
+        def ocr(*, roi, **_):
+            x, y, w, h = roi
+            return [hit for hit in next(looks) if x <= hit.center[0] < x + w and y <= hit.center[1] < y + h]
+
         return SimpleNamespace(
-            stopped=False, capture=Mock(side_effect=capture), ocr=Mock(side_effect=frames),
+            stopped=False, capture=Mock(side_effect=capture), ocr=Mock(side_effect=ocr),
             press_key=Mock(return_value=True), click=Mock(side_effect=click), swipe=Mock(side_effect=swipe),
             sleep=Mock(side_effect=sleep), log=Mock(),
             ui=SimpleNamespace(is_main_hud=Mock(return_value=False)),

@@ -1,7 +1,5 @@
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
-import { apiGet, apiPost } from '@/utils/backendApi';
-import { isTauri } from '@/utils/paths';
+import { apiGet, apiPost } from '@/utils/hostClient';
 import { maskUidInText } from '@/utils/uid';
 
 export type RedeemCodeStatus = 'available' | 'redeemed' | 'invalid' | 'expired';
@@ -141,14 +139,9 @@ export const useRedeemCodesStore = create<RedeemCodesStoreState>((set, get) => (
     }
 
     try {
-      const response = isTauri()
-        ? await invoke<RedeemCodesStateResponse>('get_redeem_codes_state', {
-            accountKey: requestedKey,
-            forceRefresh,
-          })
-        : await apiGet<RedeemCodesStateResponse>(
-            buildRedeemCodesApiPath(requestedKey, forceRefresh),
-          );
+      const response = await apiGet<RedeemCodesStateResponse>(
+        buildRedeemCodesApiPath(requestedKey, forceRefresh),
+      );
 
       if (seq !== requestSeq) return null;
 
@@ -183,17 +176,11 @@ export const useRedeemCodesStore = create<RedeemCodesStoreState>((set, get) => (
     set({ mutatingCode: code });
     const seq = ++requestSeq;
     try {
-      const response = isTauri()
-        ? await invoke<RedeemCodesStateResponse>('set_redeem_code_status', {
-            accountKey: targetKey,
-            code,
-            redeemed,
-          })
-        : await apiPost<RedeemCodesStateResponse>('/redeem-codes/status', {
-            accountKey: targetKey,
-            code,
-            redeemed,
-          });
+      const response = await apiPost<RedeemCodesStateResponse>('/redeem-codes/status', {
+        accountKey: targetKey,
+        code,
+        redeemed,
+      });
       if (seq === requestSeq) {
         set({
           data: response,

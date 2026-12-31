@@ -196,7 +196,11 @@ pub fn write_atomic(path: &std::path::Path, bytes: impl AsRef<[u8]>) -> Result<(
     }
     write_res
 }
+
 /// Read a possibly BOM-prefixed JSON document with the shared 64 MiB limit.
+///
+/// The error only says what is wrong, for it can be shown to a player and stand in a log. Which file that is only the caller can say in
+/// words that mean something to him.
 pub fn read_json(path: &Path) -> Result<Option<Value>, String> {
     read_json_with(path, |text| serde_json::from_str(text))
 }
@@ -215,7 +219,7 @@ pub fn read_json_with<T>(
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     decode(text.trim_start_matches('\u{feff}'))
         .map(Some)
-        .map_err(|_| format!("JSON 格式无效：{}", path.display()))
+        .map_err(|_| "JSON 格式无效。".into())
 }
 
 #[cfg(test)]
@@ -252,6 +256,17 @@ mod tests {
             PathBuf::from("/srv/app/data")
         );
         assert_eq!(normalize_runtime_dir(Path::new(".")), PathBuf::from("."));
+    }
+
+    #[test]
+    fn why_a_file_does_not_read_does_not_say_which_one_it_is() {
+        let dir = std::env::temp_dir().join(format!("maapetit-read-json-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["index.json", "100000001.json"] {
+            std::fs::write(dir.join(name), "{").unwrap();
+            assert_eq!(read_json(&dir.join(name)).unwrap_err(), "JSON 格式无效。");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -20,6 +20,8 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.game_view import clamp_hs, horizontal_scale_of, ocr_roi, panel_x
+from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
+from maapetit.agent.shared.world_hud import shows_world
 from maapetit.agent.task_control import task_time
 from maapetit.agent.zh_text import normalize_zh_ocr
 
@@ -82,8 +84,6 @@ DEFAULT_RECONNECT_WINDOW_SECONDS = 600.0
 
 NETWORK_MODAL_ROI = (340, 160, 600, 360)
 TITLE_BTN_ROI = (480, 545, 320, 95)
-TOP_RIGHT_HUD_ROI = (860, 0, 420, 120)
-BOTTOM_LEFT_HUD_ROI = (0, 610, 220, 110)
 CENTER_DIALOG_ROI = (320, 180, 640, 380)
 LOGIN_TOAST_ROI = (380, 70, 520, 140)
 POPUP_DISMISS_ROI = (300, 520, 680, 200)
@@ -140,7 +140,6 @@ PURE_EXIT_MODAL_KEYWORDS = ("确定退出游戏", "确认退出游戏", "是否�
 
 TITLE_START_KEYWORDS = ("开始游戏",)
 TITLE_ENTER_KEYWORDS = ("进入游戏", "点击进入")
-MAIN_HUD_KEYWORDS = ("活动中心", "星海唤舟", "星湾", "络米足迹", "背包", "街市导览")
 MANUAL_LOGIN_KEYWORDS = ("验证码", "密码登录", "扫码登录")
 UPDATE_OR_RESTART_KEYWORDS = (
     "重新启动",
@@ -714,9 +713,7 @@ def _is_main_world_ready(
     hscale = _runtime_horizontal_scale(runtime)
     if detect_center_prompt_modal(frame, vertical_scale=vscale, horizontal_scale=hscale):
         return False
-    if _find_text_roi(runtime, MAIN_HUD_KEYWORDS, roi=TOP_RIGHT_HUD_ROI, frame=frame, anchor="hud") is not None:
-        return True
-    if _find_text_roi(runtime, ("显示鼠标",), roi=BOTTOM_LEFT_HUD_ROI, frame=frame, anchor="hud") is not None:
+    if shows_world(frame, (hscale, vscale), RuntimeOps(runtime).read):
         return True
     if fishing_vision is not None:
         from maapetit.agent.fishing_vision import is_idle_hud

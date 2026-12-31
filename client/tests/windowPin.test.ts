@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { normalizeWindowPinSettings, useAppStore } from '@/stores/appStore';
-import { defaultWindowPinSettings, pinnedOpacity } from '@/types/config';
+import { useAppStore } from '@/stores/appStore';
+import { defaultWindowPinSettings, normalizeWindowPinSettings, pinnedOpacity } from '@/types/config';
 
 describe('window pin settings', () => {
   beforeEach(() => {

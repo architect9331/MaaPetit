@@ -34,7 +34,7 @@
 
 ### 提交前必跑自动化检查
 
-先运行 `uv run --no-project python scripts/release.py check`，再按[测试、CI 与发布](testing-and-ci.md)运行改动涉及的检查。为复杂识别逻辑、过滤规则或状态机补充离线回归测试。
+先运行 `uv run --no-project python scripts/release.py check`，再运行改动涉及的检查：改了哪一块跑哪些，见仓库根目录 [`AGENTS.md`](../../../AGENTS.md) 的第 5 节；每一项查什么，见 [测试、CI 与发布](testing-and-ci.md)。为复杂识别逻辑、过滤规则或状态机补充离线回归测试。
 
 改动 `client/src/` 或 `client/index.html` 中的界面时，在 PR 正文附上打包构建后的实际截图，覆盖受影响的亮暗主题或关键交互状态。纯逻辑改动可单独写一行 `no-ui-change: <具体原因>`，或由维护者添加 `no-screenshot-needed` 或 `no-ui-change` 标签。
 

@@ -17,7 +17,7 @@ import numpy as np
 
 from maapetit.paths import app_root
 from .account_state import account_state_lock
-from .file_io import read_json
+from .file_io import RecordError, read_json
 from .fishing_stats import detect_account_key
 from .daily.catalog import PHONE_APPS
 from .daily.clock import server_day_key
@@ -86,7 +86,7 @@ def _update_quota(account: str | None, day: str, *, empty: bool) -> None:
                 return
             state["lastAccount"] = account
             publish(path, json.dumps(state))
-    except OSError:
+    except RecordError:
         pass  # A read-only volume still allows the in-patrol guard.
 
 

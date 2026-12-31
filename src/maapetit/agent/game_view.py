@@ -564,6 +564,12 @@ def horizontal_scale_of(runtime: Any) -> float:
     return _runtime_viewport(runtime).horizontal_scale
 
 
+def scales_of(runtime: Any) -> tuple[float, float]:
+    """Both squeezes of the runtime's current capture, across and down (1.0 when untouched), as an ``Observation`` has them."""
+    viewport = _runtime_viewport(runtime)
+    return viewport.horizontal_scale, viewport.vertical_scale
+
+
 def click_panel(runtime: Any, x: int, y: int, *, post_delay: float = 0.45) -> bool:
     """Click a hard-coded reference point that lives in the centred 16:9 panel band.
 

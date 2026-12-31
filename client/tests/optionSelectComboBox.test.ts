@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { OptionEditor } from '@/components/OptionEditor';
+import { OptionEditor } from '@/components/options/OptionEditor';
 import { useAppStore } from '@/stores/appStore';
 import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { encodeWavPcm16 } from '@/utils/music/wav';
+import { encodeWavPcm16 } from '@/features/mini-games/music/core/wav';
 
 describe('encodeWavPcm16', () => {
   it('writes a valid mono 16-bit PCM header and samples', () => {

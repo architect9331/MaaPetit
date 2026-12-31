@@ -15,10 +15,10 @@ import {
   serializeMusicTemplates,
   setMusicTemplateAnchor,
   suggestTemplateName,
-} from '@/utils/music/musicTemplates';
-import { ANCHOR_OPTIONS, buildTilePlan } from '@/utils/music/tileMapping';
-import { buildRhythmTilePlan } from '@/utils/music/rhythmAnalysis';
-import type { NoteEvent, RhythmAnalysis } from '@/utils/music/types';
+} from '@/features/mini-games/music/core/musicTemplates';
+import { ANCHOR_OPTIONS, buildTilePlan } from '@/features/mini-games/music/core/tileMapping';
+import { buildRhythmTilePlan } from '@/features/mini-games/music/core/rhythmAnalysis';
+import type { NoteEvent, RhythmAnalysis } from '@/features/mini-games/music/core/types';
 
 function note(midi: number, start: number, duration = 0.25): NoteEvent {
   return {

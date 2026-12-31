@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ColorInput } from '@/components/FormControls';
+import { ColorInput } from '@/components/ui/FormControls';
 
 const swatch = (value: string, placeholder?: string) =>
   renderToStaticMarkup(createElement(ColorInput, { value, placeholder, onChange: () => {} }))

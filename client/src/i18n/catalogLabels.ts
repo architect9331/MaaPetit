@@ -1,5 +1,5 @@
 import labelPacks from '@/data/handbook/locales/living.json';
-import { resolveHandbookPackLocale, type HandbookPackLocale } from '@/utils/handbook';
+import { resolveHandbookPackLocale, type HandbookPackLocale } from '@/catalog/gameNames';
 
 const handbookLabels: Record<HandbookPackLocale, Readonly<Record<string, string>>> = labelPacks.labels;
 

@@ -142,8 +142,8 @@ def _update_daily_progress(
     for stale in keys[:-MAX_RETAINED_DAYS]:
         progress.pop(stale, None)
 
-    # Mirror active game-day progress into top-level `tasks.petit_daily` so the
-    # desktop client's `get_account_state` command surfaces live daily progress.
+    # Mirror active game-day progress into top-level `tasks.petit_daily` so what the
+    # pages read at `/account-state` has live daily progress.
     tasks_map = state.setdefault("tasks", {})
     if not isinstance(tasks_map, dict):
         tasks_map = {}

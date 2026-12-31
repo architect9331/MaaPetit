@@ -1,4 +1,4 @@
-"""Offline unit tests for resident crafting assist vision (`src/maapetit/agent/crafting_vision.py`)."""
+"""Offline unit tests for resident crafting assist vision (`src/maapetit/agent/action/assist/crafting_vision.py`)."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import unittest
 import cv2
 import numpy as np
 
-from maapetit.agent.crafting_vision import CraftingSkipController, CraftingVision
+from maapetit.agent.action.assist.crafting_vision import CraftingSkipController, CraftingVision
 
 ROOT = Path(__file__).resolve().parents[1]
 

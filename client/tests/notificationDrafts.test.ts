@@ -1,14 +1,14 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { NotificationSection } from '@/components/settings/NotificationSection';
+import { NotificationSection } from '@/features/settings/NotificationSection';
 import type { ActionMenuItem } from '@/components/ui/ActionMenu';
 import { useAppStore } from '@/stores/appStore';
 import { defaultExternalNotificationSettings } from '@/types/config';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 import i18n from '@/i18n';
 
-vi.mock('@/components/settings/notification/useNotificationHistory', () => ({
+vi.mock('@/features/settings/notification/useNotificationHistory', () => ({
   useNotificationHistory: () => ({ status: 'legacy' }),
 }));
 

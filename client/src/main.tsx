@@ -14,7 +14,7 @@ import {
 } from './utils/pairingUrl';
 import { classifyWebHeartbeat } from './utils/webHeartbeat';
 import { applyTheme, registerCustomAccent, resolveThemeMode } from './themes';
-import { loadWebUIAppearance } from './services/appearanceStorage';
+import { loadWebUIAppearance } from '@/stores/appearanceStorage';
 import ReactDOM from 'react-dom/client';
 import { AppTooltipProvider } from './components/ui/Tooltip';
 import '@fontsource-variable/noto-sans-sc';

@@ -93,7 +93,7 @@ from maapetit.agent.coastal_vision import (
     segment_open_ocean,
     select_fish_shadows,
 )
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent import debug_hud, star_orders, video_annotations
 from maapetit.agent.game_view import DisplayProfile, horizontal_scale_of

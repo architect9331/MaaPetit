@@ -44,6 +44,8 @@ CI 的 Python 作业用 `uv run --frozen pytest -n auto --dist worksteal --durat
 
 `tests/` 按业务领域归并用例，主要包括视觉与钓鱼寻路、节奏挑战音频、前后台与画面兼容、游戏音频采集，以及多语言、文档导航与发布链路。新增用例优先补到已有领域文件。
 
+常驻辅助的 `test_assist_stories.py` 写的是玩家看得到的：画面上有什么，什么时候按了什么。它给整个常驻辅助放一个编出来的游戏（`tests/assist_stories/`），所以只跟着它做的事变，不跟着代码的写法变。改了代码又不想改它做的事，就跑 `uv run --frozen python -m tests.assist_stories --against upstream/main`：给改前和改后各放 3000 段画面，哪里先不一样就列出来。`test_assist_kinds.py` 看着各样帮忙互不牵连，新添一样漏了什么它会说。
+
 ### 3. 前端类型检查与生产构建
 
 ```powershell
@@ -52,7 +54,7 @@ pnpm --dir client run build
 pnpm --dir client test
 ```
 
-`pnpm run build` 先运行 `tsc` 做 TypeScript 类型检查，再运行 `vite build`。`pnpm test` 按 `client/vitest.config.ts` 运行匹配 `tests/**/*.test.ts` 的测试。
+`pnpm run build` 先运行 `tsc` 检查 `client/src` 的类型，再运行 `vite build`。`pnpm test` 先检查图鉴和料理的测试的类型（`client/tests/tsconfig.json` 里列出的，别的测试还没有查），再按 `client/vitest.config.ts` 运行匹配 `tests/**/*.test.ts` 的测试；只跑一个文件时用 `pnpm vitest run tests/<文件>`。
 
 ### 4. Rust 宿主编译检查与单测
 
@@ -68,7 +70,7 @@ cargo build --workspace --all-targets --locked
 cargo test --workspace --locked
 ```
 
-`client/src-tauri/crates/system/hdr/src/` 中的色调映射参数计算、客户区裁剪和四级错误退避状态机均提供脱离窗口环境的纯 Rust 单元测试。CI 的 `client-checks` 运行前端测试与构建，`python-checks` 运行 `ty check`、条件警告报告和 pytest。文档改动还会在 `preflight` 运行 `tests/test_docs_and_mcp.py`，核对双语文档的导航、链接与锚点。
+`client/src-tauri/crates/system/hdr/src/` 中的色调映射参数计算、客户区裁剪和四级错误退避状态机均提供脱离窗口环境的纯 Rust 单元测试。CI 的 `client-checks` 运行前端测试与构建，`python-checks` 运行 `ty check`、条件警告报告和 pytest。`preflight` 每次都运行 `test_ci_filters.py` 和 `test_framework_docs.py`：一种语言的代码或测试读到的文件改了，它的检查也要跑；框架文档里写的名字，代码里要找得到。文档改动还会在 `preflight` 运行 `tests/test_docs_and_mcp.py`，核对双语文档的导航、链接与锚点。
 
 ### 灵动岛时间线与 Windows 基线
 
@@ -137,6 +139,7 @@ gh workflow run build-windows.yml --ref release/0.2.5 -f version=0.2.5
 4. **未公开版本续接**：若上一次运行已完成版本定稿提交，但后续 Windows 编译或上传失败导致该版本尚未公开，下次触发工作流时会把新补充的 `changelog.d/` 碎片或 `## [待发布]` 条目按分类并入该未公开版本，不会在 `CHANGELOG.md` 中产生重复的版本标题。
 5. **哈希核验与草稿保护**：`publish` 阶段将更新说明里的 `docs/...` 相对路径重写为 GitHub blob 绝对链接，创建指向本次构建提交的 `v<版本号>` 标签，上传所有产物到草稿 Release，逐个比对 GitHub 远端附件哈希无误后才将 Release 公开（默认标为预发布）。
 6. **失败重跑边界**：若上传中途网络中断，附件不完整的 Release 会保留为草稿（Draft），维护者可直接在原工作流运行页重跑失败的 `publish` 任务以同一提交恢复上传。若同名标签或草稿已归属其他提交，发布脚本会立即拒绝覆盖，防止移动已存在的标签或混拼不同提交的二进制附件；此时应重跑原构建或递增版本号发布新提交。同一版本已公开时保留原有标签与附件。
+7. **留下这一版存的文件**：`prepare` 用 `scripts/saved_files.py` 把存档里这一版才有的写法，从用例抄进 `tests/fixtures/saved/v<版本号>/`。玩家手里从此有这样的存档，以后每一版的测试都要把它们读出来，一样不少。这个目录只增不改，改了已有版本的文件 CI 会报。不经工作流发版时，手动运行 `python scripts/saved_files.py v<版本号>`，和版本号一起提交。
 
 ## 增量补丁机制（`scripts/incremental.py`）
 

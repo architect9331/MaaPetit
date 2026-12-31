@@ -19,7 +19,7 @@ from maapetit.agent.beachcombing_ai import (
     BeachDetection,
     BeachSegResult,
 )
-from maapetit.agent.daily.exploration import DialogueHit
+from maapetit.agent.shared.dialogue import DialogueHit
 from maapetit.agent.daily.runtime import OCRHit, RESOURCE
 from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.game_keys import GameKeys

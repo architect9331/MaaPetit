@@ -45,12 +45,24 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
 
 前端基于 React 19、TypeScript 5.8、Vite 7、Tailwind CSS 4 与 Zustand 5 构建，支持桌面与浏览器双通道通信：
 
-- **桌面与远程同源**：在 Tauri 窗口（Windows 使用 WebView2，Linux 使用 WebKitGTK）内运行时直接调用 `@tauri-apps/api` IPC 命令；在外部浏览器打开局域网地址时，自动切换为请求 Rust Axum 暴露的 REST 接口与 `/ws` WebSocket 实时流，两套入口共用同一份前端组件与状态机。
-- **纯前端离线规划工作台**包括农作物与堆肥（`cropPlantingData.ts`，17 种作物、153 种果实条目、5 档保底表、12 级路线）、花朵杂交（`flowerHybrid.ts`，常驻 7、星海 6、赛季限定 1 个花系）和料理食谱（`cuisineRecipes.ts`，165 道料理、4 类厨具、8 类 Buff）。它们全部在前端本地解算，无需连接游戏即可独立使用。
-  - 花田每色试算数量或自动配比总数上限为 999 株。`flowerEmpiricalEval.ts`、`flowerPairSolver.ts` 与 `flowerMultiSolver.ts` 按职责拆分实测 M3/M1 评分与双色/多色排阵，由 `flowerHybrid.ts` 汇总导出；`flowerSolver.ts` 提供快速排阵和完整基础搜索。`flowerSearch.ts` 在 Web Worker 中共用一次请求的截止时间，复核候选后才回传阶段结果。断点同时绑定输入和已复核的布局。工作台在提交结果前再次检查任务和下限，后台不可用时仅同步快速求解。
+- **桌面与远程同源**：两边共用同一份前端组件与状态机，也按同一批地址问宿主。在外部浏览器打开局域网地址时，走 Rust Axum 的 REST 接口与 `/ws` WebSocket 实时流；在 Tauri 窗口（Windows 使用 WebView2，Linux 使用 WebKitGTK）内运行时，由 `api` 命令在同一个进程里问同一个地址，不经过网络，变化由 Tauri 事件送达。窗口、文件和程序这些只有桌面端能做的，另有 IPC 命令。
+- **纯前端离线规划工作台**包括农作物与堆肥（`cropPlantingData.ts`，17 种作物、153 种果实条目、5 档保底表、12 级路线）、花朵杂交（`flowerHybrid.ts`，常驻 7、星海 6、赛季限定 1 个花系）和料理食谱（`recipes.ts`，165 道料理、4 类厨具、8 类 Buff）。它们全部在前端本地解算，无需连接游戏即可独立使用。
+  - 花系和配方在 `flowerHybrid.ts`，一块花田怎么判定在 `flowerGarden.ts`，开几朵的分布在 `flowerYield.ts`，怎么种最好由 `flowerLayout/` 去找。花田每色试算数量或自动配比总数上限为 999 株。`flowerLayout/` 里，`flowerEmpiricalEval.ts` 按实测的 M3、M1 模型评分，`flowerPairSolver.ts` 排两种亲本，`flowerMultiSolver.ts` 排几种颜色，`flowerSolver.ts` 提供快速排阵和完整基础搜索。`flowerSearch.ts` 在 Web Worker 中共用一次请求的截止时间，复核候选后才回传阶段结果。断点同时绑定输入和已复核的布局。工作台在提交结果前再次检查任务和下限，后台不可用时仅同步快速求解。
   - 固定花田由 `flowerExact.ts` 执行可续算的分支定界（结合有效发起上限与邻接配对上界剪枝）；只有放宽条件后仍能排除全部达标布局时才报告不可行。超时或分支过多时回到常规搜索。`flowerRepair.ts` 帮助混种寻找第一个达标阵，最终仍由 `flowerCandidates.ts` 按原约束复核。
-- **其余工作台**：生物、邻居与星海分别由 `CreatureWorkbenchModal.tsx`、`NeighborWorkbenchModal.tsx` 和 `StarseaWorkbenchModal.tsx` 实现。工作台组件位于 `client/src/components/`。
-- **移动端布局**：`hooks/useIsMobile.ts` 监听视口变化，在宽度小于 768 px 时切换为窄屏布局。导航栏在任何宽度都常驻：低于 1080 px 时自动收起为 56 px 图标栏（图标 + 分组细线），达到 1080 px 及以上时重新展开，展开态始终在当前布局内推开主内容而不使用浮层；手动切换可覆盖当前状态，直到再次跨过断点。收起与展开由 `mp-nav-shell` 上的 `data-nav-collapsed` 驱动一段共享过渡（`maapetit.css` 中的 `.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed`）：导轨宽度按同一曲线插值，展开态文字先淡出、图标栏标记后淡入，反之亦然；关闭「界面轻动效」或系统开启减少动态效果时立即切换。收起/展开按钮本身是导轨底部的一条常规行，与设置行共用 `mp-nav-row` 的行高与内边距，因此它直接长在导航栏表面上：不需要独立的底色变量、边框、阴影或显隐动画，也不会在插值期间离开指针或留下残影。窄屏弹层复用 `components/shell/` 下的 `MobileSheet.tsx`。
+- **其余工作台**：生物、邻居与星海分别由 `CreatureWorkbenchModal.tsx`、`NeighborWorkbenchModal.tsx` 和 `StarseaWorkbenchModal.tsx` 实现。哪个页面都在 `client/src/features/`，每个页面一个文件夹。
+- **前端的分层**：文件分几层，只能从上往下用，也不能经过别的模块绕到上层；整个程序用的 `services/`、`stores/` 和 `utils/` 在它们旁边，也只有一个方向。由 `client/tests/layers.test.ts` 检查，例外都列在那里。一个新文件放哪一层，见[一个新文件放哪](layered-framework.md#一个新文件放哪)。
+  - `features/`：每个页面一个文件夹，页面之间不互相引用。
+  - `components/options/`：任务选项的编辑器和专用控件，自动流里和设置里用的是同一个。
+  - `components/items/`：各页共用的物品展示，例如图标、收集标记、小卡和「想要」按钮。
+  - `flows/`：要用到几个模块、又会改玩家记录的事，一件一个文件，例如扫描背包、扫描喜好、同步万象收藏、自动制作、料理的扫描，和去聚合站查的购物提醒、菜价提醒，由它们更新 `records/`。
+  - `runs/`：任务怎么开始、停下、收尾，它的报告怎么读，刷新后怎么接着看，结束后页面显示谁的，哪个任务都一样。它不认识任何一份玩家记录。
+  - `tasks/`：自动流里的一个任务是什么样的，哪个任务都一样：它有哪些选项，填的合不合格，旧版存下的怎么换，怎么变成一次运行的参数。队列里有哪些任务、玩家选了什么，在 `stores/`。
+  - `records/`：玩家自己的东西怎么存、怎么读、怎么改，和照着它们算的，例如今天给谁送什么。料理记录、背包、图鉴的收集标记、友邻记录和愿望单由宿主按游戏账号保存，自定义食材组也由宿主保存，但不分账号。它们都经 `utils/hostClient.ts` 读写。工作台的做菜方案、制作队列、购物清单和它的提醒、目标菜价提醒，聚合站页面自己记的，花朵的手头数量、排阵设置和花田实测，种植等级和果王保底，都只存在本机的 `localStorage`，不分账号。
+  - `catalog/`：食材、菜谱、家具、服饰、生物和友邻喜好这些资料，以及怎么查，对每个玩家都一样。结果只由参数和界面语言决定。除了提供界面语言的 `i18n/`，它和它加载的模块都不用浏览器存储、React、store 和后端接口。
+  - `services/`：要问主机端、要上网、要动游戏窗口才做得了，或者一直在后台做着的，例如连接、更新、通知和查聚合站。它看得到 `stores/`，不用组件；`records/` 和 `catalog/` 不用它。
+  - `stores/`：程序的设置和它现在的状态，怎么存、怎么读。有哪些设置、文件里没有时算什么，是 `stores/settings.ts` 里的两张清单。它在 `services/` 下面，不用服务，要问主机端时直接问。
+  - `utils/`、`types/`、`notifications/`：给它什么就算什么，不看程序现在怎样，所以谁都能用。
+- **移动端布局**：`hooks/useIsMobile.ts` 监听视口变化，在宽度小于 768 px 时切换为窄屏布局。导航栏在任何宽度都常驻：低于 1080 px 时自动收起为 56 px 图标栏（图标 + 分组细线），达到 1080 px 及以上时重新展开，展开态始终在当前布局内推开主内容而不使用浮层；手动切换可覆盖当前状态，直到再次跨过断点。收起与展开由 `mp-nav-shell` 上的 `data-nav-collapsed` 驱动一段共享过渡（`maapetit.css` 中的 `.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed`）：导轨宽度按同一曲线插值，展开态文字先淡出、图标栏标记后淡入，反之亦然；关闭「界面轻动效」或系统开启减少动态效果时立即切换。收起/展开按钮本身是导轨底部的一条常规行，与设置行共用 `mp-nav-row` 的行高与内边距，因此它直接长在导航栏表面上：不需要独立的底色变量、边框、阴影或显隐动画，也不会在插值期间离开指针或留下残影。窄屏弹层复用 `components/ui/` 下的 `MobileSheet.tsx`。
 - **主题系统**：`client/src/themes/` 内置 8 套强调色预设（默认 `quece`，以及 `petit`、`starlight`、`sakura`、`terracotta`、`violet`、`twilight`、`crimson`），统一适配亮色与暗色高对比度色板。
 
 ## Rust 宿主与 HDR 色调映射管线（`client/src-tauri/`）
@@ -142,7 +154,7 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 ### 1. 注册装饰器与本地启动会话（`registration.py`）
 
-`main.py` 通过导入 `action/` 和 `recognition/` 下的模块注册动作与识别器。
+`main.py` 通过导入 `action/`、`recognition/` 和各功能包 `wiring/` 下的模块注册动作与识别器。
 
 - `@agent_action(name, stop_on_failure=False)` 与 `@agent_recognition(name)` 包装所有扩展类，统一接入性能剖析（`performance.py`）、节点日志作用域（`message_log.py`）、前后台会话（`task_control.py`）、失败截图与堆栈留证（`diagnostics.py`）以及非静默动作的耗时统计。
 - `local_registration(resource)` 上下文管理器供独立预任务进程（`src/maapetit/agent/start_game.py`）在本地 Maa 会话中复用同一批受保护的动作类，每次游戏重启时绑定全新实例并用 `Event` 等待 Python 回调彻底结束后再释放 `Tasker`。
@@ -204,7 +216,7 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 ### 类型化状态机、网络恢复与持久化
 
 - `stamina/engine.py` 的 `_SafeEatSession` 封装单次安全进食的状态。处理网络中断时，按 `network_recovery.py` 的返回类型区分正常、已恢复、停止、交还控制和失败，不能只判断真假。重连受次数和等待时间限制，遇到登录或验证码时不能继续自动重试。
-- `file_io.py` 统一提供原子 JSON 读写（`read_json` / `write_json`，临时文件 `fsync` 后原子替换）与跨进程排他文件锁 `process_file_lock`（Windows 用 `msvcrt.locking`，POSIX 用 `fcntl.flock`），供 `account_state.py`、`cuisine_record.py`、`stats_ledger.py` 等共享状态文件复用。
+- `file_io.py` 统一提供原子 JSON 读写（`read_json` / `write_json`，临时文件 `fsync` 后原子替换）与跨进程排他文件锁 `process_file_lock`（Windows 用 `msvcrt.locking`，POSIX 用 `fcntl.flock`），供共享状态文件复用。按账号保存的文件（`account_state.py`、`shared/account_files.py`、`stats_ledger.py`）经过 `read_stored`、`save_stored` 和 `locked_store`，报错不带本机路径和 UID。
 - `daily_quota.py` 的 `DailyQuotaStore` 按日期和应用版本维护 `QuotaState`。它通过 `file_io.write_json` 避免 JSON 残缺，但并发锁仅在进程内有效。
 
 ### 兑换码
@@ -221,7 +233,7 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 ## 遥测与隐私边界
 
-MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码层面的硬边界分布在 `interface.json`、`client/src/services/telemetryService.ts`、`client/src-tauri/crates/maapetit-telemetry/src/telemetry.rs` 与 `coastal_samples.py` 中：
+MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码层面的硬边界分布在 `interface.json`、`client/src/stores/telemetrySwitch.ts`、`client/src/services/telemetryService.ts`、`client/src-tauri/crates/maapetit-telemetry/src/telemetry.rs` 与 `coastal_samples.py` 中：
 
 1. **开发构建强制熔断**：前端 `isTelemetryBlockedByBuild()` 在 `import.meta.env.DEV` 或非正式发行构建下直接禁用遥测通道，本地开发调试不会向线上端点发送杂音数据。
 2. **剔除系统身份信息**：Rust 端初始化 Sentry 时固定设置 `send_default_pii(false)`，仅使用由本机硬件标识单向哈希生成的匿名 `MACHINE_ID`，不采集操作系统登录名、计算机名、IP 或账号信息。

@@ -15,12 +15,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, assert_never
 
+from maapetit.agent.action.assist.pickup_prompt import PickupDetector
 from maapetit.agent.client_events import report_tree_count
 from maapetit.agent.coastal_samples import CoastalSampleCollector
-from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.ui_overlays import dismiss_blocking_popup as dismiss_fishing_blocking_popup
-from maapetit.agent.stamina import FoodVision
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.line_route import (
@@ -38,6 +36,8 @@ from maapetit.agent.network_recovery import (
     NetworkRecovered,
     NetworkStopped,
 )
+from maapetit.agent.shared.dialogue import DialogueDetector
+from maapetit.agent.stamina import FoodVision
 from maapetit.agent.tree_chopping.line import (
     GAME_DEFAULT_SUNRISE_H,
     GAME_DEFAULT_SUNSET_H,
@@ -57,6 +57,7 @@ from maapetit.agent.tree_chopping.vision import (
     TreeChoppingVision,
     ensure_axe_equipped,
 )
+from maapetit.agent.ui_overlays import dismiss_blocking_popup as dismiss_fishing_blocking_popup
 
 from . import tree_chopping as tc
 from .tree_chopping import TreeChoppingResult

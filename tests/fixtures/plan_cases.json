@@ -1,0 +1,44 @@
+[
+  {
+    "says": "a plan of 自动做菜 with nothing left at its default",
+    "saved": {
+      "entries": [
+        { "recipe": "时鱼汤", "portions": 8, "materials": [["41002", "41270"], ["41002", "41270"]], "followPrevious": [1], "target": "cook" },
+        { "recipe": "天然沙拉", "portions": -1, "materials": ["30161", "50130"], "target": "cook" },
+        { "recipe": "菌菇汤", "portions": "skip", "materials": [null, null], "target": "cook" }
+      ],
+      "maxQuality": "gold",
+      "maxStars": 2,
+      "reserve": { "41002": { "stars": [1, 2], "keep": { "1": 4, "2": 0 } }, "all_fish": { "keep": { "2": -1 } } },
+      "stopWhenFull": true
+    },
+    "sent": {
+      "plan": [
+        { "recipe": "时鱼汤", "portions": 8, "materials": [["41002", "41270"], ["41002", "41270"]] },
+        { "recipe": "天然沙拉", "portions": -1, "materials": ["30161", "50130"] },
+        { "recipe": "菌菇汤", "portions": "skip", "materials": [null, null] }
+      ],
+      "max_quality": "gold",
+      "max_stars": 2,
+      "reserve": { "41002": { "stars": [1, 2], "keep": { "1": 4 } }, "all_fish": { "keep": { "2": -1 } } },
+      "stop_when_daily_full": true
+    }
+  },
+  {
+    "says": "a plan of 自动探索",
+    "explore": true,
+    "saved": {
+      "entries": [{ "recipe": "时鱼汤", "portions": 0, "materials": ["41002", null], "target": "unlock" }],
+      "maxQuality": "purple",
+      "maxStars": 1,
+      "reserve": { "41270": 3 }
+    },
+    "sent": {
+      "explore": true,
+      "plan": [{ "recipe": "时鱼汤", "portions": 0, "materials": ["41002", null], "target": "unlock" }],
+      "max_quality": "purple",
+      "max_stars": 1,
+      "reserve": { "41270": 3 }
+    }
+  }
+]

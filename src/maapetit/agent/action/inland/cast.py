@@ -15,7 +15,7 @@ from maapetit.agent.coastal_vision import (
     detect_runtime_reticle,
     resolve_inland_cast_strategy,
 )
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_audio import KnockGate
 from maapetit.agent.fishing_shared import (
@@ -62,6 +62,41 @@ from .shore import FishDetectorFn
 from .patrol import _timed_stop_label
 
 
+def _claim_after_catch(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    stats_tracker: FishingSessionTracker,
+    footprints_vision: CollectionAssistVision | None,
+    footprints_state: HudFootprintsClaimState,
+) -> None:
+    from .. import inland_lake_fishing as action
+
+    if footprints_vision is None or not footprints_vision.ready or runtime.stopped:
+        return
+    acct: object = getattr(stats_tracker, "account_key", None)
+    fp_account = acct if (isinstance(acct, str) and acct and acct != "default") else None
+    if (getattr(footprints_state, "is_scheduled_mode", False)
+            or getattr(footprints_state, "is_periodic_mode", False)):
+        if not action.is_scheduled_footprints_claim_due(
+            footprints_state, now_fn=action.task_time.monotonic, account_key=fp_account
+        ):
+            return
+    elif action.task_time.monotonic() < footprints_state.cooldown_until:
+        return
+    cap = runtime.capture()
+    if cap is not None:
+        poll_passive_frame(runtime, cap)
+        action.maybe_claim_hud_footprints(
+            runtime,
+            cap,
+            footprints_vision,
+            footprints_state,
+            adapter=adapter,
+            now_fn=action.task_time.monotonic,
+            account_key=fp_account,
+        )
+
+
 def _fish_confirmed_target(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -99,6 +134,7 @@ def _fish_confirmed_target(
     record_harvest: bool,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
+    radiant_route: str | None = None,
     footprints_vision: CollectionAssistVision | None,
     footprints_state: HudFootprintsClaimState,
     sampler: CoastalSampleCollector | None = None,
@@ -362,6 +398,8 @@ def _fish_confirmed_target(
                 detect_radiant=True,
                 screenshot_dir=screenshot_dir,
                 mask_screenshot_uid=mask_screenshot_uid,
+                # The six-pond route cannot guarantee a closed phone on a fresh capture.
+                mask_phone_uid=radiant_route == "six_ponds",
                 detect_reticle=(
                     (lambda img: detect_runtime_reticle(coastal_vision, runtime, img))
                     if coastal_vision.reticle_ready
@@ -383,6 +421,7 @@ def _fish_confirmed_target(
             ):
                 action.emit_radiant_catch(
                     mode="inland_lake",
+                    route=radiant_route,
                     fish_name=loop_outcome.name,
                     cast_index=counters.casts + 1,
                 )
@@ -478,35 +517,7 @@ def _fish_confirmed_target(
             if loop_outcome.stopped or runtime.stopped:
                 counters.stop_reason = "手动停止"
                 return _FishAttemptOutcome("stopped")
-            if footprints_vision is not None and footprints_vision.ready and not runtime.stopped:
-                acct: object = getattr(stats_tracker, "account_key", None)
-                fp_account = acct if (isinstance(acct, str) and acct and acct != "default") else None
-                is_timed_fp = bool(
-                    getattr(footprints_state, "is_scheduled_mode", False)
-                    or getattr(footprints_state, "is_periodic_mode", False)
-                )
-                fp_due = (
-                    action.is_scheduled_footprints_claim_due(
-                        footprints_state,
-                        now_fn=action.task_time.monotonic,
-                        account_key=fp_account,
-                    )
-                    if is_timed_fp
-                    else action.task_time.monotonic() >= footprints_state.cooldown_until
-                )
-                if fp_due:
-                    cap = runtime.capture()
-                    if cap is not None:
-                        poll_passive_frame(runtime, cap)
-                        action.maybe_claim_hud_footprints(
-                            runtime,
-                            cap,
-                            footprints_vision,
-                            footprints_state,
-                            adapter=adapter,
-                            now_fn=action.task_time.monotonic,
-                            account_key=fp_account,
-                        )
+            _claim_after_catch(runtime, adapter, stats_tracker, footprints_vision, footprints_state)
             return _FishAttemptOutcome("caught")
 
         if isinstance(loop_outcome, CastEscaped):

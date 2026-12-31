@@ -227,6 +227,9 @@ pub struct InstanceState {
     pub is_running: bool,
     /// 任务运行状态（后端管理，包含逐任务状态、映射、队列）
     pub task_run_state: TaskRunState,
+    /// The session under which the task of the run reports, if it does. None while the host still
+    /// looks for the game: until the task has started, the last report there is belongs to a run before.
+    pub session: Option<String>,
 }
 
 /// 所有实例状态的快照
@@ -275,6 +278,8 @@ pub struct InstanceRuntime {
     pub(super) privileged_task_ids: HashSet<i64>,
     /// 当前运行期（含桌面端提交）绑定宿主机特权动作的节点名集合（规范化小写）
     pub(super) runtime_privileged_nodes: HashSet<String>,
+    /// maaTaskId → the session it was started with, by which its report is told from others. Until the next run.
+    pub(super) sessions: HashMap<i64, String>,
 }
 
 impl InstanceRuntime {
@@ -311,6 +316,13 @@ impl InstanceRuntime {
         Ok(())
     }
 
+    /// The session of the task that the run is at.
+    pub(super) fn session(&self) -> Option<&String> {
+        let tasks = &self.task_run_state;
+        self.active_run.as_ref()?;
+        self.sessions.get(tasks.pending_task_ids.get(tasks.current_task_index)?)
+    }
+
     pub(super) fn known_privileged_nodes(&self) -> HashSet<String> {
         let mut nodes = self.resource_privileged_nodes.clone();
         nodes.extend(self.runtime_privileged_nodes.iter().cloned());
@@ -330,6 +342,9 @@ impl InstanceRuntime {
             self.privileged_task_ids.insert(task_id);
         }
         self.runtime_privileged_nodes.extend(priv_nodes);
+        if let Some(session) = crate::session::session_of(entry, pipeline_override) {
+            self.sessions.insert(task_id, session);
+        }
     }
 
     pub(super) fn record_submitted_override(&mut self, task_id: i64, pipeline_override: &str) {
@@ -407,6 +422,8 @@ impl LogBuffer {
     }
 }
 
+type TaskEnded = dyn Fn(Option<&str>, bool) -> Option<String> + Send + Sync;
+
 /// MaaFramework 运行时状态
 #[derive(Default)]
 pub struct MaaState {
@@ -428,9 +445,18 @@ pub struct MaaState {
     pub log_buffer: Mutex<LogBuffer>,
     /// 开始任务期间对游戏窗口的占用（桌面端与 WebUI 共用），空闲断开时跳过被占用的实例
     pub window_holds: Mutex<WindowHolds>,
+    pub(super) task_ended: std::sync::OnceLock<Box<TaskEnded>>,
 }
 
 impl MaaState {
+    /// Have this done whenever a task of a queue has ended, however it did. It runs on the thread of the queue:
+    /// the next task starts, and the clients hear of the end, once it has returned. It is told the session of the
+    /// task, if it was started with one (`with_session`), and whether the run was stopped. What it answers the player reads in
+    /// the log of the run.
+    pub fn on_task_ended(&self, work: impl Fn(Option<&str>, bool) -> Option<String> + Send + Sync + 'static) {
+        let _ = self.task_ended.set(Box::new(work));
+    }
+
     /// Per-client, per-instance scope for optional local geometry annotations.
     pub fn video_channel(id: &str) -> String {
         use std::hash::{DefaultHasher, Hash, Hasher};

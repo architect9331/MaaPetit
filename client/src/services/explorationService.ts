@@ -13,15 +13,15 @@ import {
   getLinuxDiscoveryNeeds,
   requiresUnlockedWorkstation,
   resolvePreferredController,
-} from '@/utils/controller';
+} from './controller';
 import { computeResourcePaths } from '@/utils/resourcePath';
-import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
+import { generateTaskPipelineOverride } from '@/tasks';
 import { findLockedRunBlocker } from '@/utils/lockedSecrets';
 import { buildPiEnvVars } from '@/utils/piEnv';
 import i18n, { getInterfaceLangKey } from '@/i18n';
 import { isTauri } from '@/utils/paths';
 import { loggers } from '@/utils/logger';
-import { startGlobalCallbackListener, waitForCtrlResult, waitForResResult } from '@/components/connection/callbackCache';
+import { startGlobalCallbackListener, waitForCtrlResult, waitForResResult } from './callbackCache';
 import { maaService } from './maaService';
 import { syncDisplayProfile } from './displayProfileService';
 import { stopInstanceTasks } from './taskStopService';

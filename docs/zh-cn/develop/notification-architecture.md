@@ -99,11 +99,11 @@ Bot 指令 → 回复发起私聊的会话
 
 - **渔获特殊通知。** `src/maapetit/agent/client_events.py` 发送事件。`maapetit-app/src/delivery.rs` 的 `Catches` 按实例 ID 和事件 ID 保存最近 128 个组合。同名鱼可以来自不同收竿，鱼名不能作为去重键。特殊通知、间隔计时和本地动效彼此独立。 `components/RadiantCatchAurora.tsx` 读取 `delivery.radiantWhale` 选择本地样式。自动投递读取 `delivery.sendOnRadiantCatch`，不能用动效是否播放来判断送达。
 - **连续无渔获。** `maapetit-app/src/no_catch.rs` 的 `Episodes` 按原生任务和周期去重。确认收鱼后才开始新周期。外发前再次检查实例、任务选项和当前状态，停止条件优先。
-- **购物和菜价。** `components/app/subscriptionNotifications/` 在查询前申请一次性计划。星订单也通过 `services/subscriptionNotification.ts` 申请和提交计划。`notifications/receipts.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
+- **购物和菜价。** `flows/subscriptionChecks.ts` 替 `flows/shoppingReminders.ts` 和 `flows/priceAlerts.ts` 在查询前申请一次性计划。要发的内容先在本机记下已发，再发出去，结果回来以后再改。星订单也通过 `services/subscriptionNotification.ts` 申请和提交计划。`notifications/receipts.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
 - **Telegram。** `maapetit-notification/src/telegram.rs` 只向固定的官方 API 发送纯文本。每段最多 4096 个 UTF-16 码元，每次提交前复核授权，沿用请求和批次截止时间。每段回执上限 64 KiB。全部受理后才报告成功。换令牌、聊天或话题会使旧计划失效。禁止重定向和自动重试。
 - **Bark。** `maapetit-notification/src/bark.rs` 只向固定官方地址 `https://api.day.app/push` 以 JSON POST 推送纯文本，将 `device_key` 放在请求体内。按 JSON 转义后的字节预算拆分长消息以避开 APNs 4096 字节上限，每段提交前复核授权并沿用请求和批次截止时间，每段回执上限 16 KiB。修改设备密钥、分组或级别会使旧计划失效。禁止重定向和自动重试。
 - **Server酱 Max。** `maapetit-notification/src/serverchan_max.rs` 按 UTF-8 预算拆分正文，每段提交前复核授权。每段须有 HTTP 200 和相同的十进制字符串 `pushid`、`message_id` 才能继续。后续拒绝或撤权保留先前受理的段数。丢失响应时保留未知状态，具体规则见[投递 IPC](notification-delivery-ipc.md)。
-- **星订单。** `client/src-tauri/src/commands/overlay/star_order/mod.rs` 记录已处理的小时，跨整点后只在首分钟发出 `star-order-hour`。`utils/useStarOrderReminder.ts` 在申请计划前后检查时间与开关。超过窗口不补发。该事件复用订阅投递接口，无需读取游戏画面。
+- **星订单。** `client/src-tauri/src/commands/overlay/star_order/mod.rs` 记录已处理的小时，跨整点后只在首分钟发出 `star-order-hour`。`hooks/app/useStarOrderReminder.ts` 在申请计划前后检查时间与开关。超过窗口不补发。该事件复用订阅投递接口，无需读取游戏画面。
 
 ## 新增事件或渠道
 
@@ -118,7 +118,7 @@ Bot 指令 → 回复发起私聊的会话
 1. 先确定接收方身份和撤销条件。普通配置核对 `notifications/channel.ts`、`NotificationConfig` 与 `valid_automatic_destination`。活动会话还需要在准备请求时验证授权版本。不要让未知类型落入 Webhook 分支。
 2. 凭据字段同时覆盖 `maapetit-config/src/config_secrets.rs`、`redact.rs` 和 `web.rs`。验证锁定时保留原密文，分享、备份、Web 查询、日志和历史不泄露密钥。界面展示配置状态，不依赖协议实现。
 3. 在 `maapetit-notification/src/executor.rs` 注册目标并共享批次截止时间。通过 `submission.rs` 逐段复核许可，协议模块负责编码、分段和平台受理判断，参见 `webhook.rs`、`maapetit-notification/src/qq.rs`、`weixin/delivery.rs`。同步更新 `ChannelKind`、`HistoryChannel`、错误码和单渠道测试权限。新渠道的受理结果会影响购物与菜价的整批判断。
-4. 在 `components/settings/NotificationSection.tsx` 核对自动接收列表、测试和历史。预览使用 `notifications/reportExamples.json` 和 `notifications/reportPreview.ts`。将可复用的格式和配置判断放在不依赖界面或全局状态的模块，避免 `notifications` 和 `utils` 互相导入。
+4. 在 `features/settings/NotificationSection.tsx` 核对自动接收列表、测试和历史。预览使用 `notifications/reportExamples.json` 和 `notifications/reportPreview.ts`。将可复用的格式和配置判断放在不依赖界面或全局状态的模块，避免 `notifications` 和 `utils` 互相导入。
 
 ## 冲突与回归验证
 

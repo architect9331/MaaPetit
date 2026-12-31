@@ -1,6 +1,4 @@
 import { getInterfaceLangKey, setLanguage as setI18nLanguage } from '@/i18n';
-import { maaService } from '@/services/maaService';
-import { isTelemetryBlockedByBuild, setTelemetryEnabled } from '@/services/telemetryService';
 import {
   type AccentColor,
   applyTheme,
@@ -8,43 +6,28 @@ import {
   resolveThemeMode,
   unregisterCustomAccent,
 } from '@/themes';
-import {
-  DEFAULT_MAX_LOGS_PER_INSTANCE,
-} from '@/types/config';
+import { apiPost } from '@/utils/hostClient';
 import { loggers } from '@/utils/logger';
-import { normalizeExplorationSettings } from '@/types/exploration';
-import { clampBackgroundBlur, DEFAULT_BACKGROUND_BLUR } from '@/utils/wallpaper';
-import { patchWebUIAppearance, patchWebUILayout } from '@/services/appearanceStorage';
+import { clampBackgroundBlur } from '@/utils/wallpaper';
+import { patchWebUIAppearance } from '@/stores/appearanceStorage';
 import { isTauri } from '@/utils/paths';
-import { moveItem } from '../helpers';
+import { moveItem } from '@/utils/lists';
+import { changedSetting } from '../settings';
+import { isTelemetryBlockedByBuild, setTelemetryEnabled } from '../telemetrySwitch';
 import { persistRuntimeLogs } from '@/utils/runtimeLogPersistence';
-import { DEFAULT_LOG_RETENTION_DAYS, VALID_LOG_RETENTION_DAYS } from '@/utils/storagePolicy';
+import { VALID_LOG_RETENTION_DAYS } from '@/utils/storagePolicy';
 import type { AppState } from '../types';
 import type { AppStore } from './storeTypes';
 import { lookupInterfaceI18n, syncPresetInstanceNames } from './interfaceI18n';
 
+/** The last request to save debug images or not. The host keeps what it hears last, so the next one waits for it */
+let savingDraw: Promise<unknown> = Promise.resolve();
+
 export function createPreferencesSlice(set: AppStore['setState'], get: AppStore['getState']) {
   return {
+    changeSetting: (name, value) => set(changedSetting(name, value, !isTauri())),
+
     // 主题和语言
-    theme: 'light',
-    accentColor: 'quece',
-    language: 'system',
-    backgroundImage: undefined,
-    backgroundOpacity: 50,
-    winterSnowEnabled: true,
-    backgroundBlur: DEFAULT_BACKGROUND_BLUR,
-    confirmBeforeDelete: false,
-    interfaceMotionEnabled: true,
-    gameServer: 'cn',
-    maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
-    autoClearLogsOnLaunch: true,
-    logRetentionDays: DEFAULT_LOG_RETENTION_DAYS,
-    logRetentionConfigured: false,
-    lastLogCleanupAt: 0,
-    lastCacheCleanupAt: 0,
-    helpImproveSoftware: true,
-    helpImproveUsageTelemetry: true,
-    helpImproveCoastalSamples: true,
     customAccents: [],
     setTheme: (theme) => {
       set({ theme });
@@ -89,7 +72,6 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
       set(effects);
       if (!isTauri()) patchWebUIAppearance(effects);
     },
-    setConfirmBeforeDelete: (enabled) => set({ confirmBeforeDelete: enabled }),
     setInterfaceMotionEnabled: (enabled) => set({ interfaceMotionEnabled: enabled }),
     setGameServer: (gameServer) => set({ gameServer }),
     setMaxLogsPerInstance: (value) => {
@@ -185,27 +167,10 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
       if (!isTauri()) patchWebUIAppearance({ customAccents: get().customAccents });
     },
 
-    // 快捷键设置（默认：F10 开始任务，F11 结束任务，F9 开关自动对话）
-    hotkeys: {
-      startTasks: 'F10',
-      stopTasks: 'F11',
-      toggleDialogue: 'F9',
-    },
+    // 快捷键设置
     setHotkeys: (hotkeys) => set({ hotkeys }),
 
     // 独立透明悬浮小地图配置
-    minimapSettings: {
-      enabled: false,
-      autoShow: true,
-      width: 300,
-      height: 300,
-      opacity: 0.88,
-      viewMode: 'follow',
-      zoom: 1.5,
-      editHotkey: 'Alt+Shift+M',
-      windowMode: 'overlay',
-      allowCapture: false,
-    },
     updateMinimapSettings: (patch) =>
       set((state) => ({ minimapSettings: { ...state.minimapSettings, ...patch } })),
 
@@ -226,7 +191,10 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
       set({ saveDraw: enabled });
       // 调用 MaaFramework API 设置全局选项
       try {
-        await maaService.setSaveDraw(enabled);
+        const request = savingDraw.then(() => apiPost<boolean>('/maa/save-draw', { enabled }));
+        savingDraw = request.catch(() => undefined);
+        await request;
+        loggers.maa.info('设置保存调试图像:', enabled);
       } catch (err) {
         loggers.app.error('设置保存调试图像失败:', err);
       }
@@ -264,47 +232,30 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     },
 
     // 代理设置
-    proxySettings: undefined,
     setProxySettings: (settings) => set({ proxySettings: settings }),
 
-    // 任务选项预览显示设置
-    showOptionPreview: true,
-    setShowOptionPreview: (show) => {
-      set({ showOptionPreview: show });
-      if (!isTauri()) patchWebUILayout({ showOptionPreview: show });
-    },
-
     // Welcome 弹窗显示记录
-    welcomeShownHash: '',
     setWelcomeShownHash: (hash) => set({ welcomeShownHash: hash }),
 
     // 开发模式
-    devMode: false,
     setDevMode: (devMode) => set({ devMode }),
 
-    // 通信兼容模式
-    tcpCompatMode: false,
-    explorationEnabled: false,
+    // 常驻辅助
     setExplorationEnabledPreference: (enabled) => set({ explorationEnabled: enabled }),
-    explorationSettings: normalizeExplorationSettings(),
     setStarOrderOptions: (value) => set((state) => ({
       explorationSettings: { ...state.explorationSettings, starOrderOptions: value },
     })),
     setExplorationFeature: (key, enabled) => set((state) => ({
       explorationSettings: { ...state.explorationSettings, [key]: enabled },
     })),
-    setTcpCompatMode: (enabled) => set({ tcpCompatMode: enabled }),
 
     // 局域网访问（Web UI 绑定 0.0.0.0，需重启生效）
-    allowLanAccess: false,
     setAllowLanAccess: (enabled) => set({ allowLanAccess: enabled }),
 
-    // Web 服务器启用开关（默认 true，需重启生效）
-    webServerEnabled: false,
+    // Web 服务器启用开关（需重启生效）
     setWebServerEnabled: (enabled) => set({ webServerEnabled: enabled }),
 
-    // Web 服务器端口（默认 12701，需重启生效）
-    webServerPort: 12701,
+    // Web 服务器端口（需重启生效）
     setWebServerPort: (port) => set({ webServerPort: port }),
 
     // 后端真实 OS/架构（运行时从后端获取，不持久化；用于控制器平台过滤、更新资产匹配等）
@@ -317,7 +268,6 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     setIsAutoStartMode: (mode) => set({ isAutoStartMode: mode }),
 
     // 启动后自动执行的实例 ID
-    autoStartInstanceId: undefined,
     setAutoStartInstanceId: (id) =>
       set({
         autoStartInstanceId: id,
@@ -325,20 +275,13 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
         autoStartRemovedInstanceName: undefined,
       }),
 
-    // 被删除的自动执行实例名称（用于提示用户）
-    autoStartRemovedInstanceName: undefined,
-
     // 手动启动时是否也自动执行
-    autoRunOnLaunch: false,
     setAutoRunOnLaunch: (enabled) => set({ autoRunOnLaunch: enabled }),
 
     // 新用户引导
-    onboardingCompleted: false,
     setOnboardingCompleted: (completed) => set({ onboardingCompleted: completed }),
 
-    setupVersion: 0,
     setSetupVersion: (version) => set({ setupVersion: version }),
-    preflightAcks: [],
     acknowledgePreflight: (id) =>
       set((state) => ({
         preflightAcks: state.preflightAcks.includes(id)

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 import math
 from typing import Any
 
@@ -176,29 +177,31 @@ class IslandElevationProvider:
                 if math.isfinite(val):
                     z = round(val, 3)
                     return (z, "navmesh", self._tier_from_height(z))
-                # 落在 NavMesh 空洞（如树干/礁石边缘 NaN 格）时，用 3×3 有限邻域反距离加权插值补齐高程。
-                w_sum = 0.0
-                v_sum = 0.0
-                for dr in (-1, 0, 1):
-                    nr = row + dr
-                    if nr < 0 or nr >= gh:
-                        continue
-                    for dc in (-1, 0, 1):
-                        if dr == 0 and dc == 0:
+                # 落在 NavMesh 空洞（如树干/礁石/浅滩边缘 NaN 格）时，先尝试 3×3 再扩至 5×5 反距离加权插值补齐高程，
+                # 消除海滩与台地外沿因单格 NaN 退回 0.0m 造成的 ~43 cm 高程视差偏置。
+                for radius in (1, 2):
+                    w_sum = 0.0
+                    v_sum = 0.0
+                    for dr in range(-radius, radius + 1):
+                        nr = row + dr
+                        if nr < 0 or nr >= gh:
                             continue
-                        nc = col + dc
-                        if nc < 0 or nc >= gw:
-                            continue
-                        nv = float(self.terrain_height[nr, nc])
-                        if not math.isfinite(nv):
-                            continue
-                        dist = math.hypot(gx - (nc + 0.5), gy - (nr + 0.5))
-                        w = 1.0 / max(1e-3, dist)
-                        w_sum += w
-                        v_sum += w * nv
-                if w_sum > 0.0:
-                    z = round(v_sum / w_sum, 3)
-                    return (z, "navmesh", self._tier_from_height(z))
+                        for dc in range(-radius, radius + 1):
+                            if dr == 0 and dc == 0:
+                                continue
+                            nc = col + dc
+                            if nc < 0 or nc >= gw:
+                                continue
+                            nv = float(self.terrain_height[nr, nc])
+                            if not math.isfinite(nv):
+                                continue
+                            dist = math.hypot(gx - (nc + 0.5), gy - (nr + 0.5))
+                            w = 1.0 / max(1e-3, dist)
+                            w_sum += w
+                            v_sum += w * nv
+                    if w_sum > 0.0:
+                        z = round(v_sum / w_sum, 3)
+                        return (z, "navmesh", self._tier_from_height(z))
 
         tiers = self._get_inferred_tiers()
         if tiers is not None:
@@ -214,6 +217,67 @@ class IslandElevationProvider:
                     return (z, "inferred_tier", tier_val)
 
         return (None, "none", None)
+
+
+def resolve_world_cell_px(
+    meta: Mapping[str, Any] | None,
+    *,
+    world_grid: WorldGrid | None = None,
+    grid: Any = None,
+    pano_size: tuple[int, int] | None = None,
+    calibration: Mapping[str, Any] | None = None,
+) -> float:
+    """区分世界格像素尺寸（如纯缓存 16 px/格）与导航栅格分辨率（如 6 px），返回准确的每世界格像素数。"""
+    m = meta if isinstance(meta, Mapping) else {}
+    cal = calibration if isinstance(calibration, Mapping) else {}
+
+    def _pos_float(val: Any) -> float | None:
+        try:
+            f = float(val)
+        except (TypeError, ValueError):
+            return None
+        return f if (math.isfinite(f) and f > 0.0) else None
+
+    explicit = _pos_float(m.get("world_cell_px"))
+    if explicit is not None:
+        return explicit
+
+    cell_m = (
+        float(world_grid.meters_per_cell)
+        if (world_grid is not None and math.isfinite(float(world_grid.meters_per_cell)) and float(world_grid.meters_per_cell) > 0.0)
+        else (_pos_float(m.get("cell_meters")) or _pos_float(cal.get("cell_meters")) or 0.6)
+    )
+    raw_reg = m.get("registration")
+    reg = raw_reg if isinstance(raw_reg, Mapping) else {}
+    mpp = (
+        _pos_float(m.get("meters_per_pixel"))
+        or _pos_float(reg.get("meters_per_pixel"))
+        or _pos_float(cal.get("meters_per_pixel"))
+    )
+    if mpp is not None:
+        derived = cell_m / mpp
+        if 1.0 <= derived <= 256.0:
+            return round(derived, 6)
+
+    tile_px = _pos_float(m.get("tile_px"))
+    if tile_px is not None:
+        return tile_px
+
+    if (
+        pano_size is not None
+        and pano_size[0] > 0
+        and pano_size[1] > 0
+        and world_grid is not None
+        and world_grid.width > 0
+        and world_grid.height > 0
+        and (bool(m.get("flat_rectified")) or str(m.get("map_source") or "") in ("game_cache", "flat", "flat_cache"))
+    ):
+        return round(0.5 * (float(pano_size[0]) / float(world_grid.width) + float(pano_size[1]) / float(world_grid.height)), 6)
+
+    grid_res = _pos_float(getattr(grid, "resolution_px", None)) if grid is not None else None
+    if grid_res is not None:
+        return grid_res
+    return _pos_float(m.get("grid_resolution_px")) or 32.0
 
 
 class IslandCoordinateMapper:
@@ -365,14 +429,15 @@ class IslandCoordinateMapper:
         if world_grid is None:
             world_grid = WorldGrid()
 
-        raw_cell_px = (
-            float(grid.resolution_px)
-            if (grid is not None and float(grid.resolution_px) > 0.0)
-            else float(meta.get("tile_px") or meta.get("grid_resolution_px") or 32.0)
-        )
         canvas_w = int(meta.get("canvas_w") or meta.get("flat_map_width") or 0)
         canvas_h = int(meta.get("canvas_h") or meta.get("flat_map_height") or 0)
         pano_size = (canvas_w, canvas_h) if (canvas_w > 0 and canvas_h > 0) else None
+        raw_cell_px = resolve_world_cell_px(
+            meta,
+            world_grid=world_grid,
+            grid=grid,
+            pano_size=pano_size,
+        )
 
         # 仅在未拉正为等宽 cell_px 画布且 chunk_grid 与全景尺寸一致时使用分段线性 ChunkGrid，
         # 避免把拉正前原图坐标系的 x_lines 误套到已拉正的 32px/格 全景上。
@@ -417,4 +482,5 @@ class IslandCoordinateMapper:
 __all__ = [
     "IslandCoordinateMapper",
     "IslandElevationProvider",
+    "resolve_world_cell_px",
 ]
