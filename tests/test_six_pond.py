@@ -1140,7 +1140,76 @@ def test_aligned_meal_keeps_running_through_bank_confirmation(tmp_path, monkeypa
     assert "paused=0 eaten=1" in route.event.call_args.args[0]
 
 
-@pytest.mark.parametrize("issue", ["hidden", "unreadable", "drift", "high", "stale"])
+@pytest.mark.parametrize("result", ["aligned", "drift", "unknown", "stale", "stopped"])
+def test_portable_food_drift_releases_before_patrol_rechecks_heading(tmp_path, monkeypatch, result):
+    from contextlib import contextmanager
+
+    s, recovery = recovery_fixture(tmp_path)
+    service, _ = portable_fixture(monkeypatch)
+    s.food_watch = service
+    service.runtime = s.rt
+    service._eat = Mock(side_effect=AssertionError("no food after drift"))
+    recovery.clear_view = Mock(return_value=True)
+    route = s.route
+    route.leg = 1
+    route.hold_generation = s.adapter.generation
+    route.movement = {87, 160}
+    s.adapter.buttons = set()
+    s.adapter.held = route.movement.copy()
+    s.adapter.release.side_effect = s.adapter.held.clear
+    first = s.rt.capture.return_value
+    low, drift, stable = first.copy(), first.copy(), first.copy()
+    checks = []
+
+    @contextmanager
+    def hold(actions):
+        assert result == "aligned" and len(checks) == 3
+        assert tuple(actions) == ("forward", "toggle_run")
+        s.adapter.held.update(route.movement)
+        try:
+            yield s.adapter
+        finally:
+            s.adapter.held.clear()
+
+    def capture():
+        if not s.adapter.release.called:
+            return drift
+        assert not s.adapter.held
+        if result == "stopped":
+            s.rt.stopped = True
+        frame = stable if result == "stale" else stable.copy()
+        checks.append(frame)
+        return frame
+
+    def heading(frame):
+        if frame is drift:
+            return 9.0
+        if result == "unknown":
+            return None
+        # Even a small residual over the movement limit must not restart a sprint.
+        return 2.0 if result == "drift" or len(checks) == 1 else 0.0
+
+    monkeypatch.setattr(six, "pair_grid", heading)
+    s.rt.capture.side_effect = capture
+    s.rt.pressed_keys = hold
+    assert recovery.crossing_food(first, allow_eat=False) is None
+    s.adapter.release.assert_not_called()
+    if result == "aligned":
+        assert recovery.crossing_food(low, allow_eat=True) is not None
+        assert s.adapter.held == route.movement
+        route.movement_keys.close()
+    else:
+        with pytest.raises(TaskStopped if result == "stopped" else Lost):
+            recovery.crossing_food(low, allow_eat=True)
+        assert not s.adapter.held
+    s.adapter.release.assert_called_once_with()
+    s.rt.press_key.assert_not_called()
+    service._eat.assert_not_called()
+    assert route.leg == 1
+    assert s.count.eats == recovery.meter.meals == recovery.meter.meal_resumes == 0
+
+
+@pytest.mark.parametrize("issue", ["hidden", "unreadable", "high", "stale"])
 def test_unconfirmed_meal_keeps_moving_without_food_input(monkeypatch, issue):
     service, status = portable_fixture(monkeypatch)
     first = np.zeros((720, 1280, 3), np.uint8)
@@ -1158,7 +1227,7 @@ def test_unconfirmed_meal_keeps_moving_without_food_input(monkeypatch, issue):
         return 8 if issue == "high" else None
 
     monkeypatch.setattr("maapetit.agent.stamina.service.read_digit", digit)
-    policy = ToolIdlePolicy(continue_moving=lambda img: issue != "drift", release_controls=Mock())
+    policy = ToolIdlePolicy(continue_moving=lambda img: True, release_controls=Mock())
     service._eat = Mock()
     assert service.try_portable_food(first, policy=policy) is None
     assert service.try_portable_food(second, policy=policy) is None

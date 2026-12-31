@@ -2637,6 +2637,30 @@ class _ReelToastBuffer:
         return ()
 
 
+def _check_reel_network_prompt(
+    frame: Frame,
+    check: Callable[[Frame], ReelNetworkStatus | None],
+    *,
+    horizontal_scale: float,
+    hold: Callable[[bool], bool] | None = None,
+) -> tuple[bool, str | None]:
+    """A possible modal hides the idle HUD even when OCR cannot confirm a disconnect."""
+    from maapetit.agent.network_recovery import detect_center_prompt_modal
+
+    if not detect_center_prompt_modal(frame, horizontal_scale=horizontal_scale):
+        return False, None
+    if hold is not None:
+        hold(False)
+    status = check(frame)
+    if status == "recovered":
+        return True, "network_recovered"
+    if status == "failed":
+        return True, "network_failed"
+    if status == "stopped":
+        return True, "stopped"
+    return True, None
+
+
 def run_reel_loop(
     adapter: ForegroundInputProtocol,
     vision: FishingVisionProtocol,
@@ -2834,19 +2858,12 @@ def run_reel_loop(
         chk = capture_frame()
         if chk is not None:
             if check_network_disconnect is not None:
-                from maapetit.agent.network_recovery import detect_center_prompt_modal
-
-                if detect_center_prompt_modal(chk, horizontal_scale=horizontal_scale):
-                    net_status = check_network_disconnect(chk)
-                    if net_status == "recovered":
-                        outcome = "network_recovered"
-                        return False
-                    if net_status == "failed":
-                        outcome = "network_failed"
-                        return False
-                    if net_status == "stopped":
-                        outcome = "stopped"
-                        return False
+                _, result = _check_reel_network_prompt(
+                    chk, check_network_disconnect, horizontal_scale=horizontal_scale
+                )
+                if result is not None:
+                    outcome = result
+                    return False
             _observe_toast(chk, now_fn())
             if detect_dialogue is not None and detect_dialogue(chk) is not None:
                 outcome = "new_catch"
@@ -2897,21 +2914,12 @@ def run_reel_loop(
             center_modal_hint = False
             if check_network_disconnect is not None and (now - last_net_check_at) >= 1.0:
                 last_net_check_at = now
-                from maapetit.agent.network_recovery import detect_center_prompt_modal
-
-                center_modal_hint = detect_center_prompt_modal(frame, horizontal_scale=horizontal_scale)
-                if center_modal_hint:
-                    _hold(False)
-                    net_status = check_network_disconnect(frame)
-                    if net_status == "recovered":
-                        outcome = "network_recovered"
-                        break
-                    if net_status == "failed":
-                        outcome = "network_failed"
-                        break
-                    if net_status == "stopped":
-                        outcome = "stopped"
-                        break
+                center_modal_hint, result = _check_reel_network_prompt(
+                    frame, check_network_disconnect, horizontal_scale=horizontal_scale, hold=_hold
+                )
+                if result is not None:
+                    outcome = result
+                    break
 
             # Priority 2: Bottom-right idle HUD (Tab or idle rod icon) returned -> catch/retract completed.
             if hud_checkable and elapsed >= 0.80 and not center_modal_hint:
@@ -2919,20 +2927,13 @@ def run_reel_loop(
                     # Guard against a freshly opened network disconnect modal whose blurred
                     # background Tab icon still satisfies `_is_idle_hud` between 1.0s throttles.
                     if check_network_disconnect is not None:
-                        from maapetit.agent.network_recovery import detect_center_prompt_modal
-
-                        if detect_center_prompt_modal(frame, horizontal_scale=horizontal_scale):
-                            _hold(False)
+                        center_modal_hint, result = _check_reel_network_prompt(
+                            frame, check_network_disconnect, horizontal_scale=horizontal_scale, hold=_hold
+                        )
+                        if center_modal_hint:
                             last_net_check_at = now
-                            net_status = check_network_disconnect(frame)
-                            if net_status == "recovered":
-                                outcome = "network_recovered"
-                                break
-                            if net_status == "failed":
-                                outcome = "network_failed"
-                                break
-                            if net_status == "stopped":
-                                outcome = "stopped"
+                            if result is not None:
+                                outcome = result
                                 break
                             tab_visible_streak = 0
                             continue

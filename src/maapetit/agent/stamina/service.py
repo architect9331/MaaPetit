@@ -15,7 +15,7 @@ from .models import (
     EatFailure, EatMetrics, StaminaBlocked, StaminaDepleted, StaminaOutcome,
     StaminaReady, StaminaStopped, StaminaTrigger, ToolIdlePolicy,
 )
-from .portable import PortableGauge, read_digit
+from .portable import PORTABLE_LOW_THRESHOLD, PortableGauge, read_digit
 from .recovery import recover_stamina
 from .vision import FoodVision
 from .resident import ResidentState, ResidentTick
@@ -132,7 +132,10 @@ class StaminaService:
             if fresh is frame or fresh is previous:
                 continue
             if moving is not None and not moving(fresh):
-                return None
+                # A lost heading invalidates the crossing, even when no food
+                # was sent. Let the caller recheck the HUD before resuming.
+                policy.release_controls()
+                return StaminaReady(fresh, released=True)
             current, anchor = vision._inspect_with_key(fresh)
             if anchor is None or not current.hud_visible or not current.food_configured:
                 continue
@@ -140,7 +143,7 @@ class StaminaService:
             if fresh_digit is None and current.hunger_zero:
                 fresh_digit = 0
             if fresh_digit is not None:
-                if fresh_digit > 6:
+                if fresh_digit >= PORTABLE_LOW_THRESHOLD:
                     return None if moving else StaminaReady(fresh, released=True)
                 optional = fresh_digit > 0 and not current.hunger_zero and not current.low_stamina_toast
                 break

@@ -36,6 +36,7 @@ from maapetit.agent.inland_ai import DEFAULT_INLAND_LINE_MODEL
 from maapetit.agent.navigation.line_route import ensure_walk_mode
 from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.stamina import StaminaReady, StaminaService, StaminaStopped, ToolIdlePolicy
+from maapetit.agent.stamina.portable import PORTABLE_LOW_THRESHOLD
 from maapetit.agent.task_control import FocusLost, TaskStopped
 from maapetit.agent.ui_overlays import blocking_popup_cue
 
@@ -1469,7 +1470,7 @@ class SixFishing(PairFishing):
         if self.pool_trackers:
             self.route.event("pond_motion pools=1,2,3 strategy=predictive_flick")
             self.rt.log("1、2、3 号池均使用预判快瞄，各池独立学习。")
-        self.route.event(f"travel_food enabled={int(bool(self.food_watch))} below=7")
+        self.route.event(f"travel_food enabled={int(bool(self.food_watch))} below={PORTABLE_LOW_THRESHOLD}")
         self.route.event(
             f"bite_mode fast={int(self.fast_bite)} supported={int(self.supports_fast_bite)}"
         )
@@ -2260,6 +2261,7 @@ class EfficiencyMeter:
 class SixRecovery:
     """Keep one fishing session and its counters across interrupted visits and crossings."""
 
+    CROSSING_YAW_LIMIT = 1.3
     DEFAULT_STALLED_RETRIES = 10
     MAX_STALLED_RETRIES = 30
     WALK_SECONDS = 8.0
@@ -2359,7 +2361,7 @@ class SixRecovery:
             if released_at is not None or self.a.buttons or self.s.stop.timed_stop():
                 return False
             yaw = pair_grid(img)
-            return bool(yaw is not None and abs(yaw) <= 1.3)
+            return bool(yaw is not None and abs(yaw) <= self.CROSSING_YAW_LIMIT)
 
         result = self.s.food_watch.try_portable_food(
             frame,
@@ -2391,8 +2393,10 @@ class SixRecovery:
             self.guard()
             if released_at is None and (not aligned(fresh) or blocking_popup_cue(fresh) is not None):
                 release()
-            yaw = pair_grid(fresh) if self.clear_view(fresh) else None
-            if yaw is not None and abs(yaw) <= 5:
+            # The frame that triggered release cannot confirm a safe heading.
+            fresh_view = fresh is not result.frame and fresh is not frame and self.clear_view(fresh)
+            yaw = pair_grid(fresh) if fresh_view else None
+            if yaw is not None and abs(yaw) <= self.CROSSING_YAW_LIMIT:
                 if previous is not None and fresh is not previous:
                     break
                 previous = fresh
