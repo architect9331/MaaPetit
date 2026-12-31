@@ -22,22 +22,25 @@ export type KeyedVegetableRow = VegetableRowInput & { rowId: string };
  * only add up to the remaining slots; everything else is reported as dropped.
  */
 export function planShopFill(existingRaw: string, incoming: readonly string[]): {
-  next: string; added: number; duplicates: number; dropped: number; capacityFull: boolean;
+  next: string; added: number; duplicates: number; dropped: number; rejected: number; capacityFull: boolean;
 } {
-  // Count capacity by what publish validation would actually accept: split on
-  // the publish separators (an entry like "A,B" is two candidates) and apply
-  // the 15-character name rule before any capacity math.
-  const candidates = splitShopItemNames(incoming.join('\n')).filter(n => Array.from(n).length <= MARKET_IMPORT_MAX_NAME_LENGTH);
+  // Publish order of operations: split on the publish separators ("A,B" is two
+  // candidates) → dedupe (inside splitShopItemNames/mergeShopNames) → per-item
+  // 15-character rule (counted as rejected) → remaining-capacity truncation.
+  const parts = splitShopItemNames(incoming.join('\n'));
+  const rejected = parts.filter(n => Array.from(n).length > MARKET_IMPORT_MAX_NAME_LENGTH).length;
+  const candidates = parts.filter(n => Array.from(n).length <= MARKET_IMPORT_MAX_NAME_LENGTH);
   const res = mergeShopNames(existingRaw, candidates);
   const lines = res.next.split('\n');
   const beforeCount = lines.length - res.added;
-  if (beforeCount >= 50) return { next: existingRaw, added: 0, duplicates: res.duplicates, dropped: 0, capacityFull: true };
+  if (beforeCount >= 50) return { next: existingRaw, added: 0, duplicates: res.duplicates, dropped: 0, rejected, capacityFull: true };
   const added = Math.min(res.added, 50 - beforeCount);
   return {
     next: lines.slice(0, beforeCount + added).join('\n'),
     added,
     duplicates: res.duplicates,
     dropped: res.added - added,
+    rejected,
     capacityFull: false,
   };
 }
@@ -124,6 +127,7 @@ export function useMarketImportFill({ t, identity, setIdentity, setNames, namesR
     if (plan.added) toast.success(t('aggregator.marketImage.copiedShop', { count: plan.added }));
     if (plan.duplicates) toast.info(t('aggregator.marketImage.duplicates', { count: plan.duplicates }));
     if (plan.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: plan.dropped }));
+    if (plan.rejected) toast.warning(t('aggregator.marketImage.rejected', { count: plan.rejected }));
   }, [namesRef, setNames, applyIdentity, t]);
 
   const vegetablesRef = useRef(vegetables);
