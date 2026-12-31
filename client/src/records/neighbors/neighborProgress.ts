@@ -10,6 +10,12 @@ type Neighbor = (typeof neighbors)[number];
 /** 这一条在记录里怎么认 */
 export const giftKey = ({ name, itemId }: Pick<Gift, 'name' | 'itemId'>): GiftKey => (itemId === undefined ? `#${name}` : `${itemId}`);
 
+/** 按记录里的类别和键找回原条目。即使只列出一种物品，标签也和点名的礼物分开。 */
+export function preferenceByKey(neighbor: Neighbor, reaction: GiftReaction, key: GiftKey) {
+  const gift = neighbor.gifts[reaction].find(entry => giftKey(entry) === key);
+  return gift && { ...gift, reaction };
+}
+
 /** 这一条已经解锁、还没解锁，或者没记过 */
 export type FoundState = 'found' | 'locked' | 'unknown';
 

@@ -79,12 +79,11 @@ const showOutcome = (catalog: LivingCatalog) => async (report: CraftReport | nul
 /** 打开家具页时调用：页面刷新前、或者别的页面开始的制作还没有收尾，就接着看它 */
 export const resumeCraftQueue = (catalog: LivingCatalog): Promise<void> => run.resume(showOutcome(catalog));
 
-/** 开始制作。上一次还没有收尾时不开始新的，只接着看那一次：还在做就显示进度，做完了就减掉做好的 */
+/** 开始制作。上一次还没有收尾时不开始新的，只接着看那一次，队列已经清空也一样：还在做就显示进度，做完了就减掉做好的 */
 export async function startCraftQueue(catalog: LivingCatalog): Promise<void> {
   const queue = useCraftQueueStore.getState().entries.flatMap(({ id, count }) => {
     const item = catalog.byId.get(id);
     return item?.craft ? [{ id, name: item.name, count }] : [];
   });
-  if (queue.length) await run.start({ queue }, showOutcome(catalog));
-  else await run.resume(showOutcome(catalog));
+  if (queue.length || useCraftQueueStore.getState().unsettled) await run.start({ queue }, showOutcome(catalog));
 }

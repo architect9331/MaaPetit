@@ -5,8 +5,8 @@ import { giftTagItems } from '@/catalog/handbookGiftTags';
 import { neighbors } from '@/catalog/handbookNeighbors';
 import { loadLivingEntries, type LivingEntries } from '@/catalog/livingLookup';
 import { getMaterialByName, getMaterialSellPrice } from '@/catalog/materialPrices';
-import { planGifts, type Receiver } from '@/records/giftPlan/giftPlan';
-import { giftSupply, givenName } from '@/records/giftPlan/giftSupply';
+import { giftUnlockHints, planGifts, type GiftUnlockHint, type Receiver } from '@/records/giftPlan/giftPlan';
+import { giftReceiver, giftSupply, givenName, orderPreferenceItems } from '@/records/giftPlan/giftSupply';
 import { giftKey } from '@/records/neighbors/neighborProgress';
 import type { CookingRecord } from '@/records/cooking/cookingRecord';
 import type { Inventory } from '@/records/inventory/inventory';
@@ -19,6 +19,83 @@ const [CARP, KOI, ORE, LILY] = ['草鱼', '三色锦鲤', '陨星矿石', '白�
 let living: LivingEntries;
 let ids: BackpackItemIds;
 beforeAll(async () => { [living, ids] = await Promise.all([loadLivingEntries(), loadBackpackItemIds()]); });
+
+// 实测每次只计入一条。蛮蛮和鹤玉计入已解锁的颜色，绵朵莉却新解锁了连衣裙。
+it.each([
+  ['缇卡', '拾穗丰收谷仓', '木制', '农牧装饰'],
+  ['蛮蛮', '黑色暖绒拖鞋', '黑色', '拖鞋'],
+  ['鹤玉', '蓝色拼花瓷浴缸', '白色', '浴缸'],
+  ['鹤玉', '沐芒浴缸', '白色', '浴缸'],
+  ['缇卡', '白色编织挂毯', '木制', '毛线'],
+  ['绵朵莉', '冬日雪宴裙', '连衣裙', '蓝色'],
+  ['哈佩诺', '映央小圆桌', '木制', '彩色'],
+])('keeps both matches possible for %s when giving %s', (name, item, credited, other) => {
+  const neighbor = neighbors.find(n => n.names['zh-CN'] === name)!;
+  const receiver = giftReceiver(neighbor, undefined, living);
+  const hits = receiver.likes.filter(like => like.items.has(item));
+  expect(hits.map(like => like.name)).toEqual(expect.arrayContaining([credited, other]));
+  for (const hit of hits) {
+    for (const found of [true, false]) {
+      const mixed = { ...receiver, likes: receiver.likes.map(like => ({ ...like, found: like === hit ? found : !found })) };
+      const hint = giftUnlockHints(mixed, hit.reaction, hit.key).get(item);
+      expect(hint?.kind).toBe('possible');
+      if (hit.name === credited) expect(hint).toEqual({ kind: 'possible', by: other, observed: 'hit' });
+      if (hit.name === other) expect(hint).toEqual({ kind: 'possible', by: credited, observed: 'miss' });
+    }
+  }
+});
+
+it.each(['hit', 'miss'] as const)('treats an observed %s as a tie with its tier before comparing stock and price', observed => {
+  const hints = new Map<string, GiftUnlockHint>([
+    ['手工图桌', { kind: 'possible', by: 'other', observed }],
+    ['布艺小方凳', observed === 'hit' ? { kind: 'clear' } : { kind: 'blocked', by: 'dislike' }],
+    ['竹子', { kind: 'possible', by: 'other' }],
+  ]);
+  const items = [...hints.keys()];
+  const sorted = (inventory: Inventory | null) =>
+    orderPreferenceItems(items, { inventory, living, ids }, hints, '布艺小方凳').map(row => row.name);
+  const withBench = inventoryOf({ [ids.get('布艺小方凳')!]: [1] });
+  expect(sorted(null)).toEqual(observed === 'hit' ? ['手工图桌', '布艺小方凳', '竹子'] : ['竹子', '手工图桌', '布艺小方凳']);
+  expect(sorted(withBench)).toEqual(observed === 'hit' ? ['布艺小方凳', '手工图桌', '竹子'] : ['竹子', '布艺小方凳', '手工图桌']);
+});
+
+it('ranks unlock chance before finished stock, using the recommendation only to break ties', () => {
+  const items = ['blocked', 'suggested', 'missing', 'old', 'inferred', 'ready', 'zero'];
+  const stock = {
+    living, ids: new Map(items.map((name, i) => [name, `${9000 + i}` as const])),
+    inventory: inventoryOf({ 9000: [1], 9003: [{ old: 4 }], 9004: [1], 9005: [1], 9006: [0] }),
+  };
+  const hints = new Map<string, GiftUnlockHint>([
+    ['missing', { kind: 'clear' }], ['old', { kind: 'clear' }], ['zero', { kind: 'clear' }],
+    ['ready', { kind: 'clear' }], ['suggested', { kind: 'possible', by: 'other' }],
+    ['inferred', { kind: 'inferred' }], ['blocked', { kind: 'blocked', by: 'dislike' }],
+  ]);
+  expect(orderPreferenceItems(items, stock, hints, 'suggested').map(row => row.name)).toEqual([
+    'ready', 'missing', 'old', 'zero', 'inferred', 'suggested', 'blocked',
+  ]);
+  expect(orderPreferenceItems(items, stock, hints, 'zero').map(row => row.name).slice(0, 3)).toEqual(['ready', 'zero', 'missing']);
+});
+
+it('uses sale price after unlock chance and stock, ahead of a suggestion or an unknown price', () => {
+  const items = ['迎客松种子', '菱纹双纽毛衣', '布艺小方凳', '手工图桌'];
+  const order = (inventory: Inventory | null) => orderPreferenceItems(items, { inventory, living, ids }, undefined, '菱纹双纽毛衣');
+  expect(order(null).map(row => [row.name, row.price])).toEqual([
+    ['手工图桌', 12], ['布艺小方凳', 44], ['菱纹双纽毛衣', 160], ['迎客松种子', null],
+  ]);
+  const bench = ids.get('布艺小方凳')!;
+  expect(order(afterScans({ furniture: { [bench]: null } }))[0].name).toBe('布艺小方凳');
+  expect(order(afterScans({ furniture: { [bench]: null } }, null, [bench]))[0].name).toBe('手工图桌');
+});
+
+it('uses the same unit values as the gift planner for materials, dishes and furniture', () => {
+  const names = ['竹子', '拾贝粥', '布艺小方凳'];
+  const inventory = inventoryOf(Object.fromEntries(names.map(name => [ids.get(name)!, [1]])));
+  const { bag } = supply(inventory, {});
+  for (const row of orderPreferenceItems(names, { inventory, living, ids })) {
+    expect(row.price).toBeGreaterThan(0);
+    expect(row.price).toBe(bag.get(row.name)?.value);
+  }
+});
 
 const stock = inventoryOf;
 const learned = (...names: string[]): CookingRecord['recipes'] =>

@@ -1,10 +1,13 @@
 """What is decided in a round at the stove, as tables: a situation, and what comes of it. No picture and no input here; that the
 steps ask and do as they are told is for the stove (``test_cooking_stove``)."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from maapetit.agent.cooking.recipe_facts import Recipes
 from maapetit.agent.cooking.stock.units import QUALITIES
 from maapetit.agent.cooking.stove.l3.cook import CookEnded, CookOrder, CookRules, CookRun, RoundAgain
 from maapetit.agent.cooking.stove.l3.cook_policy import CookPolicy
@@ -15,6 +18,13 @@ CHOICE = slot_choice(0, "鲑鱼", ("鲑鱼",))
 KEEP = ("鲑鱼",)  # some of it stays
 OPEN = {"keep": KEEP, "slot_names": [["鲑鱼", "草鱼"], ["葱"]]}  # the first slot, left to the game, could take one of them
 ON, DARK = SimpleNamespace(enabled=True), SimpleNamespace(enabled=False)
+
+
+def test_daily_portions_follow_the_same_recipe_quality_as_the_plan():
+    recipes = Recipes.load()
+    for case in json.loads((Path(__file__).parent / "fixtures/cooking/proficiency.json").read_text(encoding="utf-8")):
+        assert case["dish"] in recipes.dish_quality
+        assert recipes.daily_portions(case["dish"]) == case["daily"]
 
 
 def policy(rounds=0, portions=0, rules=None, **order):
@@ -40,9 +50,9 @@ def shown(warning=None, button=ON, slots="", daily_full=False, choices=(), batch
     ({}, 0, None, (), None), ({}, 25, None, (), None), ({"max_rounds": 3}, 5, None, (), None),
     # A target: full batches, then what is left.
     ({"max_portions": 12}, 0, None, (), 5), ({"max_portions": 12}, 10, None, (), 2),
-    # The day's proficiency: its portions, then 1 each, and full batches again once it was tried for long enough.
+    # The day's proficiency: its portions, then only singles.
     ({"singles_after": 5}, 0, None, (), 5), ({"singles_after": 5}, 3, None, (), 2), ({"singles_after": 5}, 5, None, (), 1),
-    ({"singles_after": 5}, 9, None, (), 1), ({"singles_after": 5}, 10, None, (), 5), ({"singles_after": 5, "max_portions": 6}, 5, None, (), 1),
+    ({"singles_after": 5}, 9, None, (), 1), ({"singles_after": "always"}, 10, None, (), 1), ({"singles_after": 5, "max_portions": 6}, 5, None, (), 1),
     # Chosen ingredients: never more than a slot holds, nor than the stock allowed in all.
     ({"choices": [CHOICE]}, 0, None, (), 5), ({"choices": [CHOICE]}, 0, None, (5, 3), 3), ({"choices": [CHOICE]}, 5, 7, (5,), 2),
     ({"choices": [CHOICE], "rotate": True, "max_portions": 12}, 5, 7, (5,), 2), ({"choices": [CHOICE], "max_portions": 6}, 5, None, (5,), 1),
@@ -157,13 +167,13 @@ def test_a_batch_that_shows_more_than_the_round_may_make(order, count, clicked, 
         decides.clicked(count)
     assert came(decides.batch_set(count)) == after
     if after == "again":
-        assert decides.portions() is None  # the rounds go on as they come
+        assert decides.portions() == 2
 
 
 @pytest.mark.parametrize("order, stock, known, then", [
-    ({}, None, 0, None), ({"max_portions": 7}, None, 5, "batch_unsafe"), ({"choices": (CHOICE,)}, 7, 5, "batch_unsafe"),
-    ({"choices": (CHOICE,)}, 20, 5, None), (OPEN, None, 5, "batch_unsafe"),
-], ids=["the next rounds are not read", "so many may be made", "chosen slots limit them", "with enough in them", "one a round, or a kept one could hide"])
+    ({}, None, 5, "batch_unsafe"), ({"max_portions": 7}, None, 5, "batch_unsafe"), ({"choices": (CHOICE,)}, 7, 5, "batch_unsafe"),
+    ({"choices": (CHOICE,)}, 20, 5, "batch_unsafe"), (OPEN, None, 5, "batch_unsafe"),
+], ids=["the day alone limits the batch", "so many may be made", "chosen slots limit them", "with enough in them", "one a round, or a kept one could hide"])
 def test_what_is_left_once_the_batch_cannot_be_had_for_the_day(order, stock, known, then):
     run = CookRun(rounds=1, portions=5)
     decides = CookPolicy(CookOrder(**{"singles_after": 5, "max_rank": 1, "keep": (), **order}), CookRules(), run)
@@ -214,6 +224,13 @@ def test_a_second_click_is_for_the_same_batch(first, now, after):
     assert came(decides.other_batch(now)) == after
 
 
+def test_check_the_full_message_before_declaring_the_fifth_extra_portion_lost():
+    decides = policy(portions=8, rules=FULL, singles_after=3)
+    assert came(decides.against_menu(shown(daily_full=True))) == "daily_proficiency_full"
+    assert came(decides.against_menu(shown())) == "daily_unconfirmed"
+    assert policy(portions=15, rules=FULL, singles_after="always").against_menu(shown()) is None
+
+
 def test_a_picture_that_goes_stale_before_the_click_is_checked_again_twice_running():
     decides = policy()
     assert [came(decides.not_clicked()) for _ in range(3)] == ["again", "again", "start_stale"]
@@ -246,7 +263,7 @@ def test_a_round_that_does_not_come_back_is_not_counted(end):
 # ── what is told of the portions ────────────────────────────────────────
 
 @pytest.mark.parametrize("rounds, said", [
-    ([(0, 5, False), (5, 1, False), (6, 1, False), (10, 5, False), (15, 5, False)], ["", "每轮只做 1 份", "", "照常最多做 5 份", ""]),
+    ([(0, 5, False), (5, 1, False), (6, 1, False)], ["", "每轮只做 1 份", ""]),
     ([(0, 1, True), (1, 1, True), (2, 5, False), (7, 5, False)], ["没有数量条", "", "数量条出现了", ""]),
 ], ids=["cooked for the day", "a dish that comes to 掌握"])
 def test_what_decides_the_batch_is_told_once_a_change(rounds, said):

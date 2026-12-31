@@ -7,7 +7,10 @@
 import { creatures, type Creature } from './handbookCreatures';
 import type { HandbookNames } from './gameNames';
 import { islets, regions } from './handbookStarsea';
-import { getMaterialById } from './materialPrices';
+import { getMaterialById, getMaterialByName, getMaterialSellPrice } from './materialPrices';
+import type { LivingEntry } from './livingLookup';
+import { recipeByName } from './handbookCooking';
+import { recipeValue } from './recipeValue';
 
 /** 材料怎么获得：游戏物品 id → `handbook.giftWays` 下的键。「竹子」有两样，友邻要的是砍下来的材料，不是种在地里的植株（50270） */
 const MATERIAL_WAYS: Readonly<Record<number, string>> = {
@@ -47,3 +50,12 @@ items.set('迎客松种子', {
 });
 
 export const giftItem = (name: string): GiftItem | null => items.get(name) ?? null;
+
+/** 单件礼物售价。友邻服饰没有回收价，沿用友邻衣橱的价格。料理按完美熟练度估算。 */
+export function giftPrice(name: string, id: string | undefined, living: LivingEntry | undefined): number | null {
+  if (living) return (living.catalog.id === 'clothing' ? living.item.neighborPrice : living.item.sell) ?? null;
+  const recipe = recipeByName.get(name);
+  if (recipe) return recipeValue(recipe)?.sale ?? null;
+  const material = id === undefined ? getMaterialByName(name) : getMaterialById(Number(id));
+  return material ? getMaterialSellPrice(material) : giftItem(name)?.price ?? null;
+}

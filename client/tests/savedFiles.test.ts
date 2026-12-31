@@ -64,7 +64,7 @@ async function open(kept: Kept) {
   const [marks, marking, album, corrections, albumMarks, plans, plan, reserve, queue, gifts, dishes, neighbors, starsea, flowers, flowerPlan, flowerJournal, cropNotes, dailyChecklist] = await Promise.all([
     import('@/records/marks/handbookMarksStore'), import('@/records/marks/handbookMarks'), import('@/records/album/albumSync'),
     import('@/records/album/albumCorrectionsStore'), import('@/records/album/albumMarksStore'), import('@/records/cookingPlan/cookingAutoCookPlanStore'),
-    import('@/records/cookingPlan/cookingAutoCookPlan'), import('@/records/cookingPlan/cookingPlanReserve'), import('@/records/craftQueue/craftQueueStore'),
+    import('@/records/cookingPlan/cookingAutoCookPlan'), import('@/records/cookingPlan/cookingPlanReserve'), import('@/records/craftQueue/store'),
     import('@/records/giftPlan/giftPlanOptionsStore'), import('@/records/cooking/collectedRecipes'), import('@/catalog/handbookNeighbors'), import('@/catalog/handbookStarsea'),
     import('@/records/flowerInventory/store'), import('@/records/flowerPlan/store'), import('@/records/flowerJournal/store'), import('@/records/cropNotes/store'),
     import('@/records/dailyChecklist/store'),
@@ -108,6 +108,7 @@ const READ: Record<string, Read> = {
     return [...askableMarks(owner, group, { marked: new Set(ids), begun: true, since: () => LONG_AGO })];
   }), []],
   'maapetit-cuisine-owned-v1': ({ knownIds, recipeHandbook }, dishes: string[]) => [knownIds(recipeHandbook, dishes), new Set(dishes)],
+  'maapetit-craft-presets-v1': ({ craftPresets }, saved) => [craftPresets.read(), saved],
   'maapetit-craft-queue-v1': ({ useCraftQueueStore }, saved: { entries: unknown[]; made: object; unsettled: object; settled: object }) => {
     const { entries, made, unsettled, settled } = useCraftQueueStore.getState();
     return [{ entries, made, unsettled, settled }, saved];
@@ -192,6 +193,7 @@ describe('what the pages keep now', () => {
     pages.keepMarks([{ group: 'creature', ids: ['41002'], names: [] }, { group: 'cuisine', ids: ['时鱼汤'], names: [] }], ACCOUNT);
     const queue = pages.useCraftQueueStore.getState();
     queue.atLeast([{ id: '1142', count: 2 }, { id: '1836', count: 3 }]);
+    pages.editCraftPreset('客厅', null, pages.useCraftQueueStore.getState().entries);
     const [settled, session] = ['fedcba9876543210fedcba9876543210', '0123456789abcdef0123456789abcdef'];
     await queue.begin(settled, '1', pages.useCraftQueueStore.getState().entries);
     await queue.finish(settled, [{ id: '1836', made: 1 }]);

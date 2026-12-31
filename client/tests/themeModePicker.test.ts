@@ -93,8 +93,9 @@ describe('theme mode picker', () => {
 
   it('keeps the system orb on the OS appearance even when another theme is picked', () => {
     // Passing the theme in effect meant picking "dark" on a light OS made the system orb
-    // dark too, which misrepresents what following the system would give you.
-    expect(appearance).toContain("const osAppearance: 'light' | 'dark' = systemPrefersDark ? 'dark' : 'light'");
+    // dark too, which misrepresents what following the system would give you. The source is
+    // the un-forced system appearance, not the window appearance we pushed to the OS.
+    expect(appearance).toContain('const osAppearance = useSystemAppearance();');
     expect(appearance).toContain('systemAppearance={osAppearance}');
     // The accent orbs still follow the theme in effect, so the two must not share a value.
     expect(appearance).toContain("const resolvedMode = theme === 'system' ? osAppearance : theme");
@@ -112,9 +113,17 @@ describe('theme mode picker', () => {
   });
 
   it('follows the OS while the dialog is open', () => {
-    // Reading matchMedia once would leave the preview stale after a system theme change.
-    expect(appearance).toContain("useMediaQuery('(prefers-color-scheme: dark)')");
-    expect(appearance).toContain("systemPrefersDark ? 'dark' : 'light'");
+    // Reading the system appearance once would leave the preview stale after a system theme
+    // change, so the hook subscribes to both the media query and the release push.
+    expect(appearance).toContain('useSystemAppearance()');
+    expect(appearance).not.toContain("useMediaQuery('(prefers-color-scheme: dark)')");
+    const nativeAppearance = readFileSync(
+      new URL('../src/utils/nativeAppearance.ts', import.meta.url),
+      'utf8',
+    );
+    expect(nativeAppearance).toContain("media?.addEventListener('change', sync)");
+    // A release does not always emit a change event, so it also pushes to subscribers.
+    expect(nativeAppearance).toContain('subscribeSystemAppearance(sync)');
   });
 
   it('sits directly under the theme row with no accent label between them', () => {

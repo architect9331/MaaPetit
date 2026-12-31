@@ -21,6 +21,7 @@ from maapetit.agent.cooking.vision.ingredient_grid import (
 from maapetit.agent.game_view import GameViewport
 from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
 from tests._stove_list import StoveList, picture_of
+from tests.blank import blank
 from tests.drawn_lists import Drawn
 
 LIST = "StackList"
@@ -59,7 +60,7 @@ class StackTable:
     def draw(self) -> np.ndarray:
         """The panel at 1280x720."""
         shown, (top, bottom) = self.game.look(), self.layout.view
-        panel = np.full((720, 1280, 3), LIST_BACKGROUND, np.uint8)
+        panel = blank(720, 1280, LIST_BACKGROUND)
         for index in range(0 if shown.empty else self.count):
             x, y = self.stack_at(index, shown.at)
             if top - RING_RADIUS < y < bottom + RING_RADIUS:

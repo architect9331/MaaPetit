@@ -6,6 +6,7 @@
  */
 import type { ItemId } from '@/catalog/backpackItemIds';
 import type { GiftReaction } from '@/catalog/neighborGifts';
+import { loggers } from '@/utils/logger';
 import { createAccountRecordStore } from '@/records/account';
 
 /** 一条喜好在记录里怎么认：东西按编号，标签没有编号，按它的名字。由 `giftKey` 给出，写成东西的名字编译不过 */
@@ -48,3 +49,23 @@ export interface NeighborRecord {
 export const useNeighborRecord = createAccountRecordStore<NeighborRecord, NeighborChanges>(
   'neighbors', 'message',
 );
+
+/** 只订正这一条喜好。撤销时还原原账号的未解锁或未记录，保留之后手动改过的状态。 */
+export async function markPreferenceFound(id: string, reaction: GiftReaction, key: GiftKey) {
+  const { record, change, read } = useNeighborRecord.getState();
+  if (!record) return null;
+  const { accountKey } = record;
+  const previous = record.found[id]?.[reaction]?.[key];
+  if (previous === true) return null;
+  const patch = (value: boolean | null) => ({ found: { [id]: { [reaction]: { [key]: value } } } });
+  if (!(await change(patch(true), accountKey))) return null;
+  return async () => {
+    const shown = useNeighborRecord.getState().record;
+    try {
+      const now = shown?.accountKey === accountKey ? shown : await read(accountKey);
+      if (now.found[id]?.[reaction]?.[key] === true) await change(patch(previous ?? null), accountKey);
+    } catch (error) {
+      loggers.app.warn('读取友邻记录失败:', error);
+    }
+  };
+}

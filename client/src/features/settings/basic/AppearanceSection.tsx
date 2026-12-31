@@ -14,7 +14,7 @@ import { isTauri } from '@/utils/windowUtils';
 import { getApiBase } from '@/utils/hostClient';
 import { SwitchButton } from '@/components/ui/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
-import { useMediaQuery } from '@/hooks/useIsMobile';
+import { useSystemAppearance } from '@/utils/nativeAppearance';
 
 interface AppearanceSectionProps {
   onOpenCreateAccentModal: () => void;
@@ -69,9 +69,12 @@ export function AppearanceSection({
    * this — not the theme currently in effect — because that is what "follow the system"
    * will actually show. Subscribed rather than read once, so the preview follows the OS
    * while the dialog is open.
+   *
+   * `systemAppearance()` rather than `matchMedia`: once the window appearance is forced to
+   * a concrete mode, the WebView reports that mode as the preferred colour scheme, so the
+   * raw media query would preview the forced appearance instead of the user's system.
    */
-  const systemPrefersDark = useMediaQuery('(prefers-color-scheme: dark)');
-  const osAppearance: 'light' | 'dark' = systemPrefersDark ? 'dark' : 'light';
+  const osAppearance = useSystemAppearance();
   /** The appearance currently in effect; the accent orbs are painted with it. */
   const resolvedMode = theme === 'system' ? osAppearance : theme;
   const accentColors = useMemo(

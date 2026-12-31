@@ -9,7 +9,7 @@
  * - 家具和服饰的颜色、材质、风格、种类：见 hasGiftTag。两份图鉴比较大，由调用方加载好了传进来。
  *   服饰只列可以赠送的友邻版；无法赠送的家具单独列在 refused 中，避免误认为遗漏。
  * 颜色标签另外按花色推测出一组花（只认白、黄、红、青、橙、蓝、绿这几种和标签同名的花色），
- * 游戏是否这样归类未经核实，所以单独放在 inferred 里，界面上分组标注「推测」。
+ * 游戏是否这样归类未经核实，所以单独放在 inferred 里，有解锁提示时按可能匹配排序。
  * 查不到的标签返回 null，卡片保持纯展示。
  */
 import wiki from '@/data/handbook/neighborGiftTags.json';
@@ -17,7 +17,7 @@ import { CROP_CATALOG } from './cropPlantingData';
 import { RECIPES, type CookingTag } from './recipes';
 import { creatures } from './handbookCreatures';
 import { flowerDetails } from './handbookFlowers';
-import { neighborById, neighbors } from './handbookNeighbors';
+import { neighborById, neighbors, type Gift } from './handbookNeighbors';
 import type { LivingItem } from './livingCatalog';
 import type { LivingEntries, LivingEntry } from './livingLookup';
 
@@ -39,6 +39,25 @@ export const giftTagWikiSource = wiki.source;
 
 /** 清单的总件数，包含无法赠送的家具；标签卡片与展开后的清单显示同一数字 */
 export const giftTagCount = ({ items, inferred, refused, unsure }: GiftTagItems) => items.length + inferred.length + refused.length + unsure.length;
+
+/** 赠送实测，每条只说明这一位友邻收到这一件时计入了哪一项，不推断标签之间的优先级。 */
+const observedCredits: readonly [neighbor: string, item: string, credited: string, other: string][] = [
+  ['tika', '拾穗丰收谷仓', '木制', '农牧装饰'],
+  ['tika', '白色编织挂毯', '木制', '毛线'],
+  ['manna', '黑色暖绒拖鞋', '黑色', '拖鞋'],
+  ['heyu', '蓝色拼花瓷浴缸', '白色', '浴缸'],
+  ['heyu', '沐芒浴缸', '白色', '浴缸'],
+  ['medowlyn', '冬日雪宴裙', '连衣裙', '蓝色'],
+  ['harpeno', '映央小圆桌', '木制', '彩色'],
+];
+
+export function observedGiftCredit(neighborId: string, item: string, tag: string) {
+  const row = observedCredits.find(([id, name]) => id === neighborId && name === item);
+  if (!row) return;
+  const [, , credited, other] = row;
+  if (tag === credited) return { result: 'hit' as const, also: other };
+  if (tag === other) return { result: 'miss' as const, also: credited };
+}
 
 /** 标签卡片上的示例最多取这么多：只露出一行，最宽的时候（窗口窄，三栏叠成一栏）放得下 22 个 */
 const MAX_SAMPLES = 24;
@@ -173,6 +192,18 @@ const byLiving = new WeakMap<LivingEntries, Map<string, GiftTagItems | null>>();
 function cached(lists: Map<string, GiftTagItems | null>, tag: string, make: (tag: string) => GiftTagItems | null): GiftTagItems | null {
   if (!lists.has(tag)) lists.set(tag, make(tag));
   return lists.get(tag) ?? null;
+}
+
+/** 标签和点名礼物都能从推荐理由展开。推荐与预览用同一份可赠送清单。 */
+export function giftPreferenceItems(gift: Gift, living: LivingEntries, neighborId: string): GiftTagItems | null {
+  if (gift.kind === 'tag') return giftTagItems(gift.name, living, neighborId);
+  const entry = living.get(gift.name);
+  const giving = !entry || isGiftable(entry, neighborId) ? 'can'
+    : entry.catalog.id === 'furniture' ? furnitureGiving(entry.item) : 'refused';
+  return {
+    source: 'local', items: giving === 'can' ? [gift.name] : [], inferred: [],
+    refused: giving === 'refused' ? [gift.name] : [], unsure: giving === 'unsure' ? [gift.name] : [],
+  };
 }
 
 /**

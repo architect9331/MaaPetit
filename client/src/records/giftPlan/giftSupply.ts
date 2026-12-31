@@ -4,11 +4,10 @@ import type { BackpackItemIds, ItemId } from '@/catalog/backpackItemIds';
 import { craftsFromStock } from '@/records/crafts';
 import { craftProfit } from '@/catalog/craftProfit';
 import { dishesFromStock } from '@/records/recipeStatus';
-import { heldCount, type Inventory } from '@/records/inventory';
-import { possibleLikes, type GiftLike, type GiftSupply, type HeldGift, type MadeGift, type Receiver } from './giftPlan';
-import { recipeByName } from '@/catalog/handbookCooking';
-import { giftItem } from '@/catalog/handbookGiftItems';
-import { giftTagItems, isGiftable } from '@/catalog/handbookGiftTags';
+import { entryOf, heldCount, type Inventory } from '@/records/inventory';
+import { possibleLikes, type GiftLike, type GiftUnlockHint, type GiftSupply, type HeldGift, type MadeGift, type Receiver } from './giftPlan';
+import { giftPrice } from '@/catalog/handbookGiftItems';
+import { giftPreferenceItems } from '@/catalog/handbookGiftTags';
 import type { neighbors } from '@/catalog/handbookNeighbors';
 import type { LivingItem } from '@/catalog/livingCatalog';
 import type { LivingEntries } from '@/catalog/livingLookup';
@@ -16,7 +15,6 @@ import { getMaterialById, getMaterialSellPrice } from '@/catalog/materialPrices'
 import type { GiftReaction } from '@/catalog/neighborGifts';
 import { foundState, giftKey, type FoundGifts } from '@/records/neighbors';
 import { givenId } from '@/catalog/neighborVersion';
-import { recipeValue } from '@/catalog/recipeValue';
 
 type Neighbor = (typeof neighbors)[number];
 type Gift = Neighbor['gifts']['love'][number];
@@ -25,11 +23,7 @@ const NONE: ReadonlySet<string> = new Set();
 
 /** 符合一条喜好的物品；家具与服饰仅包含可以赠送给这位友邻的 */
 function itemsOf(gift: Gift, neighborId: string, living: LivingEntries): Pick<GiftLike, 'items' | 'inferred'> {
-  if (gift.kind !== 'tag') {
-    const entry = living.get(gift.name);
-    return { items: entry && !isGiftable(entry, neighborId) ? NONE : new Set([gift.name]), inferred: NONE };
-  }
-  const list = giftTagItems(gift.name, living, neighborId);
+  const list = giftPreferenceItems(gift, living, neighborId);
   return { items: new Set(list?.items), inferred: new Set(list?.inferred) };
 }
 
@@ -45,6 +39,40 @@ export function giftReceiver(neighbor: Neighbor, found: FoundGifts | undefined, 
     dislikes: entries('dislike'),
     skipped,
   };
+}
+
+export type PreferenceStock = Pick<GiftStock, 'inventory' | 'living'> & { ids: BackpackItemIds | null };
+
+/** 实测只改变清单的第一排序条件。仍保留多重匹配提示，不改变自动推荐。 */
+function unlockRank(hint: GiftUnlockHint | undefined) {
+  if (hint?.kind === 'clear') return 0;
+  if (hint?.kind === 'inferred') return 1;
+  if (hint?.kind === 'possible') return hint.observed === 'hit' ? 0 : hint.observed === 'miss' ? 2 : 1;
+  return 2;
+}
+
+/** 同档先看成品，再按单件售价升序。价格未知排在同档最后，推荐项只打破平局。 */
+export function orderPreferenceItems(
+  items: readonly string[], { inventory, ids, living }: PreferenceStock,
+  hints?: ReadonlyMap<string, GiftUnlockHint>, suggested?: string,
+) {
+  return items.map(name => {
+    const item = living.get(name);
+    const plain = ids?.get(name);
+    const id = plain === undefined ? undefined : givenId(plain, item);
+    const hint = hints?.get(name);
+    return {
+      name,
+      entry: id === undefined ? null : entryOf(inventory, id),
+      hint,
+      unlock: hints ? unlockRank(hint) : 0,
+      stocked: id !== undefined && heldCount(inventory, id).known > 0,
+      price: giftPrice(name, id, item),
+    };
+  }).sort((a, b) => a.unlock - b.unlock
+    || Number(b.stocked) - Number(a.stocked)
+    || (a.price ?? Infinity) - (b.price ?? Infinity)
+    || Number(b.name === suggested) - Number(a.name === suggested));
 }
 
 const priceOf = (id: string): number => {
@@ -83,12 +111,11 @@ export function giftSupply({ living, ids: plainIds, inventory, record, purchases
     const entry = living.get(name);
     const held = heldCount(inventory, id);
     if (!held.known) continue;
-    if (entry?.catalog.id === 'clothing') {
-      bag.set(name, { id, ...held, value: entry.item.neighborPrice ?? null, outfit: true });
-      continue;
-    }
-    const piece = entry?.catalog.id === 'furniture' ? entry.item : undefined;
-    bag.set(name, { id, ...held, value: sellPrice(name, id, piece), ...(piece && !giveLast ? { keepLast: true } : {}) });
+    bag.set(name, {
+      id, ...held, value: giftPrice(name, id, entry),
+      ...(entry?.catalog.id === 'clothing' && { outfit: true }),
+      ...(entry?.catalog.id === 'furniture' && !giveLast && { keepLast: true }),
+    });
   }
   // 每格用手头最便宜的食材
   const made = new Map<string, MadeGift>([...dishesFromStock(record, inventory, (a, b) => priceOf(a) - priceOf(b))]
@@ -105,15 +132,6 @@ export function giftSupply({ living, ids: plainIds, inventory, record, purchases
 
 /** 送出去的那件的中文名；名单里没有的是 undefined */
 export const givenName = ({ ids }: GiftSupply, gift: ItemId | null): string | undefined => [...ids].find(([, id]) => id === gift)?.[0];
-
-/** 一件能卖多少碎钱；查不到的（种子、肥料）是 null。料理按完美熟练度估 */
-function sellPrice(name: string, id: string, furniture?: LivingItem): number | null {
-  if (furniture) return furniture.sell ?? null;
-  const recipe = recipeByName.get(name);
-  if (recipe) return recipeValue(recipe)?.sale ?? null;
-  const material = getMaterialById(Number(id));
-  return material ? getMaterialSellPrice(material) : giftItem(name)?.price ?? null;
-}
 
 export interface OutfitToPrepare {
   /** 哪一条喜好 */

@@ -307,7 +307,7 @@ class BackpackPanel(RowList[BackpackRow]):
         return backpack_rows(seen.uniform())
 
     def against(self, one: BackpackRow, other: BackpackRow) -> list[int]:
-        return [unlike(one.cells[column], other.cells[column]) for column in one.cells.keys() & other.cells.keys()]
+        return [unlike(one, other, column) for column in one.cells.keys() & other.cells.keys()]
 
     def rests(self, seen: Observation) -> tuple[float, float]:
         return REST_TOP, seen.uniform().shape[0] - REST_FOOT

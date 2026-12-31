@@ -48,6 +48,7 @@ from maapetit.agent.stats_accounts import compute_uid_ocr_roi
 from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.vision import read_image
 from maapetit.agent.zh_text import normalize_zh_ocr
+from tests.blank import blank
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = "0123456789abcdef" * 2
@@ -55,6 +56,7 @@ VIEWS = [(1920, 1080), (2560, 1600), (3440, 1440)]
 FIRST_ROW = 101
 LAST_ROW = 608  # where the last row comes to rest in the game, on a 720 px high picture
 FAR = np.hypot(*np.mgrid[-32:32, -32:32])
+EARS = np.mgrid[-32:32, -32:32][0] < 0  # those of an outfit for neighbors stand on the upper half of its disc
 UID_ROI = compute_uid_ocr_roi((720, 1280))
 PANEL_PAGES = ("bag", "sell", "gift")
 SORT_BUTTON = (840, 625, 360, 95)  # at the foot of the panel, and of the album
@@ -182,6 +184,7 @@ class Bag:
         self.uids: list[str] = []  # what the UID on the main screen reads as, look by look; the last one stays
         self.card_says = lambda seed: (name(seed), "摆件·其他")
         self._cells = {pair: draw_cell(*pair) for items in tabs.values() for pair in items}
+        self._shown = {pair: (FAR < 31) | (np.array(pair[4:5]).any() & EARS) for pair in self._cells}  # the part of the cell that covers the panel
 
     # ── the picture ─────────────────────────────────────────────────────
     def _end(self) -> float:
@@ -190,7 +193,7 @@ class Bag:
 
     def capture(self):
         width, height = self.size
-        image = np.full((height, width, 3), (90, 140, 120), np.uint8)
+        image = blank(height, width, (90, 140, 120))
         if self.page in PANEL_PAGES:
             left = width - 1280 + 870
             image[:, left:] = bag_grid.PANEL
@@ -200,8 +203,7 @@ class Bag:
                     continue
                 x = round(bag_grid.column_x(index % 4, y, (height, width)))
                 area = image[round(y) - 32:round(y) + 32, x - 32:x + 32]
-                shown = (FAR < 31) | (np.array(pair[4:5]).any() & (np.mgrid[-32:32, -32:32][0] < 0))
-                area[shown] = self._cells[pair][shown]
+                area[self._shown[pair]] = self._cells[pair][self._shown[pair]]
                 if index == self.selected:
                     if any(pair[4:5]):
                         eared_ring(image, x, round(y))

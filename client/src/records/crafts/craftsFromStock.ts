@@ -64,13 +64,17 @@ export function piecesOf(wanted: Iterable<WantedCraft>, held: (material: string)
   return pieces;
 }
 
+export function craftAmounts(craft: WantedCraft['craft'], count: number) {
+  return Object.entries(craft).map(([material, each]) => ({ material, need: each * count }));
+}
+
 /** 这几种一起做，够做几件，要用多少材料 */
 export function checkCrafts(wanted: Iterable<WantedCraft>, inventory: Inventory | null): CraftCheck {
   const queue = [...wanted];
   const held = (material: string) => heldFor(inventory, material);
   const needs = new Map<string, number>();
   for (const { craft, count } of queue) {
-    for (const [material, each] of Object.entries(craft)) needs.set(material, (needs.get(material) ?? 0) + each * count);
+    for (const { material, need } of craftAmounts(craft, count)) needs.set(material, (needs.get(material) ?? 0) + need);
   }
   return { pieces: piecesOf(queue, held), needs: [...needs].map(([material, need]) => ({ material, need, have: held(material) })) };
 }

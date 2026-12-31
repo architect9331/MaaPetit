@@ -172,6 +172,29 @@ it('says when an outfit comes in no large size, and names no neighbor who cannot
   expect(text).not.toContain('多杰朗');
 });
 
+it('shows a second source selector only for a group with choices and clears it on a switch', async () => {
+  dropdowns.clear();
+  await render(React.createElement(LivingHandbook, {
+    catalog: clothingCatalog, title: '服饰', browseLabel: '图鉴', pillLabel: '服饰', open: true, variant: 'page',
+  }));
+  const source = () => dropdowns.get('handbook.living.way')!;
+  const detail = () => dropdowns.get('handbook.living.wayDetail');
+  expect(detail()).toBeUndefined();
+  await React.act(async () => source().onChange('络米电视购'));
+  expect(detail()?.value).toBe('any');
+  await React.act(async () => detail()!.onChange('络米电视购盲盒'));
+  const cards = () => elements().filter(el => el.getAttribute('data-living-card') !== null);
+  expect(cards()).toHaveLength(clothingCatalog.items.filter(item => item.sources?.includes('络米电视购盲盒')).length);
+  await React.act(async () => source().onChange('星空街市'));
+  expect(detail()?.value).toBe('any');
+  expect(cards().length).toBeGreaterThan(0);
+  dropdowns.delete('handbook.living.wayDetail');
+  await React.act(async () => source().onChange('季卡'));
+  expect(detail()).toBeUndefined();
+  await click(button('handbook.resetFilters'));
+  expect(source().value).toBe('any');
+});
+
 it('shows the version for neighbors while choosing a gift, and says what the shops sell', async () => {
   await render(React.createElement(LivingHandbook, {
     catalog: clothingCatalog, title: '服饰', browseLabel: '图鉴', pillLabel: '服饰', open: true, variant: 'page', onSearchAggregator: vi.fn(),
