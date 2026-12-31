@@ -59,6 +59,26 @@ pub(crate) struct RunEvidence {
 }
 
 impl RunEvidence {
+    pub(crate) fn record_submission_error(
+        &mut self,
+        count: usize,
+        error: &maapetit_maa::SubmissionError,
+        stop_requested: bool,
+    ) {
+        match error {
+            maapetit_maa::SubmissionError::CancelledBeforePost => {
+                self.stopped = true;
+                self.skip_continuations(count);
+            }
+            maapetit_maa::SubmissionError::Failed(_) => {
+                self.stopped |= stop_requested;
+                self.failed |= !stop_requested;
+                self.expected += count;
+                self.fishing_complete = false;
+            }
+        }
+    }
+
     pub(crate) fn skip_continuations(&mut self, count: usize) {
         self.expected += count;
         if self.stopped {

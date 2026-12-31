@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use super::super::run::SubmissionError;
 use super::*;
 
 pub(in super::super) struct Jobs {
@@ -17,13 +18,24 @@ pub(in super::super) struct Jobs {
     pub(in super::super) expected: usize,
 }
 
+// Called while holding the instance lock immediately before posting the segment.
+fn check_before_post(stopped: bool, same_generation: bool) -> Result<(), SubmissionError> {
+    if stopped {
+        return Err(SubmissionError::CancelledBeforePost);
+    }
+    if !same_generation {
+        return Err(SubmissionError::Failed("MXU_PRE_ACTION_CANCELLED".into()));
+    }
+    Ok(())
+}
+
 /// 启动任务的核心实现（Tauri invoke 和 HTTP handler 共享）
 pub(in super::super) async fn start_tasks(
     events: Arc<EventBus>,
     maa_state: &Arc<MaaState>,
     harvest: std::sync::Weak<crate::harvest_events::Run>,
     start: TaskStart,
-) -> Result<Jobs, String> {
+) -> Result<Jobs, SubmissionError> {
     #[cfg(windows)]
     let mut regular = false;
     let TaskStart {
@@ -74,7 +86,7 @@ pub(in super::super) async fn start_tasks(
         debug!("[start_tasks] Controller acquired");
 
         if maa_state.runs.is_closed() || instance.stop.requested() {
-            return Err("MXU_PRE_ACTION_CANCELLED".into());
+            return Err(SubmissionError::CancelledBeforePost);
         }
         instance.start_generation = instance.start_generation.wrapping_add(1);
         let start_generation = instance.start_generation;
@@ -162,7 +174,7 @@ pub(in super::super) async fn start_tasks(
     // 检查 Tasker 初始化状态
     if !tasker.inited() {
         error!("[start_tasks] Tasker not properly initialized");
-        return Err("Tasker not properly initialized".to_string());
+        return Err("Tasker not properly initialized".into());
     }
 
     // Keep the new agents local until all handshakes have succeeded. On any early
@@ -174,7 +186,7 @@ pub(in super::super) async fn start_tasks(
     let pi_envs = Arc::new(pi_envs.unwrap_or_default());
     for (agent_index, agent) in configs.into_iter().enumerate() {
         if stop.requested() || maa_state.runs.is_closed() {
-            return Err("MXU_PRE_ACTION_CANCELLED".into());
+            return Err(SubmissionError::CancelledBeforePost);
         }
         let started = start_single_agent(AgentLaunch {
             harvest: harvest.clone(),
@@ -194,10 +206,10 @@ pub(in super::super) async fn start_tasks(
         })
         .await
         .map_err(|error| {
-            if stop.requested() {
-                "MXU_PRE_ACTION_CANCELLED".to_string()
+            if stop.requested() && error == "MXU_PRE_ACTION_CANCELLED" {
+                SubmissionError::CancelledBeforePost
             } else {
-                format!("Agent start failed: {error}")
+                SubmissionError::Failed(format!("Agent start failed: {error}"))
             }
         })?;
         agents.push(started);
@@ -224,12 +236,10 @@ pub(in super::super) async fn start_tasks(
         let instance = instances
             .get_mut(&instance_id)
             .ok_or("Instance not found")?;
-        if instance.start_generation != start_generation
-            || stop.requested()
-            || maa_state.runs.is_closed()
-        {
-            return Err("MXU_PRE_ACTION_CANCELLED".into());
-        }
+        check_before_post(
+            stop.requested() || maa_state.runs.is_closed(),
+            instance.start_generation == start_generation,
+        )?;
         instance.agents.append(&mut agents);
         instance.remaining_segments = remaining_segments;
         instance.segment_tasks = Default::default();
@@ -315,7 +325,9 @@ pub(in super::super) async fn start_tasks(
                 instance.task_run_state.overall_status = Some("Failed".into());
                 maapetit_telemetry::on_run_start_failed(&instance_id);
             }
-            return Err("没有任务成功提交".into());
+            // Native posts failed. A stop observed during cleanup must not
+            // retroactively classify this as cancellation before posting.
+            return Err(SubmissionError::Failed("没有任务成功提交".into()));
         }
         segment = instance.segment_tasks.clone();
         debug!(
@@ -379,4 +391,22 @@ pub fn terminate_agent_processes(
         agent.kill_process();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod submission_tests {
+    use super::*;
+
+    #[test]
+    fn stop_at_the_locked_pre_post_check_prevents_any_native_submission() {
+        // User stop also bumps the generation, so it must take precedence.
+        for same_generation in [true, false] {
+            assert!(matches!(
+                check_before_post(true, same_generation),
+                Err(SubmissionError::CancelledBeforePost)
+            ));
+        }
+        assert!(matches!(check_before_post(false, false), Err(SubmissionError::Failed(_))));
+        assert!(check_before_post(false, true).is_ok());
+    }
 }

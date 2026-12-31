@@ -514,16 +514,14 @@ impl Runner {
                             group = next_group;
                         }
                         Err((permit, err)) => {
-                            let stopped = permit.signal().requested()
-                                || self.maa.runs.is_closed()
-                                || err == "MXU_PRE_ACTION_CANCELLED";
-                            if stopped {
-                                evidence.stopped = true;
-                            } else {
-                                log::error!("Mid-run segment submit failed for {id}: {err}");
-                                evidence.failed = true;
+                            evidence.record_submission_error(
+                                remaining_tasks,
+                                &err,
+                                permit.signal().requested() || self.maa.runs.is_closed(),
+                            );
+                            if let maa::SubmissionError::Failed(message) = err {
+                                log::error!("Mid-run segment submit failed for {id}: {message}");
                             }
-                            evidence.expected += remaining_tasks;
                             active_reservation = Some(permit);
                             break;
                         }

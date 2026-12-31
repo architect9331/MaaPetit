@@ -78,7 +78,7 @@ At the end of the run, `history::Run::finish` fixes the outcome. `Summary::final
 
 The runner uses native task entries to identify fishing jobs. Six-Pond Fishing and route tests share an entry, so the host tracks the submitted `route_only` flag by native task ID and updates it when the framework accepts an override. Route tests and calibration require no fishing records.
 
-On manual stop, tasks still marked `Pending` and confirmed unsubmitted continuation segments require no journal. Totals use the run and native task IDs to match fishing jobs that ran and deduplicate sessions across game days. Incomplete submission evidence or missing final records for a fishing job that ran suppress the totals.
+On manual stop, tasks still marked `Pending` require no journal. If a reservation check or the final check under the instance lock confirms cancellation before the first native post, the runner skips the remaining segments and keeps earlier catches. A failed or uncertain submission suppresses the totals even if cleanup sees a stop signal. Totals use the run and native task IDs to match fishing jobs that ran and deduplicate sessions across game days. Incomplete submission evidence or missing final records for a fishing job that ran suppress the totals.
 
 `Runner::report` saves the run record before dispatch. `Skipped` produces no report. A task that requests application exit or a host that has closed run admission can leave a run record without a delivery entry.
 

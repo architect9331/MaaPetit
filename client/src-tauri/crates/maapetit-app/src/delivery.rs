@@ -1004,6 +1004,52 @@ mod tests {
         assert!(qq.contains("**渔获 2971** / 抛竿 3086"), "{qq}");
     }
 
+    #[tokio::test]
+    async fn continuation_reports_keep_previous_catches_only_for_proven_pre_post_cancellation() {
+        use crate::history::RunEvidence;
+        use maapetit_maa::SubmissionError::{CancelledBeforePost, Failed};
+
+        let root = tempfile::tempdir().unwrap();
+        let ledger = root.path().join("config/fishing_stats");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::File::create(ledger.join("store.lock")).unwrap();
+        for (error, stop, outcome, keep) in [
+            (CancelledBeforePost, true, Outcome::Stopped, true),
+            (Failed("native post failed".into()), false, Outcome::Failed, false),
+            (Failed("native post failed".into()), true, Outcome::Stopped, false),
+            (Failed("MXU_PRE_ACTION_CANCELLED".into()), true, Outcome::Stopped, false),
+        ] {
+            let mut evidence = RunEvidence {
+                tasks: vec![(7, TaskStatus::Succeeded)],
+                expected: 1,
+                fishing_tasks: vec![7],
+                fishing_complete: true,
+                ..Default::default()
+            };
+            evidence.record_submission_error(2, &error, stop);
+            let record = Run::new("six", Trigger::Manual).finish(Ok(&evidence));
+            assert_eq!(record.outcome, outcome);
+            assert_eq!(record.expected, 3);
+            std::fs::write(
+                ledger.join("default.json"),
+                json!({"schema_version":1, "days":{"today":{"sessions":[{
+                    "session_id":"six", "mode":"six_ponds", "status":"completed",
+                    "casts":14, "catches":12, "meta":{"maa_run_id":record.run.id(), "maa_task_id":7}
+                }]}}}).to_string(),
+            )
+            .unwrap();
+            let mut summary = Summary::final_run(&record, None);
+            summary.final_fishing_evidence(&record, &evidence);
+            let stats = summary.fishing_stats(root.path(), &json!({})).await;
+            assert_eq!(stats.as_ref().map(|s| s.counts()), keep.then_some((14, 12)));
+            let (_, body, markdown) = summary.report.as_ref().unwrap().render_delivery(
+                &chrono::Utc, Some("zh-CN"), true, true, stats.as_ref(), true,
+            );
+            assert_eq!(body.contains("渔获 12 / 抛竿 14"), keep);
+            assert_eq!(markdown.unwrap().contains("**渔获 12** / 抛竿 14"), keep);
+        }
+    }
+
     #[test]
     fn stopped_report_only_exempts_proven_unstarted_jobs() {
         use crate::history::RunEvidence;
