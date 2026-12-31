@@ -523,6 +523,7 @@ CLIENT_EMBEDDED_INPUTS = (
     "build/resource-packs/living-icons.json",
     "build/update-mirrors.json",
     "resource/data/bag_items.json",
+    "resource/data/cuisine_proficiency.json",
     "resource/data/cuisine_recipes.json",
     "resource/data/cuisine_renamed.json",
     "resource/data/diagnostic_images.json",

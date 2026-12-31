@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 
 import cv2
 import numpy as np
@@ -52,6 +53,15 @@ class BackpackRow:
     y: float
     cells: dict[int, Frame]  # column -> 64x64 picture with the disc in the middle
     centres: dict[int, tuple[int, int]]  # column -> its place on the uniform picture
+
+    # What rows are compared by. Each page is laid over all rows known so far, so every row is compared again and again.
+    @cached_property
+    def soft(self) -> dict[int, Frame]:
+        return {column: softened(cell, SOFTEN)[_DISC] for column, cell in self.cells.items()}
+
+    @cached_property
+    def numbers(self) -> dict[int, int | None]:
+        return {column: plain_number(cell) for column, cell in self.cells.items()}
 
 
 def for_neighbor(cell: Frame) -> bool:
@@ -169,12 +179,12 @@ def cell_difference(a: Frame, b: Frame) -> float:
     return float(np.abs(soft[0] - soft[1]).mean())
 
 
-def unlike(one: Frame, other: Frame) -> int:
-    """What speaks against two pictures showing one cell (``paging.Fit.against``). Stacks of one item differ by nothing
+def unlike(one: BackpackRow, other: BackpackRow, column: int) -> int:
+    """What speaks against both showing one cell in this column (``paging.Fit.against``). Stacks of one item differ by nothing
     but their numbers, nor do seedlings."""
-    if cell_difference(one, other) > SAME_CELL:
+    if float(np.abs(one.soft[column] - other.soft[column]).mean()) > SAME_CELL:
         return 1
-    numbers = plain_number(one), plain_number(other)
+    numbers = one.numbers[column], other.numbers[column]
     return 0 if None in numbers or numbers[0] == numbers[1] else 2
 
 

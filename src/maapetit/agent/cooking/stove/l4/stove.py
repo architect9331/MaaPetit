@@ -6,8 +6,8 @@ Targets are portions (份): each round is set to at most 5 on the batch bar and 
 round to what is left, so 12 portions cook as 5 + 5 + 2.
 
 Without a target and with 今日熟练度已满时停止 on, a dish is cooked to fill the day's proficiency:
-5 portions, then 1 a round until the game says it is full (``fills_day``). A portion that turns
-out 奇怪的料理 or a 奇迹盛宴 does not count toward the day, so 5 may not be enough.
+the daily portions for its quality, then up to five singles (a strange dish or miracle feast
+does not count). With no known threshold, make singles until the game says it is full.
 """
 
 from __future__ import annotations

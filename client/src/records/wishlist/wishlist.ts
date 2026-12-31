@@ -1,5 +1,5 @@
 /** 愿望单里记什么，和照着它算的：按怎么获得分组，合计材料和价钱 */
-import type { LivingCatalog, LivingItem } from '@/catalog/livingCatalog';
+import { LIVING_CHANNELS, UNKNOWN_WAY, livingSourceGroups, type LivingCatalog, type LivingItem } from '@/catalog/livingCatalog';
 
 export interface Wish {
   /** 想要几件，1～999 */
@@ -66,13 +66,55 @@ export function wishMaterials(catalog: LivingCatalog, rows: readonly WishRow[]):
   return [...totals].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
 }
 
-/** 一段一共要花多少，每种货币（中文名）一笔；自己做的不花钱，资料里没有价格的不算 */
-export function wishPrices(section: WishSection, rows: readonly WishRow[]): { currency: string; amount: number }[] {
-  if (section === 'craft') return [];
+type WishGroups = Record<WishSection, WishRow[]>;
+export interface WishPrice { currency: string; amount: number }
+
+export function wishPrice(section: WishSection, { item, count }: WishRow): WishPrice | null {
+  if (section === 'craft') return null;
+  const currency = section === 'glenn' ? COINS : item.currency;
+  const each = section === 'glenn' ? item.glenn : item.price;
+  return currency && each !== undefined ? { currency, amount: each * count } : null;
+}
+
+// 每个来源各算各的，即使两个商店都收碎钱也不合并。
+export function wishPrices(section: WishSection, rows: readonly WishRow[]): WishPrice[] {
   const totals = new Map<string, number>();
-  for (const { item, count } of rows) {
-    const [currency, each] = section === 'glenn' ? [COINS, item.glenn] : [item.currency, item.price];
-    if (currency && each !== undefined) totals.set(currency, (totals.get(currency) ?? 0) + each * count);
+  for (const row of rows) {
+    const price = wishPrice(section, row);
+    if (price) totals.set(price.currency, (totals.get(price.currency) ?? 0) + price.amount);
   }
   return [...totals].map(([currency, amount]) => ({ currency, amount }));
+}
+
+interface WishGroup {
+  section: WishSection;
+  source: string;
+  rows: WishRow[];
+  subtotals: WishPrice[];
+}
+
+export function wishGroups(catalog: LivingCatalog, groups: WishGroups): WishGroup[] {
+  const sourceOf = livingSourceGroups(catalog);
+  const bySource = new Map<string, WishRow[]>();
+  for (const row of groups.other) {
+    const source = sourceOf(row.item);
+    if (!bySource.has(source)) bySource.set(source, []);
+    bySource.get(source)!.push(row);
+  }
+  const result: WishGroup[] = [];
+  const add = (section: WishSection, source: string, rows: WishRow[]) => {
+    if (rows.length) result.push({ section, source, rows, subtotals: wishPrices(section, rows) });
+  };
+  add('craft', 'craft', groups.craft);
+  add('glenn', 'glenn', groups.glenn);
+  for (const source of LIVING_CHANNELS) {
+    add('other', source, bySource.get(source) ?? []);
+    bySource.delete(source);
+  }
+  for (const [source, rows] of bySource) {
+    if (source !== 'other' && source !== UNKNOWN_WAY) add('other', source, rows);
+  }
+  add('other', 'other', bySource.get('other') ?? []);
+  add('other', UNKNOWN_WAY, bySource.get(UNKNOWN_WAY) ?? []);
+  return result;
 }

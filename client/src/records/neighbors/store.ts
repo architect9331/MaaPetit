@@ -1,1 +1,1 @@
-export { useNeighborRecord } from './neighborRecordStore';
+export { markPreferenceFound, useNeighborRecord } from './neighborRecordStore';

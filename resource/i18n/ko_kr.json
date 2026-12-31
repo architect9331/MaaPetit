@@ -468,6 +468,8 @@
   "option.AutoCook_MaxQuality.case.blue": "파란색 이하(기본값)",
   "option.AutoCook_MaxQuality.case.purple": "보라색 이하",
   "option.AutoCook_MaxQuality.case.gold": "금색 이하",
+  "option.AutoCook_StopWhenFull.label": "오늘의 숙련도가 가득 차면 중지",
+  "option.AutoCook_StopWhenFull.description": "숙련도가 가득 차면 다음 요리로 넘어갑니다. 수량이 무제한이면 일반 요리는 5인분, 금색 요리는 3인분을 먼저 만들고 부족하면 1인분씩 최대 5인분을 추가합니다. 보라색 요리는 처음부터 1인분씩 만듭니다.",
   "option.AutoCook_MaxBatch.label": "매 회차 최대 수량(5개) 자동 설정",
   "option.AutoCook_MaxBatch.description": "기본 켜짐. 매 회차 현재 재료로 만들 수 있는 최대 수량(최대 5개)으로 자동 조정합니다. 끄면 게임 화면에 표시된 수량을 그대로 사용합니다. '보라 이하' 선택 시 금색 재료 혼입 위험을 줄이려면 이 옵션을 끄고 게임에서 1개를 선택하세요.",
   "option.AutoCook_MiracleFeastScreenshot.label": "기적의 만찬 자동 스크린샷",

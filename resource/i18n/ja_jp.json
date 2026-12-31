@@ -468,6 +468,8 @@
   "option.AutoCook_MaxQuality.case.blue": "青以下（標準）",
   "option.AutoCook_MaxQuality.case.purple": "紫以下",
   "option.AutoCook_MaxQuality.case.gold": "金以下",
+  "option.AutoCook_StopWhenFull.label": "本日の熟練度が上限に達したら停止",
+  "option.AutoCook_StopWhenFull.description": "上限に達したら次の料理へ進みます。数量無制限の場合、通常は 5 人前、金色は 3 人前から始め、足りなければ 1 人前ずつ最大 5 人前追加します。紫色は最初から 1 人前ずつ作ります。",
   "option.AutoCook_MaxBatch.label": "毎ラウンド最大数量（5 個）に設定",
   "option.AutoCook_MaxBatch.description": "標準オン。毎ラウンド現在の食材で作れる最大数（上限 5 個）に自動調整します。オフにするとゲーム画面の現在数をそのまま使います。「紫以下」選択時に金食材の混入リスクを抑えたい場合は、オフにしてゲーム側で 1 個を選択してください。",
   "option.AutoCook_MiracleFeastScreenshot.label": "奇跡の饗宴を自動スクリーンショット",

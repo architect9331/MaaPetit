@@ -96,7 +96,8 @@ def laid_over(before: Frame, after: Frame) -> list[Fit]:
     width, looks = before.shape[1], dict[int, list[float]]()
     reach = width - round(2 * FACE_PITCH)
     for by in range(-reach, reach + 1):
-        off = np.abs(before[:, max(0, by):width + min(0, by)] - after[:, max(0, -by):width - max(0, by)]).mean(axis=(0, 2))
+        off = cv2.absdiff(before[:, max(0, by):width + min(0, by)], after[:, max(0, -by):width - max(0, by)])
+        off = cv2.reduce(off, 0, cv2.REDUCE_AVG).mean(axis=(0, 2))
         looks[by] = [float(face.mean()) for face in np.array_split(off, round(off.size / FACE_PITCH))]
     unlike = {by: sorted(each)[max(1, (len(each) - 1) // 2)] for by, each in looks.items()}
     near = range(-round(FACE_PITCH / 4), round(FACE_PITCH / 4) + 1)

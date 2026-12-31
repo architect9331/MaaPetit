@@ -48,6 +48,7 @@ from maapetit.agent.stats_accounts import compute_uid_ocr_roi
 from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.vision import read_image
 from maapetit.agent.zh_text import normalize_zh_ocr
+from tests.blank import blank
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = "0123456789abcdef" * 2
@@ -55,6 +56,7 @@ VIEWS = [(1920, 1080), (2560, 1600), (3440, 1440)]
 FIRST_ROW = 101
 LAST_ROW = 608  # where the last row comes to rest in the game, on a 720 px high picture
 FAR = np.hypot(*np.mgrid[-32:32, -32:32])
+EARS = np.mgrid[-32:32, -32:32][0] < 0  # those of an outfit for neighbors stand on the upper half of its disc
 UID_ROI = compute_uid_ocr_roi((720, 1280))
 PANEL_PAGES = ("bag", "sell", "gift")
 SORT_BUTTON = (840, 625, 360, 95)  # at the foot of the panel, and of the album
@@ -112,7 +114,7 @@ def draw_cell(seed: int, count: int = 1, moment: int = 0, stars: int = 0, eared:
     if count > 1:
         digits = str(count)
         for digit, x in zip(digits, (19.5,) if len(digits) == 1 else (14.5, 21.8)):
-            glyph = cv2.warpAffine(item_cell._GLYPHS[digit], np.float32([[1, 0, x % 1 + 2], [0, 1, 2.5]]), (14, 18),
+            glyph = cv2.warpAffine(item_cell.DIGIT_TEMPLATES[digit], np.float32([[1, 0, x % 1 + 2], [0, 1, 2.5]]), (14, 18),
                                    borderValue=15)
             left, top = 32 + int(x) - 6, 32 + 8
             area = cell[top:top + 18, left:left + 14]
@@ -182,6 +184,7 @@ class Bag:
         self.uids: list[str] = []  # what the UID on the main screen reads as, look by look; the last one stays
         self.card_says = lambda seed: (name(seed), "摆件·其他")
         self._cells = {pair: draw_cell(*pair) for items in tabs.values() for pair in items}
+        self._shown = {pair: (FAR < 31) | (np.array(pair[4:5]).any() & EARS) for pair in self._cells}  # the part of the cell that covers the panel
 
     # ── the picture ─────────────────────────────────────────────────────
     def _end(self) -> float:
@@ -190,7 +193,7 @@ class Bag:
 
     def capture(self):
         width, height = self.size
-        image = np.full((height, width, 3), (90, 140, 120), np.uint8)
+        image = blank(height, width, (90, 140, 120))
         if self.page in PANEL_PAGES:
             left = width - 1280 + 870
             image[:, left:] = bag_grid.PANEL
@@ -200,8 +203,7 @@ class Bag:
                     continue
                 x = round(bag_grid.column_x(index % 4, y, (height, width)))
                 area = image[round(y) - 32:round(y) + 32, x - 32:x + 32]
-                shown = (FAR < 31) | (np.array(pair[4:5]).any() & (np.mgrid[-32:32, -32:32][0] < 0))
-                area[shown] = self._cells[pair][shown]
+                area[self._shown[pair]] = self._cells[pair][self._shown[pair]]
                 if index == self.selected:
                     if any(pair[4:5]):
                         eared_ring(image, x, round(y))
@@ -1246,7 +1248,7 @@ def test_goods_take_their_icons_from_the_pack_too(tmp_path):
 def test_the_goods_with_an_icon_in_the_pack_are_those_the_program_has_no_picture_of():
     load = lambda file: json.loads((ROOT / "client/src/data" / file).read_text(encoding="utf-8"))
     goods_icons, all_icons = load("bagWikiIcons.json"), load("aggregatorWikiIcons.json")
-    listed = {name for _, name, _, _ in item_lists._listed_items(item_lists.BAG_LIST)}
+    listed = {name for _, name, _, _ in item_lists.listed_items(item_lists.BAG_LIST)}
     drawn = {*icon_atlas(DISH_ATLAS).names, *icon_atlas(INGREDIENT_ATLAS).names}
     assert set(goods_icons) <= listed - drawn
     assert all(all_icons.get(name, path) == path for name, path in goods_icons.items())

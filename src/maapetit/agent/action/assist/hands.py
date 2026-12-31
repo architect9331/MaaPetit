@@ -31,6 +31,8 @@ class Hands(Runtime):
     def __init__(self, context) -> None:
         super().__init__(context)
         self._last_frame_size_error: str | None = None
+        self._keep_original = False
+        self._original: Frame | None = None
         self._tab: dict[float, Frame] | None = None  # the picture of the `Tab` badge, by the scale of the window
         self.fishing_vision: FishingVision | None = None  # while a fish is waited for, this one looks for the badge
 
@@ -64,9 +66,18 @@ class Hands(Runtime):
                 return True
             wall_time.sleep(min(0.05, remaining))
 
+    def keep_original(self) -> None:
+        """Also offer the same capture before resizing, for overlays anchored to the game window."""
+        self._keep_original = True
+
+    @property
+    def original(self) -> Frame | None:
+        return self._original
+
     def take_picture(self) -> Frame | None:
         """None when it could not be taken. A window of a shape that nobody knows is said once, and does not end the assist."""
         self.frame_viewport = None
+        self._original = None
         job = self.controller.post_screencap()
         job.wait()
         if not job.succeeded:
@@ -86,6 +97,8 @@ class Hands(Runtime):
         self.frame_viewport = viewport
         session = active_session()
         self._viewport_generation = session.generation if session is not None else None
+        if self._keep_original:
+            self._original = frame
         return viewport.normalize(frame)
 
     def tab_hud_visible(self, frame: Frame) -> bool | None:

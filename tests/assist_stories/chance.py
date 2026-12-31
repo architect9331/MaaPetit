@@ -21,7 +21,7 @@ from tests.assist_stories.screens import Screen, Talk
 
 SWITCHES = (
     "Dialogue", "PlanetGift", "Pickup", "Fishing", "AutoEat", "AutoJump", "AutoSprint", "AutoCatch", "AutoBug", "Rhythm", "Cooking", "Crafting",
-    "Footprints", "Encyclopedia", "HarvestStats", "FertilizerReminder",
+    "Footprints", "Encyclopedia", "HarvestStats", "FertilizerReminder", "ItemLabels", "FlowerPairs",
 )
 PAIRS = tuple(combinations(SWITCHES, 2))
 BLINKS = 100_000

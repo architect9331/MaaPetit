@@ -54,7 +54,7 @@ const elements = () => dom.document.body.elements() as WorkbenchElement[];
 const attribute = (name: string) => elements().find((element) => element.getAttribute(name) !== null);
 const rows = () => elements().filter((element) => element.tagName.toLowerCase() === 'li').map((element) => element.textContent);
 const peek = (name: string) => React.createElement(GiftTagPeek, {
-  tag: { name }, neighborId: 'manna', label: (text: string) => text, living, opener: () => undefined, onClose: vi.fn(),
+  tag: { name, kind: 'tag', reaction: 'like' }, found: 'unknown', onToggleFound: undefined, neighborId: 'manna', label: (text: string) => text, living, opener: () => undefined, onClose: vi.fn(),
 });
 const open = async (name: string, inventory: Inventory | null) => {
   useBackpack.setState({ record: inventory && readRecord({ inventory }) });
@@ -65,6 +65,80 @@ const open = async (name: string, inventory: Inventory | null) => {
 };
 
 describe('the item list of a gift tag', () => {
+  it('shows both sides of a tested overlap without claiming a guaranteed unlock', async () => {
+    const ids = await loadBackpackItemIds();
+    const inventory = afterScans({ furniture: { [ids.get('蓝色拼花瓷浴缸')!]: 1 } });
+    useBackpack.setState({ record: readRecord({ inventory }) });
+    const show = async (tag: string, found: 'locked' | 'found' | 'unknown') => React.act(async () => {
+      root.render(React.createElement(GiftTagPeek, { ...peek(tag).props, neighborId: 'heyu', found }));
+      await loadBackpackItemIds();
+    });
+    const row = (name: string) => rows().find(text => text.startsWith(name))!;
+    for (const state of ['locked', 'found', 'unknown'] as const) {
+      await show('浴缸', state);
+      expect(rows()[0]).toContain('不知寒梅浴桶handbook.giftAlsoMatches(name=白色)*');
+      expect(rows()[1]).toBe('蓝色拼花瓷浴缸handbook.giftObservedOther(name=白色)*×1');
+      expect(rows()[2]).toBe('沐芒浴缸handbook.giftObservedOther(name=白色)*');
+      expect(attribute('data-gift-unlock-note')?.textContent).toContain('handbook.giftObservedNote');
+    }
+    await show('白色', 'found');
+    expect(row('蓝色拼花瓷浴缸')).toContain('handbook.giftObservedHere*handbook.giftAlsoMatches(name=浴缸)');
+    expect(row('沐芒浴缸')).not.toContain('handbook.giftCanUnlock');
+  });
+
+  it('keeps a locked tag without competing matches free of the asterisk note', async () => {
+    await React.act(async () => {
+      root.render(React.createElement(GiftTagPeek, {
+        ...peek('肥料袋').props, neighborId: 'yunguo', found: 'locked',
+      }));
+      await loadBackpackItemIds();
+    });
+    expect(attribute('data-gift-unlock')?.getAttribute('data-gift-unlock')).toBe('clear');
+    expect(attribute('data-gift-unlock-note')).toBeUndefined();
+  });
+
+  it('keeps the same unlock conditions and competing matches in every discovery state', async () => {
+    const render = (found: 'locked' | 'found' | 'unknown') => React.act(async () => {
+      root.render(React.createElement(GiftTagPeek, {
+        ...peek('绿色').props, neighborId: 'yunguo', found,
+      }));
+      await loadBackpackItemIds();
+    });
+    const ids = await loadBackpackItemIds();
+    const inventory = afterScans({ furniture: { [ids.get('听丰年竹椅')!]: 2, [ids.get('小菇草地灯')!]: 1 } });
+    useBackpack.setState({ record: readRecord({ inventory }) });
+    await render('locked');
+    const heading = () => elements().find(el => el.tagName.toLowerCase() === 'p')?.textContent;
+    const grids = () => elements().filter(el => el.tagName.toLowerCase() === 'ul').map(el => el.className);
+    const lockedTitle = heading();
+    const lockedGrids = grids();
+    expect(lockedTitle).toContain('云果');
+    expect(lockedGrids.length).toBeGreaterThan(0);
+    const row = (name: string) => rows().find(text => text.startsWith(name));
+    expect(row('青白条纹木沙发')).toContain('handbook.giftCanUnlock');
+    expect(row('听丰年竹椅')).toContain('handbook.giftAlsoMatches(name=竹制)*');
+    expect(row('小菇草地灯')).toContain('handbook.giftBlockedBy(name=塑料)');
+    expect(row('小菇草地灯')).not.toContain('*');
+    expect(attribute('data-gift-unlock-note')).toBeDefined();
+    const list = giftTagItems('绿色', living, 'yunguo')!;
+    for (const name of [...list.refused, ...list.unsure]) expect(row(name)).not.toContain('handbook.gift');
+    const lockedRows = rows();
+    const index = (name: string) => lockedRows.indexOf(row(name)!);
+    expect(index('青白条纹木沙发')).toBeLessThan(index('听丰年竹椅'));
+    expect(index('听丰年竹椅')).toBeLessThan(index('小菇草地灯'));
+    expect(row('听丰年竹椅')).toContain('×2');
+    expect(row('小菇草地灯')).toContain('×1');
+    for (const state of ['found', 'unknown'] as const) {
+      await render(state);
+      expect(heading()).toBe(lockedTitle);
+      expect(grids()).toEqual(lockedGrids);
+      expect(rows()).toEqual(lockedRows);
+      expect(attribute('data-gift-unlock-note')).toBeDefined();
+      expect(Boolean(attribute('data-gift-conditional'))).toBe(state === 'unknown');
+      expect(rows()).toHaveLength(giftTagCount(list));
+    }
+  });
+
   it('has an id for every item it can list, so that none stays without a count', async () => {
     const ids = await loadBackpackItemIds();
     const names = new Set(neighbors.flatMap((neighbor) => Object.values(neighbor.gifts).flat())
@@ -95,8 +169,9 @@ describe('the item list of a gift tag', () => {
     // An outfit of the player's own is no gift; the version for neighbors is.
     expect(before.items).toContain('粉白波点吊带');
     await open('白色', afterScans({ furniture: { [bench]: 26 }, clothing: { [top]: 1, [neighborVersionId(shirt)]: 2 } }, { [white]: [51] }));
-    expect(rows().slice(0, 2)).toEqual(['布艺小方凳×26', '学院白衬衣×2']);
-    expect(rows()[before.items.length]).toBe('白百合×51'); // the first of the flowers guessed by colour
+    expect(rows().slice(0, 2)).toEqual(['布艺小方凳handbook.giftCanUnlock×26', '学院白衬衣handbook.giftCanUnlock×2']);
+    const firstUncertain = rows().findIndex(row => !row.includes('handbook.giftCanUnlock'));
+    expect(rows()[firstUncertain]).toBe('白百合handbook.giftMayUnlock×51');
     expect(rows()).toHaveLength(giftTagCount(before));
     expect(rows().filter((row) => row.includes('×'))).toHaveLength(3);
   });
@@ -120,15 +195,17 @@ describe('the item list of a gift tag', () => {
     const ids = await loadBackpackItemIds();
     const [first, second] = giftTagItems('水生生物')!.items;
     await open('水生生物', partlyKnown({ [ids.get(first)!]: [{ unread: true }], [ids.get(second)!]: [{ old: 4 }] }));
-    expect(rows().slice(0, 2)).toEqual([`${first}×?`, `${second}×4`]);
+    expect(rows()[0]).toBe(`${first}×?`);
+    expect(rows()).toContain(`${second}×4`);
     const tips = elements().filter((element) => element.getAttribute('data-bag-count') !== null)
       .map((element) => element.getAttribute('aria-label'));
     expect(tips).toEqual(['bag.inBag', 'bag.countOld(count=4)']);
   });
 
-  it('lists them without any count before the first scan', async () => {
+  it('lists by ascending sale price without any count before the first scan', async () => {
     await open('水生生物', partlyKnown());
-    expect(rows()).toEqual([...giftTagItems('水生生物')!.items]);
+    const bySale = [...giftTagItems('水生生物')!.items].sort((a, b) => giftItem(a)!.price! - giftItem(b)!.price!);
+    expect(rows()).toEqual(bySale);
   });
 });
 

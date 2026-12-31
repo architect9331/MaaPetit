@@ -104,6 +104,15 @@ def _parsed(source: str) -> ast.Module:
     return ast.parse(source)
 
 
+# Each rule is asked of many trees that differ in a file or two. So what the text of a module alone says is worked out once.
+@cache
+def _import_lines(source: str, loaded: bool) -> list[ast.Import | ast.ImportFrom]:
+    """``loaded``: without those that only a type hint needs."""
+    for_types = {id(part) for node in ast.walk(_parsed(source)) if loaded and isinstance(node, ast.If) and ast.unparse(node.test).endswith("TYPE_CHECKING")
+                 for line in node.body for part in ast.walk(line)}
+    return [node for node in ast.walk(_parsed(source)) if isinstance(node, (ast.Import, ast.ImportFrom)) and id(node) not in for_types]
+
+
 class Tree:
     """The modules of the program: the source of each file. One of the agent is named from ``agent`` on
     (``cooking/stove/l2/stove.py``), any other from ``src`` on (``maapetit/mcp/server.py``)."""
@@ -136,7 +145,7 @@ class Tree:
         """The modules that a file imports. ``loaded``: without those that only a type hint needs, and that never come along."""
         if (file, loaded) not in self._imports:
             package = (file if file.startswith("maapetit/") else f"maapetit/agent/{file}").rpartition("/")[0].replace("/", ".")
-            self._imports[file, loaded] = self.modules(_parsed(self.sources[file]), package, loaded=loaded)
+            self._imports[file, loaded] = self.modules(self.sources[file], package, loaded=loaded)
         return self._imports[file, loaded]
 
     def reaches(self, file: str) -> dict[str, tuple[str, ...]]:
@@ -158,18 +167,14 @@ class Tree:
         way = self.reaches(file)[name]
         return f"{file} uses {way[-1]}" + (f" ({' → '.join(way)})" if len(way) > 2 else "")
 
-    def modules(self, tree: ast.AST, package: str, *, loaded: bool = False) -> set[str]:
+    def modules(self, source: str, package: str, *, loaded: bool = False) -> set[str]:
         """The modules that a module of ``package`` imports: ``from a import b`` gives ``a.b`` when that is a module,
         else ``a``."""
         names: set[str] = set()
-        for_types = {id(part) for node in ast.walk(tree) if loaded and isinstance(node, ast.If) and ast.unparse(node.test).endswith("TYPE_CHECKING")
-                     for line in node.body for part in ast.walk(line)}
-        for node in ast.walk(tree):
-            if id(node) in for_types:
-                continue
+        for node in _import_lines(source, loaded):
             if isinstance(node, ast.Import):
                 names.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
+            else:
                 module = _from_module(node, package)
                 names.update(name if self.file(name := f"{module}.{alias.name}") else module for alias in node.names)
         return names
@@ -389,6 +394,11 @@ def no_layer_loses_a_stop(tree: Tree) -> list[str]:
 type Does = Callable[[Tree, str], bool]
 
 
+def by_its_text(says: Callable[[str], bool]) -> Does:
+    known = cache(says)
+    return lambda tree, file: known(tree.sources[file])
+
+
 @cache
 def _nodes(source: str) -> list[ast.AST]:
     """All of a module but its docstrings."""
@@ -414,11 +424,11 @@ def imports(*names: str) -> Does:
 
 
 def calls(*functions: str) -> Does:
-    return lambda tree, file: any(isinstance(node, ast.Call) and _called(node) in functions for node in _nodes(tree.sources[file]))
+    return by_its_text(lambda source: any(isinstance(node, ast.Call) and _called(node) in functions for node in _nodes(source)))
 
 
 def names(text: str) -> Does:
-    return lambda tree, file: any(_text(node).startswith(text) for node in _nodes(tree.sources[file]))
+    return by_its_text(lambda source: any(_text(node).startswith(text) for node in _nodes(source)))
 
 
 PATHS = {"Path", "joinpath", "join", "open", "read_json", "write_json"}
@@ -426,22 +436,21 @@ PATHS = {"Path", "joinpath", "join", "open", "read_json", "write_json"}
 
 def opens_below(folder: str) -> Does:
     """Puts a path together with it, or opens one."""
-    def does(tree: Tree, file: str) -> bool:
-        pieces = [piece for node in _nodes(tree.sources[file])
+    def does(source: str) -> bool:
+        pieces = [piece for node in _nodes(source)
                   for piece in ([node.left, node.right] if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
                                 else node.args if isinstance(node, ast.Call) and _called(node) in PATHS else ())]
         return any(folder in _text(piece).split("/") for piece in pieces)
-    return does
+    return by_its_text(does)
 
 
 def reads(key: str, *of: str) -> Does:
     """Takes ``key`` out of something, in a module that has one of the modules ``of`` to get it from."""
-    def does(tree: Tree, file: str) -> bool:
-        return (not of or imports(*of)(tree, file)) and any(
-            isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and _text(node.slice) == key
-            or isinstance(node, ast.Call) and _called(node) in {"get", "pop"} and bool(node.args) and _text(node.args[0]) == key
-            for node in _nodes(tree.sources[file]))
-    return does
+    takes = by_its_text(lambda source: any(
+        isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and _text(node.slice) == key
+        or isinstance(node, ast.Call) and _called(node) in {"get", "pop"} and bool(node.args) and _text(node.args[0]) == key
+        for node in _nodes(source)))
+    return lambda tree, file: (not of or imports(*of)(tree, file)) and takes(tree, file)
 
 
 SEARCHES = re.compile(r"find|search|match|wait_for|click_text|text_place|says|shows$|startswith|endswith|keyword")  # by the names of functions
@@ -450,8 +459,8 @@ SEARCHES = re.compile(r"find|search|match|wait_for|click_text|text_place|says|sh
 def looks_for(text: str) -> Does:
     """Compares it with what was read, or has it looked for: by itself, as one of some words, or in a pattern. To say it to
     the player, or to have a word for it in a table, is something else."""
-    def does(tree: Tree, file: str) -> bool:
-        nodes = _nodes(tree.sources[file])
+    def does(source: str) -> bool:
+        nodes = _nodes(source)
 
         def is_text(node: ast.AST) -> bool:
             return text in re.split(r"[|()]", _text(node))
@@ -477,16 +486,14 @@ def looks_for(text: str) -> Does:
             return isinstance(node, ast.MatchValue) and is_it(node.value)
 
         return any(map(looks, nodes))
-    return does
+    return by_its_text(does)
 
 
 def lists(*words: str) -> Does:
     """Has them all in one list of words. Whoever opens one of these looks for that one alone, and whoever passes such words by has
     others."""
-    def does(tree: Tree, file: str) -> bool:
-        return any(isinstance(node, (ast.Tuple, ast.List, ast.Set)) and {*words} <= {_text(one) for one in node.elts}
-                   for node in _nodes(tree.sources[file]))
-    return does
+    return by_its_text(lambda source: any(isinstance(node, (ast.Tuple, ast.List, ast.Set)) and {*words} <= {_text(one) for one in node.elts}
+                                          for node in _nodes(source)))
 
 
 class Owner(NamedTuple):
@@ -609,7 +616,8 @@ SIDE_BY_SIDE = {"cooking/dish": (("make", "own_page"),  # a place where dishes a
                                  "cooking/dish/ when it is about what is asked for and what became of it")}
 
 
-def _has(source: str, asked: Sequence[str]) -> bool:
+@cache
+def _has(source: str, asked: tuple[str, ...]) -> bool:
     """A class in there has all of these, as a method or a field."""
     def has(node: ast.ClassDef) -> set[str]:
         return {ast.unparse(target) for line in node.body for target in (line.targets if isinstance(line, ast.Assign) else [line.target] if isinstance(line, ast.AnnAssign) else ())
@@ -658,12 +666,22 @@ RULES = (*STOPS, *ADVISES)
 
 PROGRAM = Tree({path.relative_to(ROOT / "src").as_posix().removeprefix("maapetit/agent/"): path.read_text(encoding="utf-8")
                 for path in (ROOT / "src" / "maapetit").rglob("*.py")})
-# The same modules with nothing in them but what a rule asks for, and without those that lie in a wrong place, so that one more
-# is all there is to see.
-MISPLACED = {problem.split(maxsplit=1)[0].strip(":") for problem in new_modules_go_to_their_package(PROGRAM)}
-EMPTY = Tree({file: "\n".join(["from maapetit.agent.layers.l1 import BasicOps"] * ("/l2/" in file)
-                               + [f"class Way:\n    {' = '.join(asked)} = None" for asked, _ in SIDE_BY_SIDE.values() if _has(source, asked)])
-              for file, source in PROGRAM.sources.items() if file not in MISPLACED})
+class _Bare(Tree):
+    """The same modules with nothing in them but what a rule asks for, and without those that lie in a wrong place, so that one more is all there is to
+    see. They are put together when a test first asks for them: every worker loads this file, and few of them run its tests."""
+
+    def __init__(self):
+        self._imports, self._reached = {}, {}
+
+    @cached_property
+    def sources(self) -> dict[str, str]:
+        misplaced = {problem.split(maxsplit=1)[0].strip(":") for problem in new_modules_go_to_their_package(PROGRAM)}
+        return {file: "\n".join(["from maapetit.agent.layers.l1 import BasicOps"] * ("/l2/" in file)
+                                 + [f"class Way:\n    {' = '.join(asked)} = None" for asked, _ in SIDE_BY_SIDE.values() if _has(source, asked)])
+                for file, source in PROGRAM.sources.items() if file not in misplaced}
+
+
+EMPTY = _Bare()
 
 
 @pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.__name__)
@@ -1156,8 +1174,9 @@ def test_the_tests_of_the_packages_do_not_need_the_old_ones(capfd):
     found, seen = [], 0
     for path in (ROOT / "tests").rglob("*.py"):
         name = ".".join(path.relative_to(ROOT).with_suffix("").parts)
-        imports = PROGRAM.modules(ast.parse(path.read_text(encoding="utf-8")), name.rpartition(".")[0])
-        imports |= {f"{node.module}.{alias.name}" for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        source = path.read_text(encoding="utf-8")
+        imports = PROGRAM.modules(source, name.rpartition(".")[0])
+        imports |= {f"{node.module}.{alias.name}" for node in _import_lines(source, False)
                     if isinstance(node, ast.ImportFrom) and node.module == "tests" for alias in node.names}
         if name not in OLD_TESTS and any(PROGRAM.part(module)[0] in ("layers", *PROGRAM.features) for module in imports):
             seen += 1

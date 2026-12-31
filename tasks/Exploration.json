@@ -507,6 +507,66 @@
         }
       ]
     },
+    "AssistItemLabels": {
+      "type": "switch",
+      "label": "$option.AssistItemLabels.label",
+      "description": "$option.AssistItemLabels.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_Assist_ItemLabels": {
+              "custom_action_param": {
+                "value": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_Assist_ItemLabels": {
+              "custom_action_param": {
+                "value": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AssistFlowerPairs": {
+      "type": "switch",
+      "label": "$option.AssistFlowerPairs.label",
+      "description": "$option.AssistFlowerPairs.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_Assist_FlowerPairs": {
+              "custom_action_param": {
+                "value": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_Assist_FlowerPairs": {
+              "custom_action_param": {
+                "value": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "AssistHarvestStats": {
       "type": "switch",
       "label": "$option.AssistHarvestStats.label",

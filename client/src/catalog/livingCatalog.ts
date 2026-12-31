@@ -84,6 +84,28 @@ export function livingWays(item: LivingItem): string[] {
   return ways.length ? ways : [UNKNOWN_WAY];
 }
 
+export const LIVING_CHANNELS = ['络米电视购', '星海唤舟', '星空街市'] as const;
+
+/** 只按图鉴确定制作、格连商店以外的来源。多个来源按首项归类，常用渠道、标价的商店和来源未知各自单列。 */
+export function livingSourceGroups(catalog: LivingCatalog) {
+  const channel = (item: LivingItem) => {
+    const [first] = livingWays(item);
+    return LIVING_CHANNELS.find(name => first.startsWith(name)) ?? first;
+  };
+  const items = catalog.items.filter(item => !item.craft && item.glenn === undefined);
+  const separate = new Set<string>([...LIVING_CHANNELS, UNKNOWN_WAY]);
+  for (const item of items) {
+    if (item.currency && item.price !== undefined) separate.add(channel(item));
+  }
+  for (const [source, count] of countLiving(items, item => [channel(item)])) {
+    if (count >= 5) separate.add(source);
+  }
+  return (item: LivingItem) => {
+    const source = channel(item);
+    return separate.has(source) ? source : 'other';
+  };
+}
+
 /** 玩家整理、还没经官方核实的创想礼盒来源：名字就是游戏里的礼盒名，可以拿去聚合站搜 */
 const GIFT_BOX_WAY = /^(?:塔法|禾夏)创想礼盒·[一二三]$/;
 

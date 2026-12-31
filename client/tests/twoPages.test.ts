@@ -30,7 +30,7 @@ async function open() {
   vi.stubGlobal('window', new EventTarget());
   const [shopping, prices, aggregator] = await Promise.all([import('@/records/shoppingList/store'), import('@/records/priceAlerts/store'), import('@/records/aggregator/store')]);
   const [plans, queue, options, corrections, albumMarks, flowers, flowerPlan, flowerJournal, cropNotes] = await Promise.all([
-    import('@/records/cookingPlan/cookingAutoCookPlanStore'), import('@/records/craftQueue/craftQueueStore'), import('@/records/giftPlan/giftPlanOptionsStore'),
+    import('@/records/cookingPlan/cookingAutoCookPlanStore'), import('@/records/craftQueue/store'), import('@/records/giftPlan/giftPlanOptionsStore'),
     import('@/records/album/albumCorrectionsStore'), import('@/records/album/albumMarksStore'), import('@/records/flowerInventory/store'),
     import('@/records/flowerPlan/store'), import('@/records/flowerJournal/store'), import('@/records/cropNotes/store'),
   ]);
@@ -38,6 +38,7 @@ async function open() {
     ...options, ...corrections, ...albumMarks, ...shopping, ...prices, ...aggregator,
     // The dialog of the identities, opened now
     opened: aggregator.savedIdentities(),
+    editCraftPreset: queue.editCraftPreset,
     crafts: queue.useCraftQueueStore.getState(), cook: plans.useAutoCookPlanStore.getState(), explore: plans.useExplorePlanStore.getState(),
     flowers: flowers.useFlowerInventory.getState(), garden: flowerPlan.useFlowerPlanStore.getState(), journal: flowerJournal.useFlowerJournal.getState(),
     crops: cropNotes.useCropNotes.getState(),
@@ -64,7 +65,20 @@ const observed = (day: string): Observation => ({
 
 /** By key: what was kept, and `beside` it under other keys, what one page and then the other does, and what of it has to be there in the end */
 const CHANGES: Record<string, { says: string; kept?: unknown; beside?: Record<string, unknown>; one: Change; other: Change; both: (saved: never) => [saved: unknown, both: unknown] }[]> = {
+  'maapetit-craft-presets-v1': [
+    { says: 'each saves a different preset', one: ({ editCraftPreset }) => editCraftPreset('a', null, queued.entries),
+      other: ({ editCraftPreset }) => editCraftPreset('b', null, [{ id: LAMP, count: 3 }]),
+      both: (saved) => [saved, { a: queued.entries, b: [{ id: LAMP, count: 3 }] }] },
+    { says: 'one updates a preset while the other is confirming its deletion', kept: { a: queued.entries },
+      one: ({ editCraftPreset }) => editCraftPreset('a', queued.entries, [{ id: BED, count: 4 }]),
+      other: ({ editCraftPreset }) => editCraftPreset('a', queued.entries, null),
+      both: (saved) => [saved, { a: [{ id: BED, count: 4 }] }] },
+  ],
   'maapetit-craft-queue-v1': [
+    { says: 'a stale import cannot replace a queue changed in another window', kept: queued,
+      one: ({ crafts }) => crafts.atLeast([{ id: LAMP, count: 3 }]),
+      other: ({ crafts }) => crafts.importBatch(queued.entries, [{ id: CHAIR, count: 7 }], true),
+      both: ({ entries }: typeof queued) => [entries, [...queued.entries, { id: LAMP, count: 3 }]] },
     { says: 'one adds a piece, one sets another count', kept: queued, one: ({ crafts }) => crafts.atLeast([{ id: LAMP, count: 3 }]), other: ({ crafts }) => crafts.setCount(CHAIR, 5),
       both: ({ entries }: typeof queued) => [entries, [{ id: CHAIR, count: 5 }, { id: BED, count: 1 }, { id: LAMP, count: 3 }]] },
     { says: 'one takes a piece out, one moves it', kept: queued, one: ({ crafts }) => crafts.remove(BED), other: ({ crafts }) => crafts.move(BED, -1), both: ({ entries }: typeof queued) => [entries, [{ id: CHAIR, count: 2 }]] },

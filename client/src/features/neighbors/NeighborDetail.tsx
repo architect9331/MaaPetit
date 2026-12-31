@@ -1,22 +1,19 @@
-import { useState } from 'react';
+import { useGiftPreferences } from './useGiftPreferences';
 import { useTranslation } from 'react-i18next';
 import { daysUntilBirthday, handbookName, hasNeighborText, neighborBondUnlock, neighborText } from '@/catalog/gameNames';
 import { recipeByName } from '@/catalog/handbookCooking';
-import { neighborById, type Gift, type neighbors } from '@/catalog/handbookNeighbors';
+import { neighborById, type neighbors } from '@/catalog/handbookNeighbors';
 import { HandbookSection, handbookControl } from '@/components/ui/HandbookUI';
 import { HandbookHero, HandbookLink } from '@/components/items/HandbookItem';
 import { isletById } from '@/catalog/handbookStarsea';
 import { DialogFrame } from '@/components/ui/DialogFrame';
 import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
-import { GiftTagPeek } from './GiftTagPeek';
 import { NeighborGifts } from './NeighborGifts';
 import type { SearchAggregator } from '@/components/items/ShopSearchButton';
 import { useLivingEntries } from './useLivingEntries';
-import type { GiftReaction } from '@/catalog/neighborGifts';
-import { lastRead } from '@/records/account';
 import { useRecordNotice } from '@/records/account/store';
 import { isMarked } from '@/records/marks';
-import { foundCount, foundState, giftKey, NEXT_FOUND, type MetNeighbors } from '@/records/neighbors';
+import { foundCount, type MetNeighbors } from '@/records/neighbors';
 import { useNeighborRecord } from '@/records/neighbors/store';
 import { RecordLine } from '@/components/items/RecordLine';
 import { useGiftPeeks } from './useGiftPeeks';
@@ -38,23 +35,15 @@ export function NeighborDetail({
   open, isPage, neighbor, known: { met, certain }, language, onSelect, onToggle, onJumpToRecipe, onJumpToStarsea, onSearchAggregator,
 }: DetailProps) {
   const { t } = useTranslation();
-  const [peekTag, setPeekTag] = useState<(Gift & { reaction: GiftReaction }) | null>(null);
   const living = useLivingEntries(open);
-  const record = useNeighborRecord(lastRead);
-  const changeRecord = useNeighborRecord((state) => state.change);
+  const { record, controls, closeTag, tagPeek } = useGiftPreferences(neighbor.id);
   const recordNotice = useRecordNotice(useNeighborRecord);
   const counted = foundCount(neighbor, record?.found[neighbor.id]);
-  /** 手动改一条喜好解锁了没有 */
-  const toggleFound = (reaction: GiftReaction, gift: Gift) => {
-    if (!record) return;
-    const next = NEXT_FOUND[foundState(record.found[neighbor.id], reaction, gift)];
-    void changeRecord({ found: { [neighbor.id]: { [reaction]: { [giftKey(gift)]: next } } } });
-  };
   const outfit = neighbor.bestieOutfit?.names['zh-CN'];
   const name = handbookName(neighbor.names, language);
   const nt = (text: string) => neighborText(text, language);
   const { itemLabel, openGift, openRecipe, openLiving, peeks } = useGiftPeeks({
-    living, language, onJumpToRecipe, onSearchAggregator, onLeave: () => setPeekTag(null),
+    living, language, onJumpToRecipe, onSearchAggregator, onLeave: closeTag,
   });
   const isZh = language.toLowerCase().startsWith('zh');
   // Player nicknames have no official non-Chinese source; show only translated ones for non-zh locales.
@@ -101,12 +90,10 @@ export function NeighborDetail({
         <NeighborGifts
           neighbor={neighbor}
           living={living}
-          found={record?.found[neighbor.id]}
           tagLabel={nt}
           itemLabel={itemLabel}
           opener={openGift}
-          onOpenTag={(reaction, tag) => setPeekTag({ ...tag, reaction })}
-          onToggle={record ? toggleFound : undefined}
+          {...controls}
         />
       </HandbookSection>
 
@@ -225,17 +212,7 @@ export function NeighborDetail({
           {detailContent}
         </DialogFrame>
       ) : detailContent}
-      <GiftTagPeek
-        tag={peekTag}
-        neighborId={neighbor.id}
-        label={itemLabel}
-        onClose={() => setPeekTag(null)}
-        living={living}
-        opener={openGift}
-        market={Boolean(onSearchAggregator)}
-        found={peekTag ? foundState(record?.found[neighbor.id], peekTag.reaction, peekTag) : 'unknown'}
-        onToggleFound={record ? () => peekTag && toggleFound(peekTag.reaction, peekTag) : undefined}
-      />
+      {tagPeek(living, itemLabel, openGift, Boolean(onSearchAggregator))}
       {peeks}
     </>
   );

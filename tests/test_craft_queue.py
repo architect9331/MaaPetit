@@ -28,6 +28,7 @@ from maapetit.agent.layers.l4 import task_report
 from maapetit.agent.shared import current_account
 from maapetit.agent.stats_accounts import compute_uid_ocr_roi
 from maapetit.agent.task_control import TaskStopped
+from tests.blank import blank
 
 SESSION = "0123456789abcdef" * 2
 UID_ROI = compute_uid_ocr_roi((720, 1280))
@@ -106,7 +107,7 @@ class Table:
 
     def picture(self) -> np.ndarray:
         width, height = self.size
-        frame = np.full((height, width, 3), PAPER, np.uint8)
+        frame = blank(height, width, PAPER)
         if self.page == "list":
             for name, x, y in self.cards():
                 top, bottom = max(92, round(y - 150)), min(height - 75, round(y + 20))

@@ -16,10 +16,11 @@ import { loadBackpack, useBackpack } from '@/records/inventory/store';
 import { useWishlistStore } from '@/records/wishlist/store';
 import type { BackpackSectionId } from '@/catalog/backpackTabs';
 import { entryOf, type Inventory } from '@/records/inventory';
+import { livingWayOptions } from '@/catalog/livingWayGroups';
 import { livingGiftReactions } from '@/catalog/giftReactions';
 import { neighbors } from '@/catalog/handbookNeighbors';
 import { countGifts, EMPTY_NEIGHBOR_GIFT_FILTER, type NeighborGiftFilter } from '@/catalog/neighborGifts';
-import { countLiving, livingItemName, livingLabel, livingWays, type LivingCatalog } from '@/catalog/livingCatalog';
+import { countLiving, livingItemName, livingLabel, type LivingCatalog } from '@/catalog/livingCatalog';
 import {
   ANY,
   DEFAULT_LIVING_FILTERS,
@@ -109,6 +110,7 @@ export function LivingHandbook({
   const oldMarks = useOldMarksNotice();
   // 读不出来时件数照以前的写，页头下面说
   const inventory = useBackpack((state) => lastRead(state)?.inventory ?? null);
+  const backpack = useBackpack(state => state.record);
   useEffect(() => {
     if (open) void loadBackpack();
   }, [open]);
@@ -175,6 +177,8 @@ export function LivingHandbook({
           catalog={catalog}
           wishes={wishlist.wishes}
           browseLabel={browseLabel}
+          inventory={backpack?.accountKey === wishlist.accountKey ? backpack.inventory : null}
+          onCraft={catalog.id === 'furniture' ? () => setTab('craft') : undefined}
           owned={owned}
           onOpen={setItemId}
           onSearchAggregator={onSearchAggregator}
@@ -237,8 +241,11 @@ function LivingBrowser({ catalog, view, onView, owned, inventory, onToggle, onMa
   const text = (value: string) => livingLabel(value, language);
 
   function change<K extends keyof LivingFilters>(key: K, value: LivingFilters[K]) {
-    // 换大类时，不属于它的分类不再生效
-    onView({ filters: { ...filters, ...(key === 'group' ? { kind: ANY } : {}), [key]: value }, page: 0 });
+    // 换大类或来源时，清除原来组内的细分条件
+    const next = { ...filters, [key]: value };
+    if (key === 'group') next.kind = ANY;
+    if (key === 'wayGroup') next.way = ANY;
+    onView({ filters: next, page: 0 });
   }
 
   // 换到没扫描过背包的账号时，「背包里有」没有意义，当作不筛选
@@ -249,17 +256,21 @@ function LivingBrowser({ catalog, view, onView, owned, inventory, onToggle, onMa
     () => filterLiving(catalog, { ...filters, progress, query }, owned, language, gifts, (id) => entryOf(inventory, id) !== null),
     [catalog, filters, progress, query, owned, language, gifts, inventory],
   );
+  const wayGroups = useMemo(() => livingWayOptions(catalog), [catalog]);
+  const wayLabel = (way: string) => livingWayLabel(way, language, t);
+  const groupLabel = (value: string) => t(`handbook.living.wayGroups.${value}`, { defaultValue: wayLabel(value) });
   const options = useMemo(() => {
     const group = catalog.groups.find(({ id }) => id === filters.group);
     const inGroup = group ? catalog.items.filter((item) => group.kinds.includes(item.kind)) : catalog.items;
     return {
       kind: countLiving(inGroup, (item) => [item.kind]),
-      way: countLiving(catalog.items, livingWays),
+      wayGroup: wayGroups.map(({ group, count }) => [group, count] as const),
+      way: wayGroups.find(({ group }) => group === filters.wayGroup)?.ways ?? [],
       color: countLiving(catalog.items, (item) => item.colors ?? []),
       style: countLiving(catalog.items, (item) => item.styles ?? []),
       quality: countLiving(catalog.items, (item) => [String(item.quality)]).sort((a, b) => Number(a[0]) - Number(b[0])),
     };
-  }, [catalog, filters.group]);
+  }, [catalog, filters.group, wayGroups, filters.wayGroup]);
   const giftCounts = useMemo(
     () => countGifts(catalog.items, neighbors.map(({ id }) => id), (item, neighborId) => livingGiftReactions(catalog, item, neighborId)),
     [catalog],
@@ -273,17 +284,20 @@ function LivingBrowser({ catalog, view, onView, owned, inventory, onToggle, onMa
     + MORE_FILTERS.filter((key) => filters[key] !== DEFAULT_LIVING_FILTERS[key]).length;
   const changed = gifts.neighbor !== null
     || (Object.keys(filters) as (keyof LivingFilters)[]).some((key) => filters[key] !== DEFAULT_LIVING_FILTERS[key]);
-  const select = <K extends 'kind' | 'way' | 'color' | 'style' | 'quality'>(key: K, name: (value: string) => string) =>
+  const select = <K extends keyof typeof options>(
+    key: K, name: (value: string) => string, label = t(`handbook.living.${key}`), width = 150,
+  ) =>
     options[key].length > 1 && (
       <SelectDropdown
-        ariaLabel={t(`handbook.living.${key}`)}
+        ariaLabel={label}
         value={filters[key]}
         onChange={(value) => change(key, value as LivingFilters[K])}
         align="start"
-        minMenuWidth={150}
+        minMenuWidth={width}
+        className={key === 'way' || key === 'wayGroup' ? 'max-w-48' : undefined}
         triggerClassName={SELECT_CLASS}
         options={[
-          { value: ANY, label: `${t(`handbook.living.${key}`)}：${t('handbook.labels.any')}` },
+          { value: ANY, label: `${label}：${t('handbook.labels.any')}` },
           ...options[key].map(([value, count]) => ({ value, label: `${name(value)} (${count})` })),
         ]}
       />
@@ -323,7 +337,8 @@ function LivingBrowser({ catalog, view, onView, owned, inventory, onToggle, onMa
         </div>
         <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5">
           {select('kind', (value) => text(catalog.kindName(value)))}
-          {select('way', (value) => livingWayLabel(value, language, t))}
+          {select('wayGroup', groupLabel, t('handbook.living.way'), 208)}
+          {select('way', wayLabel, t('handbook.living.wayDetail'), 256)}
           <SelectDropdown
             ariaLabel={t('handbook.progress')}
             value={progress}

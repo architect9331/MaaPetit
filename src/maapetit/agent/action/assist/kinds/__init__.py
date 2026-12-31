@@ -17,6 +17,8 @@ CookingScenes   skips the scenes after cooking              0.2     0.5     0.4 
 CraftingScenes  skips the scenes after crafting             0.2     0.5     0.4     sooner once he is at the workbench
 Footprints      claims the rewards of the footprints        0.6     -       1.6
 Album           claims the rewards of the album             0.6     -       1.6
+ItemLabels      shows labels over the inventory             0.2     -       0.2     sooner while scrolling
+FlowerPairs     includes labels and tracks flower stock     0.2     -       0.2     shares the same window
 
 One more is a file beside this one, with a ``Help`` in it (``help.py`` says what that is), and three lines here: in the table
 above, among the imports and in ``KINDS``.
@@ -36,6 +38,7 @@ from maapetit.agent.action.assist.kinds.fertilizer import Fertilizer
 from maapetit.agent.action.assist.kinds.fishing import Fishing
 from maapetit.agent.action.assist.kinds.harvest import HarvestStats
 from maapetit.agent.action.assist.kinds.jump import Jump
+from maapetit.agent.action.assist.kinds.labels import FlowerPairs, ItemLabels
 from maapetit.agent.action.assist.kinds.pickup import Pickup
 from maapetit.agent.action.assist.kinds.planet_gift import GiftStand
 from maapetit.agent.action.assist.kinds.rhythm import Rhythm
@@ -59,4 +62,6 @@ KINDS: tuple[type[Help], ...] = (
     CraftingScenes,
     Footprints,
     Album,
+    ItemLabels,
+    FlowerPairs,
 )

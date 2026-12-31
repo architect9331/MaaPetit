@@ -4,6 +4,7 @@
   "maapetit-album-corrections-v1": [{"tab":"fish","raw":"草鱼王","label":"草鱼"}],
   "maapetit-album-kept-v1": {"creature CN:500000001":["41002"],"cuisine CN:500000001":["时鱼汤"]},
   "maapetit-craft-queue-v1": {"entries":[{"id":"1142","count":2},{"id":"1836","count":1}],"made":{"1836":2},"unsettled":{"session":"0123456789abcdef0123456789abcdef","run":"2","taken":{"1836":1}},"settled":null},
+  "maapetit-craft-presets-v1": {"客厅":[{"id":"1142","count":2},{"id":"1836","count":3}]},
   "maapetit-craft-run-v1": {"session":"0123456789abcdef0123456789abcdef","run":"2","made":{"1836":1}},
   "maapetit-gift-plan-v1": {"goal":"visits","giveLast":false},
   "maapetit.aggregator.favorites": [{"itemName":"桌子","quantity":3,"catalogCategory":"家具","catalogQuality":"蓝色"}],

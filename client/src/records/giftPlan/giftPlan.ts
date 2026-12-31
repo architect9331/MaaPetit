@@ -22,6 +22,7 @@
 import type { HeldCount } from '@/records/inventory';
 import type { GiftKey } from '@/records/neighbors';
 import type { ItemId } from '@/catalog/backpackItemIds';
+import { observedGiftCredit } from '@/catalog/handbookGiftTags';
 import { opinionOf, type Opinion } from '@/catalog/giftReactions';
 import type { GiftReaction } from '@/catalog/neighborGifts';
 
@@ -137,7 +138,7 @@ const HANDY = { bag: 2, cook: 1, craft: 1, shop: 0 } as const;
 const UNKNOWN_COST = 1e5;
 
 /**
- * 赠送该物品可能计入的喜好，不符合任何一条时为空。每次赠送只计入其中一条，具体规则尚未确定：实测五次，资料页中靠前与靠后的条目、
+ * 赠送该物品可能计入的喜好，不符合任何一条时为空。每次赠送只计入其中一条，具体规则尚未确定：实测中，资料页中靠前与靠后的条目、
  * 已解锁的条目都出现过。蛮蛮收到「黑色暖绒拖鞋」，计入早已解锁的「黑色」，「拖鞋」没有解锁；绵朵莉收到「冬日雪宴裙」，
  * 没有计入早已解锁的「蓝色」，而是解锁了「连衣裙」。
  *
@@ -180,6 +181,45 @@ function opinionsOf({ likes, dislikes }: Receiver): Map<string, Opinion> {
   for (const { reaction, items, inferred } of likes) note([...items, ...inferred], reaction);
   for (const { items } of dislikes) note(items, 'dislike');
   return new Map([...reactions].map(([name, all]) => [name, opinionOf(all)]));
+}
+
+export type GiftUnlockHint =
+  | { kind: 'clear' }
+  | { kind: 'inferred' }
+  | { kind: 'possible'; by: string; observed?: 'hit' | 'miss' }
+  | { kind: 'blocked'; by: string };
+
+/** 对照打开的这一条看。每次只计一条，另一条解没解锁都可能计到它。反感会退回，点名的最喜爱优先。 */
+export function giftUnlockHints(receiver: Receiver, reaction: GiftReaction, key: GiftKey): ReadonlyMap<string, GiftUnlockHint> {
+  const hints = new Map<string, GiftUnlockHint>();
+  const target = receiver.likes.find(like => like.reaction === reaction && like.key === key);
+  if (!target) return hints;
+  const opinions = opinionsOf(receiver);
+  for (const item of [...target.items, ...target.inferred]) {
+    if (!worthGiving(opinions.get(item) ?? 'unknown')) {
+      const refused = receiver.dislikes.find(entry => entry.items.has(item));
+      if (refused) hints.set(item, { kind: 'blocked', by: refused.name });
+      continue;
+    }
+    const possible = possibleLikes(receiver.likes, item);
+    const other = possible.find(like => like !== target);
+    if (other) {
+      if (!possible.includes(target)) {
+        hints.set(item, { kind: 'blocked', by: other.name });
+        continue;
+      }
+      // 仅给仍同时匹配这两个标签的候选加实测提示。自动推荐继续按原规则计算。
+      const seen = target.key.startsWith('#') && observedGiftCredit(receiver.id, item, target.name);
+      if (seen && possible.some(like => like.key === `#${seen.also}`)) {
+        hints.set(item, { kind: 'possible', by: seen.also, observed: seen.result });
+      } else {
+        hints.set(item, { kind: 'possible', by: other.name });
+      }
+    } else if (possible.includes(target)) {
+      hints.set(item, { kind: target.items.has(item) ? 'clear' : 'inferred' });
+    }
+  }
+  return hints;
 }
 
 /** 一位友邻能收的每样东西，好的在前 */

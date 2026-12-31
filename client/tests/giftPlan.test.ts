@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dislikeTests, giftPieces, planGifts, possibleLikes, spareCount, type GiftGoal, type GiftLike, type GiftSupply, type MadeGift, type Receiver } from '@/records/giftPlan/giftPlan';
+import { dislikeTests, giftPieces, giftUnlockHints, planGifts, possibleLikes, spareCount, type GiftGoal, type GiftLike, type GiftSupply, type MadeGift, type Receiver } from '@/records/giftPlan/giftPlan';
 
 const like = (name: string, items: string[], more: Partial<GiftLike> = {}): GiftLike =>
   ({ reaction: 'like', key: `#${name}`, name, found: false, items: new Set(items), inferred: new Set(), ...more });
@@ -17,6 +17,33 @@ const names = (receivers: Receiver[], have: GiftSupply, goal: GiftGoal = 'cost')
 
 /** The same numbers every time, each below what is asked for. */
 const randoms = (seed: number) => (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+
+describe('what can unlock one preference', () => {
+  it('does not transfer observations to another neighbor or override a refusal', () => {
+    const item = '沐芒浴缸';
+    const likes = [like('浴缸', [item]), like('白色', [item])];
+    const missed = person('heyu', likes, { dislikes: [{ key: '#荤菜', name: '荤菜', items: new Set([item]), found: false }] });
+    expect(giftUnlockHints(missed, 'like', '#浴缸').get(item)).toEqual({ kind: 'blocked', by: '荤菜' });
+    expect(giftUnlockHints(person('a', likes), 'like', '#浴缸').get(item)).toEqual({ kind: 'possible', by: '白色' });
+    expect(giftUnlockHints(person('heyu', [likes[0]]), 'like', '#浴缸').get(item)).toEqual({ kind: 'clear' });
+  });
+
+  it('keeps an overlap possible even for an already unlocked tag, but never a returned or named favorite', () => {
+    const green = like('绿色', ['椅子', '竹椅', '台灯', '牛油果'], { inferred: new Set(['绿花']) });
+    const bamboo = like('竹制', ['竹椅', '台灯'], { found: true });
+    const favorite = like('牛油果', ['牛油果'], { reaction: 'love', key: '123' });
+    const receiver = person('a', [green, bamboo, favorite], {
+      dislikes: [{ key: '#塑料', name: '塑料', items: new Set(['台灯']), found: false }],
+    });
+    expect(Object.fromEntries(giftUnlockHints(receiver, 'like', '#绿色'))).toEqual({
+      椅子: { kind: 'clear' }, 竹椅: { kind: 'possible', by: '竹制' }, 台灯: { kind: 'blocked', by: '塑料' },
+      牛油果: { kind: 'blocked', by: '牛油果' }, 绿花: { kind: 'inferred' },
+    });
+    expect(giftUnlockHints(receiver, 'dislike', '#塑料').size).toBe(0);
+    expect(giftUnlockHints(receiver, 'love', '#绿色').size).toBe(0);
+    expect(giftUnlockHints(receiver, 'love', '123').get('牛油果')).toEqual({ kind: 'clear' });
+  });
+});
 
 describe('what to give the neighbors today', () => {
   it('puts something new before something cheap', () => {

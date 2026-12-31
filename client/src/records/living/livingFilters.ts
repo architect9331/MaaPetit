@@ -1,9 +1,10 @@
 /** 家具图鉴和服饰图鉴列出哪些、怎么排：看它们是什么样，也看玩家收集了没有、背包里有没有 */
+import { livingWayGroup } from '@/catalog/livingWayGroups';
 import { craftProfit } from '@/catalog/craftProfit';
 import { matchesHandbookQuery } from '@/catalog/gameNames';
 import { livingGiftReactions } from '@/catalog/giftReactions';
-import { livingItemName, livingLabel, livingWays, type LivingCatalog, type LivingItem } from '@/catalog/livingCatalog';
-import { matchesGiftFilter, type NeighborGiftFilter } from '@/catalog/neighborGifts';
+import { CRAFT_WAY, livingItemName, livingLabel, livingWays, type LivingCatalog, type LivingItem } from '@/catalog/livingCatalog';
+import { EMPTY_NEIGHBOR_GIFT_FILTER, matchesGiftFilter, type NeighborGiftFilter } from '@/catalog/neighborGifts';
 import { neighborVersionId } from '@/catalog/neighborVersion';
 import { isMarked, matchesProgress, missingFirst, type Marked } from '@/records/marks';
 
@@ -20,6 +21,7 @@ export interface LivingFilters {
   group: string;
   kind: string;
   set: string;
+  wayGroup: string;
   way: string;
   color: string;
   style: string;
@@ -34,7 +36,7 @@ export interface LivingFilters {
 export const ANY = 'any';
 
 export const DEFAULT_LIVING_FILTERS: LivingFilters = {
-  query: '', group: ANY, kind: ANY, set: ANY, way: ANY, color: ANY, style: ANY, quality: ANY, progress: 'all', neighborOnly: false, sortBy: 'default',
+  query: '', group: ANY, kind: ANY, set: ANY, wayGroup: ANY, way: ANY, color: ANY, style: ANY, quality: ANY, progress: 'all', neighborOnly: false, sortBy: 'default',
 };
 
 /** 正在挑送友邻的服饰：选了「友邻服饰」或某位友邻。这时价格、按钮都是友邻版的，不是普通款的 */
@@ -62,6 +64,7 @@ export function filterLiving(
     (!kinds || kinds.has(item.kind))
     && (filters.kind === ANY || item.kind === filters.kind)
     && (filters.set === ANY || item.set === filters.set)
+    && (filters.wayGroup === ANY || livingWays(item).some(way => livingWayGroup(catalog.id, way) === filters.wayGroup))
     && (filters.way === ANY || livingWays(item).includes(filters.way))
     && (filters.color === ANY || (item.colors?.includes(filters.color) ?? false))
     && (filters.style === ANY || (item.styles?.includes(filters.style) ?? false))
@@ -88,4 +91,13 @@ export function filterLiving(
     default:
       return found;
   }
+}
+
+/** 两份清单都排除已经列出的物品，制作队列只接受能自己做的家具。 */
+export function livingCandidates(
+  catalog: LivingCatalog, mode: 'wish' | 'craft', query: string, language: string, listed: ReadonlySet<string>,
+): LivingItem[] {
+  const filters = { ...DEFAULT_LIVING_FILTERS, way: mode === 'craft' ? CRAFT_WAY : ANY, query };
+  return filterLiving(catalog, filters, null, language, EMPTY_NEIGHBOR_GIFT_FILTER)
+    .filter(({ id }) => !listed.has(String(id)));
 }

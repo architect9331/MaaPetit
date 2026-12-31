@@ -62,11 +62,9 @@ impl maapetit_maa::EventSink for TauriEventSink {
         }
         match event {
             maapetit_maa::CoreEvent::AgentOutput { instance_id, stream, line } => {
-                debug_trace::push(serde_json::json!({
-                    "instance": instance_id, "source": "Agent", "stream": stream,
-                    "message": line.chars().take(1600).collect::<String>(),
-                    "truncated": line.chars().nth(1600).is_some()
-                }));
+                if let Some(entry) = debug_trace::agent_entry(instance_id, stream, line) {
+                    debug_trace::push(entry);
+                }
             }
             maapetit_maa::CoreEvent::StateChanged { instance_id, kind } => {
                 debug_trace::push(serde_json::json!({
