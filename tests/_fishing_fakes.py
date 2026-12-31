@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from maapetit.agent.coastal_vision import CastReticle
-from maapetit.agent.daily.exploration import DialogueHit
+from maapetit.agent.shared.dialogue import DialogueHit
 from maapetit.agent.daily.runtime import OCRHit
 from maapetit.agent.fishing_vision import BiteHit
 from maapetit.agent.stamina.vision import FoodStatus
@@ -373,7 +373,7 @@ _DIALOGUE_CONFORMS: DialogueDetectorProtocol = FakeDialogueDetector()
 
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CoastalVision
-    from maapetit.agent.daily.exploration import DialogueDetector
+    from maapetit.agent.shared.dialogue import DialogueDetector
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.fishing_vision import FishingVision
     from maapetit.agent.stamina.vision import FoodVision

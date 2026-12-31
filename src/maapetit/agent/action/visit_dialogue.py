@@ -10,7 +10,7 @@ from maapetit.agent.action.visit_dialogue_data import (
     KEEP_NICKNAME, PREFERENCE_REPLIES, RESIDENT_ADDRESS, SMALL_TALK,
 )
 from maapetit.agent.daily.catalog import check_dialogue_speaker
-from maapetit.agent.daily.exploration_detectors import BUBBLE_INTERIOR_ROI
+from maapetit.agent.shared.dialogue import BUBBLE_INTERIOR_ROI
 from maapetit.agent.diagnostics import save_image
 from maapetit.agent.game_view import scale_bottom_anchored_roi
 from maapetit.agent.task_control import TaskStopped

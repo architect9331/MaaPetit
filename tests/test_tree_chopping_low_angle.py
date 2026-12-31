@@ -379,7 +379,7 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
 
         steps, captures = run(False)
         self.assertEqual(steps, [("backward", 0.12), ("backward", 0.22), ("backward", 0.15)])
-        steps.insert(2, ("interact", mod.tc.Exploration.PICKUP_HOLD_SECONDS))
+        steps.insert(2, ("interact", mod.tc.HOLD_SECONDS))
         self.assertEqual(run(True), (steps, captures))
 
     def test_low_angle_route_submits_visual_samples_and_task_metrics(self) -> None:

@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EMPIRICAL_NEW_COLOR_SHARE,
-  computeEffectiveBreedingRate,
-  estimateYieldDistribution,
-  evaluateGarden,
-  getFamilyRecipes,
-  solveMultiRecipeFlowerLayout,
-  type SolveMultiRecipeParams,
-  type SolveMultiRecipeResult,
-} from '@/utils/flowerHybrid';
-import { inspectFlowerLayout, solveFlowerPlan } from '@/utils/flowerSolver';
+  computeEffectiveBreedingRate, estimateYieldDistribution, evaluateGarden,
+} from '@/catalog/flowerGarden';
+import { getFamilyRecipes } from '@/catalog/flowerHybrid';
+import { solveMultiRecipeFlowerLayout } from '@/catalog/flowerLayout/flowerFromScratch';
+import type { SolveMultiRecipeParams, SolveMultiRecipeResult } from '@/catalog/flowerLayout/flowerRequest';
+import { inspectFlowerLayout, solveFlowerPlan } from '@/catalog/flowerLayout/flowerSolver';
+import { EMPIRICAL_NEW_COLOR_SHARE } from '@/catalog/flowerYield';
 
 const winter = getFamilyRecipes('winter_adonis');
 const pair: SolveMultiRecipeParams = {

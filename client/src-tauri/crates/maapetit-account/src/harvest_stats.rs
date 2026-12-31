@@ -68,7 +68,7 @@ fn normalize_doc(mut doc: Value, key: &str) -> Value {
 }
 
 fn read_stats_file(path: &Path, key: &str) -> Result<Value, String> {
-    let Some(doc) = read_json(path)? else {
+    let Some(doc) = read_json(path).map_err(|error| Harvest.unread(error))? else {
         return Ok(empty_stats(key));
     };
     Ok(normalize_doc(doc, key))

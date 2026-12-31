@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AggregatorFetchRequest, AggregatorFetchResponse, AggregatorListData } from '../src/market/contract';
+import type { AggregatorFetchRequest, AggregatorFetchResponse } from '../src/services/aggregatorContract';
 
 // A small hook adapter runs this hook's asynchronous state/effects in Node, with
 // the same stable refs, dependency comparison and cleanup on each render. The
@@ -43,8 +43,8 @@ vi.mock('../src/services/aggregatorService', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/services/aggregatorService')>();
   return { ...actual, aggregatorFetch: network.fetch, aggregatorClearCache: network.clear, clearAggregatorOwnerTokens: network.owners, aggregatorWindowJitter: () => 3000 };
 });
-import { LOCAL_SEARCH_PAGE_LIMIT, fetchAggregatedPages, useAggregatorFeed } from '../src/components/aggregator/useAggregatorFeed';
-import { aggregatorWindowKey } from '../src/services/aggregatorService';
+import { LOCAL_SEARCH_PAGE_LIMIT, fetchAggregatedPages, useAggregatorFeed } from '../src/features/aggregator/useAggregatorFeed';
+import { aggregatorWindowKey, type AggregatorListData } from '@/catalog/listing';
 afterEach(() => { harness.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('F-01 real feed reset acceptance', () => {
@@ -57,7 +57,7 @@ describe('F-01 real feed reset acceptance', () => {
     network.fetch.mockImplementation(async (request: AggregatorFetchRequest) => {
       if (request.endpoint === 'vegetable_preset') return { endpoint: request.endpoint, windowKey: aggregatorWindowKey(request.endpoint), data: { crops: [] } };
       if (fail) throw new Error('fixture new-window failure');
-      return { endpoint: request.endpoint, windowKey: aggregatorWindowKey(request.endpoint), expiresAt: Date.now() + 60_000, data: { items: [], pagination: { total: 0 } } } as AggregatorFetchResponse<AggregatorListData>;
+      return { endpoint: request.endpoint, windowKey: aggregatorWindowKey(request.endpoint), expiresAt: Date.now() + 60_000, data: { items: [], pagination: { total: 0 } } } as unknown as AggregatorFetchResponse<AggregatorListData>;
     });
     network.clear.mockResolvedValue({});
     let request: AggregatorFetchRequest = { endpoint: 'vegetable_prices' };
@@ -83,7 +83,7 @@ describe('F-01 real feed reset acceptance', () => {
       removeEventListener: vi.fn(),
     });
     network.fetch.mockImplementation(async (req: AggregatorFetchRequest) => {
-      return { endpoint: req.endpoint, windowKey: aggregatorWindowKey(req.endpoint), expiresAt: Date.now() + 120_000, data: { items: [], pagination: { total: 0 } } } as AggregatorFetchResponse<AggregatorListData>;
+      return { endpoint: req.endpoint, windowKey: aggregatorWindowKey(req.endpoint), expiresAt: Date.now() + 120_000, data: { items: [], pagination: { total: 0 } } } as unknown as AggregatorFetchResponse<AggregatorListData>;
     });
     network.clear.mockResolvedValue({});
     let request: AggregatorFetchRequest = { endpoint: 'shop_items', page: 1 };

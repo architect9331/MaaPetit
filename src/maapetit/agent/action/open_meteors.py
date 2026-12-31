@@ -22,14 +22,7 @@ import numpy as np
 from maa.custom_action import CustomAction
 
 from maapetit.agent import video_annotations
-from maapetit.agent.claim_assist import (
-    OCRHitLike,
-    REWARD_POPUP_PROMPT_KEYWORDS,
-    REWARD_POPUP_PROMPT_ROI,
-    REWARD_POPUP_TITLE_KEYWORDS,
-    REWARD_POPUP_TITLE_ROI,
-    load_resource_bgr,
-)
+from maapetit.agent.claim_assist import OCRHitLike, load_resource_bgr
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import (
@@ -38,9 +31,15 @@ from maapetit.agent.game_view import (
     click_panel,
     hud_roi,
     hud_x,
+    scales_of,
 )
 from maapetit.agent.img_types import Frame
+from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
 from maapetit.agent.registration import agent_action
+from maapetit.agent.shared.backpack_tabs import backpack_tab
+from maapetit.agent.shared.phone import shows_phone
+from maapetit.agent.shared.reward_page import shows_reward
+from maapetit.agent.shared.world_hud import shows_world
 from maapetit.agent.task_control import task_time
 from maapetit.agent.vision import anisotropic_scale
 from maapetit.agent.zh_text import normalize_zh_ocr
@@ -61,20 +60,10 @@ SINGLE_TEMPLATE_THRESHOLD = 0.85
 BASE_NMS_RADIUS = 28
 
 # Calibrated 1280x720 reference ROIs and anchored points.
-MAIN_HUD_ROI = (950, 0, 330, 120)
-MAIN_HUD_KEYWORDS = ("星湾", "络米足迹", "背包", "街市导览")
 BAG_HUD_ENTRY_ROI = (1060, 0, 220, 110)
 
-BAG_HEADER_ROI = (840, 0, 270, 82)
-BAG_FOOTER_ROI = (840, 625, 360, 95)
-BAG_MEAL_PACK_ROI = (0, 620, 280, 100)
 BAG_GRID_ROI = (870, 50, 325, 615)
 
-BAG_CONSUMABLES_KEYWORDS = ("消耗品",)
-BAG_OPEN_FOOTER_KEYWORDS = ("默认顺序", "按品质", "按数量", "按获取", "排序")
-BAG_MEAL_PACK_KEYWORDS = ("便携餐食包",)
-PHONE_APPS_ROI = (90, 140, 410, 440)
-PHONE_APP_KEYWORDS = ("奇物商城", "星海唤舟", "络米足迹", "万象收藏", "星订单", "小栖地")
 PHONE_CLOSE_X_PT = (58, 128)
 
 # Right-edge anchored reference points (1280x720 16:9).
@@ -467,35 +456,20 @@ def _grid_changed(
 
 
 def _is_main_hud(runtime: OpenMeteorsRuntime, frame: Frame | None) -> bool:
-    if frame is None:
-        return False
-    return runtime.find_text(MAIN_HUD_KEYWORDS, roi=MAIN_HUD_ROI, frame=frame, anchor="hud") is not None
+    return shows_world(frame, scales_of(runtime), RuntimeOps(runtime).read)
 
 
 def _is_phone_open(runtime: OpenMeteorsRuntime, frame: Frame | None) -> bool:
-    if frame is None:
-        return False
-    return runtime.find_text(
-        PHONE_APP_KEYWORDS, roi=PHONE_APPS_ROI, frame=frame, exact=True, anchor="panel",
-    ) is not None
+    return shows_phone(frame, scales_of(runtime), RuntimeOps(runtime).read)
 
 
 def _is_consumables_tab(runtime: OpenMeteorsRuntime, frame: Frame | None) -> bool:
-    if frame is None:
-        return False
-    return runtime.find_text(
-        BAG_CONSUMABLES_KEYWORDS, roi=BAG_HEADER_ROI, frame=frame, anchor="hud",
-    ) is not None
+    tab = backpack_tab(frame, scales_of(runtime), RuntimeOps(runtime).read)
+    return tab is not None and tab.key == "consumables"
 
 
 def _is_bag_open(runtime: OpenMeteorsRuntime, frame: Frame | None) -> bool:
-    if frame is None:
-        return False
-    if _is_consumables_tab(runtime, frame):
-        return True
-    if runtime.find_text(BAG_OPEN_FOOTER_KEYWORDS, roi=BAG_FOOTER_ROI, frame=frame, anchor="hud") is not None:
-        return True
-    return runtime.find_text(BAG_MEAL_PACK_KEYWORDS, roi=BAG_MEAL_PACK_ROI, frame=frame, anchor="hud") is not None
+    return backpack_tab(frame, scales_of(runtime), RuntimeOps(runtime).read) is not None
 
 
 def _dismiss_exit_dialog(runtime: OpenMeteorsRuntime, frame: Frame | None) -> bool:
@@ -746,14 +720,7 @@ def _wait_and_claim_postcard(
                 runtime.click_box(claim_btn.box, post_delay=0.55)
                 retried_claim = True
                 continue
-        if (
-            runtime.find_text(
-                REWARD_POPUP_PROMPT_KEYWORDS, roi=REWARD_POPUP_PROMPT_ROI, frame=frame, anchor="panel",
-            ) is not None
-            or runtime.find_text(
-                REWARD_POPUP_TITLE_KEYWORDS, roi=REWARD_POPUP_TITLE_ROI, frame=frame, anchor="panel",
-            ) is not None
-        ):
+        if shows_reward(frame, scales_of(runtime), RuntimeOps(runtime).read):
             runtime.click(*SAFE_EMPTY_POINT, post_delay=0.5)
             continue
         if task_time.monotonic() >= return_deadline:

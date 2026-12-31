@@ -5,7 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { bindingPollMessage } from '@/utils/weixinProtocol';
-import { VerificationCode, WeixinLive } from '@/components/settings/notification/weixin/WeixinLive';
+import { VerificationCode, WeixinLive } from '@/features/settings/notification/weixin/WeixinLive';
 import { invoke } from '@tauri-apps/api/core';
 import { subscribeWeixin, acceptWeixinView, handleWeixinStartError, trackWeixinDelivery, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
 

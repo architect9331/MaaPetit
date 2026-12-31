@@ -1,5 +1,8 @@
 //! Tasks HTTP endpoints.
-use super::*;
+use super::{
+    inside::{withheld, Withheld},
+    *,
+};
 
 fn pipeline_error_response(err: maapetit_maa::WebPipelineError) -> axum::response::Response {
     let (status, message) = match err {
@@ -214,7 +217,7 @@ pub(super) async fn start_tasks(
 
 /// Reserve a manual run before the first prerequisite.
 pub(super) async fn begin_manual(
-    axum::Extension(lease): axum::Extension<session::Lease>,
+    lease: session::Lease,
     State(state): State<WebState>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
@@ -244,7 +247,7 @@ pub(super) struct StopRequest {
 }
 
 pub(super) async fn renew(
-    axum::Extension(lease): axum::Extension<session::Lease>,
+    lease: session::Lease,
     State(state): State<WebState>,
     axum::extract::Path(id): axum::extract::Path<String>,
     Json(body): Json<StopRequest>,
@@ -262,16 +265,16 @@ pub(super) async fn renew(
 
 /// The host owns retries and cleanup after acknowledging this request.
 pub(super) async fn stop_task(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path(id): axum::extract::Path<String>,
     Json(body): Json<StopRequest>,
 ) -> impl IntoResponse {
     let outcome = maapetit_maa::request_stop(&state.maa_state, &id, &body.run_id, body.reason)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(withheld(StatusCode::INTERNAL_SERVER_ERROR))?;
     if outcome == maapetit_maa::StopOutcome::Requested {
         emit_state_changed(&state.events, &id, "stopping");
     }
-    Ok::<_, StatusCode>(Json(outcome))
+    Ok::<_, Withheld>(Json(outcome))
 }
 
 /// POST /api/maa/instances/:id/tasks/:task_id/pipeline 请求体
@@ -350,7 +353,7 @@ pub(super) struct PostClickRequest {
 }
 
 pub(super) async fn post_click(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     body: Result<Json<PostClickRequest>, axum::extract::rejection::JsonRejection>,
 ) -> impl IntoResponse {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectInterface, SelectedTask } from '@/types/interface';
-import { validateInstanceInputOptions } from '@/utils/inputOptionValidation';
-import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
+import { validateInstanceInputOptions } from '@/tasks/inputOptionValidation';
+import { generateTaskPipelineOverride } from '@/tasks/pipelineOverride';
 
 const fishingInterface: ProjectInterface = {
   interface_version: 2,

@@ -6,7 +6,7 @@ import {
   savePhotoAlbumPref, scanScreenshotAlbum,
 } from '@/services/photoAlbumService';
 import { formatPhotoDateOnly, isForbiddenExportTarget, sortPhotoEntries } from '@/utils/photoAlbum';
-import { migrateAutoCookTask } from '@/utils/autoCookMigration';
+import { migrateAutoCookTask } from '@/tasks/autoCookMigration';
 import { defaultScreenshotFolders } from '@/utils/screenshotFolder';
 import type { SelectedTask } from '@/types/interface';
 
@@ -20,7 +20,7 @@ vi.mock('@tauri-apps/plugin-fs', () => fs);
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: async () => 'C:\\User', resolve: win32.resolve }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => true, getDataPath: async () => 'C:\\Data', openDirectory: vi.fn() }));
 
-const labels = { cook: 'Cook', coastal: 'Coast', pond: 'Pond', custom: 'Custom', default: 'Default', legacy: 'Legacy' };
+const labels = { cook: 'Cook', coastal: 'Coast', pond: 'Pond', sixPonds: 'Six ponds', custom: 'Custom', default: 'Default', legacy: 'Legacy' };
 const directory = win32.resolve('C:/Data', defaultScreenshotFolders.fishing);
 const capture = '20261203-235959-123456-1234abcd.PNG';
 const file = (name: string) => ({ name, isFile: true });
@@ -67,6 +67,20 @@ it('follows the preferred task across edits, prioritizes enabled captures, and m
   expect((await getScreenshotFolders('fishing', null, first.active.key, '', labels)).active.path).toBe(directory);
   expect((await getScreenshotFolders('fishing', null, 'custom', 'D:\\other', labels)).active.path).toBe('D:\\other');
   expect(fs.mkdir).not.toHaveBeenCalled();
+});
+
+it('discovers and protects custom six-pond screenshot folders alongside ordinary pond captures', async () => {
+  const six: SelectedTask = {
+    id: 'six', taskName: 'six_fishing', enabled: true, expanded: false,
+    optionValues: {
+      SixFishing_RadiantScreenshotDir: { type: 'input', values: { directory: 'six' } },
+      SixFishing_AutoRadiantScreenshot: { type: 'switch', value: true },
+    },
+  };
+  const instance = { selectedTasks: [fishingTask('pond', 'pond', false), six] };
+  const { active } = await getScreenshotFolders('fishing', instance, '', '', labels);
+  expect(active).toMatchObject({ key: 'task:six', path: 'C:\\Data\\six', labels: ['Six ponds'] });
+  expect(await protectedScreenshotDirs([instance], [])).toContain('C:\\Data\\six');
 });
 
 it('retains the Miracle Feast directory and switch when an older cooking task is migrated', async () => {

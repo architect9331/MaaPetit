@@ -20,13 +20,11 @@ from typing import Any
 
 import numpy as np
 
+from maapetit.agent.action.assist.pickup_prompt import PickupDetector
 from maapetit.agent.client_events import report_tree_count
-from maapetit.agent.tree_chopping.viewgen_ai import get_chop_viewgen_segmenter
 from maapetit.agent.coastal_samples import CoastalSampleCollector
-from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import dismiss_fishing_blocking_popup
-from maapetit.agent.stamina.vision import FoodVision
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.navigation.pitch_control import PitchController
@@ -36,6 +34,8 @@ from maapetit.agent.network_recovery import (
     NetworkReconnectGuard,
     NetworkStopped,
 )
+from maapetit.agent.shared.dialogue import DialogueDetector
+from maapetit.agent.stamina.vision import FoodVision
 from maapetit.agent.tree_chopping.low_angle import (
     CHOP_APPROACH_Y_MAX,
     CHOP_READY_Y_MAX,
@@ -49,6 +49,7 @@ from maapetit.agent.tree_chopping.low_angle import (
     backward_camera_turn_sign,
     observe_low_angle_route,
 )
+from maapetit.agent.tree_chopping.viewgen_ai import get_chop_viewgen_segmenter
 from maapetit.agent.tree_chopping.vision import TreeChoppingVision, ensure_axe_equipped
 
 from . import tree_chopping as tc

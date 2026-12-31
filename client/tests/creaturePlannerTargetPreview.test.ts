@@ -2,8 +2,8 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { vi } from 'vitest';
-import { CreaturePlannerPanel } from '@/components/handbook/CreaturePlannerPanel';
-import { creatures } from '@/utils/handbookCreatures';
+import { CreaturePlannerPanel } from '@/features/creatures/CreaturePlannerPanel';
+import { creatures } from '@/catalog/handbookCreatures';
 import { makeWorkbenchDom, WorkbenchElement } from './stubs/workbenchDom';
 
 let dom: ReturnType<typeof makeWorkbenchDom>;

@@ -2211,7 +2211,7 @@ class TreeChoppingSafetyTests(unittest.TestCase):
         for label in ("拾取雪球", "采摘", "打开", "拾取铃铛", "对话", "拾取"):
             runtime.ocr.return_value = [SimpleNamespace(text=label, box=(875, 430, 60, 30))]
             tc.pickup_on_walk_frame(runtime, adapter, detector, frame)
-            self.assertEqual(adapter.waits, [tc.Exploration.PICKUP_HOLD_SECONDS] if label == "拾取" else [])
+            self.assertEqual(adapter.waits, [tc.HOLD_SECONDS] if label == "拾取" else [])
         self.assertEqual(adapter.released, [("mouse", 3)])
         runtime.capture.assert_not_called()
         runtime.sleep.assert_not_called()

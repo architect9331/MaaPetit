@@ -207,6 +207,21 @@ def test_visit_options_are_opt_in():
     assert visit.EXCLUDED.isdisjoint(names)
 
 
+def test_visit_catalog_matches_handbook_dish_tags():
+    import json
+    import runpy
+
+    root = app_root()
+    builder = runpy.run_path(str(root / "scripts/build_visit_gifts.py"))
+    dishes = json.loads((root / "resource/data/cuisine_recipes.json").read_text("utf8"))
+    tags = builder["dish_tags"](dishes)
+    preferences = visit.gifts.catalog()["preferences"]
+    assert "卡拉红汁炖肉" in tags["荤菜"]
+    assert "卡拉红汁炖肉" in preferences["热贝尔"]["like"]
+    assert "神秘的果汁" in tags["神秘菜肴"]
+    assert "神秘的果汁" in preferences["云果"]["like"]
+
+
 def test_gift_menus_match_for_each_neighbor():
     import json
 

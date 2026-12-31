@@ -167,7 +167,8 @@ class CoastalRadiantEmissionTests(unittest.TestCase):
             )
 
         fallback.assert_called_once_with(
-            runtime, toast_frames=toast_frames, live_fallback=False, screenshot_dir=None, mask_screenshot_uid=True
+            runtime, toast_frames=toast_frames, live_fallback=False, screenshot_dir=None,
+            mask_screenshot_uid=True, mask_phone_uid=False,
         )
         self.assertTrue(result.is_radiant)
         self.assertIsNone(result.name)

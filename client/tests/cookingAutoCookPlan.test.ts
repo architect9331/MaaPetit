@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { cookingDetails, cookingItems } from '@/utils/handbookCooking';
+import { RECIPES } from '@/catalog/recipes';
+import { cookingDetails, cookingItems } from '@/catalog/handbookCooking';
 import {
   MATERIAL_PRICES,
   getMaterialById,
   isMaterialAllowedForAppliance,
   type MaterialPriceEntry,
-} from '@/utils/materialPrices';
+} from '@/catalog/materialPrices';
 import {
   AUTO_COOK_MAX_DISHES,
   FOLLOW_PREVIOUS,
@@ -17,29 +17,39 @@ import {
   setPlanMaterial,
   AUTO_COOK_PLAN_KEY,
   autoCookParams,
-  estimateServings,
-  hasStockReading,
-  loadAutoCookPlan,
-  saveAutoCookPlan,
-  plannable,
-  roundsFor,
+  atLeastPortions,
+  hasPortions,
+  movePlanEntry,
   sanitizePlan,
+  setPlanPortions,
   slotCandidates,
-  materialShortages,
-  pickLevels,
+  UNLIMITED,
+  type AutoCookPlanEntry,
+} from '@/records/cookingPlan/cookingAutoCookPlan';
+import { planRecord } from '@/records/cookingPlan/cookingAutoCookPlanStore';
+import { plannable } from '@/records/cookingPlan/autoCookDishes';
+import {
   addReserve,
   removeReserve,
   reserveParam,
-  reserveStock,
   sanitizeReserve,
-  parseCookingCount,
   setReserveKeep,
   setReserveLevel,
   setReserveStars,
-  totalStock,
+} from '@/records/cookingPlan/cookingPlanReserve';
+import {
+  estimateServings,
+  roundsFor,
+  materialShortages,
+  pickLevels,
+  reserveStock,
+  sureShortages,
+  usableCount,
   usableStock,
-  type AutoCookPlanEntry,
-} from '@/utils/cookingAutoCookPlan';
+} from '@/records/cookingPlan/cookingPlanStock';
+import { heldForDish } from '@/records/inventory/inventory';
+import { parseCookingCount } from '@/components/items/CookingCountInput';
+import { inventoryOf, itemOfLevels, partlyKnown } from './stubs/inventory';
 
 const values = new Map<string, string>();
 
@@ -53,18 +63,19 @@ beforeEach(() => {
   vi.resetModules();
 });
 
-const recipe = (name: string) => CUISINE_RECIPES.find((entry) => entry.name === name)!;
-const stock = (items: Record<string, number[]>) => ({ items, source: 'manual' as const, updated_at: null });
+const recipe = (name: string) => RECIPES.find((entry) => entry.name === name)!;
+const stock = (items: Record<string, number[]>) => inventoryOf(items);
 
 describe('stock that was not read', () => {
   it('only shows a zero for a star level actually read by the picker', () => {
     const soup = recipe('时鱼汤');
     const [id] = slotCandidates(soup)[0];
-    const read = { ...stock({ [id]: [0, 0, 0] }), coverage: 'partial' as const,
-      unread_levels: { [id]: [2, 3] } };
-    expect(hasStockReading(read, id)).toBe(false);
-    expect(hasStockReading(read, id, { maxStars: 1 })).toBe(true);
-    expect(reserveStock(read, id, undefined)?.levels.map((level) => level.level)).toEqual([1]);
+    const read = partlyKnown({ [id]: [0, null, null] });
+    expect(usableCount(read, [{ id }])).toBeNull();
+    expect(usableCount(read, [{ id }], { maxStars: 1 })).toBe(0);
+    expect(usableCount(read, [{ id, maxStars: 1 }])).toBe(0);
+    expect(reserveStock(read, id, undefined)).toMatchObject({ usable: null, levels: [{ level: 1 }] });
+    expect(reserveStock(read, id, undefined, { maxStars: 1 })?.usable).toBe(0);
     expect(estimateServings(soup, read, {}, [id, id])).toBeNull();
     expect(estimateServings(soup, read, { maxStars: 1 }, [id, id])).toBe(0);
   });
@@ -72,14 +83,14 @@ describe('stock that was not read', () => {
   it('uses group star limits for confirmed zero and counts shared partial stocks only once', () => {
     const soup = recipe('时鱼汤');
     const [id, other] = slotCandidates(soup)[0];
-    const read = { ...stock({ [id]: [4, 0, 0] }), coverage: 'partial' as const, unread_levels: { [id]: [2, 3] } };
+    const read = partlyKnown({ [id]: [4, null, null] });
     const group = 'group:fish';
     const limits = { groups: new Map([[group, [{ id, max_stars: 1 as const }]]]) };
     expect(estimateServings(soup, read, limits, [group, group])).toBe(2);
     expect(estimateServings(soup, read, limits, [group, group], 999, 'possible')).toBe(2);
     expect(estimateServings(soup, read, limits, [group, [id, other]])).toBe(2);
     expect(estimateServings(soup, read, limits, [group, [id, other]], 999, 'possible')).toBe(4);
-    read.items[id][0] = 0;
+    read.items[id] = itemOfLevels(0, null, null);
     expect(estimateServings(soup, read, limits, [group, id])).toBe(0);
     expect(estimateServings(soup, read, limits, [id, [id, other]])).toBeNull();
   });
@@ -87,7 +98,7 @@ describe('stock that was not read', () => {
   it('distinguishes an unscanned fish from a confirmed zero in a partial inventory', () => {
     const soup = recipe('时鱼汤');
     const [a, b] = slotCandidates(soup)[0];
-    const read = { ...stock({ [a]: [0, 0, 0] }), coverage: 'partial' as const };
+    const read = partlyKnown({ [a]: [0, 0, 0] });
     expect(reserveStock(read, b, undefined)).toBeNull();
     expect(reserveStock(read, a, undefined)?.usable).toBe(0);
     expect(estimateServings(soup, read, {}, [b, b])).toBeNull();
@@ -97,28 +108,34 @@ describe('stock that was not read', () => {
   it('distinguishes an absent item in a full scan from unread levels and carried counts', () => {
     const [id] = slotCandidates(recipe('时鱼汤'))[0];
     const full = stock({});
-    expect(hasStockReading(full, id)).toBe(true);
+    expect(usableCount(full, [{ id }])).toBe(0);
     expect(reserveStock(full, id, undefined)?.levels.map(({ have }) => have)).toEqual([0, 0, 0]);
-    const missed = { ...full, unresolved: [{ material: id, stars: 1, count: null, rank: null }] };
-    expect(hasStockReading(missed, id)).toBe(false);
+    const missed = inventoryOf({ [id]: [{ unread: true }, 0, 0] });
+    expect(usableCount(missed, [{ id }])).toBeNull();
     expect(reserveStock(missed, id, undefined)?.levels.map(({ level }) => level)).toEqual([2, 3]);
-    const partial = { ...stock({ [id]: [34, 0, 0] }), coverage: 'partial' as const,
-      carried: { [id]: [0, 10, 0] }, unread_levels: { [id]: [2, 3] } };
+    const partial = partlyKnown({ [id]: [34, { old: 10 }, null] });
     expect(reserveStock(partial, id, undefined)?.usable).toBe(34);
-    expect(hasStockReading(partial, id)).toBe(false);
-    expect(hasStockReading(partial, id, { maxStars: 1 })).toBe(true);
+    expect(usableCount(partial, [{ id }])).toBe(34);
+    expect(usableCount(null, [{ id }])).toBeNull();
+  });
+
+  it('says that a chosen ingredient runs short only where all of it was read', () => {
+    const soup = recipe('时鱼汤');
+    const [a, b] = slotCandidates(soup)[0];
+    const entry = (...materials: string[]) => ({ recipe: soup.id, portions: 5, materials });
+    const read = partlyKnown({ [a]: [3, 0, 0], [b]: [3, null, 0] });
+    expect(sureShortages(soup, entry(a, b), read, {})).toEqual([{ ids: [a], have: 3, need: 5 }]);
+    expect(sureShortages(soup, entry(a, b), read, { maxStars: 1 })).toEqual([{ ids: [a], have: 3, need: 5 }, { ids: [b], have: 3, need: 5 }]);
+    expect(sureShortages(soup, entry(a, b), null, {})).toEqual([]);
+    expect(usableCount(read, [{ id: a }, { id: b }])).toBe(6);
   });
 
   it('estimates servings from the counts read only', () => {
     const soup = recipe('时鱼汤');
     const read = stock({ 41002: [2, 0, 0] });
-    const unsure = {
-      ...read,
-      coverage: 'partial' as const,
-      carried: { 41002: [0, 9, 0], 41006: [9] },
-      carried_at: null,
-      unresolved: [{ rank: 0 as const, stars: 1, count: null }, { rank: 0 as const, stars: 2, count: 4, material: '41002' }],
-    };
+    const unsure = partlyKnown({
+      41002: [{ count: 2, sure: true, maybe: true }, { old: 9, unread: true }, 0], 41006: [{ old: 9, maybe: true }],
+    });
     expect(estimateServings(soup, unsure)).toBe(estimateServings(soup, read));
     expect(usableStock(unsure, '41002')).toBe(2);
     expect(usableStock(unsure, '41006')).toBe(0);
@@ -127,7 +144,7 @@ describe('stock that was not read', () => {
 
 describe('auto-cook plan', () => {
   it('keeps only recipes the agent can find in the recipe list, once each, with bounded portions', () => {
-    const free = CUISINE_RECIPES.find((entry) => !plannable(entry))!;
+    const free = RECIPES.find((entry) => !plannable(entry))!;
     const plan = sanitizePlan({
       entries: [
         { recipe: '时鱼汤', portions: 12 },
@@ -149,18 +166,18 @@ describe('auto-cook plan', () => {
       ['菌菇汤', 15], // saved by an earlier dev build in rounds
     ]);
     expect(plan).toMatchObject({ maxQuality: 'blue', stopWhenFull: true });
-    const many = sanitizePlan({ entries: CUISINE_RECIPES.filter(plannable).map((entry) => ({ recipe: entry.id, portions: 1 })) });
+    const many = sanitizePlan({ entries: RECIPES.filter(plannable).map((entry) => ({ recipe: entry.id, portions: 1 })) });
     expect(many.entries).toHaveLength(AUTO_COOK_MAX_DISHES);
   });
 
   it('keeps disabled rows, legacy unlimited rows and new unlimited rows distinct across reloads', () => {
     const legacy = [{ recipe: '时鱼汤', portions: 0 }];
     values.set(AUTO_COOK_PLAN_KEY, JSON.stringify({ entries: legacy }));
-    expect(loadAutoCookPlan().entries[0].portions).toBe(-1);
+    expect(planRecord().read().entries[0].portions).toBe(-1);
     expect(planFromOption(JSON.stringify(legacy))?.[0].portions).toBe(-1);
     const plan = sanitizePlan({ entries: [...legacy, { recipe: '天然沙拉', portions: -1 }, { recipe: '菌菇汤' }] });
-    saveAutoCookPlan(plan);
-    expect(loadAutoCookPlan().entries.map((row) => row.portions)).toEqual([0, -1, 5]);
+    planRecord().change(() => plan);
+    expect(planRecord().read().entries.map((row) => row.portions)).toEqual([0, -1, 5]);
     expect(planFromOption(planOptionValue(plan.entries))).toEqual(plan.entries);
   });
 
@@ -178,7 +195,7 @@ describe('auto-cook plan', () => {
 
   it('reads a broken saved plan as empty and hands the agent every setting', () => {
     values.set(AUTO_COOK_PLAN_KEY, '{not json');
-    expect(loadAutoCookPlan().entries).toEqual([]);
+    expect(planRecord().read().entries).toEqual([]);
     const soup = recipe('时鱼汤');
     const fish = slotCandidates(soup)[0][0];
     const plan = sanitizePlan({
@@ -203,21 +220,32 @@ describe('auto-cook plan', () => {
     expect(autoCookParams(plan, true).explore).toBe(true);
   });
 
+  it('has at least as many portions as somebody wants, and no more for being asked again', () => {
+    const plan = (...entries: [string, number][]) => entries.map(([name, portions]) => ({ recipe: name, portions, materials: [], target: 'cook' as const }));
+    const portionsOf = (entries: readonly { recipe: string; portions: number }[]) => entries.map(({ recipe: name, portions }) => [name, portions]);
+    const listed = plan(['时鱼汤', 2], ['菌菇汤', UNLIMITED]);
+    const raised = atLeastPortions(listed, [{ recipe: '时鱼汤', portions: 4 }]);
+    expect(portionsOf(raised)).toEqual([['时鱼汤', 4], ['菌菇汤', UNLIMITED]]);
+    for (const [name, portions] of [['时鱼汤', 4], ['时鱼汤', 3], ['时鱼汤', undefined], ['菌菇汤', 99]] as const) {
+      expect([hasPortions(raised, name, portions), portionsOf(atLeastPortions(raised, [{ recipe: name, portions }]))]).toEqual([true, portionsOf(raised)]);
+    }
+    expect(hasPortions(raised, '时鱼汤', UNLIMITED)).toBe(false);
+    expect(portionsOf(atLeastPortions(raised, [{ recipe: '天然沙拉' }, { recipe: '时鱼汤', portions: 9 }]))).toEqual([['时鱼汤', 9], ['菌菇汤', UNLIMITED], ['天然沙拉', 5]]);
+  });
+
   it('saves every change and keeps its own order', async () => {
-    const { useAutoCookPlanStore } = await import('@/stores/cookingAutoCookPlanStore');
+    const { useAutoCookPlanStore } = await import('@/records/cookingPlan/cookingAutoCookPlanStore');
     const store = useAutoCookPlanStore.getState();
-    store.add('时鱼汤', 2);
-    store.add('天然沙拉');
-    store.add('时鱼汤', 7);
-    store.move('天然沙拉', -1);
-    store.setPortions('时鱼汤', 12);
-    store.setQuality('gold');
-    store.setStars(1);
+    store.atLeast([{ recipe: '时鱼汤', portions: 2 }]);
+    store.atLeast([{ recipe: '天然沙拉' }, { recipe: '时鱼汤', portions: 7 }]);
+    store.editEntries((now) => movePlanEntry(now, '天然沙拉', -1));
+    store.editEntries((now) => setPlanPortions(now, '时鱼汤', 12));
+    store.change({ maxQuality: 'gold' });
+    store.change({ maxStars: 1 });
     const fish = slotCandidates(recipe('时鱼汤'))[1][0];
-    store.setMaterial('时鱼汤', 1, fish);
-    store.setReserve(fish, { stars: [1], keep: { 1: 6 } });
-    store.setReserve('41006', { keep: { 1: 2 } });
-    store.setReserve('41006', null);
+    store.editEntries((now) => setPlanMaterial(now, '时鱼汤', 1, fish));
+    store.editReserve((now) => ({ ...now, [fish]: { stars: [1], keep: { 1: 6 } }, 41006: { keep: { 1: 2 } } }));
+    store.editReserve((now) => removeReserve(now, '41006'));
     expect(useAutoCookPlanStore.getState().plan.entries.map(({ recipe, portions, materials }) => [recipe, portions, materials]))
       .toEqual([
         ['天然沙拉', 5, slotCandidates(recipe('天然沙拉')).map(() => null)],
@@ -225,11 +253,24 @@ describe('auto-cook plan', () => {
       ]);
     expect(JSON.parse(values.get(AUTO_COOK_PLAN_KEY)!))
       .toMatchObject({ maxQuality: 'gold', maxStars: 1, reserve: { [fish]: { stars: [1], keep: { 1: 6 } } } });
-    store.setReserve(fish, { keep: { 1: 5000, 2: -3 } });
+    store.editReserve(() => ({ [fish]: { keep: { 1: 5000, 2: -3 } } }));
     expect(useAutoCookPlanStore.getState().plan.reserve).toEqual({ [fish]: { keep: { 1: 999, 2: 0 } } });
     store.remove('天然沙拉');
     expect(useAutoCookPlanStore.getState().plan.entries.map((entry) => entry.recipe)).toEqual(['时鱼汤']);
   });
+});
+
+it('goes on from the plan another window saved, instead of saving its own old one over it', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  const { useAutoCookPlanStore } = await import('@/records/cookingPlan/cookingAutoCookPlanStore');
+  useAutoCookPlanStore.getState().atLeast([{ recipe: '时鱼汤' }]);
+  const other = JSON.parse(values.get(AUTO_COOK_PLAN_KEY)!) as { entries: object[] };
+  values.set(AUTO_COOK_PLAN_KEY, JSON.stringify({ ...other, entries: [...other.entries, { recipe: '天然沙拉', portions: 'skip' }] }));
+  window.dispatchEvent(Object.assign(new Event('storage'), { key: AUTO_COOK_PLAN_KEY }));
+  useAutoCookPlanStore.getState().atLeast([{ recipe: '菌菇汤' }]);
+  expect(useAutoCookPlanStore.getState().plan.entries.map(({ recipe, portions }) => [recipe, portions]))
+    .toEqual([['时鱼汤', 5], ['天然沙拉', 0], ['菌菇汤', 5]]);
+  vi.unstubAllGlobals();
 });
 
 describe('servings from the inventory', () => {
@@ -239,7 +280,7 @@ describe('servings from the inventory', () => {
     expect(estimateServings(soup, stock({ 41002: [1, 0, 0] }))).toBe(0);
     expect(estimateServings(soup, stock({ 41002: [2, 1, 2] }))).toBe(2);
     expect(estimateServings(soup, stock({ 41002: [3], 41006: [0, 0, 4] }))).toBe(3);
-    const feast = CUISINE_RECIPES.find((entry) => entry.ingredients.length === 0)!;
+    const feast = RECIPES.find((entry) => entry.ingredients.length === 0)!;
     expect(estimateServings(feast, stock({ 41002: [5] }))).toBeNull();
   });
 
@@ -268,7 +309,7 @@ describe('servings from the inventory', () => {
   });
 
   it('gives 0 at once when a slot has nothing in range, however wide the other slots are', () => {
-    const banquet = CUISINE_RECIPES.find((entry) => {
+    const banquet = RECIPES.find((entry) => {
       const slots = cookingDetails[entry.name]?.slotItems ?? [];
       return slots.length === 4 && slots[3].every((id) => (cookingItems[id]?.quality ?? 0) >= 3)
         && slots.slice(0, 3).reduce((product, slot) => product * new Set(slot).size, 1) > 5000;
@@ -315,7 +356,7 @@ describe('servings from the inventory', () => {
     };
     let seed = 11;
     const random = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
-    const dishes = CUISINE_RECIPES.filter((entry) => {
+    const dishes = RECIPES.filter((entry) => {
       const slots = cookingDetails[entry.name]?.slotItems ?? [];
       return slots.length >= 2 && new Set(slots.flat()).size <= 16;
     }).slice(0, 25);
@@ -478,7 +519,7 @@ describe('the reserve per star level', () => {
 
   it('leaves at least the reserve of all stars together, whatever the range (old format)', () => {
     const items = stock({ 41002: [2, 1, 6] }); // 9 in all
-    expect(totalStock(items, '41002')).toBe(9);
+    expect(heldForDish(items, '41002').known).toBe(9);
     expect(usableStock(items, '41002', { reserve: { 41002: 4 } })).toBe(5);
     // 2★ & below holds 3; keeping 4 of 9 still leaves those 3 to use
     expect(usableStock(items, '41002', { maxStars: 2, reserve: { 41002: 4 } })).toBe(3);
@@ -518,7 +559,7 @@ describe('chosen ingredients and stock', () => {
 
   it('aligns every recipe slot definition with its handbook slotCandidates at the exact same index', () => {
     let checked = 0;
-    for (const dish of CUISINE_RECIPES) {
+    for (const dish of RECIPES) {
       const candidateSlots = slotCandidates(dish);
       if (candidateSlots.length === 0) continue;
       checked += 1;

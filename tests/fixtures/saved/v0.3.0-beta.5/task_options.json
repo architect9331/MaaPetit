@@ -1,0 +1,4 @@
+{
+  "AutoCook_Plan": [{"recipe": "时鱼汤", "portions": 8, "materials": [["41002", "41270"], ["41002", "41270"]], "followPrevious": [1]}, {"recipe": "天然沙拉", "portions": -1, "materials": [null, null]}, {"recipe": "菌菇汤", "portions": 3, "materials": [null, null]}, {"recipe": "肉饼蒸蛋", "portions": "skip", "materials": [null, null]}, {"recipe": "炒鲜蔬", "portions": 5, "materials": ["group:u-soup", null]}],
+  "AutoCook_Reserve": {"30161": 6, "41002": {"stars": [1, 2], "keep": {"1": 4}}, "all_fish": {"keep": {"1": 2, "2": -1}}}
+}

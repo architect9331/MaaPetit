@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { initializeAllOptionValues } from '@/stores/helpers';
+import { initializeAllOptionValues } from '@/tasks/optionValues';
 import type { ProjectInterface, SelectedTask } from '@/types/interface';
-import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
+import { generateTaskPipelineOverride } from '@/tasks/pipelineOverride';
 
 it('passes the visible neighbor rows directly, ignoring old table controls', () => {
   const project: ProjectInterface = {

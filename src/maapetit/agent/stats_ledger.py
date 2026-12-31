@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from maapetit.agent.file_io import process_file_lock
+from maapetit.agent.file_io import locked_store
 from maapetit.agent.stats_accounts import normalize_account_key
 
 
@@ -58,7 +58,12 @@ def has_legacy_default_marker(doc: object) -> bool:
     return isinstance(sources, list) and "default" in sources
 
 
+# By the folder of each, as the host calls them (``Ledger::name``)
+_LABELS = {"fishing_stats": "钓鱼统计账本", "harvest_stats": "收获统计账本"}
+
+
 @contextmanager
 def ledger_lock(directory: Path) -> Generator[None, None, None]:
-    with process_file_lock(directory / "store.lock"):
+    """Ledgers are read and written behind this alone, so what goes wrong with the file of one leaves here as a ``RecordError``."""
+    with locked_store(directory / "store.lock", _LABELS[directory.name]):
         yield

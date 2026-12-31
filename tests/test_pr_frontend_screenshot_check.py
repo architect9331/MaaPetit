@@ -134,7 +134,7 @@ class EvaluatePrTests(unittest.TestCase):
 
     def test_passes_with_exempt_label(self) -> None:
         result = mod.evaluate_pr(
-            changed_files=["client/src/utils/flowerHybrid.ts"],
+            changed_files=["client/src/catalog/flowerHybrid.ts"],
             body="Pure solver optimization.",
             labels=["enhancement", "No-Screenshot-Needed"],
         )

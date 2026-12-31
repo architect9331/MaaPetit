@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { Fish } from 'lucide-react';
-import { HandbookItemIcon } from '@/components/handbook/HandbookItemIcon';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import { resolveFishIconName } from '@/utils/fishingDashboard';
 import type { FishRarity } from '@/utils/fishRarity';
 

@@ -29,7 +29,7 @@ vi.mock('@tauri-apps/api/path', () => ({
 vi.mock('@tauri-apps/plugin-fs', () => ({ exists: vi.fn() }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openPath: openPathMock }));
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: relaunchMock }));
-vi.mock('@/services/configService', () => ({ backupConfigBeforeUpdate: async () => {} }));
+vi.mock('@/stores/configFile', () => ({ backupConfigBeforeUpdate: async () => {} }));
 vi.mock('@/services/proxyService', () => ({ downloadWithProxy: downloadWithProxyMock }));
 vi.mock('@/stores/appStore', () => ({
   useAppStore: { getState: () => storeState },

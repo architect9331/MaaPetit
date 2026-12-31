@@ -469,6 +469,18 @@ def test_report_reset_releases_map_sync_but_invalidates_old_submission(tmp_path,
     assert matrix.Ledger().result("云果", "gift") == {"status": "完成", "reason": "地图友邻卡片"}
 
 
+def test_retired_editor_never_starts_a_visit(monkeypatch):
+    runtime = Mock()
+    monkeypatch.setattr(visit, "VisitRuntime", Mock(return_value=runtime))
+    monkeypatch.setattr(matrix, "Ledger", Mock())
+    run = Mock()
+    monkeypatch.setattr(visit, "run_with_controls", run)
+    action = visit.NpcVisitAction()
+    assert not action.run.__wrapped__(action, None, NS(custom_action_param='{"target_mode":"editor"}'))
+    run.assert_not_called()
+    assert "友邻任务设置" in runtime.log.call_args.args[0]
+
+
 @pytest.mark.parametrize("mode", ["sync_daily", "scan"])
 @pytest.mark.parametrize("error", [visit.TaskStopped, visit.GameWindowClosed])
 def test_neighbor_scan_propagates_cancellation(monkeypatch, mode, error):

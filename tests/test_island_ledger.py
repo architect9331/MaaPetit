@@ -5,8 +5,8 @@ from unittest.mock import patch
 import pytest
 
 from maapetit.agent import fishing_stats, harvest_stats
-from maapetit.agent.harvest_vision import CreatureCatchObservation
-from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
+from maapetit.agent.action.assist.harvest_ledgers import ResidentHarvestCoordinator
+from maapetit.agent.action.assist.harvest_vision import CreatureCatchObservation
 
 
 @pytest.fixture(autouse=True)
@@ -108,7 +108,7 @@ def test_upgrade_does_not_open_session_after_account_or_day_change(tmp_path, kin
         coord._apply_observation(None, obs, None)
         send.reset_mock()
         coord._apply_observation(None, obs, None, mode='upgrade')
-        with patch('maapetit.agent.resident_harvest.server_day_key', return_value='2099-01-01'):
+        with patch('maapetit.agent.action.assist.harvest_ledgers.server_day_key', return_value='2099-01-01'):
             coord._apply_observation(None, obs, None, mode='upgrade')
         send.assert_not_called()
     assert sessions(tmp_path, kind, 'CN:100000001')[0]['status'] == 'running'
@@ -118,7 +118,7 @@ def test_upgrade_does_not_open_session_after_account_or_day_change(tmp_path, kin
 @pytest.mark.parametrize('kind', ['fish', 'insect', 'shore'])
 def test_late_dialogue_amends_only_the_bound_closed_session(tmp_path, kind):
     from dataclasses import replace
-    from maapetit.agent.harvest_vision import _RecentCatchRecord
+    from maapetit.agent.action.assist.harvest_vision import _RecentCatchRecord
 
     coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path)
     first, second = 'CN:100000001', 'CN:100000002'
@@ -214,7 +214,7 @@ def test_retry_drops_superseded_commit(tmp_path):
 
 
 def bound_toast(kind):
-    from maapetit.agent.harvest_vision import _RecentCatchRecord
+    from maapetit.agent.action.assist.harvest_vision import _RecentCatchRecord
 
     return CreatureCatchObservation('test', kind, 'normal', origin=_RecentCatchRecord(1, kind, 'test'))
 
@@ -250,7 +250,7 @@ def test_fish_upgrade_across_six_targets_the_actual_catch_day(tmp_path, rotate_d
     before, after = reset - timedelta(seconds=1), reset + timedelta(seconds=1)
     coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path)
     old = bound_toast('fish')
-    day = 'maapetit.agent.resident_harvest.server_day_key'
+    day = 'maapetit.agent.action.assist.harvest_ledgers.server_day_key'
     with patch(day, return_value='2026-12-14'), patch('maapetit.agent.debug_hud._send_packet'), patch.object(
         fishing_stats.FishingSessionTracker, '_now_dt', return_value=before
     ):
@@ -271,7 +271,7 @@ def test_fish_upgrade_across_six_targets_the_actual_catch_day(tmp_path, rotate_d
 def test_closed_upgrade_retries_without_another_dialogue(tmp_path):
     from dataclasses import replace
     from time import monotonic
-    from maapetit.agent.harvest_vision import DialogueHarvestEvent
+    from maapetit.agent.action.assist.harvest_vision import DialogueHarvestEvent
 
     coord = ResidentHarvestCoordinator(harvest_stats_on=True, root=tmp_path)
     old = bound_toast('insect')
@@ -332,7 +332,7 @@ def test_rollover_settlement_failure_retries_bound_dialogue(tmp_path):
     with patch('maapetit.agent.debug_hud._send_packet') as send:
         coord._apply_observation(None, old, None)
         send.reset_mock()
-        with patch('maapetit.agent.resident_harvest.server_day_key', return_value='2099-01-01'):
+        with patch('maapetit.agent.action.assist.harvest_ledgers.server_day_key', return_value='2099-01-01'):
             with patch.object(harvest_stats, 'write_json', side_effect=OSError):
                 coord._apply_observation(None, replace(old, is_radiant=True), None, mode='upgrade')
             assert sessions(tmp_path, 'insect')[0]['status'] == 'running'
@@ -486,7 +486,7 @@ def test_dialogue_retires_fishing_once_with_latest_reel_progress(tmp_path):
         coord._apply_observation(None, old, None)
         coord.record_assist_fishing_reel(used_background=True)
         coord.fishing_timeouts = 1
-        with patch('maapetit.agent.resident_harvest.server_day_key', return_value='2099-01-01'):
+        with patch('maapetit.agent.action.assist.harvest_ledgers.server_day_key', return_value='2099-01-01'):
             coord._apply_upgrade(replace(old, is_new=True), None)
         assert coord.fishing_tracker is None and coord.session_reels == coord.bg_reels == 0
         coord.finish_all()
@@ -506,7 +506,7 @@ def test_delayed_upgrade_survives_interrupted_old_day_and_stop(tmp_path):
     before = datetime(2026, 12, 20, 5, 59, 59, tzinfo=SERVER_TIMEZONE)
     with patch('maapetit.agent.debug_hud._send_packet'), patch.object(
         fishing_stats.FishingSessionTracker, '_now_dt', return_value=before
-    ) as clock, patch('maapetit.agent.resident_harvest.server_day_key', return_value='2026-12-19') as day:
+    ) as clock, patch('maapetit.agent.action.assist.harvest_ledgers.server_day_key', return_value='2026-12-19') as day:
         coord._apply_observation(None, obs, None)
         clock.return_value = before + timedelta(seconds=2)
         day.return_value = '2026-12-20'

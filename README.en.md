@@ -133,7 +133,74 @@ Browse the online docs at [maapetit.com/en/docs/](https://maapetit.com/en/docs/)
 
 ## Contributing
 
-Pull requests, calibrated in-game samples, and bug reports are welcome. Before proposing new features, please check the [Permanent Non-Goals Statement](docs/en-us/develop/non-goals.md). See [Build & Packaging](docs/en-us/develop/build.md) for Windows build setup, [Architecture](docs/en-us/develop/architecture.md) for client/agent internals, [Protocol Overview](docs/en-us/protocol/README.md) for `interface.json` and MCP schemas, and [Contributing & PR Guide](docs/en-us/develop/contributing.md) for workflow guidelines.
+Code, in-game screenshots and feedback are all welcome. This section shows how the code is divided, where things are, and where to start.
+
+### Three parts, and how a task flows through them
+
+| Part | Code | What it does |
+| --- | --- | --- |
+| Client (TypeScript, React) | [`client/src/`](client/src) | The pages you see; the desktop window and the browser share them |
+| Host (Rust, Tauri) | [`client/src-tauri/`](client/src-tauri) | The program behind the pages, on your own computer: starts tasks, keeps the records of each game account, serves requests from the pages |
+| Agent (Python) | [`src/maapetit/agent/`](src/maapetit/agent) | Looks at the game, then clicks, presses and walks. It is a program that automates input, not a language model |
+
+The agent takes screenshots and operates the game through [MaaFramework](https://github.com/MaaXYZ/MaaFramework). Take **Scan Backpack** as an example:
+
+```mermaid
+flowchart LR
+  A["The player presses Start on a page"]
+  B["The host launches the agent"]
+  C["The agent looks through the backpack and writes a report"]
+  D["The host saves the report in the record of this account"]
+  E["The page reads the record again and shows it"]
+  A --> B --> C --> D --> E
+```
+
+### Where things are
+
+Each kind of thing lives in one place, and everything else gets it from there. In the two lists below, a folder may use the ones listed below it, never the ones above. If a file is in the wrong place, the tests tell you where to move it.
+
+```text
+Client: client/src/
+  features/     one folder for each page
+  components/   shared by several pages: buttons, dialogs, how an item is shown
+  hooks/        React hooks that several pages share
+  flows/        one job from start to finish: scan the backpack, craft the queued furniture
+  runs/         how a task starts, how it stops, and what happens afterwards
+  services/     talks to the host and the network; background work
+  stores/       the settings of the app, and its current state
+  tasks/        what a task in your queue is: its options
+  records/      what belongs to the player: stock, collection marks, wishlist, and what is calculated from them
+  catalog/      game data: recipes, items, what neighbors like
+  utils/ types/  small helpers used everywhere
+
+Agent: src/maapetit/agent/
+  action/       tasks that move the character or hold keys down: fishing, tree chopping, navigation, Resident Assist
+  cooking/  backpack/  album/  crafting/  neighbors/   one package for each place in the game; none uses another
+  shared/       items, accounts, and screens that show up in more than one place
+  layers/       how to look at the screen, how to click, how to page through a list
+```
+
+### Where to start
+
+| You want to | Start here |
+| --- | --- |
+| Change a page | Its folder in `client/src/features/` |
+| Fix a number that a page gets wrong | The module in `client/src/records/` that calculates it. A page only shows the result |
+| Add furniture, recipes or crops after a game update | The data is in `client/src/data/`, `client/src/catalog/` and `resource/data/`. Much of it is written by scripts: if `scripts/` has a matching `sync_...` or `build_...`, run that again instead of editing by hand |
+| Fix a screen that is not recognized | The stove, the backpack and the like have packages of their own; the main screen, the phone and dialogs are in `src/maapetit/agent/shared/` |
+| Give Resident Assist one more thing to do | `src/maapetit/agent/action/assist/kinds/`; start from `jump.py` |
+| Add a page, a record, a setting or a scan | [What to write for each, and where](docs/en-us/develop/layered-framework.md#adding-one-more-of-a-kind) |
+| Decide where a new file goes | [Ask from the top down; the first yes decides](docs/en-us/develop/layered-framework.md#where-a-new-file-goes) |
+| Find where something is decided | [Where to change what](docs/en-us/develop/layered-framework.md#where-to-change-what) |
+
+### Your first pull request
+
+1. Read the [Permanent Non-Goals Statement](docs/en-us/develop/non-goals.md), then look through the [issues](https://github.com/architect9331/MaaPetit/issues) and [pull requests](https://github.com/architect9331/MaaPetit/pulls) to check that nobody is already working on it.
+2. Fork the repository, create a branch from the latest `main`, and set up your machine with [Build & Packaging](docs/en-us/develop/build.md).
+3. Run the checks for what you changed. Section 5 of [AGENTS.md](AGENTS.md) has the commands.
+4. Open the pull request. The template asks for what you changed, how you tested it, and what you could not test. See the [Contributing & PR Guide](docs/en-us/develop/contributing.md).
+
+If you write code with an AI, have it read [AGENTS.md](AGENTS.md) first (in Chinese). For the design as a whole, see [Architecture](docs/en-us/develop/architecture.md) and the [design rules](DESIGN.md).
 
 ## Community & Feedback
 

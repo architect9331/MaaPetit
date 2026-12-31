@@ -9,7 +9,7 @@ export interface ScreenshotFolder {
   labels: string[];
 }
 
-type FolderLabels = Record<'coastal' | 'pond' | 'cook' | 'default' | 'custom' | 'legacy', string>;
+type FolderLabels = Record<'coastal' | 'pond' | 'sixPonds' | 'cook' | 'default' | 'custom' | 'legacy', string>;
 
 // Old captures stay in config when the task defaults move to screenshots (#1588).
 const capturePaths = {

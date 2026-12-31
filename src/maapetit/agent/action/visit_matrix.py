@@ -1,14 +1,11 @@
-"""Local neighbor plan editor and per-account daily visit ledger."""
+"""Inline neighbor plan and per-account daily visit ledger."""
 
 import base64
 import json
 import re
 import secrets
-import time
-import webbrowser
 from dataclasses import dataclass
 from functools import cached_property
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import cv2
 
@@ -44,7 +41,7 @@ def _action_params(case):
 
 
 def _load_roster():
-    """Resolve both editors against the same task options, never past account records."""
+    """Resolve neighbors against the task options, never past account records."""
     root = app_root()
     options = json.loads((root / "tasks/Routine.json").read_text("utf-8-sig"))["option"]
     labels = json.loads((root / "resource/i18n/zh_cn.json").read_text("utf-8-sig"))
@@ -296,68 +293,3 @@ class Ledger:
                 data["people"].setdefault(name, {})["level"] = level
 
         self.update(edit)
-
-
-def editor(stopped=lambda: False, log=print):
-    ledger = Ledger()
-    token = "/" + secrets.token_urlsafe(24)
-    page = (app_root() / "resource/neighbor_matrix.html").read_bytes()
-    finished = False
-
-    class Handler(BaseHTTPRequestHandler):
-        def setup(self):
-            super().setup()
-            self.connection.settimeout(3)
-
-        def log_message(self, format, *args):
-            pass
-
-        def reply(self, body, mime):
-            self.send_response(200)
-            self.send_header("Content-Type", mime + "; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("X-Frame-Options", "DENY")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_GET(self):
-            if self.headers.get("Host") != host or not ledger.valid():
-                return self.send_error(409)
-            if self.path == token:
-                self.reply(page, "text/html")
-            elif self.path == token + "/data":
-                self.reply(json.dumps(ledger.snapshot()).encode(), "application/json")
-            else:
-                self.send_error(404)
-
-        def do_POST(self):
-            nonlocal finished
-            if (self.path != token or self.headers.get("Host") != host
-                    or self.headers.get("Origin") != "http://" + host or not ledger.valid()):
-                return self.send_error(403)
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length < 32768:
-                    raise ValueError
-                ledger.save(json.loads(self.rfile.read(length)))
-            except (ValueError, TypeError, KeyError, AttributeError):
-                return self.send_error(400)
-            self.reply(b"{}", "application/json")
-            finished = True
-
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        host = f"127.0.0.1:{server.server_port}"
-        server.timeout = 0.4
-        url = "http://" + host + token
-        log("友邻表格已打开，保存后结束编辑。")
-        if not webbrowser.open(url):
-            log("请在本机浏览器打开 " + url)
-        end = time.monotonic() + 900
-        while not finished and not stopped() and time.monotonic() < end and ledger.valid():
-            server.handle_request()
-    return finished
-
-
-if __name__ == "__main__":
-    editor()

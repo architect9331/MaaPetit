@@ -6,9 +6,9 @@ MaaPetit 的自动化任务由「JSON 入口声明 + Python 自定义动作/识�
 
 ## 新增任务与自定义动作的五步流程
 
-### 第一步：在 `action/` 编写动作类
+### 第一步：编写动作类
 
-步骤多、要反复看画面核对的任务，可以改用分层写法，见下文「步骤多的任务：参考分层框架」。
+先问放哪。是一个要走路、一直按着键、吃东西，或者在后台跑的任务吗？放 `action/`。分层的任务还做不了这些，L1 以后做得了再搬。写法如下。说的是游戏里某一处的别的任务，放那一处自己的包，写法见下文「游戏里某一处的任务：分层框架」。整张单子在[一个新文件放哪](layered-framework.md#一个新文件放哪)。
 
 在 `action/` 下新建模块（或并入职责相近的现有模块，例如领奖类逻辑统一放在 `action/claim_tasks.py`），继承 `CustomAction` 并使用 `maapetit.agent.registration` 提供的 `@agent_action` 装饰器注册名称。
 
@@ -169,25 +169,45 @@ import maapetit.agent.recognition.demo_badge
 2. 在 `resource/i18n/zh_cn.json` 与 `resource/i18n/en_us.json` 中同步补齐所有新增的 `$` 键（`task.claim_demo.label`、`task.claim_demo.description`、`option.Demo_MaxRetries.*`）。遗漏任一语种都会导致 `tests/test_i18n_integrity.py` 单测失败。
 3. 若该任务尚处于实验调测阶段、需要人工预先摆好特定游戏场景，请将其 `group` 设为 `["developer"]` 并加上 `"developer_only": true`，避免误暴露给普通用户或 MCP 自动配置工具。
 
-## 步骤多的任务：参考分层框架
+## 游戏里某一处的任务：分层框架
 
-`src/maapetit/agent/next/` 是智能体的分层框架，重构版的料理扫描、自动做菜和自动探索在上面实现。它把「看画面」「操作」「决定做什么」分开，游戏改了界面只用改识别，流程可以脱离游戏测试。这套写法不强制，简单的任务照上面的步骤写在 `action/` 里就行。
+`src/maapetit/agent/layers/` 是智能体分层框架的公共部分。用它写的功能按游戏里的地方各自成包，层放在包里：`agent/cooking/` 是料理扫描、自动做菜和自动探索，`agent/album/` 是同步万象收藏，`agent/backpack/` 是扫描背包，`agent/crafting/` 是自动制作，`agent/neighbors/` 是扫描喜好，最小，可以照着写。它把「看画面」「操作」「决定做什么」分开，游戏改了界面只用改识别，流程可以脱离游戏测试。
+
+写在 `action/` 里的任务也能用 `agent/layers/` 和 `agent/shared/` 里现成的，例如翻完一份清单、打开背包的一个页签。把自己的 `Runtime` 交给 `RuntimeOps` 就行，自己照常用 `Runtime` 点和按。输入丢了、翻页没有反应，这些怎么处理已经在里面，没看全会说没看全：
+
+```python
+from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
+from maapetit.agent.layers.l3.coverage import ListReader, Part
+from maapetit.agent.shared.backpack_grid import BackpackCells
+from maapetit.agent.shared.backpack_tabs import BACKPACK_TABS
+from maapetit.agent.shared.l2.backpack_panel import BackpackPanel
+
+tab = BACKPACK_TABS[0]  # 消耗品
+panel = BackpackPanel(RuntimeOps(runtime))
+seen, opened = panel.open_tab(tab, panel.open())  # 玩家自己开着的那一页可能停在中间
+reader = ListReader(panel, seen, "背包的「消耗品」", opened=opened)
+reader.read()
+cells = reader.of(BackpackCells(reader.rows.views).cells())
+if isinstance(cells, Part):
+    runtime.log(f"只看到一部分：{cells.missing}")
+```
 
 | 层 | 放什么 | 例子（扫描料理库存） |
 | --- | --- | --- |
-| 组装入口 `wiring` | 注册任务，构造下面各层并传给 L4，不写逻辑 | `wiring/cooking_inventory_scan.py` |
-| L4 功能 | 任务流程和策略：先做什么、何时跳过或停止、写哪些记录 | `l4/cooking_inventory_scan.py` |
-| L3 宏 | 一段多步操作，返回做完或失败的原因 | `l3/cooking.py` |
-| L2 识别 | 从一帧画面读出内容，以及对着画面操作单个控件 | `l2/cooking_inventory.py` |
-| L1 基本操作 | 截图、点击、拖动、按键、等待，各任务共用 | `l1/ops.py` |
+| 组装入口 `wiring` | 注册任务，构造下面各层并传给 L4，不写逻辑 | `cooking/wiring/inventory_scan.py` |
+| L4 功能 | 任务流程和策略：先做什么、何时跳过或停止、写哪些记录 | `cooking/ingredients/l4/inventory_scan.py` |
+| L3 宏 | 一段多步操作，返回做完或失败的原因 | `cooking/ingredients/l3/ingredient_list.py` |
+| L2 识别 | 从一帧画面读出内容，以及对着画面操作单个控件 | `cooking/ingredients/l2/ingredient_list.py` |
+| L1 基本操作 | 截图、点击、拖动、按键、等待，各任务共用 | `layers/l1/ops.py` |
 
-写的时候注意：
+写分层的任务时注意：
 
-- 每层只导入本层和下一层，只有 L1 接触 `Runtime`。`tests/test_next_layers.py` 会检查，导入错了测试会失败。
-- 上面的第一步换成在 `l2`、`l3`、`l4` 里写代码，再在 `wiring/` 加一个注册任务的模块；第三步在 `main.py` 里导入这个 `wiring` 模块。其余步骤不变。
-- 测试 L3 和 L4 时用假的下一层，不需要游戏，例子见 `tests/test_cooking_auto_cook_next.py`。
+- 每层只导入本层和下一层，只有 L1 接触 `Runtime`。`tests/test_layers.py` 会检查，导入错了测试会失败。
+- 上面的第一步换成在功能自己的包里建 `l2`、`l3`、`l4` 写代码，再在包的 `wiring/` 加一个注册任务的模块；第三步在 `main.py` 里导入这个 `wiring` 模块。其余步骤不变。
+- 物品（有哪些、叫什么、格子里是哪一样）、当前账号、不止一处会出现的画面（跳过提示、「获得物品」页、背包的面板），用 `agent/shared/` 里的模块，不要从别的功能包里导入，也不要另写一份。任务怎么报告、怎么结束，在 `agent/layers/l4/`。
+- 测试 L3 和 L4 时用假的下一层，不需要游戏，例子见 `tests/test_cooking_auto_cook.py`。
 
-完整的约束和各层分工见 [料理功能统一框架](cooking-framework.md#架构)。
+完整的约束见[智能体分层框架](layered-framework.md)，各层分工的例子见[料理功能统一框架](cooking-framework.md#架构)和[图鉴任务](handbook-tasks.md)。
 
 ## 运行期工程规范
 
@@ -208,7 +228,7 @@ import maapetit.agent.recognition.demo_badge
 
 ### 3. 解耦游戏键位与兼容 16:9 / 16:10 坐标
 
-- **逻辑按键优先**：打开手机、地图、背包、交互、跳跃和对话推进时，统一调用 `runtime.press_key("phone")`、`"map"`、`"backpack"`、`"interact"`、`"skip"` 等逻辑动作或读取 `game_keys.py`，不要将默认键 `'m'`、`'e'`、`'f'` 硬编码进业务逻辑。
+- **逻辑按键优先**：打开手机、地图、背包、交互、跳跃和对话推进时，统一调用 `runtime.press_key("phone")`、`"map"`、`"backpack"`、`"interact"`、`"skip"` 等逻辑动作或读取 `game_keys.py`，不要将默认键 `'m'`、`'e'`、`'f'` 硬编码进业务逻辑。画面上写着「[Esc] 跳过」的动画用 `"skip_cutscene"`：它在游戏里不能改键，和推进对话的 `"skip"` 不是同一个键。
 - **分辨率与视口基准**：`petit_windows` 控制器的 `display_short_side` 为 `720`。在 `Windowed16x9` 下截图尺寸固定为 `1280x720`；在 `Fullscreen16x10` 下截图保留原生分辨率（如 `1920x1200` 或 `2560x1600`）。计算 HUD 裁剪框或点击点时，应使用 `game_view.py` 提供的视口换算工具或基于 `frame.shape` 按锚点比例映射，不要在代码里假定帧高度永远等于 `720`。
 
 ### 4. 复用 `navigation/` 寻路与定位组件
@@ -240,4 +260,5 @@ import maapetit.agent.recognition.demo_badge
 需要读写跨进程共享的 JSON 状态或账本文件（例如与 Rust 宿主或多实例共用的记录）时，统一复用 `file_io.py`，不要在业务模块中自行编写平台文件锁或直接覆写目标文件：
 
 - **原子读写**：使用 `read_json` / `write_json`，写入会经临时文件 `fsync` 后原子替换（Windows 侧包含短暂权限冲突退避），避免中途崩溃或并发读取产生残缺 JSON。
-- **跨进程锁**：使用 `process_file_lock(path, ...)` 获取排他锁（Windows 调用 `msvcrt.locking`，POSIX 调用 `fcntl.flock`）。与 Rust 侧共享空锁文件时传 `marker=False`，需要把 Windows 锁获取失败转为领域异常时通过 `on_windows_error` 注入转换回调（参考 `account_state.py`、`cuisine_record.py`、`stats_ledger.py`）。
+- **跨进程锁**：使用 `process_file_lock(path, ...)` 获取排他锁（Windows 调用 `msvcrt.locking`，POSIX 调用 `fcntl.flock`）。与 Rust 侧共享空锁文件时传 `marker=False`。
+- **按账号保存的文件**：改用 `read_stored`、`save_stored` 和 `locked_store`，并传入玩家看得懂的名称（参考 `account_state.py`、`shared/account_files.py`、`stats_ledger.py`）。文件系统的报错带有本机路径，其中有系统用户名和 UID，而任务的报错会写进可以导出的日志；这三个函数只抛出 `RecordError`，说明是哪一种记录、出了什么问题。`tests/test_account_file_errors.py` 会报出绕过它们的写法。

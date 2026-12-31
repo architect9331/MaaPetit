@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { command, query, watchJournal } from '@/services/hostClient';
+import { apiGet, apiPost, watchJournal } from '@/utils/hostClient';
 import { loggers } from '@/utils/logger';
 
 export type IntegrityStatus =
@@ -123,10 +123,7 @@ export const useIntegrityStore = create<IntegrityStoreState>((set, get) => ({
     const seq = ++latestRequestSeq;
     inflightRefresh = (async () => {
       try {
-        const report = await query<IntegrityReport | null>(
-          'get_integrity_status',
-          '/diagnostics/integrity',
-        );
+        const report = await apiGet<IntegrityReport | null>('/diagnostics/integrity');
         if (report && seq === latestRequestSeq) {
           logReportIfChanged(report);
           set({ report, error: false });
@@ -153,10 +150,7 @@ export const useIntegrityStore = create<IntegrityStoreState>((set, get) => ({
     if (get().loading) return get().report;
     set({ loading: true, error: false });
     try {
-      const report = await command<IntegrityReport>(
-        'recheck_integrity',
-        '/diagnostics/integrity/recheck',
-      );
+      const report = await apiPost<IntegrityReport>('/diagnostics/integrity/recheck');
       // Explicit Full recheck is authoritative; bump sequence on completion so any
       // earlier in-flight refresh (e.g. from Stage 2 startup event) cannot overwrite it.
       latestRequestSeq += 1;

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 import time as wall_time
 from typing import Any, Literal
 
@@ -203,8 +204,17 @@ class JumpThrottler:
         """判断当前时刻是否已过跳跃冷却期。"""
         return (float(now) - self.last_jump_at) >= self.cooldown_s
 
-    def try_jump(self, adapter: Any, jump_binding: Any, *, now: float) -> bool:
-        """满足冷却且存在按键绑定时执行一次跳跃。"""
+    def try_jump(
+        self,
+        adapter: Any,
+        jump_binding: Any,
+        *,
+        now: float,
+        prompt_visible: bool | None = None,
+    ) -> bool:
+        """满足冷却、按键绑定且画面跳跃键可见（若显式传入）时执行一次跳跃。"""
+        if prompt_visible is False:
+            return False
         if jump_binding is None or not self.can_jump(now):
             return False
         tap_jump_key(adapter, jump_binding, hold_s=self.hold_s, sleep_fn=self._sleep_fn)
@@ -214,6 +224,109 @@ class JumpThrottler:
     def reset(self) -> None:
         """重置冷却计时。"""
         self.last_jump_at = -999.0
+
+
+@dataclass(frozen=True)
+class StepJumpOutcome:
+    """在线台阶跳精准定时释放执行结果。"""
+
+    jumps_triggered: int
+    triggered_at_s: tuple[float, ...]
+    elapsed_s: float
+    timed_out: bool
+    aborted_blocked: bool = False
+
+
+def execute_timed_step_jump(
+    *,
+    press_dir: Callable[[], None],
+    release_dir: Callable[[], None],
+    tap_jump: Callable[[], bool],
+    has_prompt: Callable[[], bool],
+    post_space_hold_s: float = 0.20,
+    landing_settle_s: float = 0.80,
+    inter_step_delay_s: float = 0.0,
+    step_count: int = 1,
+    max_approach_s: float = 2.4,
+    poll_interval_s: float = 0.045,
+    sleep_fn: Callable[[float], None] = wall_time.sleep,
+    monotonic_fn: Callable[[], float] = wall_time.monotonic,
+    should_stop: Callable[[], bool] | None = None,
+    should_abort_blocked: Callable[[], bool] | None = None,
+) -> StepJumpOutcome:
+    """在线执行单跳或连续双跳：视觉命中 `[␣]` 后立即点按跳跃并按实测空中窗口精准抬起方向键。
+
+    点按 `Space` 后仅保持方向键 `post_space_hold_s`（默认 0.20 s，严格早于 0.95 s 落地）即刻抬键，
+    再以空键状态等待 `landing_settle_s`（0.80 s）完成固定 1.228 m Root Motion 落地收招，
+    从执行层彻底消除落地后顺势多走 2~2.5 m 的过冲误差；若未亮起 `[␣]` 且 `should_abort_blocked`
+    判定受阻停滞，立即抬键早退，避免对着不可跳障碍或空气墙硬怼到超时。
+    """
+    steps = max(1, int(step_count))
+    hold_after = max(0.0, float(post_space_hold_s))
+    settle_after = max(0.0, float(landing_settle_s))
+    inter_delay = max(0.0, float(inter_step_delay_s))
+    approach_budget = max(0.1, float(max_approach_s))
+    poll_s = max(0.005, float(poll_interval_s))
+
+    t_start = float(monotonic_fn())
+    triggered_times: list[float] = []
+    timed_out = False
+    aborted_blocked = False
+    dir_held = False
+
+    def _safe_release() -> None:
+        nonlocal dir_held
+        if dir_held:
+            dir_held = False
+            release_dir()
+
+    try:
+        for step_idx in range(steps):
+            if should_stop is not None and should_stop():
+                break
+            press_dir()
+            dir_held = True
+            step_t0 = float(monotonic_fn())
+            fired = False
+            while True:
+                if should_stop is not None and should_stop():
+                    break
+                if has_prompt():
+                    fired_t = float(monotonic_fn())
+                    issued = tap_jump()
+                    # 仅当回调明确返回 True（确认实际发出跳跃输入）时才累计跳跃与等待落地收招，避免 None 被误判为成功。
+                    if issued is True:
+                        triggered_times.append(fired_t - t_start)
+                        if hold_after > 0.0:
+                            sleep_fn(hold_after)
+                        _safe_release()
+                        if settle_after > 0.0:
+                            sleep_fn(settle_after)
+                        fired = True
+                        break
+                if should_abort_blocked is not None and should_abort_blocked():
+                    aborted_blocked = True
+                    break
+                elapsed_step = float(monotonic_fn()) - step_t0
+                if elapsed_step >= approach_budget:
+                    timed_out = True
+                    break
+                sleep_fn(min(poll_s, max(0.0, approach_budget - elapsed_step)))
+            _safe_release()
+            if not fired:
+                break
+            if step_idx + 1 < steps and inter_delay > 0.0:
+                sleep_fn(inter_delay)
+    finally:
+        _safe_release()
+
+    return StepJumpOutcome(
+        jumps_triggered=len(triggered_times),
+        triggered_at_s=tuple(triggered_times),
+        elapsed_s=max(0.0, float(monotonic_fn()) - t_start),
+        timed_out=timed_out,
+        aborted_blocked=aborted_blocked,
+    )
 
 
 def pitch_to_top_down(

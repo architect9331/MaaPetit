@@ -1,4 +1,4 @@
-import { toServerDate, SERVER_UTC_HOURS, type GameServer } from '@/types/config';
+import { PETIT_DAILY_RESET_HOUR, petitServerDayKey, SERVER_UTC_HOURS, toServerDate, type GameServer } from '@/catalog/gameClock';
 import type {
   FishingDayDoc,
   FishingHourlyBucket,
@@ -7,8 +7,7 @@ import type {
   FishingSessionEntry,
   FishingStatsResponse,
 } from '@/components/FishingReportPanel';
-import { petitServerDayKey } from '@/stores/accountStateStore';
-import { creatures } from '@/utils/handbookCreatures';
+import { creatures } from '@/catalog/handbookCreatures';
 import {
   getFishRarity,
   normalizeFishLookupName,
@@ -278,7 +277,7 @@ function formatCompactDuration(seconds: number): string {
 }
 
 function gameDayHourOrder(hour: number): number {
-  return (hour - 6 + 24) % 24;
+  return (hour - PETIT_DAILY_RESET_HOUR + 24) % 24;
 }
 
 function formatHourRange(hour: number): { short: string; full: string } {

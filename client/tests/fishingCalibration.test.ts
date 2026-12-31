@@ -2,7 +2,7 @@ import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { OptionEditor } from '@/components/OptionEditor';
+import { OptionEditor } from '@/components/options/OptionEditor';
 
 const data = vi.hoisted(() => ({ running: false }));
 vi.mock('@/stores/appStore', () => ({

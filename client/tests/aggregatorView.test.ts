@@ -1,14 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_SITE_URLS, buildAggregatorPageView, formatPagePrices, detectWindowRollover, nextChannelResetMs, resetDuration, filterClientItems, sortClientItems, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, getWantedMatchChannel, getItemLikes, getItemOfferCount, getItemAuthorUid, getMyWantedOfferIds, setMyWantedOfferId, loadSavedViewMode, saveViewMode } from '../src/components/aggregator/aggregatorUtils';
-import { responseBelongsToWindow } from '../src/components/aggregator/useAggregatorFeed';
-import { aggregatorWindowKey } from '../src/services/aggregatorService';
+import { CHANNEL_SITE_URLS } from '@/features/aggregator/siteLinks';
+import { buildAggregatorPageView } from '@/records/listingFilters';
+import { formatPagePrices } from '@/features/aggregator/listingText';
+import { nextChannelResetMs, resetDuration } from '@/features/aggregator/resetScheduler';
+import { filterClientItems, sortClientItems } from '@/catalog/listingSearch';
+import {
+  validateConsignmentInput, validateFlowerRows, validateIdentityInput, validateShopPublishInput, validateVegetableRows,
+  validateWantedInput,
+} from '@/features/aggregator/formRules';
+import { extractOwnerEntriesFromMutationResponse, extractWantedMatches } from '@/services/aggregatorPosts';
+import { AGGREGATOR_CHANNELS, aggregatorWindowKey, CHANNEL_ENDPOINT_MAP, getWantedMatchChannel, type AggregatorListData } from '@/catalog/listing';
+import { responseBelongsToWindow } from '../src/features/aggregator/useAggregatorFeed';
 import en from '../src/i18n/locales/en-US';
 import cn from '../src/i18n/locales/zh-CN';
 import tw from '../src/i18n/locales/zh-TW';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
-import type { AggregatorFetchResponse, AggregatorListData } from '../src/market/contract';
-import { feedFailureDetail, getAggregatorErrorKey } from '../src/components/aggregator/aggregatorUtils';
+import type { AggregatorFetchResponse } from '../src/services/aggregatorContract';
+import { feedFailureDetail, getAggregatorErrorKey } from '@/features/aggregator/errorText';
 
 describe('aggregator errors shown to users', () => {
   it.each([
@@ -48,9 +57,7 @@ describe('channel and reset view model', () => {
     expect(new Set(AGGREGATOR_CHANNELS.map(c => CHANNEL_ENDPOINT_MAP[c])).size).toBe(5);
     expect(AGGREGATOR_CHANNELS.every(c => CHANNEL_SITE_URLS[c].startsWith('https://xbgd.sanha2333.cn/trade/'))).toBe(true);
   });
-  it('detects exact reset boundaries without treating initial mount as rollover', () => {
-    expect(detectWindowRollover('vegetable_prices', '', now).rolledOver).toBe(false);
-    expect(detectWindowRollover('vegetable_prices', aggregatorWindowKey('vegetable_prices', now - 1), now).rolledOver).toBe(true);
+  it('counts down to exact reset boundaries', () => {
     expect(nextChannelResetMs('vegetable_price', now)).toBe(Date.parse('2026-12-08T20:00:00+08:00'));
     expect(nextChannelResetMs('shop', now)).toBe(Date.parse('2026-12-09T06:00:00+08:00'));
     expect(nextChannelResetMs('wanted', now)).toBeNull();
@@ -298,7 +305,7 @@ describe('all publishing forms validate before issuing mutations', () => {
     expect(validateWantedInput({ ...identity, itemName: 'one', itemCount: '1' })).toBeNull();
   });
 });
-describe('response ownership, helper and view persistence', () => {
+describe('response ownership', () => {
   it('extracts newly created tokens from batch/item/ticket shapes and never accepts unsafe IDs', () => {
     expect(extractOwnerEntriesFromMutationResponse({ action: 'create_shop_items_batch', upstreamStatus: 200, ownerToken: 'fixture-owner', data: { items: [{ id: 1 }, { id: 'safe', ownerToken: 'per-item' }, { id: '../invalid' }] } })).toEqual([{ id: '1', ownerToken: 'fixture-owner' }, { id: 'safe', ownerToken: 'per-item' }]);
     expect(extractOwnerEntriesFromMutationResponse({ action: 'create_vegetable_price', upstreamStatus: 200, ownerToken: null, data: { ticket: { id: 'ticket', ownerToken: 'fixture' } } })).toEqual([{ id: 'ticket', ownerToken: 'fixture' }]);
@@ -308,14 +315,6 @@ describe('response ownership, helper and view persistence', () => {
     expect(getWantedMatchChannel({ id: 1, sourceType: 'gelian_shop' })).toBe('shop');
     expect(getWantedMatchChannel({ id: 1, source_type: 'consignment' })).toBe('consignment');
     expect(getWantedMatchChannel({ id: 1 })).toBeNull();
-    expect(getItemLikes({ id: 1, likes: -1 })).toBe(0); expect(getItemOfferCount({ id: 1, offer_count: 2 })).toBe(2);
-  });
-  it('persists only valid local helper IDs and view selection', () => {
-    const values = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => values.set(k, v) });
-    expect(getMyWantedOfferIds()).toEqual([]); setMyWantedOfferId('safe-id', true); setMyWantedOfferId('../bad', true); expect(getMyWantedOfferIds()).toEqual(['safe-id']); setMyWantedOfferId('safe-id', false); expect(getMyWantedOfferIds()).toEqual([]);
-    saveViewMode('list'); expect(loadSavedViewMode()).toBe('list');
-    expect(getItemAuthorUid({ id: 1, author_uid: '123456789' })).toBe('123456789');
-    expect(getItemAuthorUid({ id: 1, game_uid: 123456789 })).toBe('123456789');
   });
 });
 it('distinguishes acceptance from a retryable credential failure', () => {

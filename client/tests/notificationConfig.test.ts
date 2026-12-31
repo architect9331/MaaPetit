@@ -1,7 +1,7 @@
 import preferences from './notificationPreferences.json';
 import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
-import { sanitizeCredentialBackup } from '@/services/configService';
+import { sanitizeCredentialBackup } from '@/stores/configFile';
 import { duplicateChannelIds } from '@/notifications/channel';
 import {
   loadExternalNotificationSettings,

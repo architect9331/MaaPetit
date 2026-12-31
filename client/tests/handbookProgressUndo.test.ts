@@ -1,12 +1,13 @@
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
-import { useHandbookProgress } from '../src/hooks/useHandbookProgress';
+import { useHandbookMarks } from '../src/records/marks/useHandbookMarks';
+import { freshMarks, readMarked } from './stubs/marks';
+import { marksHost } from './stubs/marksHost';
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   dismiss: vi.fn(),
-  initialOwned: [] as string[],
   isOpen: true,
   t: (key: string, options?: { name?: string; defaultValue?: string }) => {
     if (key === 'common.undo') return '撤销';
@@ -18,31 +19,27 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('sonner', () => ({ toast: Object.assign(mocks.toast, { dismiss: mocks.dismiss }) }));
+vi.mock('@/utils/hostClient', async (original) => (await import('./stubs/marksHost')).withMarks(await original<object>()));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mocks.t }) }));
-vi.mock('../src/hooks/useSaveWorkbenchProgress', () => ({
-  useSaveWorkbenchProgress: () => false,
-}));
-vi.mock('../src/utils/handbook', () => ({
-  readKnownProgress: () => new Set<string>(mocks.initialOwned),
-}));
 
-describe('useHandbookProgress manual toggle undo', () => {
+describe('useHandbookMarks manual toggle undo', () => {
   beforeEach(() => {
     mocks.toast.mockReset();
     mocks.dismiss.mockReset();
+    freshMarks();
   });
 
   async function mount(initialOwned: string[] = [], open = true, getLabel?: (id: string) => string | undefined) {
-    mocks.initialOwned = initialOwned;
+    await readMarked(['progress', initialOwned]);
     mocks.isOpen = open;
     const dom = makeWorkbenchDom();
     vi.stubGlobal('React', React);
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('document', dom.document);
     vi.stubGlobal('window', dom.document.defaultView);
-    let current: ReturnType<typeof useHandbookProgress> | undefined;
+    let current: ReturnType<typeof useHandbookMarks> | undefined;
     function Harness() {
-      current = useHandbookProgress('progress', new Set(['first', 'second']), mocks.isOpen, getLabel);
+      current = useHandbookMarks({ id: 'progress', ids: new Set(['first', 'second']) }, mocks.isOpen, getLabel);
       return null;
     }
     const container = document.body.appendChild(document.createElement('div'));
@@ -66,7 +63,7 @@ describe('useHandbookProgress manual toggle undo', () => {
   it('restores a manually toggled item without replacing later progress', async () => {
     const hook = await mount();
     await hook.run(() => hook.result.toggle('first', '第一项'));
-    expect(hook.result.owned.has('first')).toBe(true);
+    expect(hook.result.marked!.has('first')).toBe(true);
     expect(mocks.toast).toHaveBeenCalledTimes(1);
     expect(mocks.toast.mock.calls[0][0]).toContain('第一项');
 
@@ -74,19 +71,47 @@ describe('useHandbookProgress manual toggle undo', () => {
     await hook.run(() => hook.result.toggle('second', '第二项'));
     await hook.run(() => options.action.onClick());
 
-    expect(hook.result.owned.has('first')).toBe(false);
-    expect(hook.result.owned.has('second')).toBe(true);
+    expect(hook.result.marked!.has('first')).toBe(false);
+    expect(hook.result.marked!.has('second')).toBe(true);
+    await hook.unmount();
+  });
+
+  it('says nothing of a tick that was not saved: it is not there any more, and the page says why', async () => {
+    const hook = await mount();
+    marksHost.unwritable = 'disk full';
+    await hook.run(() => hook.result.toggle('first', '第一项'));
+    expect([hook.result.marked!.has('first'), hook.result.notice?.tone]).toEqual([false, 'warning']);
+    expect(mocks.toast).not.toHaveBeenCalled();
+    marksHost.unwritable = null;
+    await hook.run(() => hook.result.toggle('first', '第一项'));
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
     await hook.unmount();
   });
 
   it('undoes removing an item that was already marked', async () => {
     const hook = await mount(['first']);
     await hook.run(() => hook.result.toggle('first', '第一项'));
-    expect(hook.result.owned.has('first')).toBe(false);
+    expect(hook.result.marked!.has('first')).toBe(false);
 
     const options = mocks.toast.mock.calls[0][1] as { action: { onClick: () => void } };
     await hook.run(() => options.action.onClick());
-    expect(hook.result.owned.has('first')).toBe(true);
+    expect(hook.result.marked!.has('first')).toBe(true);
+    await hook.unmount();
+  });
+
+  it('undoes it for the account it was made for, though the page shows another one by then', async () => {
+    const OTHER = 'CN:500000002';
+    marksHost.mark('progress', ['second'], { account: OTHER });
+    const hook = await mount(['first']);
+    await hook.run(() => hook.result.toggle('second'));
+    await React.act(async () => marksHost.elsewhere(() => { marksHost.active = OTHER; }));
+    expect([...hook.result.marked!]).toEqual(['first', 'second']); // as long as nobody opens it anew
+    await hook.setOpen(false);
+    await hook.setOpen(true);
+    expect([...hook.result.marked!]).toEqual(['second']);
+    const options = mocks.toast.mock.calls[0][1] as { action: { onClick: () => void } };
+    await hook.run(() => options.action.onClick());
+    expect([marksHost.marked('progress', 'CN:500000001'), marksHost.marked('progress', OTHER)]).toEqual([['first'], ['second']]);
     await hook.unmount();
   });
 
@@ -105,8 +130,16 @@ describe('useHandbookProgress manual toggle undo', () => {
     await hook.setOpen(false);
     expect(mocks.dismiss).toHaveBeenCalledWith('workbench-progress-progress');
     await hook.run(() => options.action.onClick());
-    expect(hook.result.owned.has('first')).toBe(true);
+    expect(hook.result.marked!.has('first')).toBe(true);
 
+    await hook.unmount();
+  });
+
+  it('has nothing to say to a workbench that was closed while it was saved', async () => {
+    const hook = await mount();
+    await React.act(async () => { hook.result.toggle('first', '第一项'); await hook.setOpen(false); });
+    expect(marksHost.marked('progress')).toEqual(['first']);
+    expect(mocks.toast).not.toHaveBeenCalled();
     await hook.unmount();
   });
 

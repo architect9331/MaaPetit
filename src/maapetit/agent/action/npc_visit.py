@@ -333,7 +333,7 @@ def _run_visits(runtime, detector, navigator, ledger, visits, *, batch):
 
 def run_with_controls(runtime: VisitRuntime, ledger, visits, *, batch):
     """Scope the panel, hotkeys and detector to one interactive visit run."""
-    from maapetit.agent.daily.exploration_detectors import DialogueDetector
+    from maapetit.agent.shared.dialogue import DialogueDetector
 
     if runtime.stopped or not ledger.valid():
         return False
@@ -362,7 +362,7 @@ class NpcVisitAction(CustomAction):
             target = params.get("target_mode")
             ledger = matrix.Ledger()
             if target == "editor":
-                return matrix.editor(lambda: runtime.stopped, runtime.log)
+                raise ValueError("请在客户端的友邻任务设置中编辑友邻表格")
             if target == "sync_daily":
                 verified = set()
                 _scan_neighbors(runtime, ledger, verified=verified)

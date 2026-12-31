@@ -2,8 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import zh from '../src/i18n/locales/zh-CN';
-import { SettingFilter } from '../src/components/settings/settingFilter';
-import { TaskVideoSettings } from '../src/components/settings/TaskVideoSettings';
+import { SettingFilter } from '../src/features/settings/settingFilter';
+import { TaskVideoSettings } from '../src/features/settings/TaskVideoSettings';
 
 const initial = vi.hoisted(() => ({ preview: false, record: false, clips: 5, minutes: 5, bytes: 12648448, movies: ['test.mp4'] }));
 vi.mock('react', async (importOriginal) => {
@@ -16,7 +16,7 @@ vi.mock('react', async (importOriginal) => {
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => zh.debug[key.split('.')[1] as keyof typeof zh.debug] }),
 }));
-vi.mock('@/components/ConfirmDialog', () => ({ ConfirmDialog: () => null }));
+vi.mock('@/components/ui/ConfirmDialog', () => ({ ConfirmDialog: () => null }));
 vi.mock('@/components/ui/HelpTip', () => ({ HelpTip: () => null }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => true, detectPlatform: () => 'windows' }));
 

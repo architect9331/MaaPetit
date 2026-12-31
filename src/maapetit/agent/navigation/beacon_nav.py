@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextvars import ContextVar
 import time as wall_time
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -25,10 +25,10 @@ from maapetit.agent.game_view import (
     click_hud,
     click_natural,
     click_panel,
-    panel_roi,
     horizontal_scale_of,
     hud_x,
     scale_bottom_anchored_roi,
+    scales_of,
     search_roi,
 )
 from maapetit.agent.vision import anisotropic_scale
@@ -50,10 +50,8 @@ from maapetit.agent.navigation.map_session import (
     switch_map_category_tab as _switch_map_category_tab,
 )
 from maapetit.agent.protocols import RuntimeProtocol
+from maapetit.agent.shared.dialogue import shows_dialogue
 from maapetit.agent.task_control import task_time
-
-if TYPE_CHECKING:
-    from maapetit.agent.daily.exploration import DialogueDetector
 
 
 BEACON_SEARCH_ROI = (20, 40, 1240, 610)  # Covers steeply pitched-down/up cameras while excluding outer HUD strips.
@@ -73,7 +71,6 @@ INTERACT_F_ROI = (830, 340, 50, 180)
 INTERACT_F_THRESHOLD = 0.84
 
 DIALOGUE_CHOICE_ROI = (800, 230, 440, 290)
-DIALOGUE_BUBBLE_ROI = (360, 535, 560, 145)
 BAZAAR_HUD_ROI = (1040, 0, 220, 105)
 
 VK_W = ord("W")
@@ -707,57 +704,8 @@ def _compute_pitch_dy(frame: Frame, by: int, err_x: float, pitch_sign: int) -> i
     return 0
 
 
-_DIALOGUE_DETECTOR: DialogueDetector | None = None
-
-
-def _get_dialogue_detector() -> DialogueDetector:
-    global _DIALOGUE_DETECTOR
-    if _DIALOGUE_DETECTOR is None:
-        from maapetit.agent.daily.exploration import DialogueDetector
-
-        _DIALOGUE_DETECTOR = DialogueDetector()
-    return _DIALOGUE_DETECTOR
-
-
-def _is_dialogue_open(
-    frame: Frame,
-    *,
-    vertical_scale: float = 1.0,
-    horizontal_scale: float = 1.0,
-) -> bool:
-    """复用 DialogueDetector 严格判定对话气泡（暖米白上下界 + 墨迹 + 引号水印 + [F] 淡出抑制）。"""
-    if frame is None or getattr(frame, "ndim", 0) != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
-        return False
-    detector = _get_dialogue_detector()
-    if detector.ready:
-        return (
-            detector.detect(
-                frame,
-                include_waiting=True,
-                vertical_scale=vertical_scale,
-                horizontal_scale=horizontal_scale,
-            )
-            is not None
-        )
-    # 先按垂直缩放把气泡 ROI 从底边锚定，再按横向压缩比映射到居中面板。
-    roi = scale_bottom_anchored_roi(DIALOGUE_BUBBLE_ROI, vertical_scale)
-    rx, ry, rw, rh = panel_roi(roi, horizontal_scale)
-    box = frame[ry : ry + rh, rx : rx + rw]
-    if box.size == 0:
-        return False
-    b = box[:, :, 0].astype(np.int16)
-    g = box[:, :, 1].astype(np.int16)
-    r = box[:, :, 2].astype(np.int16)
-    cream = (r >= 220) & (g >= 210) & (b >= 175) & (r >= b)
-    return float(np.mean(cream)) >= 0.55
-
-
 def _is_dialogue_open_for_runtime(runtime: object, frame: Frame) -> bool:
-    return _is_dialogue_open(
-        frame,
-        vertical_scale=getattr(runtime, "capture_vertical_scale", 1.0),
-        horizontal_scale=getattr(runtime, "capture_horizontal_scale", 1.0),
-    )
+    return shows_dialogue(frame, scales_of(runtime))
 
 
 def _dedupe_target_names(target_name: str, aliases: tuple[str, ...] = ()) -> tuple[str, ...]:

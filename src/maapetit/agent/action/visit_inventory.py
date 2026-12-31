@@ -115,7 +115,7 @@ def _filter_furniture(runtime, capture, scale, target, *, retry=False):
 def _gift_icons():
     # Handbook icons from client/src/data/aggregatorWikiIcons.json. Grayscale
     # on neutral gray at 52 px, calibrated against the captured fence icon.
-    path = RESOURCE / "data" / "neighbor_gift_icons.npz"
+    path = RESOURCE / "data" / "visit_gift_icons.npz"
     if not path.is_file():
         return {}
     with np.load(path, allow_pickle=False) as archive:

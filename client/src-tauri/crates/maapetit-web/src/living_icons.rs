@@ -1,6 +1,6 @@
 //! 「扫描背包」认物品用的图标，用户点了才下载：GitHub 上的资源包，或者 BWIKI 上的原图。
 //! 桌面端和网页端共用，同时只有一个下载；下到哪里看磁盘上的文件，不另外计数。
-use super::*;
+use super::{inside::withheld, *};
 use maapetit_update::LivingIconPack;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,7 +13,7 @@ const WIKI_NAMES: &[(&str, &str)] = &[("三角眉", "三角簇眉")];
 
 /// 图标在 BWIKI 上的名字：所有家具和服饰，以及程序里没有图片的其他物品；几件没有图标的不算。
 static ICONS: LazyLock<Vec<String>> = LazyLock::new(|| {
-    let items: BTreeMap<String, Vec<(String, u8)>> =
+    let items: BTreeMap<String, Vec<(u64, String, u8)>> =
         serde_json::from_str(include_str!("../../../../../resource/data/living_items.json"))
             .expect("invalid list of furniture and clothing");
     let goods: BTreeMap<String, String> =
@@ -22,7 +22,7 @@ static ICONS: LazyLock<Vec<String>> = LazyLock::new(|| {
     items
         .into_values()
         .flatten()
-        .map(|(name, _)| {
+        .map(|(_, name, _)| {
             let renamed = WIKI_NAMES.iter().find(|(ours, _)| *ours == name);
             renamed.map_or(name, |(_, theirs)| (*theirs).to_string())
         })
@@ -145,12 +145,12 @@ fn answer<T: Serialize>(result: Result<T, String>) -> axum::response::Response {
         Ok(value) => Json(value).into_response(),
         Err(error) => {
             log::warn!("[图标下载] {error}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            withheld(StatusCode::INTERNAL_SERVER_ERROR)(error).into_response()
         }
     }
 }
 
-pub(super) async fn get_status(State(state): State<WebState>) -> axum::response::Response {
+pub(super) async fn get_status(State(state): State<Host>) -> axum::response::Response {
     answer(status(&state.aggregator).await)
 }
 
@@ -161,7 +161,7 @@ pub(super) struct Request {
 }
 
 pub(super) async fn start(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Json(request): Json<Request>,
 ) -> axum::response::Response {
     answer(download(&state.aggregator, &state.app_config, request.source))
