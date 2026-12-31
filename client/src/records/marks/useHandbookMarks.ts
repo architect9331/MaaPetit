@@ -1,0 +1,100 @@
+/** The marks of a handbook on a page. The player may tick and untick anything; an open page follows what is changed elsewhere. */
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
+import { lastRead } from '@/records/account';
+import { useOtherAccount, useRecordNotice } from '@/records/account/store';
+import { differenceOf, marksOf, type Handbook, type Marked, type MarkId } from './handbookMarks';
+import { loadMarks, tick, useMarksStore } from './handbookMarksStore';
+
+function useMarksRecord(open: boolean) {
+  useEffect(() => { if (open) void loadMarks(); }, [open]);
+  return useMarksStore();
+}
+
+/** What is marked in a handbook, for a page that only looks. Null as long as it is not known, and as long as the handbook is not loaded */
+export function useMarks<Id extends MarkId>(handbook: Handbook<Id> | undefined): Marked<Id> {
+  const { record } = useMarksRecord(handbook !== undefined);
+  return useMemo(() => (handbook && record ? marksOf(record, handbook).marked : null), [handbook, record]);
+}
+
+/**
+ * What the page of a handbook works with. `marked` is null before anything was read; when it cannot be read any more, it is what was there before. A tick
+ * shows at once, and no more when it could not be saved: whoever speaks of it waits until it is. `notice`: what the page says of the marks. `otherAccount`: these are not the marks of the one
+ * in use, and the page has to say whose they are.
+ */
+export function useEditableMarks<Id extends MarkId>(handbook: Handbook<Id>, open: boolean) {
+  const record = lastRead(useMarksRecord(open));
+  const notice = useRecordNotice(useMarksStore);
+  const otherAccount = useOtherAccount(record?.accounts);
+  const marked = useMemo((): Marked<Id> => record && marksOf(record, handbook).marked, [handbook, record]);
+  const setMarked = useCallback((next: ReadonlySet<Id> | ((previous: ReadonlySet<Id>) => ReadonlySet<Id>)): Promise<boolean> => {
+    // Several ticks may come before the page is drawn again
+    const now = lastRead(useMarksStore.getState());
+    const before = now ? marksOf(now, handbook).marked : new Set<Id>();
+    return tick(handbook, differenceOf(before, typeof next === 'function' ? next(before) : next));
+  }, [handbook]);
+  return { marked, setMarked, notice, otherAccount };
+}
+
+/** `marked` with these ticked, or unticked */
+export function ticked<Id extends MarkId>(marked: ReadonlySet<Id>, ids: Iterable<Id>, on: boolean): ReadonlySet<Id> {
+  const next = new Set(marked);
+  for (const id of ids) {
+    if (on) next.add(id);
+    else next.delete(id);
+  }
+  return next;
+}
+
+/** The ticks on the page of a handbook. A single one can be undone in the message about it, where `getLabel` names the thing. `marked`, `notice` and `otherAccount`: as above */
+export function useHandbookMarks(handbook: Handbook, open: boolean, getLabel?: (id: string) => string | undefined) {
+  const { t } = useTranslation();
+  const record = lastRead(useMarksRecord(open));
+  const notice = useRecordNotice(useMarksStore);
+  const otherAccount = useOtherAccount(record?.accounts);
+  const marked = useMemo((): Marked => record && marksOf(record, handbook).marked, [handbook, record]);
+  const openRef = useRef(false);
+  const toastId = `workbench-progress-${handbook.id}`;
+  const toastActive = useRef(false);
+  const dismissToast = () => {
+    if (!toastActive.current) return;
+    toastActive.current = false;
+    toast.dismiss?.(toastId);
+  };
+
+  useEffect(() => {
+    openRef.current = open;
+    return () => {
+      openRef.current = false;
+      dismissToast();
+    };
+  }, [open, toastId]);
+
+  /** Whose marks are shown. Whoever undoes a tick does so for that account, though the page may show another one by then */
+  const whose = record?.accountKey;
+  const mark = useCallback((ids: readonly string[], on: boolean): Promise<boolean> =>
+    tick(handbook, { add: on ? ids : [], remove: on ? [] : ids }, whose), [handbook, whose]);
+
+  const toggle = useCallback(async (id: string, label?: string) => {
+    const now = lastRead(useMarksStore.getState());
+    const was = now !== null && marksOf(now, handbook).marked.has(id);
+    if (!(await mark([id], !was)) || !openRef.current) return;
+    const itemLabel = label ?? getLabel?.(id);
+    toastActive.current = true;
+    toast(itemLabel
+      ? t('common.workbenchProgressChangedItem', { name: itemLabel, defaultValue: `已更新「${itemLabel}」的收集状态` })
+      : t('common.workbenchProgressChanged', '已更新收集状态'), {
+        id: toastId,
+        duration: 5000,
+        action: {
+          label: t('common.undo', '撤销'),
+          onClick: () => {
+            if (openRef.current) void mark([id], was);
+          },
+        },
+      });
+  }, [getLabel, handbook, mark, t, toastId]);
+
+  return { marked, notice, toggle, mark, otherAccount };
+}

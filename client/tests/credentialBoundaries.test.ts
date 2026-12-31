@@ -1,8 +1,8 @@
 import { inflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import type { Instance, OptionDefinition } from '@/types/interface';
-import { sanitizeCredentialBackup } from '@/services/configService';
-import { buildTabConfigExportText, importTabConfigFromText } from '@/utils/tabExportImport';
+import { sanitizeCredentialBackup } from '@/stores/configFile';
+import { buildTabConfigExportText, importTabConfigFromText } from '@/features/tasks/tabExportImport';
 import fixture from './credentialBoundaries.json';
 
 describe('credential boundaries shared with the host and MCP', () => {

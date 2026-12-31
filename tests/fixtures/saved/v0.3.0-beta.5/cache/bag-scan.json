@@ -1,0 +1,25 @@
+{
+  "session": "0123456789abcdef0123456789abcdef",
+  "status": "succeeded",
+  "lines": [
+    "家具：3 格",
+    "背包扫描完成"
+  ],
+  "account": "CN:500000001",
+  "results": {
+    "furniture": {
+      "cells": 3,
+      "unknown": 1,
+      "items": [
+        {
+          "name": "旷野木栅栏",
+          "count": 9
+        },
+        {
+          "name": "布艺小方凳",
+          "count": null
+        }
+      ]
+    }
+  }
+}

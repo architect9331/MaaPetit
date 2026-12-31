@@ -2,12 +2,12 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage } from '@/i18n';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { RECIPES } from '@/catalog/recipes';
 import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';
 
 vi.mock('react-dom', async (actual) => ({ ...(await actual<typeof import('react-dom')>()), createPortal: (node: React.ReactNode) => node }));
 
-import { CookingSale } from '@/components/handbook/CookingSale';
+import { CookingSale } from '@/features/cooking/CookingSale';
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;
@@ -21,7 +21,7 @@ beforeEach(async () => {
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
   const { createRoot } = await import('react-dom/client');
   root = createRoot(dom.document.body.appendChild(dom.document.createElement('div')) as unknown as HTMLElement);
-  const recipe = CUISINE_RECIPES.find((r) => r.name === '果香鱼壶')!;
+  const recipe = RECIPES.find((r) => r.name === '果香鱼壶')!;
   await React.act(async () => root.render(React.createElement(CookingSale, { recipe })));
   for (const trigger of triggers()) Object.assign(trigger, { getBoundingClientRect: () => ({ left: 20, right: 200, top: 20, bottom: 52, width: 180 }) });
 });

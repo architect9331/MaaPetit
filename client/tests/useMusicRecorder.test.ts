@@ -35,7 +35,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-import { useMusicRecorder } from '@/components/music/useMusicRecorder';
+import { useMusicRecorder } from '@/features/mini-games/music/useMusicRecorder';
 
 interface Deferred<T> {
   promise: Promise<T>;

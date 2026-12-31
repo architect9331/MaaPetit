@@ -1844,6 +1844,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIsNone(calls[0]["screenshot_dir"])
         self.assertTrue(calls[0]["mask_screenshot_uid"])
+        self.assertFalse(calls[0]["mask_phone_uid"])
 
         # 2. Enabled with blank path: resolves to default radiant screenshot dir.
         calls, _ = _run_case({"auto_radiant_screenshot": True, "radiant_screenshot_dir": "  "})
@@ -1883,7 +1884,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertTrue(calls[0]["detect_radiant"])
         self.assertFalse(calls[0]["record_harvest"])
         self.assertIsNone(calls[0]["screenshot_dir"])
-        emit.assert_called_once_with(mode="inland_lake", fish_name=None, cast_index=1)
+        emit.assert_called_once_with(mode="inland_lake", route=None, fish_name=None, cast_index=1)
 
         _, emit = _run_case(CastCaught(name=None))
         emit.assert_not_called()
@@ -1902,8 +1903,8 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(
             [call.kwargs for call in emit.call_args_list],
             [
-                {"mode": "inland_lake", "fish_name": None, "cast_index": 1},
-                {"mode": "inland_lake", "fish_name": None, "cast_index": 2},
+                {"mode": "inland_lake", "route": None, "fish_name": None, "cast_index": 1},
+                {"mode": "inland_lake", "route": None, "fish_name": None, "cast_index": 2},
             ],
         )
 

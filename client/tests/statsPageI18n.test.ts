@@ -3,7 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import { getSelectedFishingAccountKey, rememberSelectedFishingAccountKey } from '@/utils/fishingAccounts';
 import { setLanguage } from '@/i18n';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
@@ -41,7 +41,14 @@ vi.mock('@/utils/paths', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/utils/paths')>(),
   isTauri: () => true,
 }));
-vi.mock('@/utils/backendApi', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
+/** The same mock for what the desktop has a command of its own for, and for what it asks at an address: there by its path */
+vi.mock('@/utils/backendApi', () => {
+  const ask = (address: string, body?: object) => {
+    const [path, query] = address.split('?');
+    return invokeMock(path, body ?? Object.fromEntries(new URLSearchParams(query)));
+  };
+  return { apiGet: ask, apiPost: ask };
+});
 vi.mock('@/stores/appStore', () => ({
   useAppStore: (select: (state: {
     instances: unknown[];
@@ -84,7 +91,7 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
           : props.onChange(option.value),
       }, option.label))),
 }));
-vi.mock('@/components/ConfirmDialog', () => ({
+vi.mock('@/components/ui/ConfirmDialog', () => ({
   ConfirmDialog: (props: {
     open: boolean;
     title: string;
@@ -110,13 +117,13 @@ vi.mock('@/components/FishingProfitCard', () => ({
   FishingProfitCard: (props: { title: string; emptyHint: string }) =>
     React.createElement('section', { title: props.emptyHint }, props.title),
 }));
-vi.mock('@/components/HarvestOverviewPanel', () => ({
+vi.mock('@/features/statistics/HarvestOverviewPanel', () => ({
   HarvestOverviewPanel: ({ speciesQuery }: { speciesQuery: string }) =>
     React.createElement('output', { 'data-query': speciesQuery }),
 }));
-vi.mock('@/components/HarvestReportPanel', () => ({ HarvestReportPanel: () => null }));
-const { TaskStatsPage } = await import('@/components/TaskStatsPage');
-const { BeachcombingTaskSummary } = await import('@/components/BeachcombingSummary');
+vi.mock('@/features/statistics/HarvestReportPanel', () => ({ HarvestReportPanel: () => null }));
+const { TaskStatsPage } = await import('@/features/statistics/TaskStatsPage');
+const { BeachcombingTaskSummary } = await import('@/components/items/BeachcombingSummary');
 
 const CJK = /[一-鿿]/;
 const KNOWN_FISH = '虹鳟';
@@ -190,7 +197,7 @@ beforeEach(() => {
   invokeMock.mockReset();
   invokeMock.mockImplementation(async (command: string, args?: { accountKey?: string | null }) => {
     const requestedKey = args?.accountKey ?? (fixture.backendMultiAccountEnabled ? 'CN:100000001' : 'default');
-    if (command === 'get_fishing_stats') {
+    if (command === '/fishing-stats') {
       return {
         selected_key: requestedKey,
         multi_account_enabled: fixture.backendMultiAccountEnabled,
@@ -221,7 +228,7 @@ beforeEach(() => {
         },
       };
     }
-    if (command === 'delete_stats_account') {
+    if (command === '/stats-accounts/delete') {
       const remaining = fixture.accounts.filter((a) => (a as { key: string }).key !== 'CN:100000001');
       return {
         fishing: {
@@ -323,14 +330,14 @@ describe('TaskStatsPage background reads', () => {
     const original = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string, args?: { accountKey?: string }) => {
       if (command !== 'get_fishing_stats_readonly') return original(command, args);
-      const candidate = await original('get_fishing_stats', args);
+      const candidate = await original('/fishing-stats', args);
       candidate.accounts = candidate.accounts.filter((a: { key: string }) => a.key === args?.accountKey);
       candidate.stats.days['2026-12-10'].sessions[0] = { status: 'running', meta: { maa_run_id: 'run-a' } };
       return candidate;
     });
     const dom = await renderPage('zh-CN');
     expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats_readonly', { accountKey: 'default' });
-    expect(invokeMock).toHaveBeenCalledWith('get_harvest_stats', { accountKey: 'default' });
+    expect(invokeMock).toHaveBeenCalledWith('/harvest-stats', { accountKey: 'default' });
     expect(allCopy(dom)).toContain('UID');
   });
 
@@ -418,8 +425,8 @@ describe('TaskStatsPage navigation', () => {
     const pending = new Promise((_, fail) => { reject = fail; });
     invokeMock.mockClear().mockReturnValueOnce(pending).mockReturnValueOnce(pending);
     await React.act(async () => buttonByText(dom, next)!.click());
-    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:200000002' });
-    expect(invokeMock).toHaveBeenCalledWith('get_harvest_stats', { accountKey: 'CN:200000002' });
+    expect(invokeMock).toHaveBeenCalledWith('/fishing-stats', { accountKey: 'CN:200000002' });
+    expect(invokeMock).toHaveBeenCalledWith('/harvest-stats', { accountKey: 'CN:200000002' });
     expect(buttonByText(dom, previous)).toBeDefined();
     expect(exportButton().matches(':disabled')).toBe(true);
 
@@ -434,7 +441,7 @@ describe('TaskStatsPage navigation', () => {
 
     fixture.accounts = fixture.accounts.slice(0, 2);
     await React.act(async () => buttonByText(dom, previous)!.click());
-    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
+    expect(invokeMock).toHaveBeenCalledWith('/fishing-stats', { accountKey: 'CN:100000001' });
     expect(allCopy(dom)).not.toContain('offline');
     expect(allCopy(dom)).not.toContain(next);
     expect(exportButton().matches(':disabled')).toBe(false);
@@ -544,7 +551,7 @@ describe('TaskStatsPage localization', () => {
       .find((b) => b.textContent.trim() === (language === 'vi-VN' ? 'Xác nhận xóa' : 'Remove UID'));
     expect(confirmRemoveBtn).toBeDefined();
     await React.act(async () => confirmRemoveBtn!.click());
-    expect(invokeMock).toHaveBeenCalledWith('delete_stats_account', { accountKey: 'CN:100000001' });
+    expect(invokeMock).toHaveBeenCalledWith('/stats-accounts/delete', { accountKey: 'CN:100000001' });
   });
 
   it('matches the species search box against localized names in Vietnamese', async () => {
@@ -565,7 +572,7 @@ describe('TaskStatsPage localization', () => {
       'API GET /fishing-stats?accountKey=CN%3A100000001 failed (503): UID 100000001, CN:100000001, task 123456',
     ));
     await React.act(async () => buttonByName(dom, '刷新')!.click());
-    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
+    expect(invokeMock).toHaveBeenCalledWith('/fishing-stats', { accountKey: 'CN:100000001' });
     expect(allCopy(dom)).toContain(
       '/fishing-stats?accountKey=CN%3A100***001 failed (503): UID 100***001, CN:100***001, task 123456',
     );
@@ -578,7 +585,7 @@ describe('TaskStatsPage localization', () => {
     await React.act(async () => buttonByName(dom, '移除 UID')!.click());
     invokeMock.mockRejectedValueOnce('fishing_stats\\CN\\100000001.json: access denied');
     await React.act(async () => buttonByName(dom, '确认移除')!.click());
-    expect(invokeMock).toHaveBeenCalledWith('delete_stats_account', { accountKey: 'CN:100000001' });
+    expect(invokeMock).toHaveBeenCalledWith('/stats-accounts/delete', { accountKey: 'CN:100000001' });
     expect(toast.error).toHaveBeenCalledWith('移除 UID 失败：fishing_stats\\CN\\100***001.json: access denied');
   });
 
@@ -686,7 +693,7 @@ describe('TaskStatsPage localization', () => {
     const dom = await renderPage('zh-CN');
     const copy = allCopy(dom);
     expect(copy).not.toContain('单账号模式');
-    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
+    expect(invokeMock).toHaveBeenCalledWith('/fishing-stats', { accountKey: 'CN:100000001' });
   });
 
   it('navigates between months on mobile when single-account badge is shown without historical UIDs', async () => {
@@ -717,7 +724,7 @@ describe('TaskStatsPage localization', () => {
     const more = buttons.find(b => b.getAttribute('aria-haspopup') === 'menu');
     expect(refresh).toBeDefined();
     expect(buttons.indexOf(more!)).toBeGreaterThan(buttons.indexOf(refresh!));
-    const reads = () => invokeMock.mock.calls.filter(([cmd]) => cmd === 'get_fishing_stats').length;
+    const reads = () => invokeMock.mock.calls.filter(([cmd]) => cmd === '/fishing-stats').length;
     const beforeRefresh = reads();
     await React.act(async () => refresh!.click());
     expect(reads()).toBeGreaterThan(beforeRefresh);
@@ -730,7 +737,7 @@ describe('TaskStatsPage localization', () => {
     expect(activeMenu()?.textContent).toContain('清空统计');
     expect(dom.document.body.elements().some(el => el.getAttribute('role') === 'dialog')).toBe(false);
     const commands = invokeMock.mock.calls.map(([cmd]) => cmd);
-    for (const command of ['delete_stats_account', 'clear_fishing_stats', 'clear_harvest_stats']) {
+    for (const command of ['/stats-accounts/delete', '/fishing-stats/clear', '/harvest-stats/clear']) {
       expect(commands).not.toContain(command);
     }
   });

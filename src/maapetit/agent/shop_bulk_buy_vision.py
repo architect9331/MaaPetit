@@ -12,7 +12,6 @@ import cv2
 import numpy as np
 
 from maapetit.agent import video_annotations
-from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import OCRHit, RESOURCE
 from maapetit.agent.game_view import (
     GameViewport,
@@ -26,6 +25,7 @@ from maapetit.agent.game_view import (
     resolve_display_scales,
 )
 from maapetit.agent.img_types import F32Array, Frame, MaskBool
+from maapetit.agent.shared.reward_page import RewardPage
 from maapetit.agent.zh_text import normalize_zh_ocr
 
 ITEM_ORDER = ("meat", "egg", "milk")
@@ -367,7 +367,7 @@ class ShopBulkBuyVision:
         self._templates: dict[str, tuple[Frame, Frame, Frame]] = {}
         self._bgr_resize_cache: dict[tuple[str, int, int, int], Frame] = {}
         self._preview_cache: dict[str, tuple[list[_MaskedTemplateEntry], list[_MaskedTemplateEntry]]] | None = None
-        self._cooking_vision: CookingVision | None = None
+        self._reward_page: RewardPage | None = None
         missing: list[str] = []
         for key in ITEM_ORDER:
             tpl_path = base_dir / f"shop_{key}_icon.png"
@@ -392,16 +392,16 @@ class ShopBulkBuyVision:
         v_scale, h_scale = self._display_scales()
         return prepare_natural_frame(frame, h_scale, v_scale)
 
-    def get_cooking_vision(self, *, cooking_vision_cls: Callable[..., CookingVision] = CookingVision) -> CookingVision:
-        if self._cooking_vision is None:
+    def get_reward_page(self, *, reward_page_cls: Callable[..., RewardPage] = RewardPage) -> RewardPage:
+        if self._reward_page is None:
             if self._horizontal_scale_fn is not None or self._vertical_scale_fn is not None:
-                self._cooking_vision = cooking_vision_cls(
+                self._reward_page = reward_page_cls(
                     horizontal_scale_fn=self._horizontal_scale_fn,
                     vertical_scale_fn=self._vertical_scale_fn,
                 )
             else:
-                self._cooking_vision = cooking_vision_cls()
-        return self._cooking_vision
+                self._reward_page = reward_page_cls()
+        return self._reward_page
 
     @staticmethod
     def _footer_mask(frame: Frame) -> MaskBool:
@@ -1215,18 +1215,18 @@ class ShopBulkBuyVision:
         ok, _ = self.validate_modal_for_item(frame, modal, item_key, runtime=runtime)
         return ok
 
-    def is_reward_overlay(self, frame: Frame | None, cooking_vision=None, runtime=None) -> bool:
+    def is_reward_overlay(self, frame: Frame | None, reward_page=None, runtime=None) -> bool:
         if not is_valid_bgr_frame(frame):
             return False
 
         fh, fw = frame.shape[:2]
-        if cooking_vision is None:
+        if reward_page is None:
             try:
-                cooking_vision = self.get_cooking_vision()
+                reward_page = self.get_reward_page()
             except Exception:
-                cooking_vision = None
+                reward_page = None
 
-        if cooking_vision is not None and getattr(cooking_vision, "reward_ready", False):
+        if reward_page is not None and getattr(reward_page, "reward_ready", False):
             chk = frame
             if fh != 720 and fh > 0:
                 new_w = max(320, int(round(fw * (720.0 / float(fh)))))
@@ -1236,20 +1236,20 @@ class ShopBulkBuyVision:
                     interpolation=cv2.INTER_AREA if fh > 720 else cv2.INTER_LINEAR,
                 )
             cv_h_scale = (
-                float(cooking_vision.horizontal_scale())
-                if callable(getattr(cooking_vision, "horizontal_scale", None))
+                float(reward_page.horizontal_scale())
+                if callable(getattr(reward_page, "horizontal_scale", None))
                 else 1.0
             )
             if chk.shape[0] == 720 and chk.shape[1] > 1340:
                 if cv_h_scale >= 0.999:
-                    # Raw ultrawide capture: crop the centered 16:9 reward band for 1280-centered CookingVision.
+                    # Raw ultrawide capture: crop the centered 16:9 reward band for 1280-centered RewardPage.
                     band_left = (chk.shape[1] - 1280) // 2
                     chk = chk[:, band_left : band_left + 1280]
                 else:
-                    # Raw ultrawide capture paired with a 21:9-scaled CookingVision: normalize to 1280x720
+                    # Raw ultrawide capture paired with a 21:9-scaled RewardPage: normalize to 1280x720
                     # so its horizontally squeezed templates and panel ROIs align cleanly.
                     chk = cv2.resize(chk[:, :, :3], REFERENCE_SIZE, interpolation=cv2.INTER_AREA)
-            if cooking_vision.detect_reward(chk) is not None or cooking_vision.detect_reward_title(chk) is not None:
+            if reward_page.detect_reward(chk) is not None or reward_page.detect_reward_title(chk) is not None:
                 return True
 
         # Structural fallback: darkened backdrop + golden top banner + bottom cream prompt

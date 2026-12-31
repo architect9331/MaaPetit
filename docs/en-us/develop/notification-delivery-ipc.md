@@ -19,13 +19,13 @@ The legacy batch command `send_external_notifications` returns only `id`, `type`
 
 ### QQ BotKey pairing
 
-Web clients use authenticated local loopback management POST requests under `/api/notifications/qq/botkey/` (non-loopback or forwarded requests return HTTP 403). Desktop commands and web requests share the same JSON arguments. Enabling `botCommands` or `botControl` over Web also requires local loopback management access; non-loopback paired sessions may only keep existing values or turn them off.
+The addresses are POST requests under `/api/notifications/qq/botkey/`. Web clients need local loopback management access: non-loopback or forwarded requests return HTTP 403. To start, the desktop has a command of its own, `qq_botkey_start`, with the same arguments. For the other two its pages use the address as well. Enabling `botCommands` or `botControl` over Web also requires local loopback management access; non-loopback paired sessions may only keep existing values or turn them off.
 
-| Desktop command | Web suffix | Arguments and result |
+| On the desktop | Address suffix | Arguments and result |
 | --- | --- | --- |
 | `qq_botkey_start` | `start` | Pass `credentials` with `appId` and `appSecret`. A `connecting` state includes a random `sessionId` and an eight-digit string `code`. Other states are `invalid`, `conflict` and `busy` |
-| `qq_botkey_poll` | `poll` | Pass `sessionId`. Wait through `connecting`. Display the code on `waiting` with `remainingMs`. A `bound` response includes only the single-use `userOpenid` result. Failures are `auth`, `network`, `conflict` or `expired` |
-| `qq_botkey_cancel` | `cancel` | Pass `sessionId`. Returns `cancelled` idempotently and discards the connection and any unclaimed result |
+| The same address | `poll` | Pass `sessionId`. Wait through `connecting`. Display the code on `waiting` with `remainingMs`. A `bound` response includes only the single-use `userOpenid` result. Failures are `auth`, `network`, `conflict` or `expired` |
+| The same address | `cancel` | Pass `sessionId`. Returns `cancelled` idempotently and discards the connection and any unclaimed result |
 
 Connection setup has a 40-second timeout. Codes are valid for five minutes after gateway readiness. Terminal results expire after 30 seconds. Unknown and consumed sessions return `expired`.
 

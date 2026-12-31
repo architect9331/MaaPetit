@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => ({ backendOS: 'windows', backendArch: 'x86_64' }) } }));
-vi.mock('@/services/configService', () => ({ backupConfigBeforeUpdate: vi.fn() }));
+vi.mock('@/stores/configFile', () => ({ backupConfigBeforeUpdate: vi.fn() }));
 
 import {
   extractChangelogForVersion,
@@ -13,7 +13,7 @@ import {
   normalizeChangelogVersion,
   parseChangelogEntries,
 } from '../src/services/updateService';
-import { resolveChangelogSelection } from '../src/components/ChangelogModal';
+import { resolveChangelogSelection } from '../src/features/settings/ChangelogModal';
 
 afterEach(() => {
   invokeMock.mockReset();
@@ -159,11 +159,11 @@ describe('loadLocalChangelog transport (#253)', () => {
 describe('persistent entry points wiring (#253)', () => {
   it('exposes persistent changelog buttons in both UpdateSection and AboutSection', () => {
     const updateSection = readFileSync(
-      new URL('../src/components/settings/UpdateSection.tsx', import.meta.url),
+      new URL('../src/features/settings/UpdateSection.tsx', import.meta.url),
       'utf8',
     );
     const aboutSection = readFileSync(
-      new URL('../src/components/settings/AboutSection.tsx', import.meta.url),
+      new URL('../src/features/settings/AboutSection.tsx', import.meta.url),
       'utf8',
     );
 

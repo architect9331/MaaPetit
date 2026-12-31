@@ -15,7 +15,7 @@ const indicator = readFileSync(
 );
 const motion = readFileSync(new URL('../src/utils/interfaceMotion.ts', import.meta.url), 'utf8');
 const settingsPage = readFileSync(
-  new URL('../src/components/SettingsPage.tsx', import.meta.url),
+  new URL('../src/features/settings/SettingsPage.tsx', import.meta.url),
   'utf8',
 );
 

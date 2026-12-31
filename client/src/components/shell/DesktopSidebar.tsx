@@ -7,12 +7,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
-  type LucideIcon,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
-import type { PageView } from '@/stores/types';
+import { useDialogueHotkey } from '@/hooks/useDialogueHotkey';
 import { isTauri } from '@/utils/paths';
 import { isWin32Instance } from '@/utils/idleRelease';
 import { useExplorationStore } from '@/services/explorationService';
@@ -23,56 +22,8 @@ import { IslandToolbarButton } from '../IslandToolbarButton';
 import { TopBarUpdateIndicator } from '../TopBarUpdateIndicator';
 import { IntegrityBadge } from './IntegrityNotice';
 import { WindowPinControl } from './WindowPinControl';
+import { menuOf, type MenuPage, type PageView } from './pages';
 import { useShell } from './ShellContext';
-
-interface SidebarNavItem {
-  page: PageView;
-  labelKey: string;
-  fallback: string;
-  iconSrc?: string;
-  icon?: LucideIcon;
-  desktopOnly?: boolean;
-}
-
-const PLANNING_ITEMS: SidebarNavItem[] = [
-  { page: 'crop', labelKey: 'quickAssist.cropTileTitle', fallback: '作物与堆肥', iconSrc: GAME_ICONS.wheat },
-  { page: 'flower', labelKey: 'quickAssist.flowerTileTitle', fallback: '花朵杂交', iconSrc: GAME_ICONS.flower },
-  { page: 'cooking', labelKey: 'quickAssist.cookingTileTitle', fallback: '料理食谱', iconSrc: GAME_ICONS.dish },
-];
-
-const HANDBOOK_ITEMS: SidebarNavItem[] = [
-  { page: 'neighbor', labelKey: 'redesign.nav.neighbor', fallback: '友邻手册', iconSrc: GAME_ICONS.npc },
-  { page: 'creature', labelKey: 'redesign.nav.creature', fallback: '生物手册', iconSrc: GAME_ICONS.shell },
-  { page: 'furniture', labelKey: 'handbook.living.furniture', fallback: '家具', iconSrc: GAME_ICONS.furniture },
-  { page: 'clothing', labelKey: 'handbook.living.clothing', fallback: '服饰', iconSrc: GAME_ICONS.clothing },
-  { page: 'starsea', labelKey: 'redesign.nav.starsea', fallback: '星海探索', iconSrc: GAME_ICONS.starsea },
-];
-
-const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
-  { page: 'aggregator', labelKey: 'redesign.nav.marketShort', fallback: '聚合站', iconSrc: GAME_ICONS.ticket },
-  {
-    page: 'assist',
-    labelKey: 'redesign.nav.assistShort',
-    fallback: '常驻辅助',
-    iconSrc: GAME_ICONS.plan,
-    desktopOnly: true,
-  },
-  {
-    page: 'minigames',
-    labelKey: 'redesign.nav.minigames',
-    fallback: '星空街市',
-    iconSrc: GAME_ICONS.minigames,
-  },
-  {
-    page: 'album',
-    labelKey: 'redesign.nav.album',
-    fallback: '本地相册',
-    iconSrc: GAME_ICONS.album,
-    desktopOnly: true,
-  },
-  { page: 'tileArt', labelKey: 'tileArt.title', fallback: '拼豆设计', iconSrc: GAME_ICONS.tileArt },
-  { page: 'statistics', labelKey: 'redesign.nav.statistics', fallback: '统计', iconSrc: GAME_ICONS.cards },
-];
 
 /**
  * Icon-rail geometry shared by every rail row: the 56px rail minus `nav.p-3` padding leaves
@@ -105,8 +56,9 @@ function NavGroupHeading({ label }: { label: string }) {
   );
 }
 
-export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
+export function DesktopSidebar() {
   const { t } = useTranslation();
+  const dialogueHotkey = useDialogueHotkey();
   const {
     navigateRootPage,
     sidebarCollapsed,
@@ -151,11 +103,6 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
     [instances],
   );
 
-  const visibleTools = useMemo(
-    () => COMMUNITY_TOOL_ITEMS.filter((item) => !item.desktopOnly || tauriRuntime),
-    [tauriRuntime],
-  );
-
   const connectionStatus = activeInstanceId ? instanceConnectionStatus[activeInstanceId] : undefined;
   // 优先级：已连接 > 连接中 > 空闲 > 未连接。
   // 常驻辅助用自己的连接，它在运行时游戏窗口其实是连着的，启动时也算连接中；
@@ -195,21 +142,20 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
     },
   }[connectionState];
 
-  const renderNavItem = (item: SidebarNavItem) => {
-    const active =
-      currentPage === item.page || (item.page === 'minigames' && currentPage === 'music');
-    const label = t(item.labelKey, item.fallback);
-    const assist = item.page === 'assist';
+  const renderNavItem = ({ page, title, shortTitle = title, icon }: MenuPage & { page: PageView }) => {
+    const active = currentPage === page;
+    const label = t(shortTitle);
+    const assist = page === 'assist';
     const description = assist
       ? [label, t(assistEnabled ? 'redesign.status.on' : 'redesign.status.off'), dialogueHotkey].join(' · ')
       : label;
     return (
-      <Tooltip key={item.page} side="right" content={collapsed ? label : undefined}>
+      <Tooltip key={page} side="right" content={collapsed ? label : undefined}>
         <button
           type="button"
-          onClick={() => navigateRootPage(item.page)}
+          onClick={() => navigateRootPage(page)}
           aria-current={active ? 'page' : undefined}
-          data-selection-key={item.page}
+          data-selection-key={page}
           aria-label={assist ? description : undefined}
           className={clsx(
             'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
@@ -220,20 +166,12 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
           )}
         >
-          {item.iconSrc ? (
-            <img
-              src={item.iconSrc}
-              alt=""
-              aria-hidden="true"
-              className={clsx(RAIL_ICON, 'object-contain select-none')}
-            />
-          ) : item.icon ? (
-            <item.icon
-              className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          ) : null}
+          <img
+            src={icon}
+            alt=""
+            aria-hidden="true"
+            className={clsx(RAIL_ICON, 'object-contain select-none')}
+          />
           <span className={RAIL_LABEL}>{label}</span>
           {assist && assistEnabled && collapsed && (
             <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-success" />
@@ -307,18 +245,18 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
         {/* Group 1: 规划 */}
         <div className="space-y-1">
           <NavGroupHeading label={t('redesign.nav.planning', '规划')} />
-          <div className="space-y-1">{PLANNING_ITEMS.map(renderNavItem)}</div>
+          <div className="space-y-1">{menuOf('planning').map(renderNavItem)}</div>
         </div>
 
         {/* Group 2: 图鉴 */}
         <div className="space-y-1">
           <NavGroupHeading label={t('redesign.nav.handbooks', '星布谷图鉴')} />
-          <div className="space-y-1">{HANDBOOK_ITEMS.map(renderNavItem)}</div>
+          <div className="space-y-1">{menuOf('handbooks').map(renderNavItem)}</div>
         </div>
         {/* Group 3: 社区与工具 */}
         <div className="space-y-1">
           <NavGroupHeading label={t('redesign.nav.communityAndTools', '社区与工具')} />
-          <div className="space-y-1">{visibleTools.map(renderNavItem)}</div>
+          <div className="space-y-1">{menuOf('communityAndTools').map(renderNavItem)}</div>
         </div>
 
         <span aria-hidden="true" className="winter-drift">
@@ -444,7 +382,7 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
         <div className="mp-sidebar-caption" data-tauri-drag-region />
         <SelectionIndicator
           containerRef={asideRef}
-          activeKey={currentPage === 'music' ? 'minigames' : currentPage}
+          activeKey={currentPage}
           variant="nav"
           traverseOrdered
         />

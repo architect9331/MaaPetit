@@ -2,31 +2,32 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import i18n from '@/i18n';
-import { CookingHandbookDetail } from '@/components/handbook/CookingHandbookDetail';
-import { saleIngredients } from '@/utils/cookingSale';
+import { CookingHandbookDetail } from '@/features/cooking/CookingHandbookDetail';
+import { saleIngredients } from '@/catalog/cookingSale';
 import {
-  CUISINE_RECIPES,
+  RECIPES,
   expandPantrySelection,
   isIngredientAllowedForAppliance,
-  type CuisineRecipe,
-} from '@/utils/cuisineRecipes';
-import { canCookFromInventory } from '@/utils/cuisineRecipeStatus';
+  type Recipe,
+} from '@/catalog/recipes';
+import { hasIngredientsFor } from '@/records/recipeStatus/recipeStatus';
 import {
   cookingDetails,
   cookingItems,
   recipeUsesItem,
   relatedRecipes,
-} from '@/utils/handbookCooking';
-import { creatures } from '@/utils/handbookCreatures';
+} from '@/catalog/handbookCooking';
+import { creatures } from '@/catalog/handbookCreatures';
 import {
   MATERIAL_PRICES,
   getMaterialByName,
   getSlotCandidateMaterials,
   isMaterialAllowedForAppliance,
-} from '@/utils/materialPrices';
+} from '@/catalog/materialPrices';
+import { inventoryOf } from './stubs/inventory';
 
-function findRecipe(name: string): CuisineRecipe {
-  const found = CUISINE_RECIPES.find((r) => r.name === name);
+function findRecipe(name: string): Recipe {
+  const found = RECIPES.find((r) => r.name === name);
   if (!found) throw new Error(`Recipe not found: ${name}`);
   return found;
 }
@@ -39,7 +40,7 @@ const FISH_ID_NUMBERS = new Set<number>([...FISH_ID_STRINGS].map(Number));
 
 describe('juicer recipes exclude fish across data, slot candidates, and handbook', () => {
   it('removes all fish from cookingDetails.slotItems for every juicer recipe while keeping non-fish items price-sorted', () => {
-    const juicerRecipes = CUISINE_RECIPES.filter((r) => r.appliance === 'juicer');
+    const juicerRecipes = RECIPES.filter((r) => r.appliance === 'juicer');
     expect(juicerRecipes.length).toBeGreaterThan(0);
 
     for (const recipe of juicerRecipes) {
@@ -153,14 +154,14 @@ describe('juicer recipes exclude fish across data, slot candidates, and handbook
     const dreamyDrink = findRecipe('梦幻什锦饮');
 
     // Enriched juicer recipes reject every fish
-    for (const recipe of CUISINE_RECIPES.filter((r) => r.appliance === 'juicer')) {
+    for (const recipe of RECIPES.filter((r) => r.appliance === 'juicer')) {
       for (const fishId of [String(redSalmon.id), String(grassCarp.id)]) {
         expect(recipeUsesItem(recipe, fishId), `${recipe.name} vs ${fishId}`).toBe(false);
       }
     }
 
     // Fallback branch (no cookingDetails entry) also rejects fish for juicer recipes
-    const syntheticGoldOnlyJuicer: CuisineRecipe = {
+    const syntheticGoldOnlyJuicer: Recipe = {
       ...dreamyDrink,
       id: '测试顶级榨汁饮',
       name: '测试顶级榨汁饮',
@@ -169,7 +170,7 @@ describe('juicer recipes exclude fish across data, slot candidates, and handbook
     expect(recipeUsesItem(syntheticGoldOnlyJuicer, String(redSalmon.id))).toBe(false);
     expect(recipeUsesItem(syntheticGoldOnlyJuicer, String(grassCarp.id))).toBe(false);
     expect(recipeUsesItem(syntheticGoldOnlyJuicer, String(pearlOyster.id))).toBe(false); // quality 0 < gold
-    const syntheticNormalJuicer: CuisineRecipe = {
+    const syntheticNormalJuicer: Recipe = {
       ...findRecipe('家常什锦饮'),
       id: '测试家常榨汁饮',
       name: '测试家常榨汁饮',
@@ -184,19 +185,15 @@ describe('juicer recipes exclude fish across data, slot candidates, and handbook
     expect(fishSoupRelated).not.toContain('梦幻什锦饮');
 
     // Fish-only inventory cannot cook juicer mixed drinks, but can cook pot mixed dishes
-    const fishOnlyInventory = {
-      items: {
-        [String(grassCarp.id)]: [5, 0, 0],
-        [String(redSalmon.id)]: [5, 0, 0],
-      },
-      coverage: 'full' as const,
-      updated_at: '2026-12-21T00:00:00Z',
-    };
-    expect(canCookFromInventory(findRecipe('家常什锦饮'), fishOnlyInventory)).toBe(false);
-    expect(canCookFromInventory(findRecipe('珍稀什锦饮'), fishOnlyInventory)).toBe(false);
-    expect(canCookFromInventory(dreamyDrink, fishOnlyInventory)).toBe(false);
-    expect(canCookFromInventory(findRecipe('家常什锦砂锅'), fishOnlyInventory)).toBe(true);
-    expect(canCookFromInventory(findRecipe('梦幻什锦砂锅'), fishOnlyInventory)).toBe(true);
+    const fishOnlyInventory = inventoryOf({
+      [String(grassCarp.id)]: [5, 0, 0],
+      [String(redSalmon.id)]: [5, 0, 0],
+    });
+    expect(hasIngredientsFor(findRecipe('家常什锦饮'), fishOnlyInventory)).toBe(false);
+    expect(hasIngredientsFor(findRecipe('珍稀什锦饮'), fishOnlyInventory)).toBe(false);
+    expect(hasIngredientsFor(dreamyDrink, fishOnlyInventory)).toBe(false);
+    expect(hasIngredientsFor(findRecipe('家常什锦砂锅'), fishOnlyInventory)).toBe(true);
+    expect(hasIngredientsFor(findRecipe('梦幻什锦砂锅'), fishOnlyInventory)).toBe(true);
 
     // Handbook detail page for 梦幻什锦饮 does not render fish candidates
     const html = renderToStaticMarkup(createElement(CookingHandbookDetail, {
@@ -240,7 +237,7 @@ describe('juicer recipes exclude fish across data, slot candidates, and handbook
     }
 
     // A juicer recipe without a cookingDetails entry falls back to tags
-    const synthetic: CuisineRecipe = { ...findRecipe('家常什锦饮'), id: '测试荤饮', name: '测试荤饮' };
+    const synthetic: Recipe = { ...findRecipe('家常什锦饮'), id: '测试荤饮', name: '测试荤饮' };
     expect(banned.filter((m) => recipeUsesItem(synthetic, String(m.id))).map((m) => m.name)).toEqual([]);
   });
 

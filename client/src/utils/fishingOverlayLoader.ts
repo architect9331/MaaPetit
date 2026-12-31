@@ -1,6 +1,6 @@
 import type { GameServer } from '@/types/config';
 import { mark } from './islandTrace';
-import { petitServerDayKey } from '@/stores/accountStateStore';
+import { petitServerDayKey } from '@/catalog/gameClock';
 import { commitCursor, findRunLedger, runSession, sameSnapshot, withReadTimeout, type SessionCommit } from './harvestSnapshot';
 import { resolvePreferredAccountKey } from './fishingAccounts';
 import type { FishingStatsResponse } from './fishingStats';

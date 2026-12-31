@@ -9,7 +9,6 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from maapetit.agent.network_recovery import NetworkRecovered
 from maapetit.agent import shop_bulk_buy_vision
 from maapetit.agent.action import shop_bulk_buy as shop_bulk_buy_mod
 from maapetit.agent.action.shop_bulk_buy import (
@@ -20,9 +19,10 @@ from maapetit.agent.action.shop_bulk_buy import (
     _parse_shop_params,
     run_shop_bulk_buy,
 )
-from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import OCRHit
 from maapetit.agent.game_view import DisplayProfile, hud_x, parse_game_frame
+from maapetit.agent.network_recovery import NetworkRecovered
+from maapetit.agent.shared.reward_page import RewardPage
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -231,7 +231,7 @@ class TestShopBulkBuy(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.vision = ShopBulkBuyVision()
-        cls.cooking_vision = CookingVision()
+        cls.reward_page = RewardPage()
         tpl_dir = ROOT / "resource" / "image" / "exploration"
         cls.item_templates = {
             k: cv2.imdecode(np.fromfile(str(tpl_dir / f"shop_{k}_icon.png"), np.uint8), cv2.IMREAD_UNCHANGED)
@@ -301,8 +301,8 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertGreater(cancel_pt[0], 0)
 
         reward = _build_reward_overlay(self.title_bgr, self.cont_bgr)
-        self.assertTrue(self.vision.is_reward_overlay(reward, cooking_vision=self.cooking_vision))
-        self.assertFalse(self.vision.is_reward_overlay(m_min, cooking_vision=self.cooking_vision))
+        self.assertTrue(self.vision.is_reward_overlay(reward, reward_page=self.reward_page))
+        self.assertFalse(self.vision.is_reward_overlay(m_min, reward_page=self.reward_page))
 
     def test_purchase_modal_accepts_narrow_gap_but_rejects_joined_buttons(self) -> None:
         frame = _build_purchase_modal(self.item_templates["meat"], at_max=False)
@@ -632,7 +632,7 @@ class TestShopBulkBuy(unittest.TestCase):
                 rt_slow,
                 {"from_ui": True, "items": {"meat": True, "egg": True, "milk": True}, "loops": 2},
                 vision=self.vision,
-                cooking_vision=self.cooking_vision,
+                reward_page=self.reward_page,
             )
         self.assertTrue(res_ok.succeeded)
         self.assertEqual(res_ok.total_deals, 6)
@@ -653,7 +653,7 @@ class TestShopBulkBuy(unittest.TestCase):
             rt_scroll,
             {"from_ui": True, "items": {"meat": True, "egg": True, "milk": False}, "loops": 1},
             vision=self.vision,
-            cooking_vision=self.cooking_vision,
+            reward_page=self.reward_page,
         )
         self.assertTrue(res_scroll.succeeded, res_scroll.stop_reason)
         self.assertEqual(res_scroll.total_deals, 2)
@@ -673,7 +673,7 @@ class TestShopBulkBuy(unittest.TestCase):
                     patch.object(self.vision, "is_slider_at_max", side_effect=[False] * delayed_frames + [True]),
                     patch.object(rt, "click", wraps=rt.click) as clicks,
                 ):
-                    result = run_shop_bulk_buy(rt, params, vision=self.vision, cooking_vision=self.cooking_vision)
+                    result = run_shop_bulk_buy(rt, params, vision=self.vision, reward_page=self.reward_page)
                 self.assertTrue(result.succeeded, result.stop_reason)
                 self.assertEqual(rt.swipes, 1)
                 self.assertEqual(rt.buy_clicks, 1)
@@ -698,7 +698,7 @@ class TestShopBulkBuy(unittest.TestCase):
             rt_tab,
             {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
             vision=self.vision,
-            cooking_vision=self.cooking_vision,
+            reward_page=self.reward_page,
         )
         self.assertFalse(res_tab.succeeded)
         self.assertEqual(res_tab.stop_reason, "wrong_shop_tab")
@@ -710,7 +710,7 @@ class TestShopBulkBuy(unittest.TestCase):
             rt_r2,
             {"from_ui": True, "items": {"meat": False, "egg": True, "milk": False}, "loops": 3},
             vision=self.vision,
-            cooking_vision=self.cooking_vision,
+            reward_page=self.reward_page,
         )
         self.assertFalse(res_r2.succeeded)
         self.assertEqual(res_r2.stop_reason, "modal_verify_failed")
@@ -731,7 +731,7 @@ class TestShopBulkBuy(unittest.TestCase):
                 rt_vanish,
                 {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 2},
                 vision=self.vision,
-                cooking_vision=self.cooking_vision,
+                reward_page=self.reward_page,
             )
         self.assertFalse(res_vanish.succeeded)
         self.assertEqual(res_vanish.stop_reason, "reward_not_confirmed")
@@ -745,7 +745,7 @@ class TestShopBulkBuy(unittest.TestCase):
                 rt_ins,
                 {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
                 vision=self.vision,
-                cooking_vision=self.cooking_vision,
+                reward_page=self.reward_page,
             )
         self.assertFalse(res_ins.succeeded)
         self.assertEqual(res_ins.stop_reason, "insufficient_or_rejected")
@@ -757,7 +757,7 @@ class TestShopBulkBuy(unittest.TestCase):
             rt_slider,
             {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
             vision=self.vision,
-            cooking_vision=self.cooking_vision,
+            reward_page=self.reward_page,
         )
         self.assertFalse(res_slider.succeeded)
         self.assertEqual(res_slider.stop_reason, "slider_not_max")
@@ -799,7 +799,7 @@ class TestShopBulkBuy(unittest.TestCase):
                 ):
                     result = run_shop_bulk_buy(
                         rt, {"items": ["meat"], "loops": 1},
-                        vision=self.vision, cooking_vision=self.cooking_vision,
+                        vision=self.vision, reward_page=self.reward_page,
                     )
                 self.assertEqual(result.succeeded, expected)
                 self.assertEqual(result.total_deals, int(expected))
@@ -816,7 +816,7 @@ class TestShopBulkBuy(unittest.TestCase):
                   for mx in (False, True)}
         rt = self._make_runtime(grid, reward, modals)
         result = run_shop_bulk_buy(rt, {"items": ["meat", "egg"], "loops": 1},
-                                   vision=self.vision, cooking_vision=self.cooking_vision)
+                                   vision=self.vision, reward_page=self.reward_page)
         self.assertFalse(result.succeeded)
         self.assertEqual(result.counts, {"meat": 0, "egg": 1})
         self.assertEqual(result.stop_reason, "card_dim")
@@ -850,7 +850,7 @@ class TestShopBulkBuy(unittest.TestCase):
         rt.find_text.return_value = None
         rt.ocr.return_value = _modal_ocr_hits("奶")
         self.assertFalse(shop_bulk_buy_mod._verify_missing_reward(
-            rt, self.vision, self.cooking_vision, "egg", 79))
+            rt, self.vision, self.reward_page, "egg", 79))
         self.assertEqual(rt.click.call_count, 2)
         modal = self.vision.detect_purchase_modal(wrong)
         assert modal is not None
@@ -932,7 +932,7 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertIsNone(read([stock, stock], modal))
         self.assertIsNone(read([OCRHit("2000", stock.box, score=0.5)], modal))
 
-    def test_single_cooking_vision_reuse_and_action_foreground_wiring(self) -> None:
+    def test_single_reward_page_reuse_and_action_foreground_wiring(self) -> None:
         grid = _build_shop_grid(self.item_templates)
         reward = _build_reward_overlay(self.title_bgr, self.cont_bgr)
         modals = {
@@ -942,7 +942,7 @@ class TestShopBulkBuy(unittest.TestCase):
         }
         fresh_vision = ShopBulkBuyVision()
         rt = self._make_runtime(grid, reward, modals)
-        with patch("maapetit.agent.action.shop_bulk_buy.CookingVision", wraps=CookingVision) as cv_cls:
+        with patch("maapetit.agent.action.shop_bulk_buy.RewardPage", wraps=RewardPage) as cv_cls:
             res = run_shop_bulk_buy(
                 rt,
                 {"from_ui": True, "items": {"meat": True, "egg": True, "milk": False}, "loops": 2},
@@ -951,7 +951,7 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertTrue(res.succeeded)
         self.assertEqual(cv_cls.call_count, 1)
 
-        # ShopBulkBuyAction must use Runtime(..., allow_background=False) and pass CookingVision + NetworkReconnectGuard
+        # ShopBulkBuyAction must use Runtime(..., allow_background=False) and pass RewardPage + NetworkReconnectGuard
         rt_spy = self._make_runtime(grid, reward, modals)
         argv = SimpleNamespace(
             custom_action_param='{"from_ui": true, "items": {"meat": true}, "loops": 1}',
@@ -962,7 +962,7 @@ class TestShopBulkBuy(unittest.TestCase):
             patch("maapetit.agent.action.shop_bulk_buy.Runtime", return_value=rt_spy) as rt_cls,
             patch("maapetit.agent.action.shop_bulk_buy.NetworkReconnectGuard.from_context", return_value=None) as ng_cls,
             patch("maapetit.agent.action.shop_bulk_buy.record_task_metrics") as metrics_mock,
-            patch("maapetit.agent.action.shop_bulk_buy.CookingVision", return_value=self.cooking_vision),
+            patch("maapetit.agent.action.shop_bulk_buy.RewardPage", return_value=self.reward_page),
         ):
             ok = ShopBulkBuyAction.run.__wrapped__(action, SimpleNamespace(), argv)
         self.assertTrue(ok)
@@ -995,7 +995,7 @@ class TestShopBulkBuy(unittest.TestCase):
                 rt_net,
                 {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
                 vision=self.vision,
-                cooking_vision=self.cooking_vision,
+                reward_page=self.reward_page,
                 network_guard=fake_guard_rec,
             )
         self.assertFalse(res_net.succeeded)
@@ -1023,7 +1023,7 @@ class TestShopBulkBuy(unittest.TestCase):
                 rt_stopped,
                 {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
                 vision=self.vision,
-                cooking_vision=self.cooking_vision,
+                reward_page=self.reward_page,
                 network_guard=SimpleNamespace(check_and_recover=_recover_then_stop),
             )
         self.assertFalse(res_stopped.succeeded)
@@ -1054,7 +1054,7 @@ class TestShopBulkBuy(unittest.TestCase):
                     horizontal_scale_fn=lambda vp=vp: vp.horizontal_scale,
                     vertical_scale_fn=lambda vp=vp: vp.vertical_scale,
                 )
-                cv_21x9 = CookingVision(
+                cv_21x9 = RewardPage(
                     horizontal_scale_fn=lambda vp=vp: vp.horizontal_scale,
                     vertical_scale_fn=lambda vp=vp: vp.vertical_scale,
                 )
@@ -1144,14 +1144,14 @@ class TestShopBulkBuy(unittest.TestCase):
                 assert cancel_xy is not None
                 self.assertGreater(cancel_xy[0], 0)
 
-                # 21:9 reward overlay detected both via CookingVision and structural fallback.
+                # 21:9 reward overlay detected both via RewardPage and structural fallback.
                 raw_reward = _build_reward_overlay(self.title_bgr, self.cont_bgr, canvas_size=(raw_w, 720))
                 norm_reward = vp.normalize(raw_reward)
-                self.assertTrue(vis.is_reward_overlay(norm_reward, cooking_vision=cv_21x9))
+                self.assertTrue(vis.is_reward_overlay(norm_reward, reward_page=cv_21x9))
                 self.assertTrue(
-                    vis.is_reward_overlay(norm_reward, cooking_vision=SimpleNamespace(reward_ready=False))
+                    vis.is_reward_overlay(norm_reward, reward_page=SimpleNamespace(reward_ready=False))
                 )
-                self.assertFalse(vis.is_reward_overlay(norm_grid, cooking_vision=cv_21x9))
+                self.assertFalse(vis.is_reward_overlay(norm_grid, reward_page=cv_21x9))
 
                 # Raw 1707/1720x720 and upscaled 2560x1080 captures work directly without double-desquashing.
                 raw_modal = _build_purchase_modal(
@@ -1263,7 +1263,7 @@ class TestShopBulkBuy(unittest.TestCase):
             horizontal_scale_fn=lambda: vp.horizontal_scale,
             vertical_scale_fn=lambda: vp.vertical_scale,
         )
-        cv_21x9 = CookingVision(
+        cv_21x9 = RewardPage(
             horizontal_scale_fn=lambda: vp.horizontal_scale,
             vertical_scale_fn=lambda: vp.vertical_scale,
         )
@@ -1374,7 +1374,7 @@ class TestShopBulkBuy(unittest.TestCase):
         res = run_shop_bulk_buy(
             rt,
             {"from_ui": True, "items": {"meat": True, "egg": True, "milk": False}, "loops": 1},
-            cooking_vision=cv_21x9,
+            reward_page=cv_21x9,
         )
         self.assertTrue(res.succeeded, f"Expected 21:9 run success, got {res.stop_reason}; logs={rt.logs}")
         self.assertEqual(res.counts, {"meat": 1, "egg": 1})
@@ -1401,7 +1401,7 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertEqual(shop_bulk_buy_mod._stock_crop(rt_stock, norm_modals[("egg", False)], sample_modal), 42)
         self.assertEqual(stock_anchors, ["world"])
 
-        # ShopBulkBuyAction must wire both horizontal_scale_fn and vertical_scale_fn into vision & cooking_vision.
+        # ShopBulkBuyAction must wire both horizontal_scale_fn and vertical_scale_fn into vision & reward_page.
         rt_action = _UltrawideRuntime()
         argv = SimpleNamespace(
             custom_action_param='{"from_ui": true, "items": {"egg": true}, "loops": 1}',
@@ -1412,7 +1412,7 @@ class TestShopBulkBuy(unittest.TestCase):
             patch("maapetit.agent.action.shop_bulk_buy.NetworkReconnectGuard.from_context", return_value=None),
             patch("maapetit.agent.action.shop_bulk_buy.record_task_metrics"),
             patch("maapetit.agent.action.shop_bulk_buy.ShopBulkBuyVision", wraps=ShopBulkBuyVision) as vis_cls,
-            patch("maapetit.agent.action.shop_bulk_buy.CookingVision", wraps=CookingVision) as cv_cls,
+            patch("maapetit.agent.action.shop_bulk_buy.RewardPage", wraps=RewardPage) as cv_cls,
         ):
             ok = ShopBulkBuyAction.run.__wrapped__(ShopBulkBuyAction(), SimpleNamespace(), argv)
         self.assertTrue(ok)
@@ -1432,7 +1432,7 @@ class TestShopBulkBuy(unittest.TestCase):
                 self.assertIsNone(vis.find_item_card(empty, key))
             self.assertIsNone(vis.detect_purchase_modal(empty))
             self.assertIsNone(vis.detect_unexpected_dialog_cancel(empty))
-            self.assertFalse(vis.is_reward_overlay(empty, cooking_vision=SimpleNamespace(reward_ready=False)))
+            self.assertFalse(vis.is_reward_overlay(empty, reward_page=SimpleNamespace(reward_ready=False)))
 
             card_diag = vis.diagnose_item_card(empty, "meat")
             self.assertIn("footers=0", card_diag)
@@ -1499,7 +1499,7 @@ class TestShopBulkBuy(unittest.TestCase):
                 self.assertEqual(vis.diagnose_purchase_modal(empty_3d), "invalid_frame")
                 self.assertIsNone(vis.detect_unexpected_dialog_cancel(empty_3d))
                 self.assertFalse(vis.is_tab_underlined(empty_3d, (450, 50, 110, 32)))
-                self.assertFalse(vis.is_reward_overlay(empty_3d, cooking_vision=self.cooking_vision))
+                self.assertFalse(vis.is_reward_overlay(empty_3d, reward_page=self.reward_page))
 
     def test_high_res_raw_21x9_and_16x10_matchwidth_with_wired_scales_and_panel_anchors(self) -> None:
         # 1. Raw 21:9 high-res captures (2560x1080, 3440x1440, 5120x2160) with 21:9-wired vision (hs < 1)
@@ -1531,7 +1531,7 @@ class TestShopBulkBuy(unittest.TestCase):
                     horizontal_scale_fn=lambda hs=hs: hs,
                     vertical_scale_fn=lambda: 1.0,
                 )
-                cv_wired = CookingVision(
+                cv_wired = RewardPage(
                     horizontal_scale_fn=lambda hs=hs: hs,
                     vertical_scale_fn=lambda: 1.0,
                 )
@@ -1559,9 +1559,9 @@ class TestShopBulkBuy(unittest.TestCase):
                 self.assertLessEqual(abs(modal.buy_xy[0] - exp_buy_x), int(round(4 * sx_raw)))
                 self.assertLessEqual(abs(modal.buy_xy[1] - exp_buy_y), int(round(4 * sy_raw)))
 
-                # Raw 21:9 reward capture paired with 21:9-scaled CookingVision must hit CookingVision directly.
+                # Raw 21:9 reward capture paired with 21:9-scaled RewardPage must hit RewardPage directly.
                 with patch.object(cv_wired, "detect_reward", wraps=cv_wired.detect_reward) as det_spy:
-                    self.assertTrue(vis_wired.is_reward_overlay(raw_reward, cooking_vision=cv_wired))
+                    self.assertTrue(vis_wired.is_reward_overlay(raw_reward, reward_page=cv_wired))
                     self.assertGreaterEqual(det_spy.call_count, 1)
                     self.assertEqual(det_spy.call_args.args[0].shape[:2], (720, 1280))
 

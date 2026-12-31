@@ -15,7 +15,7 @@ from maapetit.agent.coastal_vision import (
     detect_runtime_reticle,
     resolve_inland_cast_strategy,
 )
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_audio import KnockGate
 from maapetit.agent.fishing_shared import (
@@ -143,6 +143,7 @@ def _fish_confirmed_target(
     record_harvest: bool,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
+    radiant_route: str | None = None,
     footprints_vision: CollectionAssistVision | None,
     footprints_state: HudFootprintsClaimState,
     sampler: CoastalSampleCollector | None = None,
@@ -406,6 +407,8 @@ def _fish_confirmed_target(
                 detect_radiant=True,
                 screenshot_dir=screenshot_dir,
                 mask_screenshot_uid=mask_screenshot_uid,
+                # The six-pond route cannot guarantee a closed phone on a fresh capture.
+                mask_phone_uid=radiant_route == "six_ponds",
                 detect_reticle=(
                     (lambda img: detect_runtime_reticle(coastal_vision, runtime, img))
                     if coastal_vision.reticle_ready
@@ -427,6 +430,7 @@ def _fish_confirmed_target(
             ):
                 action.emit_radiant_catch(
                     mode="inland_lake",
+                    route=radiant_route,
                     fish_name=loop_outcome.name,
                     cast_index=counters.casts + 1,
                 )

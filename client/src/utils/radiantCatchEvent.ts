@@ -4,6 +4,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+export function radiantCatchPlaceKey(data: RadiantCatchAgentEvent['data']) {
+  if (data.mode === 'coastal') return 'radiantCatch.coast';
+  return data.route === 'six_ponds' ? 'radiantCatch.sixPonds' : 'radiantCatch.pond';
+}
+
 export function parseRadiantCatchEvent(raw: unknown): RadiantCatchAgentEvent | null {
   if (!isRecord(raw) || !isRecord(raw.data)) return null;
   const mode = raw.data.mode;
@@ -39,6 +44,7 @@ export function parseRadiantCatchEvent(raw: unknown): RadiantCatchAgentEvent | n
     instance_id: raw.instance_id,
     data: {
       mode,
+      ...(mode === 'inland_lake' && raw.data.route === 'six_ponds' ? { route: 'six_ponds' as const } : {}),
       fish_name: fishName,
       cast_index: castIndex as number | null,
     },

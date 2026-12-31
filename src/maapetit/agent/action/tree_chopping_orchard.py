@@ -13,13 +13,10 @@ from dataclasses import dataclass
 import cv2
 
 from maapetit.agent.daily.clock import server_day_key
-from maapetit.agent.daily.exploration import (
-    PICKUP_LABEL_PICK,
-    DialogueDetector,
-    PickupDetector,
-)
+from maapetit.agent.action.assist.pickup_prompt import PICKUP_LABEL_PICK, PickupDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.file_io import write_json
+from maapetit.agent.file_io import RecordError, write_json
 from maapetit.agent.stats_accounts import (
     UID_OCR_MIN_SCORE,
     compute_uid_ocr_roi,
@@ -848,7 +845,7 @@ def run_orchard(rt: Runtime, params: Mapping[str, object]) -> bool:
         return Controller(rt, Options.parse(params)).run()
     except OrchardDepleted:
         return not rt.stopped
-    except (FocusLost, OrchardError, OSError, json.JSONDecodeError, cv2.error) as error:
+    except (FocusLost, OrchardError, RecordError, OSError, json.JSONDecodeError, cv2.error) as error:
         if isinstance(error, FocusLost):
             record_task_metrics(orchard_pause_reason="focus_lost")
         if isinstance(error, PermissionError):

@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.action.tree_chopping import TreeChoppingResult, run_tree_chopping_loop
-from maapetit.agent.daily.exploration import Exploration, PickupDetector, PickupHit
+from maapetit.agent.action.assist.pickup_prompt import HOLD_SECONDS, PickupDetector, PickupHit
 from datetime import datetime, timedelta, timezone
 
 from maapetit.agent.tree_chopping.line import (
@@ -954,7 +954,7 @@ class LineRouteLoopTests(unittest.TestCase):
                 result = self._run_held(world, pickup_on_move=enabled, pickup_detector=detector, pickup_hold_s=1.25)
             self._assert_done(result, world, 5, (0, -9))
             _assert_each_spur_chopped_once_facing_it(self, records, _SPURS, chop_hits=4)
-            self.assertEqual(world.interact_holds, [1.25] + [Exploration.PICKUP_HOLD_SECONDS] * enabled + [1.25] * 4)
+            self.assertEqual(world.interact_holds, [1.25] + [HOLD_SECONDS] * enabled + [1.25] * 4)
             return [key for key in world.key_holds if key[0] != ord("F")], records, world._captures
 
         self.assertEqual(run(True), run(False))

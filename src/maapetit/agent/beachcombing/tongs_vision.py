@@ -1,6 +1,6 @@
 """Shared OpenCV tool-catch vision helpers (赶海 / 捕虫) for 《星布谷地》(Petit Planet).
 
-Kept in a registration-free module so resident assist (`daily/exploration.py`)
+Kept in a registration-free module so resident assist (`action/assist/kinds/tools.py`)
 can import it cleanly without re-running `@agent_action`.
 
 In 《星布谷地》, the yellow teardrop catch prompt only appears when the matching

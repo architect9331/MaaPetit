@@ -60,7 +60,7 @@ def test_blind_travel_pickup_keeps_every_timed_walk_and_turn():
         (s.direction, s.ms / 1000) for s in steps if s.kind == 'walk'
     ]
     turns = [(s.direction, s.ms / 1000) for s in steps if s.kind == 'turn']
-    turns.insert(3, ('interact', tc.Exploration.PICKUP_HOLD_SECONDS))
+    turns.insert(3, ('interact', tc.HOLD_SECONDS))
     assert [c.args[1:] for c in pulse.call_args_list] == turns
     assert [c.kwargs['forced_tree_dir'] for c in chop.call_args_list] == ['east', 'west']
     assert detector.probe.call_count == 4

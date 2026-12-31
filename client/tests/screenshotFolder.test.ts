@@ -4,7 +4,7 @@ import { posix, win32 } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { FileInput } from '@/components/FormControls';
+import { FileInput } from '@/components/ui/FormControls';
 import { openScreenshotFolder, screenshotDirectories } from '@/utils/screenshotFolder';
 
 const mock = vi.hoisted(() => ({ desktop: true, windows: false, unavailable: false, mkdir: vi.fn(), open: vi.fn() }));
@@ -35,6 +35,7 @@ it.each([
   ['Cooking', 'AutoCook_MiracleFeastScreenshotDir', 'screenshots/cooking/miracle_feast'],
   ['Fishing', 'CoastalFishing_RadiantScreenshotDir', 'screenshots/fishing'],
   ['Fishing', 'InlandLakeFishing_RadiantScreenshotDir', 'screenshots/fishing'],
+  ['PondRoute', 'SixFishing_RadiantScreenshotDir', 'screenshots/fishing'],
 ])('opens the default %s screenshot folder when blank', async (file, key, folder) => {
   const data = JSON.parse(readFileSync(new URL(`../../tasks/${file}.json`, import.meta.url), 'utf8'));
   const input = data.option[key].inputs[0];

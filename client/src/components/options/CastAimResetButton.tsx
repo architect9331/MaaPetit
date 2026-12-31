@@ -1,0 +1,68 @@
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Loader2, RotateCcw } from 'lucide-react';
+import { toast } from 'sonner';
+import { apiPost } from '@/utils/hostClient';
+import { useAppStore } from '@/stores/appStore';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { castWater } from './castWater';
+import type { ChoiceControlProps } from './specialControls';
+
+export function CastAimResetButton({ optionKey, disabled }: ChoiceControlProps) {
+  const { t } = useTranslation();
+  const mode = castWater(optionKey);
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const running = useAppStore((state) => state.instances.some((instance) => instance.isRunning));
+  const blocked = disabled || running || pending;
+  const title = t('optionEditor.resetCastAim');
+  const reset = async () => {
+    if (blocked) return;
+    setPending(true);
+    try {
+      const count = await apiPost<number>('/fishing/cast-aim-calibration/reset', {
+        mode, confirmed: true,
+      });
+      if (count > 0) toast.success(t('optionEditor.castAimResetDone'));
+      else toast.info(t('optionEditor.castAimResetEmpty'));
+    } catch {
+      toast.error(t('optionEditor.castAimResetFailed'));
+    } finally {
+      setPending(false);
+      setOpen(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="ml-auto inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+        aria-label={title}
+        data-mp-tooltip={running ? t('optionEditor.castAimResetBusy') : title}
+        disabled={blocked}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen(true);
+        }}
+      >
+        {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+        <span className="hidden sm:inline">{t('optionEditor.castAimResetShort')}</span>
+      </button>
+      <ConfirmDialog
+        open={open}
+        title={title}
+        message={running ? t('optionEditor.castAimResetBusy') : t('optionEditor.castAimResetConfirm', {
+          mode: t(mode === 'pond' ? 'optionEditor.flickPond' : 'optionEditor.flickCoastal'),
+        })}
+        confirmText={t('optionEditor.castAimResetShort')}
+        cancelText={t('common.cancel')}
+        destructive
+        confirmOnEnter={false}
+        confirmDisabled={blocked}
+        onConfirm={reset}
+        onCancel={() => setOpen(false)}
+      />
+    </>
+  );
+}

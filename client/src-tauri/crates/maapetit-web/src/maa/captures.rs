@@ -1,5 +1,5 @@
 //! Captures HTTP endpoints.
-use super::*;
+use super::{inside::withheld, *};
 
 /// POST /api/maa/instances/:id/screenshot
 ///
@@ -55,7 +55,7 @@ pub(super) async fn get_screenshot(
 /// 注册截图订阅者。后端统一截图循环将按所有订阅者中最快的间隔驱动截图，
 /// 确保同一实例的 post_screencap 全局只有一份在运行。
 pub(super) async fn screenshot_subscribe(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
@@ -94,7 +94,7 @@ pub(super) async fn screenshot_subscribe(
 ///
 /// 取消截图订阅。若该实例无剩余订阅者，截图循环将自动停止。
 pub(super) async fn screenshot_unsubscribe(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
@@ -110,6 +110,6 @@ pub(super) async fn screenshot_unsubscribe(
     };
     match maapetit_maa::screenshot_unsubscribe(&state.maa_state, &instance_id, &subscriber_id) {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(error) => withheld(StatusCode::INTERNAL_SERVER_ERROR)(error).into_response(),
     }
 }

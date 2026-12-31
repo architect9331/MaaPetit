@@ -278,33 +278,36 @@ impl Catches {
             self.0.pop_front();
         }
         self.0.push_back(key);
-        let (title, fallback, coastal_place, pond_place) = match settings["language"].as_str() {
+        let (title, fallback, coastal_place, pond_place, six_place) = match settings["language"].as_str() {
             Some("en-US") => (
                 "Radiant Catch",
                 "Radiant fish",
                 "Coastal Patrol",
                 "Pond Auto-Fishing",
+                "Six-Pond Fishing",
             ),
-            Some("zh-TW") => ("煥彩魚獲", "煥彩魚", "海岸巡邏", "魚塘自動釣魚"),
-            Some("ja-JP") => ("輝く魚獲", "輝く魚", "海岸巡回", "池の自動釣り"),
+            Some("zh-TW") => ("煥彩魚獲", "煥彩魚", "海岸巡邏", "魚塘自動釣魚", "雙排六池釣魚"),
+            Some("ja-JP") => ("輝く魚獲", "輝く魚", "海岸巡回", "池の自動釣り", "2列6池の自動釣り"),
             Some("ko-KR") => (
                 "빛나는 어획",
                 "빛나는 물고기",
                 "해안 순찰",
                 "연못 자동 낚시",
+                "두 줄 연못 6개 자동 낚시",
             ),
             Some("vi-VN") => (
                 "Cá Rực Rỡ",
                 "Cá Rực Rỡ",
                 "Tuần tra bờ biển",
                 "Tự động câu cá ở ao",
+                "Câu cá ở hai hàng sáu ao",
             ),
-            _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻", "鱼塘自动钓鱼"),
+            _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻", "鱼塘自动钓鱼", "双排六池钓鱼"),
         };
-        let place = if mode == "inland_lake" {
-            pond_place
-        } else {
-            coastal_place
+        let place = match (mode, event.data.route.as_deref()) {
+            ("inland_lake", Some("six_ponds")) => six_place,
+            ("inland_lake", _) => pond_place,
+            _ => coastal_place,
         };
         // Agent text also enters Markdown and webhook templates.
         let fish = event
@@ -408,6 +411,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "coastal".into(),
                 fish_name: Some("青鱼".into()),
                 cast_index: Some(3),
@@ -448,6 +452,7 @@ mod tests {
                 kind: "fishing.radiant_catch".into(),
                 occurred_at: "now".into(),
                 data: RadiantCatchData {
+                    route: None,
                     mode: "inland_lake".into(),
                     fish_name: Some("鲤鱼".into()),
                     cast_index: Some(4),
@@ -465,6 +470,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "spot".into(),
                 fish_name: Some("鲤鱼".into()),
                 cast_index: Some(4),
@@ -473,6 +479,39 @@ mod tests {
         assert!(catches
             .message(&json!({ "language": "zh-CN" }), unknown_mode)
             .is_none());
+    }
+
+    #[test]
+    fn six_pond_radiant_messages_use_localized_route_and_keep_other_places() {
+        use maapetit_maa::{AgentEventPayload, RadiantCatchData};
+        for (language, mode, route, place) in [
+            ("zh-CN", "inland_lake", "six_ponds", "双排六池钓鱼"),
+            ("zh-TW", "inland_lake", "six_ponds", "雙排六池釣魚"),
+            ("en-US", "inland_lake", "six_ponds", "Six-Pond Fishing"),
+            ("ja-JP", "inland_lake", "six_ponds", "2列6池の自動釣り"),
+            ("ko-KR", "inland_lake", "six_ponds", "두 줄 연못 6개 자동 낚시"),
+            ("vi-VN", "inland_lake", "six_ponds", "Câu cá ở hai hàng sáu ao"),
+            ("zh-CN", "inland_lake", "future_route", "鱼塘自动钓鱼"),
+            ("zh-CN", "coastal", "six_ponds", "海岸巡逻"),
+        ] {
+            let event = AgentEventPayload {
+                v: 1,
+                event_id: "six-1".into(),
+                instance_id: "one".into(),
+                kind: "fishing.radiant_catch".into(),
+                occurred_at: "now".into(),
+                data: RadiantCatchData {
+                    mode: mode.into(),
+                    route: Some(route.into()),
+                    fish_name: Some("鲤鱼".into()),
+                    cast_index: Some(4),
+                },
+            };
+            let (_, body) = Catches::default()
+                .message(&json!({ "language": language }), event)
+                .expect("valid catch");
+            assert_eq!(body, format!("鲤鱼 · {place}"));
+        }
     }
 
     #[test]
@@ -532,6 +571,7 @@ mod tests {
                 kind: "fishing.radiant_catch".into(),
                 occurred_at: "now".into(),
                 data: RadiantCatchData {
+                    route: None,
                     mode: mode.into(),
                     fish_name: None,
                     cast_index: Some(1),
@@ -556,6 +596,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "inland_lake".into(),
                 fish_name: Some("鲤鱼".into()),
                 cast_index: Some(4),
@@ -613,6 +654,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "coastal".into(),
                 fish_name: Some("青鱼".into()),
                 cast_index: Some(3),
@@ -671,6 +713,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "inland_lake".into(),
                 fish_name: Some("鲤鱼".into()),
                 cast_index: Some(4),

@@ -4,7 +4,6 @@ import { sessionStrategies } from '@/utils/fishingStrategy';
 import { FishingLayout } from './fishing/FishingLayout';
 import { useStatsTab } from '@/hooks/useStatsTab';
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -16,7 +15,7 @@ import {
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import i18n, { uiLanguage } from '@/i18n';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import { SelectDropdown } from './ui/SelectDropdown';
 import {
   ArrowDownRight,
@@ -36,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import { petitServerDayKey } from '@/stores/accountStateStore';
+import { CreatureDialog } from '@/components/shell/dialogs';
 import {
   countFishMapByRarity,
   FISH_RARITY_META,
@@ -103,7 +103,7 @@ import {
   type FishLocationFilter,
 } from '@/utils/fishingSpeciesHabitat';
 import { formatAppVersionTag } from '@/utils/fishingComparison';
-import { ConfirmDialog } from './ConfirmDialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FishingProfitCard } from './FishingProfitCard';
 import { Segmented } from './ui/Segmented';
 import { DisclosureToggleButton } from './ui/Disclosure';
@@ -128,11 +128,6 @@ export {
 /** 鱼种标签单击后等待双击的窗口（毫秒），用于区分「单击看详情」与「双击筛选」。
  * Web 无法读取系统双击间隔，这是同一控件兼顾单击/双击的固定折中窗口。 */
 const SPECIES_DOUBLE_CLICK_WINDOW = 300;
-
-const CreatureWorkbenchModal = lazy(async () => {
-  const module = await import('./CreatureWorkbenchModal');
-  return { default: module.CreatureWorkbenchModal };
-});
 
 export function FishRarityBadge({
   rarity,
@@ -1970,7 +1965,7 @@ export function FishingReportPanel({
       {/* 鱼种标签单击预览：直接复用生物手册的鱼类详情弹窗 */}
       {previewCreatureId && (
         <Suspense fallback={null}>
-          <CreatureWorkbenchModal
+          <CreatureDialog
             key={previewCreatureId}
             open
             variant="modal"

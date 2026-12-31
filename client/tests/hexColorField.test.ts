@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const source = readFileSync(
-  new URL('../src/components/HexColorTextInput.tsx', import.meta.url),
+  new URL('../src/components/ui/HexColorTextInput.tsx', import.meta.url),
   'utf8',
 );
 
@@ -45,11 +45,11 @@ describe('hex colour field', () => {
 
 describe('hex colour field layout', () => {
   const modal = readFileSync(
-    new URL('../src/components/settings/basic/CustomAccentModal.tsx', import.meta.url),
+    new URL('../src/features/settings/basic/CustomAccentModal.tsx', import.meta.url),
     'utf8',
   );
   const picker = readFileSync(
-    new URL('../src/components/ColorPickerPopover.tsx', import.meta.url),
+    new URL('../src/components/ui/ColorPickerPopover.tsx', import.meta.url),
     'utf8',
   );
 

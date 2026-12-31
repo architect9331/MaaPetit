@@ -1,16 +1,16 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TriStateCheckbox } from '@/components/ui/TriStateCheckbox';
-import { TextInput } from '@/components/FormControls';
+import { TextInput } from '@/components/ui/FormControls';
 import { guardDialogEntry, interpolateRect } from '@/utils/dialogMotion';
 import { motionAllowed } from '@/utils/controlMotion';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeWorkbenchDom, WorkbenchEvent } from './stubs/workbenchDom';
-import { InlineNameEditor } from '@/components/listItemShared';
+import { InlineNameEditor } from '@/features/tasks/listItemShared';
 import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { Segmented } from '@/components/ui/Segmented';
 import { useModalFocusTrap } from '@/components/ui/Modal';
-import { computeAnchoredPopoverStyle } from '@/components/shell/popoverPosition';
+import { computeAnchoredPopoverStyle } from '@/components/ui/popoverPosition';
 
 describe('mounted controls', () => {
   let dom: ReturnType<typeof makeWorkbenchDom>;

@@ -1,0 +1,8 @@
+{
+  "logRetentionConfigured": true,
+  "lastCacheCleanupAt": 1766000000001,
+  "exploration": {"AssistDialogue": true, "AssistPickup": true, "AssistAutoJump": true, "AssistAutoSprint": false, "AssistAutoEat": true, "AssistFishing": false, "AssistAutoCatch": false, "AssistAutoBug": true, "AssistRhythm": true, "AssistCooking": true, "AssistFootprints": true, "AssistEncyclopedia": false},
+  "hdrCaptureMode": "force",
+  "hdrBrightness": 120,
+  "externalNotification": {"delivery": {"enable": true, "sendWhenComplete": false, "sendWhenError": false}, "configs": [{"id": "web", "enabled": true, "type": "customWebhook", "url": "enc:v1:JSwhXT11e2YjMSIsJCUqYE4iDE44ChsC", "headers": "enc:v1:FXUTXyEibmkLKCIRMT0mOg==", "body": "enc:v1:NnohSDY7dnNkMjgsMTo8L0ooHBxyGA=="}, {"id": "qq", "enabled": true, "type": "qqBot", "format": "markdown", "appId": "1", "appSecret": "enc:v1:Pj02Xys7dCYgaTcpMWkuPl0=", "userOpenid": "openid"}]}
+}

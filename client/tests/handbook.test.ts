@@ -7,20 +7,22 @@ import ja from '@/i18n/locales/ja-JP';
 import ko from '@/i18n/locales/ko-KR';
 import zh from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';
-import { CROP_CATALOG, localizeCropPlantName, MUTANT_COLOR_TAGS } from '@/utils/cropPlanting';
+import { CROP_CATALOG, localizeCropPlantName, MUTANT_COLOR_TAGS } from '@/catalog/cropPlanting';
 import i18n, { setLanguage, type SupportedLanguage } from '@/i18n';
-import { CUISINE_RECIPES, filterRecipes, getApplianceLabel, getBuffFamilyLabel, getCategoryLabel, getQualityLabel, getRecipeBuffLabel, getRecipeDetailNote, getRecipeName, getRecipeNote, getRecipeTagLabel, getSlotLabel } from '@/utils/cuisineRecipes';
-import { FLOWER_FAMILIES, FLOWER_RECIPES, getFamilyColorTiers, getFamilyRecipes, getFlowerIconName } from '@/utils/flowerHybrid';
-import { getColorName, getFamilyName, getFlowerDisplayName } from '@/utils/flowerLabels';
-import { daysUntilBirthday, handbookCreatureDescription, handbookName, handbookRecipeDescription, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, vietnameseName } from '@/utils/handbook';
-import { cookingDetails, cookingItems, cuisineByName, recipeUsesItem } from '@/utils/handbookCooking';
-import { creatures, creatureSets, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
-import { cropDetails, recipesForCrop } from '@/utils/handbookCrops';
-import { flowerIsletName, flowerTargets, localizeFlowerText } from '@/utils/handbookFlowers';
-import { resolveHandbookIcon } from '@/utils/handbookIcons';
-import { HandbookItemIcon } from '@/components/handbook/HandbookItemIcon';
-import { filterNeighbors, getCompanions, neighbors } from '@/utils/handbookNeighbors';
-import { filterIslets, galaxies, getIsletCreatureIds, getIsletTiers, getSimilarIslets, isletById, islets, isletsForCreature, regions, starItems, starMaps } from '@/utils/handbookStarsea';
+import { RECIPES, filterRecipes, getApplianceLabel, getBuffFamilyLabel, getCategoryLabel, getQualityLabel, getRecipeBuffLabel, getRecipeDetailNote, getRecipeName, getRecipeNote, getRecipeTagLabel, getSlotLabel } from '@/catalog/recipes';
+import { FLOWER_FAMILIES, FLOWER_RECIPES, getFamilyColorTiers, getFamilyRecipes, getFlowerIconName } from '@/catalog/flowerHybrid';
+import { getColorName, getFamilyName, getFlowerDisplayName } from '@/catalog/flowerLabels';
+import { daysUntilBirthday, handbookCreatureDescription, handbookName, handbookRecipeDescription, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, vietnameseName } from '@/catalog/gameNames';
+import { marksOf } from '@/records/marks/handbookMarks';
+import { cookingDetails, cookingItems, recipeByName, recipeUsesItem } from '@/catalog/handbookCooking';
+import { creatures, creatureSets } from '@/catalog/handbookCreatures';
+import { filterCreatures, type CreatureFilters } from '@/records/creaturePlan/creatureFilters';
+import { cropDetails, recipesForCrop } from '@/catalog/handbookCrops';
+import { flowerIsletName, flowerTargets, localizeFlowerText } from '@/catalog/handbookFlowers';
+import { resolveHandbookIcon } from '@/components/items/handbookIcons';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
+import { filterNeighbors, getCompanions, neighbors } from '@/catalog/handbookNeighbors';
+import { filterIslets, galaxies, getIsletCreatureIds, getIsletTiers, getSimilarIslets, isletById, islets, isletsForCreature, regions, starItems, starMaps } from '@/catalog/handbookStarsea';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -40,7 +42,7 @@ describe('handbook catalog integration', () => {
 
   it('indexes all workbench icons from the existing wiki table', () => {
     const names = [
-      ...CUISINE_RECIPES.map((recipe) => recipe.name),
+      ...RECIPES.map((recipe) => recipe.name),
       ...Object.values(cookingItems).map((item) => item.name),
       ...FLOWER_FAMILIES.flatMap(({ id }) => getFamilyColorTiers(id).map(({ color }) => getFlowerIconName(id, color))),
       ...CROP_CATALOG.flatMap((crop) => [crop.name, ...crop.fruits.map((fruit) => fruit.name)]),
@@ -86,10 +88,10 @@ describe('handbook catalog integration', () => {
   });
 
   it('keeps the 165 existing recipes, with 146 enriched recipes and price-sorted slots', () => {
-    expect(CUISINE_RECIPES).toHaveLength(165);
-    expect(CUISINE_RECIPES.filter((recipe) => cookingDetails[recipe.name])).toHaveLength(146);
+    expect(RECIPES).toHaveLength(165);
+    expect(RECIPES.filter((recipe) => cookingDetails[recipe.name])).toHaveLength(146);
     expect(Object.keys(cookingItems)).toHaveLength(395);
-    const tea = cuisineByName.get('和煦花果茶')!;
+    const tea = recipeByName.get('和煦花果茶')!;
     const [first, second] = cookingDetails[tea.name].slotItems;
     expect(first).toHaveLength(128);
     expect(second).toHaveLength(93);
@@ -98,15 +100,19 @@ describe('handbook catalog integration', () => {
     expect(recipeUsesItem(tea, 'nonexistent')).toBe(false);
   });
 
-  it('adds six petunia colors without inventing breeding formulas', () => {
+  it('adds six petunia colors with the three in-game breeding formulas', () => {
     expect(FLOWER_FAMILIES).toHaveLength(14);
     expect(FLOWER_FAMILIES.flatMap(({ id }) => getFamilyColorTiers(id))).toHaveLength(93);
     expect(getFamilyColorTiers('petunia')).toEqual([
       { color: 'white', generation: 0 }, { color: 'red', generation: 0 }, { color: 'purple', generation: 0 },
-      { color: 'light_purple', generation: 1 }, { color: 'morning_glory', generation: 1 }, { color: 'light_blue', generation: 1 },
+      { color: 'light_purple', generation: 1 }, { color: 'morning_glory', generation: 1 }, { color: 'light_blue', generation: 2 },
     ]);
-    expect(getFamilyRecipes('petunia')).toEqual([]);
-    expect(FLOWER_RECIPES.every((recipe) => recipe.family !== 'petunia')).toBe(true);
+    expect(getFamilyRecipes('petunia').map((r) => [r.parentA, r.parentB, r.result])).toEqual([
+      ['white', 'red', 'morning_glory'],
+      ['purple', 'purple', 'light_purple'],
+      ['morning_glory', 'light_purple', 'light_blue'],
+    ]);
+    expect(FLOWER_RECIPES.filter((recipe) => recipe.family === 'petunia')).toHaveLength(3);
   });
 
   it('matches direct and category-based recipe slots to crop fruits and returns real recipe IDs', () => {
@@ -124,10 +130,10 @@ describe('handbook catalog integration', () => {
 
   it('keeps all ten neighbors and resolves their recipes and encounters', () => {
     expect(neighbors).toHaveLength(10);
-    expect(filterNeighbors('manna', 'all', new Set()).map(({ id }) => id)).toEqual(['manna']);
-    expect(filterNeighbors('', 'owned', new Set(['manna', 'unknown'])).map(({ id }) => id)).toEqual(['manna']);
+    expect(filterNeighbors('manna').map(({ id }) => id)).toEqual(['manna']);
+    expect(filterNeighbors('')).toEqual(neighbors);
     for (const neighbor of neighbors) {
-      expect(cuisineByName.has(neighbor.recipe.names['zh-CN'])).toBe(true);
+      expect(recipeByName.has(neighbor.recipe.names['zh-CN'])).toBe(true);
       expect(neighbor.encounterIsletIds.every((id) => isletById.get(id)?.neighbors.includes(neighbor.id))).toBe(true);
     }
     const companions = getCompanions('ore');
@@ -172,12 +178,10 @@ describe('handbook catalog integration', () => {
     expect(getIsletTiers(isletById.get('fjord')!)).toEqual([55, 35, 8, 2]);
   });
 
-  it('filters malformed storage and computes birthdays using calendar days', () => {
-    const getItem = vi.fn(() => '["manna", 11, "unknown", "manna", null]');
-    vi.stubGlobal('localStorage', { getItem });
-    expect([...readKnownProgress('key', new Set(['manna']))]).toEqual(['manna']);
-    getItem.mockReturnValueOnce('{');
-    expect(readKnownProgress('key', new Set(['manna'])).size).toBe(0);
+  it('counts only the marks of what it has, and computes birthdays using calendar days', () => {
+    const at = '2026-01-01T00:00:00Z';
+    const met = (marks: Record<string, string>) => [...marksOf({ marks: { neighbor: marks }, whole: { neighbor: true }, old_lists: {} }, { id: 'neighbor', ids: new Set(['manna']) }).marked];
+    expect([met({ manna: at, unknown: at }), met({})]).toEqual([['manna'], []]);
     expect(daysUntilBirthday(2, 22, new Date(2026, 1, 22, 22))).toBe(0);
     expect(daysUntilBirthday(1, 1, new Date(2026, 11, 31))).toBe(1);
     expect(daysUntilBirthday(2, 29, new Date(2027, 11, 31))).toBe(60);
@@ -226,7 +230,7 @@ describe('Vietnamese handbook names', () => {
     const previous = i18n.language;
     (i18n as { language: string }).language = 'vi-VN';
     try {
-      expect(filterNeighbors('dap quang', 'all', new Set()).map((n) => n.id)).toContain('manna');
+      expect(filterNeighbors('dap quang').map((n) => n.id)).toContain('manna');
     } finally {
       (i18n as { language: string }).language = previous;
     }
@@ -264,12 +268,12 @@ describe('Vietnamese handbook names', () => {
     }
     for (const [name, detail] of Object.entries(cookingDetails)) {
       expect(detail.description, name).toBeTruthy();
-      const viDesc = handbookRecipeDescription(name, detail.description, 'vi-VN');
+      const viDesc = handbookRecipeDescription(name, detail.description!, 'vi-VN');
       expect(viDesc, name).toBeTruthy();
-      expect(viDesc, name).not.toBe(detail.description.en);
+      expect(viDesc, name).not.toBe(detail.description!.en);
       expect(viDesc, name).not.toMatch(han);
-      expect(handbookRecipeDescription(name, detail.description, 'en-US')).toBe(detail.description.en);
-      expect(handbookRecipeDescription(name, detail.description, 'zh-CN')).toBe(detail.description['zh-CN']);
+      expect(handbookRecipeDescription(name, detail.description!, 'en-US')).toBe(detail.description!.en);
+      expect(handbookRecipeDescription(name, detail.description!, 'zh-CN')).toBe(detail.description!['zh-CN']);
     }
   });
 
@@ -317,14 +321,14 @@ describe('Vietnamese handbook names', () => {
 
     it('shows every recipe label, buff, tag, slot and note in Vietnamese without Chinese', () => {
       const han = /[一-鿿]/;
-      const recipe = cuisineByName.get('和煦花果茶')!;
+      const recipe = recipeByName.get('和煦花果茶')!;
       expect(getCategoryLabel('signature')).toBe('Món Chủ Đạo');
       expect(getApplianceLabel('juicer')).toBe('Máy Ép Trái Cây');
       expect(getQualityLabel('gold')).toBe('Đặc Biệt');
       expect(getBuffFamilyLabel('fishing')).toBe('Sức Mạnh Câu Cá');
       expect(getRecipeDetailNote('斜杠两侧食材任选其一。')).not.toMatch(han);
       expect(getRecipeName(recipe)).not.toMatch(han);
-      for (const item of CUISINE_RECIPES) {
+      for (const item of RECIPES) {
         const texts = [
           getRecipeName(item), getCategoryLabel(item.category), getQualityLabel(item.quality),
           getApplianceLabel(item.appliance), getRecipeBuffLabel(item), getRecipeNote(item),
@@ -374,7 +378,7 @@ describe('Vietnamese handbook names', () => {
     });
 
     it('finds cooking recipes by the Vietnamese name shown on the card', () => {
-      const recipe = CUISINE_RECIPES.find((item) => vietnameseName(item.name))!;
+      const recipe = RECIPES.find((item) => vietnameseName(item.name))!;
       const shown = getRecipeName(recipe);
       expect(shown).toBe(vietnameseName(recipe.name));
       expect(filterRecipes({ query: shown }).map((item) => item.id)).toContain(recipe.id);
@@ -424,7 +428,7 @@ describe('Vietnamese handbook names', () => {
 });
 
 describe('MaaPetit-exclusive recipe reverse lookup', () => {
-  const exclusive = CUISINE_RECIPES.filter((recipe) => !cookingDetails[recipe.name]);
+  const exclusive = RECIPES.filter((recipe) => !cookingDetails[recipe.name]);
 
   it.each([
     ['30215', ['新春饺子', '姜饼曲奇', '琉璃水果派']], // Wheat
@@ -462,7 +466,7 @@ describe('MaaPetit-exclusive recipe reverse lookup', () => {
   });
 
   it('uses only the exact slot lists for all 146 enriched recipes', () => {
-    const enriched = CUISINE_RECIPES.filter((recipe) => cookingDetails[recipe.name]);
+    const enriched = RECIPES.filter((recipe) => cookingDetails[recipe.name]);
     expect(enriched).toHaveLength(146);
     for (const recipe of enriched) {
       const listed = [...new Set(cookingDetails[recipe.name].slotItems.flat())].sort();

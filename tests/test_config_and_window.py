@@ -115,6 +115,15 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
                 for node_name in case.get("pipeline_override", {}):
                     self.assertIn(node_name, pipeline_nodes)
 
+    def test_a_cutscene_is_skipped_with_esc_whatever_goes_on_in_a_dialogue(self) -> None:
+        class _FakeContext:
+            def get_node_data(self, name: str):
+                return {"action": {"param": {"custom_action_param": {"key": "space"}}}}
+
+        keys = game_keys.GameKeys(context=_FakeContext())
+        self.assertEqual(keys.get("skip"), game_keys.Binding("key", 32))
+        self.assertEqual(keys.get("skip_cutscene"), game_keys.Binding("key", 27))
+
     def test_window_title_regex_consistent_across_repo(self) -> None:
         interface = json.loads((ROOT / "interface.json").read_text(encoding="utf-8"))
         iface_re = re.compile(interface["controller"][0]["win32"]["window_regex"])
