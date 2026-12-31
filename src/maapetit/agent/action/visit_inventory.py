@@ -26,7 +26,9 @@ ITEM_NAME = (636, 199, 205, 49)
 GIVE_BUTTON = (590, 415, 295, 120)
 SEARCH_SCREENS = 3  # Initial view plus two scrolls per direction.
 BUDGET_ITEM_SECONDS = 12
-EXTRA_SCREENS = 2  # Only the final budget choice may extend a full, moving list.
+BUDGET_FILTER_SCROLLS = 5
+BUDGET_ALL_SCROLLS = 30
+BUDGET_ALL_SECONDS = 45
 
 
 @lru_cache(maxsize=24)
@@ -320,7 +322,7 @@ def _select_inventory_gift(runtime, config, items, strategy, clock, positions=No
     names = {chat._compact_text(n) for n in config.target_candidates}
     scale, hs = chat._runtime_scales(runtime)
     budget = strategy == "budget"
-    deadline = clock() + 60
+    deadline = clock() + 60 + (BUDGET_ALL_SECONDS if budget else 0)
     header_x, header_y, width, height = scale_vertical_roi(RECIPIENT, scale, anchor_y=0, pad_y=5)
     verified_header = None
 
@@ -425,13 +427,18 @@ def _select_inventory_gift(runtime, config, items, strategy, clock, positions=No
             directions = (-120, 120) if target == FENCE or active_filter == "全部" else (-120,)
         if budget:
             directions = (-120,)
-        item_deadline = min(deadline, clock() + BUDGET_ITEM_SECONDS) if budget else deadline
-        extend = budget and wheel_scan and target == items[-1]
-        screen_limit = SEARCH_SCREENS + EXTRA_SCREENS if extend else SEARCH_SCREENS
+        item_deadline = deadline
+        scroll_limit = SEARCH_SCREENS - 1
+        if budget:
+            unfiltered = active_filter == "全部"
+            scroll_limit = BUDGET_ALL_SCROLLS if unfiltered else BUDGET_FILTER_SCROLLS
+            seconds = BUDGET_ALL_SECONDS if unfiltered else BUDGET_ITEM_SECONDS
+            item_deadline = min(deadline, clock() + seconds)
         for delta in directions:
             previous_grid = None
             previous_cells = []
-            for page in range(screen_limit):
+            remaining = scroll_limit
+            for page in range(scroll_limit + 1):
                 if clock() >= item_deadline:
                     break
                 frame = capture()
@@ -447,7 +454,9 @@ def _select_inventory_gift(runtime, config, items, strategy, clock, positions=No
                             return None
                         grid = frame[65:630:4, 901:1175:4, :3].astype("int16")
                     if (wheel_scan and delta < 0 and _same_grid(grid, previous_grid)
-                            and (not budget or (extend and page == 1 and _full_grid(frame, scale)))):
+                            and (not budget or (remaining > 0 and page == 1 and _full_grid(frame, scale)))):
+                        if budget:
+                            remaining -= 1
                         # Retry away from the right-center overlay before declaring the end.
                         if not _scroll(runtime, 930, 495, delta, 0.45, steps=2):
                             return None
@@ -523,10 +532,9 @@ def _select_inventory_gift(runtime, config, items, strategy, clock, positions=No
                         if track and label and label not in allowed:
                             checked.append((x, y, patch))
                     previous_cells = checked
-                if page + 1 == screen_limit or clock() >= item_deadline:
+                if remaining == 0 or clock() >= item_deadline:
                     break
-                if page + 1 >= SEARCH_SCREENS and not _full_grid(frame, scale):
-                    break
+                remaining -= 1
                 previous_grid = grid
                 if not _scroll(runtime, 990, 205, delta, 0.32 if wheel_scan else 0.55,
                                steps=6 if wheel_scan else 2):

@@ -73,7 +73,7 @@ Open the gift menu and select an item or strategy. Its name replaces the gift la
 | Named menu item | Searches only for that item. The number beside it is its sale price |
 | Custom | Confirm the exact item name. Items outside the preference list may not increase bond |
 
-For low-cost liked furniture, the agent checks up to three screens per item before moving to the next choice. For the last choice it checks up to two additional screens if the list is still moving and the bottom rows are full. If all choices fail, the most recent inventory screenshots for each item are saved under `debug/neighbor_gifts/`.
+For each low-cost liked furniture item, the agent checks the initial screen, then scrolls down up to 30 times in All or 5 times in any other category. It stops early on a match, at the end of the list, or on timeout. If all choices fail, the most recent inventory screenshots for each item are saved under `debug/neighbor_gifts/`.
 
 Only **暖黄新草盆栽** uses Furniture → All. Every other furniture search stays in its assigned subcategory, even if the item is missing.
 
