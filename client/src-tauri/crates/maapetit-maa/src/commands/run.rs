@@ -406,8 +406,31 @@ impl Reservation {
         &self.id
     }
 
-    fn owns_task(&self, id: i64) -> impl Fn() -> bool + Send + 'static {
-        self.owns_run(move |runtime| runtime.task_run_state.pending_task_ids.contains(&id))
+    fn owns_no_catch(
+        &self,
+        id: i64,
+    ) -> impl Fn(Option<crate::FishingScene>) -> bool + Send + 'static {
+        let state = Arc::downgrade(&self.state);
+        let instance = self.instance.clone();
+        let run = self.id.clone();
+        let stop = self.stop.clone();
+        move |scene| {
+            let Some(state) = state.upgrade() else {
+                return false;
+            };
+            state.instances.lock().is_ok_and(|instances| {
+                instances.get(&instance).is_some_and(|runtime| {
+                    runtime
+                        .active_run
+                        .as_ref()
+                        .is_some_and(|active| active.id == run)
+                        && runtime.task_run_state.pending_task_ids.contains(&id)
+                        && (scene != Some(crate::FishingScene::SixPond)
+                            || runtime.segment_tasks.six_route_only(id) == Some(false))
+                        && !stop.requested()
+                })
+            })
+        }
     }
 
     fn owns_progress(
@@ -892,15 +915,15 @@ impl TaskGroup {
             return None;
         }
         let latest = events.clone();
-        let owned = self.reservation.owns_task(event.task);
+        let owned = self.reservation.owns_no_catch(event.task);
         let tasker = self.jobs.tasker.clone();
         let live_scene = move || {
-            if !owned() {
+            if !owned(None) {
                 return None;
             }
             let detail = tasker.get_task_detail(event.task).ok()??;
             let scene = crate::no_catch::running(&detail)?;
-            if !owned()
+            if !owned(Some(scene))
                 || !matches!(latest.has_changed(), Ok(false))
                 || *latest.borrow() != Some(event)
             {
@@ -1216,6 +1239,62 @@ mod update_activity_tests {
     }
 
     #[test]
+    fn six_pond_no_catch_tracks_the_accepted_mode_across_rejected_and_accepted_edits() {
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        let run = crate::ActiveRun {
+            id: "six-nc".into(),
+            trigger: crate::RunTrigger::Manual,
+            started_at: 42,
+            policy: None,
+        };
+        let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+        let entry = crate::FishingScene::SixPond.entry();
+        let route = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":true}}}"#;
+        let fish = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":false}}}"#;
+        let guard_route = permit.owns_no_catch(7);
+        let guard_fish = permit.owns_no_catch(8);
+        let guard_pond = permit.owns_no_catch(9);
+        {
+            let mut instances = state.instances.lock().unwrap();
+            let runtime = instances.get_mut("i").unwrap();
+            runtime.record_submitted_task(7, entry, route);
+            runtime.record_submitted_task(8, entry, fish);
+            runtime.record_submitted_task(9, crate::FishingScene::Pond.entry(), "{}");
+            runtime.task_run_state.register(7, Some("ponds-route"));
+            runtime.task_run_state.register(8, Some("ponds-fish"));
+            runtime.task_run_state.register(9, Some("pond"));
+        }
+        // Rejected native overrides in BOTH directions must preserve the accepted mode.
+        assert!(crate::commands::maa_core::override_pipeline(&state, "i", 7, fish).is_err());
+        assert!(crate::commands::maa_core::override_pipeline(&state, "i", 8, route).is_err());
+        assert!(guard_route(None));
+        assert!(!guard_route(Some(crate::FishingScene::SixPond)));
+        assert!(guard_fish(None));
+        assert!(guard_fish(Some(crate::FishingScene::SixPond)));
+        assert!(guard_pond(Some(crate::FishingScene::Pond)));
+
+        // Accepted overrides flip eligibility immediately; ambiguous overrides suppress six-pond alerts.
+        {
+            let mut instances = state.instances.lock().unwrap();
+            let runtime = instances.get_mut("i").unwrap();
+            runtime.record_submitted_override(7, fish);
+            runtime.record_submitted_override(8, route);
+        }
+        assert!(guard_route(Some(crate::FishingScene::SixPond)));
+        assert!(!guard_fish(Some(crate::FishingScene::SixPond)));
+
+        {
+            let mut instances = state.instances.lock().unwrap();
+            instances
+                .get_mut("i")
+                .unwrap()
+                .record_submitted_override(7, r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":null}}}"#);
+        }
+        assert!(!guard_route(Some(crate::FishingScene::SixPond)));
+    }
+
+    #[test]
     fn appended_task_belongs_only_to_its_live_reservation() {
         let state = Arc::new(MaaState::default());
         let events = crate::EventBus::new(8);
@@ -1226,14 +1305,14 @@ mod update_activity_tests {
             policy: None,
         };
         let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
-        let current = permit.owns_task(7);
-        assert!(!current());
+        let current = permit.owns_no_catch(7);
+        assert!(!current(None));
         let mut instances = state.instances.lock().unwrap();
         instances.get_mut("i").unwrap().task_run_state.register(7, None);
         drop(instances);
-        assert!(current());
+        assert!(current(None));
         drop(permit);
-        assert!(!current());
+        assert!(!current(None));
     }
 
     #[test]

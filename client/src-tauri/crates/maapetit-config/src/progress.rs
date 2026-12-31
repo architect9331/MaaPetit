@@ -11,9 +11,6 @@ pub enum FishingScene {
 
 impl FishingScene {
     pub const ALL: [Self; 4] = [Self::Coast, Self::Pond, Self::Bazaar, Self::SixPond];
-    // A route-only six-pond run uses the same entry but writes no journal.
-    // Requiring one would invalidate all other tasks in a combined report.
-    pub const RUN_SUMMARY: [Self; 3] = [Self::Coast, Self::Pond, Self::Bazaar];
 
     pub const fn task_name(self) -> &'static str {
         match self {
@@ -92,7 +89,8 @@ fn options(task: &Value) -> Option<(ProgressKind, &Value, Option<&Value>)> {
             "BazaarFishing_IntervalNotify",
             "BazaarFishing_IntervalMinutes",
         ),
-        Fishing(SixPond) if values["SixFishing_RouteOnly"]["value"] == true => return None,
+        // Accepted route_only is enforced against live SegmentTasks at runtime;
+        // saved config edits that native override rejected must not kill an active timer.
         Fishing(SixPond) => ("SixFishing_IntervalNotify", "SixFishing_IntervalMinutes"),
     };
     Some((kind, &values[toggle], values.get(input)))
@@ -139,8 +137,15 @@ fn six_pond_intervals_require_an_enabled_fishing_run() {
             Duration::from_secs(1800)
         ))
     );
+    // Saved route_only applies to future submissions; live runs gate on SegmentTasks.
     task["optionValues"]["SixFishing_RouteOnly"] = json!({"value":true});
-    assert_eq!(progress_interval(&task), None);
+    assert_eq!(
+        progress_interval(&task),
+        Some((
+            ProgressKind::Fishing(FishingScene::SixPond),
+            Duration::from_secs(1800)
+        ))
+    );
 }
 
 #[test]

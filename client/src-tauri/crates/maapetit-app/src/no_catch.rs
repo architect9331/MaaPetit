@@ -15,9 +15,9 @@ impl TaskPreference {
         let Some(task) = maapetit_config::notification_task(data, &self.instance, &self.key) else {
             return false;
         };
+        // Live route_only is checked against SegmentTasks via the reservation guard,
+        // so an unaccepted saved config toggle does not drop an active fishing alert.
         task["taskName"] == self.scene.task_name()
-            && !(self.scene == FishingScene::SixPond
-                && task["optionValues"]["SixFishing_RouteOnly"]["value"] == true)
             && task["optionValues"]["SharedFishing_NoCatchNotify"]["value"] == true
     }
 }
@@ -216,9 +216,11 @@ mod tests {
         data["instances"][0]["tasks"][0]["optionValues"]["SharedFishing_NoCatchNotify"] =
             json!({"value":true});
         assert!(pref.enabled(&data));
+        // Saved route_only does not disable an opted-in preference by itself;
+        // live SegmentTasks ownership gates actual delivery.
         data["instances"][0]["tasks"][0]["optionValues"]["SixFishing_RouteOnly"] =
             json!({"value":true});
-        assert!(!pref.enabled(&data));
+        assert!(pref.enabled(&data));
     }
 
     #[test]

@@ -402,7 +402,7 @@ impl Runner {
                     evidence.stopped |= group.stopped();
                     evidence.exit_requested |= group.exit_requested();
                     if group.expected() == ids.len() {
-                        let entries = FishingScene::RUN_SUMMARY.map(FishingScene::entry);
+                        let entries = FishingScene::ALL.map(FishingScene::entry);
                         match group.ids_for_entries(&entries) {
                             Some(found) => evidence.fishing_tasks.extend(group.with_six_fishing(found)),
                             None => evidence.fishing_complete = false,
