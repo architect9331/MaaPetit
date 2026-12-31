@@ -289,6 +289,7 @@ pub(super) async fn update_neighbor_stats(
     Json(body): Json<NeighborUpdate>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::update_neighbor_stats(body.edit)
+        .await
         .map(Json)
         .map_err(|e| (StatusCode::CONFLICT, e))
 }

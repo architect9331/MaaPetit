@@ -90,7 +90,7 @@ Unavailable abilities are dimmed. Neighbor abilities for Isaki and Manna are not
 | Dorjelang | Mystery hat | Purchases one mystery hat |
 | Medowlyn | Doll exchange | Spends two spare cards. Tries the first two slots at the top left, then the first again if the second did not register. Checks both submission slots and the confirmation button |
 | Rebella | Stone guessing | Predicts and opens stones, advancing dialogue and selecting the first response until no unknown stones or daily attempts remain |
-| Harpeno | Traffic quiz | Matches known answers, reads the result, clicks “我学会了” and advances dialogue without choices. Defers unmatched questions. |
+| Harpeno | Traffic quiz | On 16:9 and 16:10 displays, matches known answers, reads the result, clicks “我学会了” and advances dialogue without choices. Defers unmatched questions. Skips the quiz on ultrawide displays. |
 
 ### Floating controls on Windows
 
@@ -120,7 +120,7 @@ Use **Sync now** from the overworld when no other task is using the game window.
 
 Visits also check these two statuses before tracking a neighbor on the map. A yellow check marks the activity complete. A white icon adds a “not run” entry only if there is no record. Unreadable icons and active submissions keep their current status. Nearby-only visits never open the map automatically.
 
-On an existing row, click the dash in the ability column to add a missing result, including after map sync. For Rebella, set the number of stones opened today to **0, 1, 2 or 3**. With fewer than three, later visits can try again. Older entries with no reliable count are marked for verification.
+Yunguo and Heyu have no ability, so their ability cells show a plain dash. For all other neighbors, click **— ▾** to add a missing result after map sync or record an ability that MaaPetit cannot yet automate. For Rebella, set the number of stones opened today to **0, 1, 2 or 3**. With fewer than three, later visits can try again. Older entries with no reliable count are marked for verification.
 
 Click a recorded status to mark it complete or reset it to not run. This changes only that local entry. Today’s completed tasks are skipped on the next visit except companion invitations. Resetting neither runs the task nor refunds items. Check the in-game result first to avoid spending twice.
 

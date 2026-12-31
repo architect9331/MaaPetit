@@ -43,11 +43,35 @@ pub struct NeighborEdit {
     status: String,
 }
 
-pub fn update_neighbor_stats(edit: NeighborEdit) -> Result<Value, String> {
-    edit_neighbor_in(&get_app_data_dir()?.join("config"), edit)
+pub async fn update_neighbor_stats(edit: NeighborEdit) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || edit_neighbor_in(&get_app_data_dir()?.join("config"), edit))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+// A Python map sync holds the same file lock briefly for each card. Wait only
+// for contention, never for permissions or I/O errors, and recheck the revision
+// after acquiring the lock. Keep the same retry budget as the fishing report.
+fn lock_neighbor_ledger(lock: &std::fs::File) -> Result<(), String> {
+    use std::fs::TryLockError;
+    const MAX_ATTEMPTS: usize = 8;
+    for attempt in 0..MAX_ATTEMPTS {
+        match lock.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) if attempt + 1 < MAX_ATTEMPTS => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    unreachable!()
 }
 
 fn edit_neighbor_in(config: &Path, edit: NeighborEdit) -> Result<Value, String> {
+    // Manual reporting includes abilities that have no automated task yet.
+    if edit.task == "special" && matches!(edit.name.as_str(), "云果" | "鹤玉") {
+        return Err("该友邻没有友邻能力".into());
+    }
     let stones = edit.name == "热贝尔" && edit.task == "special";
     let count = match edit.status.as_str() {
         "完成0次" => Some(0),
@@ -69,7 +93,7 @@ fn edit_neighbor_in(config: &Path, edit: NeighborEdit) -> Result<Value, String> 
         .write(true)
         .open(config.join("neighbor_visits.lock"))
         .map_err(|e| e.to_string())?;
-    lock.try_lock().map_err(|e| e.to_string())?;
+    lock_neighbor_ledger(&lock)?;
     let path = config.join("neighbor_visits.json");
     let uid = current_neighbor_uid(config)?;
     let mut store = read_json(&path)?.ok_or("找不到日报")?;
@@ -199,6 +223,55 @@ pub async fn delete_stats_account(
 mod tests {
     use super::*;
     use crate::make_temp_root;
+
+    #[test]
+    fn neighbor_ability_edits_follow_game_availability_not_automation() {
+        let root = make_temp_root("neighbor_ability");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("neighbor_visits.json");
+        let original = json!({"default":{"days":{"2026-12-30":{
+            "云果":{}, "鹤玉":{"special":{"status":"完成"}}, "蛮蛮":{}, "伊佐奇":{}, "热贝尔":{}
+        }}}});
+        std::fs::write(&path, original.to_string()).unwrap();
+        let mut snapshot = neighbor_snapshot(&original, "default");
+        for name in ["云果", "鹤玉", "蛮蛮", "伊佐奇", "热贝尔"] {
+            let edit = NeighborEdit {
+                revision: snapshot["revision"].as_str().unwrap().into(),
+                day: "2026-12-30".into(),
+                name: name.into(),
+                task: "special".into(),
+                status: if name == "热贝尔" { "完成2次" } else { "完成" }.into(),
+            };
+            let result = edit_neighbor_in(&root, edit);
+            if matches!(name, "云果" | "鹤玉") {
+                assert!(result.is_err());
+                assert_eq!(read_json(&path).unwrap().unwrap(), original);
+            } else {
+                snapshot = result.unwrap();
+            }
+        }
+        let day = &snapshot["days"]["2026-12-30"];
+        assert_eq!(day["伊佐奇"]["special"]["status"], "完成");
+        assert_eq!(day["蛮蛮"]["special"]["status"], "完成");
+        assert_eq!(day["热贝尔"]["special"]["stone_count"], 2);
+    }
+
+    #[test]
+    fn neighbor_lock_waits_for_short_writes_and_rejects_persistent_contention() {
+        let root = make_temp_root("neighbor_lock");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("neighbor_visits.lock");
+        let writer = std::fs::File::create(&path).unwrap();
+        let editor = std::fs::File::options().read(true).write(true).open(&path).unwrap();
+        writer.lock().unwrap();
+        assert!(lock_neighbor_ledger(&editor).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(35));
+            drop(writer);
+        });
+        lock_neighbor_ledger(&editor).unwrap();
+        release.join().unwrap();
+    }
 
     #[test]
     fn neighbor_edit_is_scoped_and_rejects_stale_updates() {

@@ -187,6 +187,8 @@ def _open_special(runtime, detector, config, clock, target, before_submit):
         deadline = clock() + 30
         while not runtime.stopped and clock() < deadline:
             frame = runtime.capture()
+            if target == "哈佩诺" and chat._runtime_scales(runtime)[1] < 0.999:
+                return False, "超宽屏暂不支持交通问答，未进入答题"
             frame, state, waited = chat._visit_frame(
                 runtime, detector, frame, config, clock, affinity=step != "我有事找你", commands=(step,),
                 entry_icon=entry_icon if step in ("我有事找你", keywords[0]) else None,

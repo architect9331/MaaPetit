@@ -307,7 +307,7 @@ pub async fn clear_fishing_stats(
 
 #[tauri::command]
 pub async fn update_neighbor_stats(edit: maapetit_account::NeighborEdit) -> Result<Value, String> {
-    maapetit_account::update_neighbor_stats(edit)
+    maapetit_account::update_neighbor_stats(edit).await
 }
 
 #[tauri::command]

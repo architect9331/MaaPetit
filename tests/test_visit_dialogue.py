@@ -327,7 +327,9 @@ def test_control_wakes_animation_delay(command):
 
 
 @pytest.mark.parametrize("verdict, expected", [("不错，答对了。", True), ("没答对", False), ("", False)])
-def test_quiz_closes_result_then_advances_plain_lines(monkeypatch, verdict, expected):
+@pytest.mark.parametrize("scale,shift", [(1.0, 0), (0.9, 36), (0.9, 72)],
+                         ids=["16:9", "16:10-center", "16:10-bottom"])
+def test_quiz_closes_result_then_advances_plain_lines(monkeypatch, verdict, expected, scale, shift):
     config = chat.parse_npc_chat_params(dict(target_mode="哈佩诺", visit_unknown_last="manual"))
     question = [
         NS(text="开车犯困时要怎么做？", box=(922, 186, 201, 21)),
@@ -337,23 +339,30 @@ def test_quiz_closes_result_then_advances_plain_lines(monkeypatch, verdict, expe
     ]
     defer = NS(text="我再想想", box=(996, 540, 92, 28))
     learned = NS(text="我学会了！", box=(996, 540, 90, 28))
-    rt = Mock(stopped=False)
+    for hit in [*question, defer, learned]:
+        x, y, w, h = hit.box
+        hit.box = (x, round(y * scale + shift), w, round(h * scale))
+    rt = Mock(stopped=False, capture_vertical_scale=scale, capture_horizontal_scale=1.0)
     now = [0.0]
     rt.sleep.side_effect = lambda delay: now.__setitem__(0, now[0] + delay)
     rt.click.side_effect = lambda *a, **kw: rt.sleep(6) or True
     frames = ["question"] * 2 + ["result"] * 2 + ["line"] * 9 + ["menu"]
+    frames = [NS(kind=kind, shape=(720, 1280, 3)) for kind in frames]
     rt.capture.side_effect = frames
 
-    def ocr(*, frame, roi, **kwargs):
-        if roi[0] == 760 and frame in ("question", "result"):
-            return question + [defer if frame == "question" else learned]
-        if frame == "result" and roi[0] <= 385 and roi[1] <= 88 and verdict:
-            return [NS(text=verdict)]
+    def ocr(*, frame, roi, anchor="auto"):
+        assert anchor == "auto"
+        if roi[0] == 760 and frame.kind in ("question", "result"):
+            return question + [defer if frame.kind == "question" else learned]
+        if frame.kind == "result" and roi[0] <= 385:
+            assert roi[1] <= round(20 * scale + shift)
+            assert roi[1] + roi[3] >= round(230 * scale + shift)
+            return [NS(text=verdict)] if verdict else []
         return []
 
     rt.ocr.side_effect = ocr
     next_menu = menu("闲聊一下。", "送你礼物！")
-    monkeypatch.setattr(chat, "_inspect_frame", lambda rt, d, f, **kw: next_menu if f == "menu" else menu())
+    monkeypatch.setattr(chat, "_inspect_frame", lambda rt, d, f, **kw: next_menu if f.kind == "menu" else menu())
     monkeypatch.setattr(chat, "_is_main_hud_safe", lambda *_: False)
     reserve = Mock(return_value=True)
     keep = Mock(return_value=True)
@@ -366,7 +375,36 @@ def test_quiz_closes_result_then_advances_plain_lines(monkeypatch, verdict, expe
     reserve.assert_called_once()
     assert [call.args[0] for call in rt.click_box.call_args_list] == [question[1].box, learned.box]
     assert rt.click.call_count == 9
-    keep.assert_called_once_with("menu", next_menu)
+    keep.assert_called_once_with(frames[-1], next_menu)
+
+
+@pytest.mark.parametrize("shape,hs", [((900, 1440, 3), 1.0), ((720, 1280, 3), 0.75)])
+def test_quiz_rejects_unsupported_frame_before_ocr_or_submission(shape, hs):
+    rt = Mock(stopped=False, capture_horizontal_scale=hs, capture_vertical_scale=1.0)
+    rt.capture.return_value = NS(shape=shape)
+    reserve = Mock()
+    ok, reason = quiz.run_quiz(rt, None, iter((0, 1, 46)).__next__, reserve)
+    assert not ok and "不支持" in reason
+    rt.ocr.assert_not_called()
+    rt.click_box.assert_not_called()
+    reserve.assert_not_called()
+
+
+def test_hat_verdict_uses_desquashed_ultrawide_ocr(monkeypatch):
+    import numpy as np
+
+    from maapetit.agent.daily import runtime as daily
+    from maapetit.agent.game_view import GameViewport
+
+    rt = daily.Runtime.__new__(daily.Runtime)
+    rt.context = Mock()
+    rt.context.tasker.stopping = False
+    rt.frame_viewport = GameViewport((3440, 1440), 0, 1440)
+    rt.context.run_recognition.return_value = None
+    monkeypatch.setattr(daily, "run_with_metrics", lambda name, category, run: run())
+    quiz.AbilityResult(rt, "买帽子").observe(np.zeros((720, 1280, 3), dtype=np.uint8))
+    _, image, _ = rt.context.run_recognition.call_args.args
+    assert image.shape[:2] == (720, 1720)
 
 
 @pytest.mark.parametrize("entry,direct", [("我要买帽子。", False), ("我想买帽子！", False), ("我要买帽子。", True), ("今天也想买帽子！", True)])
@@ -801,7 +839,8 @@ def test_control_closes_known_panel_without_submitting(monkeypatch, heading):
     monkeypatch.setattr(chat, "_is_main_hud_safe", lambda rt, frame: frame is hud)
     rt.ocr.return_value = [NS(text=heading)]
     assert return_to_hud(rt, None, config, ledger=Mock(), overlay=rt.overlay, title="云果", command_label="完成→")
-    rt.click.assert_called_once_with(1222, 39, post_delay=0.7)
+    rt.click_hud.assert_called_once_with(1222, 39, post_delay=0.7)
+    rt.click.assert_not_called()
     rt.click_box.assert_called_once()
 
 

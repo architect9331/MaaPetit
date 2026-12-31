@@ -192,7 +192,9 @@ beforeEach(() => {
   invokeMock.mockImplementation(async (command: string, args?: { accountKey?: string | null; edit?: { status: string } }) => {
     if (command === 'get_neighbor_stats' || command === 'update_neighbor_stats') {
       if (args?.edit) gift = { status: args.edit.status, reason: '' };
-      return { revision: '1', days: { '2026-12-08': { 热贝尔: { chat: { status: '完成' } } }, '2026-12-10': { 云果: { gift, request: { status: '完成' } }, 缇卡: { request: { status: '跳过' } }, 热贝尔: { special: { status: '部分完成', stone_count: 2 } } } } };
+      return { revision: '1', days: { '2026-12-07': {
+        云果: {}, 鹤玉: { special: { status: '完成' } }, 伊佐奇: {}, 蛮蛮: {},
+      }, '2026-12-08': { 热贝尔: { chat: { status: '完成' } } }, '2026-12-10': { 云果: { gift, request: { status: '完成' } }, 缇卡: { request: { status: '跳过' } }, 热贝尔: { special: { status: '部分完成', stone_count: 2 } } } } };
     }
     const requestedKey = args?.accountKey ?? (fixture.backendMultiAccountEnabled ? 'CN:100000001' : 'default');
     if (command === 'get_fishing_stats') {
@@ -494,6 +496,16 @@ describe('TaskStatsPage navigation', () => {
     const fish = dom.document.body.elements('button').find(el => el.getAttribute('data-selection-key') === 'fish');
     await React.act(async () => fish!.click());
     expect(dom.document.body.elements('input')[0].value).toBe(KNOWN_FISH);
+  });
+
+  it('only offers ability edits to neighbors who have an ability in game', async () => {
+    const dom = await renderPage('zh-CN');
+    await React.act(async () => buttonByName(dom, '友邻日报')!.click());
+    await React.act(async () => buttonByName(dom, '2026-12-07')!.click());
+    const editors = dom.document.body.elements('button')
+      .filter(el => el.textContent === '— ▾' || el.textContent === '完成 ▾')
+      .map(el => el.getAttribute('aria-label')?.split(' · ')[0]);
+    expect(editors.sort()).toEqual(['伊佐奇', '蛮蛮'].sort());
   });
 
   it('lets a map-only row add a missing stone count', async () => {

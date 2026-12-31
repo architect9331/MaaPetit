@@ -29,21 +29,22 @@ def _panel_button(hits, label):
     return boxes[0] if len(boxes) == 1 else None
 
 
-def _read_panel(hits):
+def _read_panel(hits, vertical_scale):
     defer = _panel_button(hits, "我再想想")
     if not defer:
         return None
     bottom = defer[1] + defer[3] / 2
-    unit = bottom - 360
+    # Measure from the detected button. MatchWidth scales the row spacing
+    # on 16:10, regardless of whether the panel is centred or bottom-aligned.
     groups = [[], [], [], []]
     for hit in hits:
         x, top, w, h = hit.box
         if x + w / 2 < 800 or x < defer[0] - 226 or x > defer[0] + 190:
             continue
         y = top + h / 2
-        distance = (bottom - y) / unit
-        for group, center in zip(groups, (1.82, 1.33, 0.87, 0.41)):
-            if abs(distance - center) < 0.215:
+        distance = (bottom - y) / vertical_scale
+        for group, center in zip(groups, (357, 262, 171, 81)):
+            if abs(distance - center) < 41:
                 group.append((round(y / 10), x, chat._reply_key(hit.text), hit.box))
                 break
     lines = ["".join(item[2] for item in sorted(group)) for group in groups]
@@ -92,7 +93,10 @@ def run_quiz(runtime, detector, clock, before_submit, config=None, *, on_menu=No
     while not runtime.stopped and clock() < deadline:
         runtime.sleep(0.35)
         frame = runtime.capture()
-        hits = runtime.ocr(frame=frame, roi=(760, 40, 520, 610), anchor="natural")
+        vs, hs = chat._runtime_scales(runtime)
+        if frame.shape[:2] != (720, 1280) or hs < 0.999:
+            return False, "交通问答画面尺寸或比例不支持，停止自动作答"
+        hits = runtime.ocr(frame=frame, roi=(760, 40, 520, 610))
         if runtime.stopped:
             break
         if visit_menu._stale_frame(runtime):
@@ -102,7 +106,10 @@ def run_quiz(runtime, detector, clock, before_submit, config=None, *, on_menu=No
             # The question and all answers stay visible on the result panel.
             # The verdict appears above Harpeno, outside the usual dialogue ROI.
             submitted = submitted or "已进入答题结果页"
-            result.observe(frame, roi=(165, 20, 580, 210))
+            # Include the top, centre and bottom interpretations of y=20..230.
+            top = int(20 * vs)
+            bottom = 720 - int((720 - 230) * vs)
+            result.observe(frame, roi=(165, top, 580, bottom - top))
             if dismiss_attempts >= 2 or clock() < dismiss_after:
                 continue
             if runtime.stopped or visit_menu._stale_frame(runtime):
@@ -113,7 +120,7 @@ def run_quiz(runtime, detector, clock, before_submit, config=None, *, on_menu=No
             deadline = clock() + 35
             runtime.log("【哈佩诺】点击「我学会了」，继续对话")
             continue
-        panel = _read_panel(hits)
+        panel = _read_panel(hits, vs)
         if panel:
             if submitted:
                 continue

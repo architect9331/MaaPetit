@@ -121,7 +121,7 @@ def return_to_hud(runtime, detector, config=None, *, ledger=None, overlay=None, 
             if misses >= 8:
                 return False
             if closes < 2 and _visit_panel_open(runtime, frame) and active() and not visit_menu._stale_frame(runtime):
-                runtime.click(1222, 39, post_delay=0.7)
+                runtime.click_hud(1222, 39, post_delay=0.7)
                 closes += 1
             else:
                 runtime.sleep(0.4)

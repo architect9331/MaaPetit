@@ -7,6 +7,8 @@ import { monthDaysList, ReportCalendarGrid } from './ReportCalendarGrid';
 import { command, query } from '@/services/hostClient';
 
 const tasks = ['request', 'special', 'chat', 'gift', 'invite'] as const;
+// The game has more abilities than the automated visit currently supports.
+const hasAbility = (name: string) => name !== '云果' && name !== '鹤玉';
 type Row = Partial<Record<typeof tasks[number], { status: string; reason?: string; stone_count?: number }>>;
 type Days = Record<string, Record<string, Row>>;
 
@@ -68,7 +70,9 @@ export function NeighborReport({ today, monthKey, day, onDayChange, refresh, onT
     if (key !== 'request') return value;
     return value === '完成' ? '已接受' : value === '跳过' ? '未刷新' : value;
   };
-  const statuses = rows.flatMap(([, row]) => tasks.map(key => displayStatus(key, row[key]?.status ?? '')));
+  const statuses = rows.flatMap(([name, row]) => tasks
+    .filter(key => key !== 'special' || hasAbility(name))
+    .map(key => displayStatus(key, row[key]?.status ?? '')));
   const labels = ['完成', '失败', '待核实', '已达上限', '跳过', '已接受', '未刷新'];
   const tr = (key: string) => t('stats.page.neighbor.' + key);
   const statusName = (value: string) => labels.includes(value) ? tr('s' + labels.indexOf(value)) : value;
@@ -151,6 +155,9 @@ export function NeighborReport({ today, monthKey, day, onDayChange, refresh, onT
           <tbody>{rows.map(([name, row]) => <tr key={name} className="border-t border-current/10 align-top">
             <th className="whitespace-nowrap p-3">{name}</th>
             {tasks.map(key => {
+              if (key === 'special' && !hasAbility(name)) {
+                return <td key={key} className="p-3 text-text-muted">—</td>;
+              }
               const raw = row[key];
               const item = raw ? { ...raw, status: displayStatus(key, raw.status) }
                 : key === 'special' ? { status: '未执行', reason: '' } : undefined;

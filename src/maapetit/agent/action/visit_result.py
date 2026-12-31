@@ -13,7 +13,7 @@ class AbilityResult:
     def observe(self, frame, *, roi=(275, 477, 730, 241)):
         if self.failure or self.success or self.runtime.stopped is True:
             return
-        hits = self.runtime.ocr(frame=frame, roi=roi, anchor="natural")
+        hits = self.runtime.ocr(frame=frame, roi=roi)
         text = "".join(chat._compact_text(hit.text) for hit in hits)
         refusals = {
             "买帽子": ("余额不足", "金币不足", "钱不够", "购买失败"),
