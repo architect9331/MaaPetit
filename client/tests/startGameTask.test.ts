@@ -1,26 +1,26 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { ProjectInterface } from '@/types/interface';
-import { isTaskBackgroundAllowed } from '@/stores/helpers';
-import { canEditTaskOptions } from '@/components/TaskItem';
-import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
-import { migrateSpotFlow } from '@/utils/spotFishingMigration';
+import { isTaskBackgroundAllowed } from '@/tasks/backgroundMode';
+import { canEditTaskOptions } from '@/features/tasks/task-item/taskState';
+import { generateTaskPipelineOverride } from '@/tasks/pipelineOverride';
+import { migrateSpotFlow } from '@/tasks/spotFishingMigration';
 import {
   buildStartGameLaunchCommand,
   getStartGameTimeoutSeconds,
   isStartGameTaskName,
   normalizeLegacyTaskName,
-} from '@/utils/startGameTask';
+} from '@/tasks/startGameTask';
 import {
   buildTabConfigExportText,
   importTabConfigFromText,
   materializeImportedTabTasks,
-} from '@/utils/tabExportImport';
+} from '@/features/tasks/tabExportImport';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async () => undefined),
 }));
 
-vi.mock('@/services/configService', () => ({
+vi.mock('@/stores/configFile', () => ({
   saveConfig: vi.fn(async () => ({ ok: true, lockedSecrets: [] })),
   refreshConfiguration: vi.fn(async () => false),
   resetLockedConfigSecrets: vi.fn(async () => ({ config: {}, lockedSecrets: [], storeError: null })),
@@ -260,7 +260,7 @@ describe('startGameTask helpers & legacy migration', () => {
       'start_game',
     ]);
 
-    // Also verify materializeImportedTabTasks (shared by TaskList and DesktopMainWorkspace handleImportNewFlow)
+    // Also verify materializeImportedTabTasks (shared by TaskList and TasksPage handleImportNewFlow)
     // directly normalizes raw legacy task names and preserves option values.
     const { tasks } = materializeImportedTabTasks(
       [

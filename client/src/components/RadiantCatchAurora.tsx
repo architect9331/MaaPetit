@@ -7,6 +7,7 @@ import { subscribeRadiantCatch } from '@/services/radiantCatchEventService';
 import { useAppStore } from '@/stores/appStore';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
+import { radiantCatchPlaceKey } from '@/utils/radiantCatchEvent';
 
 export function RadiantCatchAurora() {
   const { t } = useTranslation();
@@ -28,7 +29,7 @@ export function RadiantCatchAurora() {
         return;
       }
       const { delivery } = useAppStore.getState().externalNotification;
-      const place = t(data.mode === 'inland_lake' ? 'radiantCatch.pond' : 'radiantCatch.coast');
+      const place = t(radiantCatchPlaceKey(data));
       const cast = data.cast_index == null ? '' : t('radiantCatch.cast', { n: data.cast_index });
       const name = data.fish_name?.trim();
       const title = name ? `${t('stats.fishing.radiant.badge')} · ${name}` : t('radiantCatch.fallbackFish');

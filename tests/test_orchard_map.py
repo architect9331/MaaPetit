@@ -7,7 +7,9 @@ import pytest
 
 from maapetit.agent.navigation.orchard_view import OrchardLocator, locate, player
 from maapetit.agent.orchard import MotionHistory, OrchardError, Point, Pulse, Tree, aligned, movement
-from maapetit.agent.orchard.map import Atlas, OX, OY, Selection, candidates, cell, next_stop, publish, terrain
+from maapetit.agent.orchard.map import (
+    Atlas, OX, OY, Selection, candidates, cell, next_stop, publish, sanitized, terrain,
+)
 
 
 def scene():
@@ -19,6 +21,12 @@ def scene():
             cv2.rectangle(frame, (x-10,y+9), (x+10,y+16), (18,22,11), -1)
             cv2.rectangle(frame, (x-9,y-8), (x+8,y), (48,164,85), -1)
     return frame
+
+
+def test_the_stitched_map_loses_the_uid_corner_but_no_ground():
+    clean = sanitized(np.full((720, 1280, 3), 90, np.uint8))
+    assert not clean[700:, 1140:].any()
+    assert (clean[78:475, 84:1172] == 90).all()
 
 
 @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1200), (3440, 1440)])

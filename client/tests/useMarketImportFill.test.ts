@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildVegetableOwner, planShopFill, planVegetableFill, type KeyedVegetableRow } from '@/components/aggregator/useMarketImportFill';
+import { buildVegetableOwner, planShopFill, planVegetableFill, type KeyedVegetableRow } from '@/features/aggregator/useMarketImportFill';
 import { isStaleRequest } from '@/services/marketImageParse';
-import type { AggregatorIdentity } from '@/market/contract';
+import type { AggregatorIdentity } from '@/records/aggregator';
 
 const starter: AggregatorIdentity = { starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001' };
 const row = (over: Partial<KeyedVegetableRow> = {}): KeyedVegetableRow => ({

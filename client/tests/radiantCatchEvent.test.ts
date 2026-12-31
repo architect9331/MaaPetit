@@ -1,5 +1,5 @@
 import { resetRadiantCatchEventServiceForTests, subscribeRadiantCatch } from '@/services/radiantCatchEventService';
-import { parseRadiantCatchEvent } from '@/utils/radiantCatchEvent';
+import { parseRadiantCatchEvent, radiantCatchPlaceKey } from '@/utils/radiantCatchEvent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 let backendHandler: (event: unknown) => void;
@@ -73,6 +73,17 @@ describe('radiant catch client event', () => {
     expect(parseRadiantCatchEvent(event)).toEqual(event);
     const inland = { ...event, data: { ...event.data, mode: 'inland_lake' } } as const;
     expect(parseRadiantCatchEvent(inland)).toEqual(inland);
+  });
+
+  it.each([
+    ['inland_lake', 'six_ponds', 'radiantCatch.sixPonds'],
+    ['inland_lake', undefined, 'radiantCatch.pond'],
+    ['inland_lake', 'future_route', 'radiantCatch.pond'],
+    ['coastal', 'six_ponds', 'radiantCatch.coast'],
+  ])('uses the right place for %s with route %s', (mode, route, expected) => {
+    const parsed = parseRadiantCatchEvent({ ...event, data: { ...event.data, mode, route } });
+    expect(parsed).not.toBeNull();
+    expect(radiantCatchPlaceKey(parsed!.data)).toBe(expected);
   });
 
   it('rejects unsupported modes, invalid ids, and oversized fish names', () => {

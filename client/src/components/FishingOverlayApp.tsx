@@ -8,11 +8,12 @@ import { Fish, GripHorizontal, Lock, Sparkles, Unlock } from 'lucide-react';
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
 import { resolveLanguagePreference, uiLanguage, type LanguagePreference } from '@/i18n';
 import { useFishingSurface } from '@/hooks/useFishingSurface';
-import type { GameServer, FishingOverlayUiMode } from '@/types/config';
+import { defaultFishingOverlaySettings, type GameServer, type FishingOverlayUiMode } from '@/types/config';
+import { buildFishingStatsApiPath } from '@/utils/fishingAccounts';
 import { createFishingOverlayLoader } from '@/utils/fishingOverlayLoader';
 import { FISHING_PROFIT_STORAGE_KEY } from '@/utils/fishingProfit';
 import { withReadTimeout, type SessionCommit } from '@/utils/harvestSnapshot';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import {
   applyIncomingOverlayConfig,
   initializeOverlayConfigSubscription,
@@ -21,6 +22,7 @@ import {
   buildFishingOverlayViewModel,
   type OverlaySpeciesItem,
 } from '@/utils/fishingOverlayStats';
+import { apiGet } from '@/utils/hostClient';
 import { isTauri } from '@/utils/paths';
 
 interface OverlayBackendConfig {
@@ -45,7 +47,7 @@ interface OverlayBackendConfig {
 const DEFAULT_CONFIG: OverlayBackendConfig = {
   enabled: true,
   visible: false,
-  position: 'top-center',
+  position: defaultFishingOverlaySettings.position,
   collapsed: false,
   clickThroughLocked: false,
   opacity: 0.84,
@@ -130,7 +132,7 @@ export function FishingOverlayApp() {
   }, [config.language, i18n]);
   const lastConfigSeqRef = useRef(-1);
   const statsLoader = useMemo(() => createFishingOverlayLoader(
-    (accountKey) => withReadTimeout(invoke<FishingStatsResponse>('get_fishing_stats', { accountKey })),
+    (accountKey) => withReadTimeout(apiGet<FishingStatsResponse>(buildFishingStatsApiPath('/fishing-stats', accountKey))),
     (response, owner) => {
       if (!visibleRef.current) return;
       setSnapshot({ response, owner });

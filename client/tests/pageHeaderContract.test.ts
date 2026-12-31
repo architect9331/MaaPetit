@@ -1,9 +1,32 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PageHeader } from '@/components/ui/PageFrame';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 describe('unified page header contract', () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it('gives the account a row of its own on a phone, so that it takes no room from the tabs and the commands', () => {
+    const parts = { navigation: 'the tabs', context: 'the count', account: 'UID 2', actions: 'the commands' };
+    const shown = (phone: boolean) => {
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: phone }) });
+      const page = renderToStaticMarkup(createElement(PageHeader, { title: 'Furniture', ...parts }));
+      const header = page.slice(0, page.indexOf('</header>'));
+      return [header, page].map((markup) => Object.values(parts).filter((part) => markup.includes(part)));
+    };
+    const all = Object.values(parts);
+    expect(shown(false)).toEqual([all, all]);
+    expect(shown(true)).toEqual([all.filter((part) => part !== parts.account), all]);
+    // Every page goes that way: put anywhere else in the header, the picker pushes the tabs out of a phone
+    const pages = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.tsx'))
+      .map((file) => [file, readFileSync(`src/${file}`, 'utf8')]).filter(([, source]) => source.includes('<AccountPicker') && /<(?:PageHeader|HandbookModal)\b/.test(source));
+    expect(pages.length).toBeGreaterThan(5);
+    for (const [file, source] of pages) expect(source, file).toMatch(/\baccount=\{/);
+  });
+
   it('renders an explicit visible page title and keeps navigation on the same header line', () => {
     const source = read('../src/components/ui/PageFrame.tsx');
     expect(source).toContain('title: string;');
@@ -31,12 +54,12 @@ describe('unified page header contract', () => {
     }
     expect(read('../src/components/ui/StatusBadge.tsx')).toContain('export function ProgressSummary');
     const rootPages = [
-      '../src/components/shell/DesktopMainWorkspace.tsx',
-      '../src/components/TaskStatsPage.tsx',
-      '../src/components/AggregatorPage.tsx',
-      '../src/components/photoAlbum/PhotoAlbumHeader.tsx',
-      '../src/components/ResidentAssistModal.tsx',
-      '../src/components/handbook/AlbumControls.tsx',
+      '../src/features/tasks/TasksPage.tsx',
+      '../src/features/statistics/TaskStatsPage.tsx',
+      '../src/features/aggregator/AggregatorPage.tsx',
+      '../src/features/photo-album/PhotoAlbumHeader.tsx',
+      '../src/features/assist/ResidentAssistModal.tsx',
+      '../src/components/items/AlbumControls.tsx',
     ];
     for (const path of rootPages) {
       expect(read(path), path).not.toMatch(/mp-(header-action|header-icon-action|ghost-icon)\b/);
@@ -45,18 +68,18 @@ describe('unified page header contract', () => {
 
   it('routes every root page either directly through PageHeader or through HandbookModal', () => {
     const rootPages = [
-      '../src/components/shell/DesktopMainWorkspace.tsx',
-      '../src/components/SettingsPage.tsx',
-      '../src/components/TaskStatsPage.tsx',
-      '../src/components/AggregatorPage.tsx',
-      '../src/components/CropWorkbenchModal.tsx',
-      '../src/components/FlowerWorkbenchModal.tsx',
-      '../src/components/CookingWorkbenchModal.tsx',
-      '../src/components/NeighborWorkbenchModal.tsx',
-      '../src/components/CreatureWorkbenchModal.tsx',
-      '../src/components/StarseaWorkbenchModal.tsx',
-      '../src/components/ResidentAssistModal.tsx',
-      '../src/components/photoAlbum/PhotoAlbumHeader.tsx',
+      '../src/features/tasks/TasksPage.tsx',
+      '../src/features/settings/SettingsPage.tsx',
+      '../src/features/statistics/TaskStatsPage.tsx',
+      '../src/features/aggregator/AggregatorPage.tsx',
+      '../src/features/crops/CropWorkbenchModal.tsx',
+      '../src/features/flowers/FlowerWorkbenchModal.tsx',
+      '../src/features/cooking/CookingWorkbenchModal.tsx',
+      '../src/features/neighbors/NeighborWorkbenchModal.tsx',
+      '../src/features/creatures/CreatureWorkbenchModal.tsx',
+      '../src/features/starsea/StarseaWorkbenchModal.tsx',
+      '../src/features/assist/ResidentAssistModal.tsx',
+      '../src/features/photo-album/PhotoAlbumHeader.tsx',
     ];
     for (const path of rootPages) {
       const source = read(path);
@@ -65,7 +88,7 @@ describe('unified page header contract', () => {
         path,
       ).toBe(true);
     }
-    expect(read('../src/components/handbook/HandbookUI.tsx')).toContain(
+    expect(read('../src/components/ui/HandbookUI.tsx')).toContain(
       'title={title}',
     );
   });
@@ -73,7 +96,7 @@ describe('unified page header contract', () => {
   it('keeps one page-navigation implementation and one segmented-control component', () => {
     expect(
       existsSync(
-        new URL('../src/components/aggregator/AggregatorTabRail.tsx', import.meta.url),
+        new URL('../src/features/aggregator/AggregatorTabRail.tsx', import.meta.url),
       ),
     ).toBe(false);
     expect(read('../src/components/ui/FeaturePage.tsx')).not.toContain(
@@ -86,24 +109,24 @@ describe('unified page header contract', () => {
     expect(pageHeaderSource).toContain('export function PageHeaderTabs');
     expect(pageHeaderSource).toContain('overflowMode="menu"');
     for (const path of [
-      '../src/components/SettingsPage.tsx',
-      '../src/components/TaskStatsPage.tsx',
-      '../src/components/AggregatorPage.tsx',
-      '../src/components/CropWorkbenchModal.tsx',
-      '../src/components/FlowerWorkbenchModal.tsx',
-      '../src/components/CookingWorkbenchModal.tsx',
-      '../src/components/CreatureWorkbenchModal.tsx',
-      '../src/components/StarseaWorkbenchModal.tsx',
+      '../src/features/settings/SettingsPage.tsx',
+      '../src/features/statistics/TaskStatsPage.tsx',
+      '../src/features/aggregator/AggregatorPage.tsx',
+      '../src/features/crops/CropWorkbenchModal.tsx',
+      '../src/features/flowers/FlowerWorkbenchModal.tsx',
+      '../src/features/cooking/CookingWorkbenchModal.tsx',
+      '../src/features/creatures/CreatureWorkbenchModal.tsx',
+      '../src/features/starsea/StarseaWorkbenchModal.tsx',
     ]) {
       expect(read(path), path).toContain('<PageHeaderTabs');
     }
-    const stats = read('../src/components/TaskStatsPage.tsx');
+    const stats = read('../src/features/statistics/TaskStatsPage.tsx');
     expect(stats).toContain('testId="stats-report-tab-rail"');
     expect(stats).toContain("overflowLabel={t('stats.page.reportKinds.label')}");
     expect(stats).toContain('flex min-w-0 flex-nowrap items-center gap-2');
     // The changelog switcher was the last hand-written tablist; it now shares
     // TabRail's selection indicator and overflow menu as well.
-    const changelog = read('../src/components/ChangelogModal.tsx');
+    const changelog = read('../src/features/settings/ChangelogModal.tsx');
     expect(changelog).toContain('<TabRail<ChangelogTab>');
     expect(changelog).toContain('overflowMode="menu"');
     expect(changelog).not.toContain('role="tablist"');

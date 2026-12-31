@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { PAGES } from '@/components/shell/pages';
+import i18n from '@/i18n';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -173,7 +175,8 @@ const assistTrailing = DOT_SIZE + TRAILING_GAP + keycapWidth;
 const runningBadge =
   2 * BADGE_PADDING_INLINE + BADGE_GAP + DOT_SIZE + textWidth('运行中', smallFontSize) + 2 * keycapBorder;
 
-const navFallbacks = [...sidebar.matchAll(/fallback: '([^']+)'/g)].map(([, label]) => label);
+const chinese = i18n.getFixedT('zh-CN');
+const navLabels = Object.values(PAGES).map((page) => chinese('shortTitle' in page ? page.shortTitle : page.title));
 const STANDALONE_LABELS = ['自动流', '设置', '展开侧边栏', '收起侧边栏'];
 
 describe('expanded navigation rail width', () => {
@@ -208,13 +211,13 @@ describe('expanded navigation rail width', () => {
   });
 
   it('fits every navigation label without relying on truncation', () => {
-    expect(navFallbacks.length).toBeGreaterThanOrEqual(10);
+    expect(navLabels.length).toBeGreaterThanOrEqual(10);
     for (const label of STANDALONE_LABELS) expect(sidebar).toContain(label);
     for (const viewport of VIEWPORTS) {
       const budget = labelBudget(resolvedSidebarWidth(viewport)!);
       // The fade cap must not become the next truncation source.
       expect(fadeCap).toBeGreaterThanOrEqual(budget);
-      for (const label of [...navFallbacks, ...STANDALONE_LABELS]) {
+      for (const label of [...navLabels, ...STANDALONE_LABELS]) {
         expect(textWidth(label, labelFontSize), `${label} at ${viewport}px`).toBeLessThanOrEqual(budget);
       }
     }

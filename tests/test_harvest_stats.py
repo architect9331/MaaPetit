@@ -10,6 +10,7 @@ import unittest
 import cv2
 import numpy as np
 
+from maapetit.agent.action.assist.harvest_vision import ResidentHarvestWatcher, extract_creature_dialogue_info
 from maapetit.agent.creature_catalog import (
     ALL_KNOWN_CREATURE_NAMES,
     FISH_CREATURE_NAMES,
@@ -24,10 +25,6 @@ from maapetit.agent.harvest_stats import (
     HarvestSessionTracker,
     harvest_stats_path,
     upsert_harvest_session,
-)
-from maapetit.agent.harvest_vision import (
-    ResidentHarvestWatcher,
-    extract_creature_dialogue_info,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -427,7 +424,7 @@ class ResidentHarvestWatcherTests(unittest.TestCase):
 
     def test_retired_toast_retries_once_even_if_the_dialogue_stays_visible(self) -> None:
         from unittest.mock import patch
-        from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
+        from maapetit.agent.action.assist.harvest_ledgers import ResidentHarvestCoordinator
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -498,7 +495,7 @@ class ResidentHarvestWatcherTests(unittest.TestCase):
         self.assertEqual([(o.kind, o.name) for o in obs], [("fish", "小丑鱼")])
 
     def test_generic_gain_fish_toasts_ignored_while_preserving_catches_and_other_kinds(self) -> None:
-        from maapetit.agent.harvest_vision import extract_creature_toast_rows
+        from maapetit.agent.action.assist.harvest_vision import extract_creature_toast_rows
 
         # Issue #1688: returning from a friend's island transfers spare-backpack items
         # with `获得了 <fish>` toasts, which must not create duplicate assist fishing counts.
@@ -547,7 +544,7 @@ class ResidentHarvestWatcherTests(unittest.TestCase):
 
     def test_coop_friend_toast_ignored_by_pixels_and_ocr_while_preserving_host_stack(self) -> None:
         from maapetit.agent.fishing_vision import is_friend_catch_toast
-        from maapetit.agent.harvest_vision import extract_creature_toast_rows
+        from maapetit.agent.action.assist.harvest_vision import extract_creature_toast_rows
 
         # 1. Pixel detector distinguishes friend two-line layout from self layout & upward slide animation.
         self_frame = _make_toast_frame(text_variant=0, upper_row=False)
@@ -616,7 +613,7 @@ class ResidentHarvestWatcherTests(unittest.TestCase):
 
     def test_crop_and_non_creature_toasts_never_emit_creature_observations(self) -> None:
         from maapetit.agent.fishing_vision import extract_catch_info
-        from maapetit.agent.harvest_vision import extract_creature_toast_rows
+        from maapetit.agent.action.assist.harvest_vision import extract_creature_toast_rows
 
         watcher = ResidentHarvestWatcher()
         rt = _FakeOcrRuntime()
@@ -721,11 +718,131 @@ class ResidentHarvestWatcherTests(unittest.TestCase):
 
 
 class HarvestLedgerTests(unittest.TestCase):
+    def test_beachcombing_splits_at_reset_and_retries_the_previous_day(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "maapetit.agent.harvest_stats.run_plan_id", return_value="queue"
+        ):
+            root = Path(tmp)
+            start = datetime(2026, 12, 13, 5, 59, 59, tzinfo=timezone(timedelta(hours=8)))
+            elapsed = 0.0
+            tracker = HarvestSessionTracker(
+                "shore", mode="beachcombing", root=root, meta={"maa_task_id": 42},
+                clock=lambda: elapsed, now_dt=lambda: start + timedelta(seconds=elapsed),
+            )
+            _, first_sid = tracker.record_clamp_attempt()
+            first = tracker.record_catch("椰子螺", session_id=first_sid)
+            _, unconfirmed_sid = tracker.record_clamp_attempt()
+            tracker.record_clamp_unconfirmed(session_id=unconfirmed_sid)
+            elapsed = 2.0
+            _, second_sid = tracker.record_clamp_attempt()
+            with patch("maapetit.agent.harvest_stats.try_upsert_harvest_session", return_value=False):
+                second = tracker.record_catch("海胆", session_id=second_sid)
+            self.assertNotEqual(first[1], second[1])
+            self.assertTrue(tracker.finish())
+            doc = json.loads(harvest_stats_path(root, "default").read_text(encoding="utf-8"))
+            days = doc["kinds"]["shore"]["days"]
+            old = days["2026-12-12"]["sessions"][0]
+            new = days["2026-12-13"]["sessions"][0]
+            self.assertEqual(old["species"], {"椰子螺": 1})
+            self.assertEqual(new["species"], {"海胆": 1})
+            self.assertEqual(old["ended_at"], new["started_at"])
+            self.assertEqual((old["meta"]["attempts"], new["meta"]["attempts"]), (2, 1))
+            self.assertEqual((old["meta"]["unconfirmed"], new["meta"]["unconfirmed"]), (1, 0))
+            for row, hour in [(old, "05"), (new, "06")]:
+                self.assertEqual(row["duration_secs"], 1)
+                self.assertEqual(row["status"], "completed")
+                self.assertEqual(row["hourly"][hour]["catches"], 1)
+                self.assertEqual(row["meta"]["maa_run_id"], "queue")
+                self.assertEqual(row["meta"]["maa_task_id"], 42)
+
+    def test_beachcombing_cross_day_clamp_conservation(self) -> None:
+        from unittest.mock import patch
+
+        start = datetime(2026, 12, 13, 5, 59, 59, tzinfo=timezone(timedelta(hours=8)))
+
+        # 1. Cross-day success + showcase upgrade stays on the origin day.
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "maapetit.agent.harvest_stats.run_plan_id", return_value="queue"
+        ):
+            root = Path(tmp)
+            elapsed = 0.0
+            tracker = HarvestSessionTracker(
+                "shore", mode="beachcombing", root=root, min_flush_interval_s=0.0,
+                clock=lambda: elapsed, now_dt=lambda: start + timedelta(seconds=elapsed),
+            )
+            origin_day, origin_sid = tracker.record_clamp_attempt()
+            self.assertEqual(origin_day, "2026-12-12")
+            elapsed = 2.0  # 06:00:01 (new game day)
+            catch_day, catch_sid = tracker.record_catch("椰子螺", session_id=origin_sid)
+            self.assertEqual((catch_day, catch_sid), (origin_day, origin_sid))
+            self.assertTrue(tracker.upgrade_recent_catch("椰子螺", is_radiant=True, is_new=True))
+            self.assertTrue(tracker.finish())
+            days = json.loads(harvest_stats_path(root, "default").read_text(encoding="utf-8"))["kinds"]["shore"]["days"]
+            old = days["2026-12-12"]["sessions"][0]
+            new = days["2026-12-13"]["sessions"][0]
+            self.assertEqual((old["meta"]["attempts"], old["catches"], old["meta"].get("unconfirmed", 0)), (1, 1, 0))
+            self.assertEqual((old["radiant_catches"], old["new_catches"]), (1, 1))
+            self.assertEqual(old["hourly"]["05"]["catches"], 1)
+            self.assertEqual((new["meta"]["attempts"], new["catches"], new["meta"].get("unconfirmed", 0)), (0, 0, 0))
+
+        # 2. Cross-day timeout attributes unconfirmed to the origin day.
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "maapetit.agent.harvest_stats.run_plan_id", return_value="queue"
+        ):
+            root = Path(tmp)
+            elapsed = 0.0
+            tracker = HarvestSessionTracker(
+                "shore", mode="beachcombing", root=root, min_flush_interval_s=0.0,
+                clock=lambda: elapsed, now_dt=lambda: start + timedelta(seconds=elapsed),
+            )
+            origin_day, origin_sid = tracker.record_clamp_attempt()
+            elapsed = 3.0  # 06:00:02 (> 2.8s timeout)
+            unconfirmed_day, unconfirmed_sid = tracker.record_clamp_unconfirmed(session_id=origin_sid)
+            self.assertEqual((unconfirmed_day, unconfirmed_sid), (origin_day, origin_sid))
+            self.assertTrue(tracker.finish())
+            days = json.loads(harvest_stats_path(root, "default").read_text(encoding="utf-8"))["kinds"]["shore"]["days"]
+            old = days["2026-12-12"]["sessions"][0]
+            new = days["2026-12-13"]["sessions"][0]
+            self.assertEqual((old["meta"]["attempts"], old["catches"], old["meta"]["unconfirmed"]), (1, 0, 1))
+            self.assertEqual((new["meta"]["attempts"], new["catches"], new["meta"]["unconfirmed"]), (0, 0, 0))
+
+        # 3. Cross-day late dialogue recovery reopens origin unconfirmed and keeps the new day running.
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "maapetit.agent.harvest_stats.run_plan_id", return_value="queue"
+        ):
+            root = Path(tmp)
+            elapsed = 0.0
+            tracker = HarvestSessionTracker(
+                "shore", mode="beachcombing", root=root, min_flush_interval_s=0.0,
+                clock=lambda: elapsed, now_dt=lambda: start + timedelta(seconds=elapsed),
+            )
+            origin_day, origin_sid = tracker.record_clamp_attempt()
+            elapsed = 3.0
+            tracker.record_clamp_unconfirmed(session_id=origin_sid)
+            # New day flushes a running session before the late dialogue arrives.
+            elapsed = 5.0
+            self.assertTrue(tracker.flush(force=True))
+            elapsed = 10.0  # 06:00:09 (within 15s late window)
+            tracker.reopen_clamp_unconfirmed(session_id=origin_sid)
+            catch_day, catch_sid = tracker.record_catch("草莓蟹", is_new=True, session_id=origin_sid)
+            self.assertEqual((catch_day, catch_sid), (origin_day, origin_sid))
+            mid_days = json.loads(harvest_stats_path(root, "default").read_text(encoding="utf-8"))["kinds"]["shore"]["days"]
+            self.assertEqual(mid_days["2026-12-13"]["sessions"][0]["status"], "running")
+            self.assertTrue(tracker.finish())
+            days = json.loads(harvest_stats_path(root, "default").read_text(encoding="utf-8"))["kinds"]["shore"]["days"]
+            old = days["2026-12-12"]["sessions"][0]
+            new = days["2026-12-13"]["sessions"][0]
+            self.assertEqual((old["meta"]["attempts"], old["catches"], old["meta"]["unconfirmed"]), (1, 1, 0))
+            self.assertEqual((old["species"], old["new_catches"]), ({"草莓蟹": 1}, 1))
+            self.assertEqual((new["meta"]["attempts"], new["catches"], new["meta"]["unconfirmed"]), (0, 0, 0))
+
     def test_assist_fishing_catch_flushes_after_reel_is_counted_in_memory(self) -> None:
         from unittest.mock import patch
 
         from maapetit.agent.fishing_stats import FishingSessionTracker, stats_path
-        from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
+        from maapetit.agent.action.assist.harvest_ledgers import ResidentHarvestCoordinator
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -758,7 +875,7 @@ class HarvestLedgerTests(unittest.TestCase):
 
     def test_assist_fishing_progress_is_flushed_without_another_catch(self) -> None:
         from maapetit.agent.fishing_stats import FishingSessionTracker, stats_path
-        from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
+        from maapetit.agent.action.assist.harvest_ledgers import ResidentHarvestCoordinator
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -788,7 +905,7 @@ class HarvestLedgerTests(unittest.TestCase):
         from unittest.mock import patch
 
         from maapetit.agent.fishing_stats import FishingSessionTracker, stats_path
-        from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
+        from maapetit.agent.action.assist.harvest_ledgers import ResidentHarvestCoordinator
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -803,7 +920,7 @@ class HarvestLedgerTests(unittest.TestCase):
 
             coord.record_assist_fishing_reel(used_background=False)
             with (
-                patch("maapetit.agent.resident_harvest.server_day_key", return_value="2099-01-02"),
+                patch("maapetit.agent.action.assist.harvest_ledgers.server_day_key", return_value="2099-01-02"),
                 patch.object(coord, "resolve_account_key", return_value=new_key),
             ):
                 coord.record_assist_fishing_uncaught_reel(
@@ -911,9 +1028,6 @@ class HarvestLedgerTests(unittest.TestCase):
             self.assertEqual(statuses["insect-fresh"], "completed")
 
     def test_assist_harvest_stats_option_wired(self) -> None:
-        from maapetit.agent.daily.exploration import Exploration
-        from maapetit.agent.scheduling import PeriodicSchedule
-
         exp_opts = json.loads((ROOT / "tasks" / "Exploration.json").read_text(encoding="utf-8"))
         exp_pipe = json.loads((ROOT / "resource" / "pipeline" / "exploration.json").read_text(encoding="utf-8"))
         self.assertIn("AssistHarvestStats", exp_opts["option"])
@@ -921,15 +1035,8 @@ class HarvestLedgerTests(unittest.TestCase):
         self.assertIn("MaaPetit_Assist_HarvestStats", exp_pipe)
         self.assertEqual(exp_pipe["MaaPetit_Assist_HarvestStats"]["custom_action_param"], {"value": True})
 
-        sched = PeriodicSchedule(
-            {"harvest_stats": Exploration.HARVEST_STATS_INTERVAL},
-            {"harvest_stats": Exploration.HARVEST_STATS_COOLDOWN},
-            now=0.0,
-        )
-        self.assertIn("harvest_stats", sched.due(0.0))
-
     def test_try_detect_account_and_coordinator_use_uid_resolver(self) -> None:
-        from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
+        from maapetit.agent.action.assist.harvest_ledgers import ResidentHarvestCoordinator
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -966,7 +1073,7 @@ class HarvestLedgerTests(unittest.TestCase):
 
     def test_multi_account_disabled_forces_default_in_harvest_and_coordinator(self) -> None:
         from maapetit.agent.fishing_stats import stats_path as fishing_stats_path
-        from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
+        from maapetit.agent.action.assist.harvest_ledgers import ResidentHarvestCoordinator
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

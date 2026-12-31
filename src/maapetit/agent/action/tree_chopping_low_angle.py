@@ -20,13 +20,11 @@ from typing import Any
 
 import numpy as np
 
+from maapetit.agent.action.assist.pickup_prompt import PickupDetector
 from maapetit.agent.client_events import report_tree_count
-from maapetit.agent.tree_chopping.viewgen_ai import get_chop_viewgen_segmenter
 from maapetit.agent.coastal_samples import CoastalSampleCollector
-from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import dismiss_fishing_blocking_popup
-from maapetit.agent.stamina.vision import FoodVision
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.navigation.pitch_control import PitchController
@@ -36,6 +34,8 @@ from maapetit.agent.network_recovery import (
     NetworkReconnectGuard,
     NetworkStopped,
 )
+from maapetit.agent.shared.dialogue import DialogueDetector
+from maapetit.agent.stamina.vision import FoodVision
 from maapetit.agent.tree_chopping.low_angle import (
     CHOP_APPROACH_Y_MAX,
     CHOP_READY_Y_MAX,
@@ -49,6 +49,7 @@ from maapetit.agent.tree_chopping.low_angle import (
     backward_camera_turn_sign,
     observe_low_angle_route,
 )
+from maapetit.agent.tree_chopping.viewgen_ai import get_chop_viewgen_segmenter
 from maapetit.agent.tree_chopping.vision import TreeChoppingVision, ensure_axe_equipped
 
 from . import tree_chopping as tc
@@ -109,6 +110,9 @@ _MEM_FORGET_Y: float = 420.0
 _STEP_BACKWARD_PROGRESS_PX: float = 62.0  # Approximate upward pixel shift per `walk_step_s` of `S`
 _MAX_CONSECUTIVE_LOST_FRAMES: int = 4
 _PICKUP_POST_CHOP_WAIT_S: float = 0.25
+_CORNER_AHEAD_Y: float = 635.0  # A corner seen lower than this is still a step or more away.
+_BACK_FROM_DROP_STEPS: int = 4  # After fetching a drop from past a corner: up to this many steps back...
+_BACK_FROM_DROP_STEP_S: float = 0.20  # ...of this length (the first one mostly turns the character round).
 
 
 @dataclass
@@ -394,18 +398,34 @@ def _return_to_rail(
     runtime: Runtime,
     adapter: ForegroundInput,
     seg: ViewGenSegmenterProtocol,
-    step_back: str,
+    step_back: str | None,
 ) -> LowAngleRouteView | None:
-    """Step back from a side chop spot onto the white line using closed-loop `rail_x` checks."""
-    runtime.sleep(0.10)
-    frame = runtime.capture()
-    view = observe_low_angle_route(frame, segmenter=seg) if frame is not None else None
+    """Step back from a side chop spot onto the white line using closed-loop `rail_x` checks.
+
+    `step_back`: the key toward the line while it is not under the feet; `None` (after fetching a drop, which can lie
+    anywhere around): toward where the line still shows.
+    """
+
+    def _look() -> LowAngleRouteView | None:
+        runtime.sleep(0.10)
+        frame = runtime.capture()
+        return observe_low_angle_route(frame, segmenter=seg) if frame is not None else None
+
+    view = _look()
+    if step_back is None:
+        # No line below the feet: the drop lay past a corner or past the line's end, so the line is behind, up the screen.
+        for _ in range(_BACK_FROM_DROP_STEPS):
+            if runtime.stopped or view is None or view.at_corner or view.line_below_feet:
+                break
+            _hold_binding_timed(adapter, "forward", _BACK_FROM_DROP_STEP_S)
+            view = _look()
+        if view is None or view.at_corner or view.line_x is None:
+            return view  # A corner is turned from here.
+        step_back = "right" if view.line_x > LOWANGLE_FEET_X else "left"
 
     if view is None or view.rail_x is None:
         _hold_binding_timed(adapter, step_back, 0.38)
-        runtime.sleep(0.10)
-        frame = runtime.capture()
-        view = observe_low_angle_route(frame, segmenter=seg) if frame is not None else None
+        view = _look()
         if view is None or view.rail_x is None:
             return view
 
@@ -424,10 +444,36 @@ def _return_to_rail(
         key = "right" if go_right else "left"
         dur = turn_s + max(0.06, min(0.36, abs(err_x) / 310.0))
         _hold_binding_timed(adapter, key, dur)
-        runtime.sleep(0.10)
-        frame = runtime.capture()
-        view = observe_low_angle_route(frame, segmenter=seg) if frame is not None else None
+        view = _look()
     return view
+
+
+def _turn_at_corner(
+    runtime: Runtime, adapter: ForegroundInput, seg: ViewGenSegmenterProtocol, view: LowAngleRouteView, side: BranchSide
+) -> None:
+    """Turn the camera by a quarter: the leg that goes on to `side` then runs down the screen."""
+    turn_sign = backward_camera_turn_sign(side)
+    side_zh = "右侧" if side == "right" else "左侧"
+    dir_zh = "逆时针" if turn_sign < 0 else "顺时针"
+    runtime.log(
+        f"脚下检测到向{side_zh}拐弯（branch_px={view.branch_px}, y={view.branch_y}），"
+        f"倒走视角{dir_zh}旋转 90° 对齐新路段。"
+    )
+    if view.branch_y is not None and view.branch_y > _CORNER_AHEAD_Y:
+        _hold_binding_timed(adapter, "backward", 0.16)
+        runtime.sleep(0.08)
+    _rotate_camera_dx(
+        runtime,
+        adapter,
+        turn_sign * _QUARTER_TURN_TOTAL_DX,
+        steps=_QUARTER_TURN_STEPS,
+    )
+    f_post = runtime.capture()
+    if f_post is not None:
+        v_post = observe_low_angle_route(f_post, segmenter=seg)
+        if v_post is not None:
+            _trim_backward_yaw(runtime, adapter, v_post)
+            _recenter_on_rail(runtime, adapter, v_post)
 
 
 def _hold_chop_exact_wallclock(
@@ -928,22 +974,7 @@ def run_low_angle_backward_route(
 
             # 2. Check 90-deg corner visible inside under-feet ROI (`y in [520, 720]`).
             if view.branch_side is not None and not view.bottom_continues:
-                turn_sign = backward_camera_turn_sign(view.branch_side)
-                side_zh = "右侧" if view.branch_side == "right" else "左侧"
-                dir_zh = "逆时针" if turn_sign < 0 else "顺时针"
-                runtime.log(
-                    f"脚下检测到向{side_zh}拐弯（branch_px={view.branch_px}, y={view.branch_y}），"
-                    f"倒走视角{dir_zh}旋转 90° 对齐新路段。"
-                )
-                if view.branch_y is not None and view.branch_y > 635.0:
-                    _hold_binding_timed(adapter, "backward", 0.16)
-                    runtime.sleep(0.08)
-                _rotate_camera_dx(
-                    runtime,
-                    adapter,
-                    turn_sign * _QUARTER_TURN_TOTAL_DX,
-                    steps=_QUARTER_TURN_STEPS,
-                )
+                _turn_at_corner(runtime, adapter, seg, view, view.branch_side)
                 corners_turned += 1
                 memories.clear()
                 dead_end_streak = 0
@@ -951,12 +982,6 @@ def run_low_angle_backward_route(
                 last_yaw_sign = 0
                 recenter_streak = 0
                 last_recenter_sign = 0
-                f_post = runtime.capture()
-                if f_post is not None:
-                    v_post = observe_low_angle_route(f_post, segmenter=seg)
-                    if v_post is not None:
-                        _trim_backward_yaw(runtime, adapter, v_post)
-                        _recenter_on_rail(runtime, adapter, v_post)
                 continue
 
             # 3. Confirm route dead-end across 2 consecutive frames.

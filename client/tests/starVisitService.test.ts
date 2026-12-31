@@ -68,16 +68,16 @@ vi.mock('@/services/taskStopService', () => ({
   stopInstanceTasks: (...args: unknown[]) => mocks.stopInstanceTasks(...args),
 }));
 
-vi.mock('@/utils/controller', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/utils/controller')>();
+vi.mock('@/services/controller', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/services/controller')>();
   return {
     ...actual,
     connectPreferredController: (...args: unknown[]) => mocks.connectPreferredController(...args),
   };
 });
 
-vi.mock('@/components/connection/callbackCache', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/components/connection/callbackCache')>();
+vi.mock('@/services/callbackCache', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/services/callbackCache')>();
   return {
     ...actual,
     startGlobalCallbackListener: () => mocks.startGlobalCallbackListener(),
@@ -95,7 +95,6 @@ import { useAppStore } from '../src/stores/appStore';
 import {
   clearStarVisitError,
   getStarVisitAvailability,
-  normalizeVisitStarCode,
   STAR_VISIT_ENTRY,
   STAR_VISIT_INSTANCE_ID,
   STAR_VISIT_TASK_NAME,
@@ -104,6 +103,7 @@ import {
   stopStarVisit,
   useStarVisitStore,
 } from '../src/services/starVisitService';
+import { normalizeVisitStarCode } from '@/catalog/starCode';
 
 function makeInterface(includeStarVisit = true): ProjectInterface {
   return {
@@ -266,22 +266,6 @@ beforeEach(() => {
 });
 
 describe('starVisitService helpers', () => {
-  it('normalizes valid 8-char star codes and rejects UIDs, wrong lengths, and invalid characters', () => {
-    expect(normalizeVisitStarCode('ab12cd34')).toBe('AB12CD34');
-    expect(normalizeVisitStarCode('  ＮＱＨＹ２Ｐ８Ｇ ')).toBe('NQHY2P8G');
-    expect(normalizeVisitStarCode('12345678')).toBe('');
-    expect(normalizeVisitStarCode('AB12CD345')).toBe('');
-    expect(normalizeVisitStarCode('AB12CD3')).toBe('');
-    expect(normalizeVisitStarCode('AB12-D34')).toBe('');
-    expect(normalizeVisitStarCode(null)).toBe('');
-    for (const region of ['ASIA', 'USA', 'EUR', 'THM']) {
-      expect(normalizeVisitStarCode(` ${region}-ab12CD34 `)).toBe(`${region}-AB12CD34`);
-    }
-    for (const bad of ['EU-AB12CD34', 'ASIA-12345678', 'USA-AB12CD345', 'ASIA--AB12CD34']) {
-      expect(normalizeVisitStarCode(bad)).toBe('');
-    }
-  });
-
   it('reports exact availability reasons for runtime, platform, resources, and busy states', () => {
     const base = {
       isDesktopRuntime: true,
@@ -437,7 +421,7 @@ describe('startOneClickStarVisit orchestration', () => {
     { kind: 'unknown', content: 'unrecognized future message' },
     { kind: 'success', content: 'done' },
   ])('never uses a non-failure event as the timeout reason: %j', async entry => {
-    const { TaskResultWaitTimeoutError } = await import('../src/components/connection/callbackCache');
+    const { TaskResultWaitTimeoutError } = await import('../src/services/callbackCache');
     mocks.waitTaskBehavior = async taskId => {
       mocks.callbackListener?.('Node.Action.Starting', {
         task_id: taskId, focus: { 'Node.Action.Starting': entry },
@@ -449,7 +433,7 @@ describe('startOneClickStarVisit orchestration', () => {
   });
 
   it('does not treat waiting or foreground progress logs as error reasons on unexpected failure or outer timeout', async () => {
-    const { TaskResultWaitTimeoutError } = await import('../src/components/connection/callbackCache');
+    const { TaskResultWaitTimeoutError } = await import('../src/services/callbackCache');
     const i18n = (await import('@/i18n')).default;
 
     // 1. Waiting log followed by unexpected failure without a failure log -> failedFallback
@@ -507,7 +491,7 @@ describe('startOneClickStarVisit orchestration', () => {
   });
 
   it('supports cancelling an in-flight visit cleanly via stopStarVisit', async () => {
-    const { TaskResultWaitAbortedError } = await import('../src/components/connection/callbackCache');
+    const { TaskResultWaitAbortedError } = await import('../src/services/callbackCache');
     mocks.waitTaskBehavior = (_taskId, options) => new Promise((_resolve, reject) => {
       options?.signal?.addEventListener('abort', () => reject(new TaskResultWaitAbortedError()), { once: true });
     });

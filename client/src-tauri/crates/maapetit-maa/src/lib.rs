@@ -18,6 +18,7 @@ pub use stop::{StopReason, StopSignal, EXPLORATION_INSTANCE_ID};
 mod mxu_actions;
 mod pipeline_guard;
 mod screenshot_service;
+mod session;
 mod stream;
 pub use mxu_actions::{
     MXU_KILLPROC_ACTION, MXU_LAUNCH_ACTION, MXU_POWER_ACTION, MXU_WEBHOOK_ACTION,

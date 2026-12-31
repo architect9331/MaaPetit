@@ -34,6 +34,7 @@ fn snapshot_instance_state(instance: &mut InstanceRuntime) -> InstanceState {
         tasker_inited: instance.tasker.as_ref().is_some_and(|t| t.inited()),
         is_running: is_running || instance.active_run.is_some(),
         task_run_state: instance.task_run_state.clone(),
+        session: instance.session().cloned(),
     }
 }
 

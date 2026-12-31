@@ -9,7 +9,7 @@ import { invoke } from '@tauri-apps/api/core';
 import i18n from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { isTauri } from '@/utils/paths';
-import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { primaryButton, secondaryButton } from '@/components/ui/FeaturePage';
 import { Segmented } from '@/components/ui/Segmented';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';

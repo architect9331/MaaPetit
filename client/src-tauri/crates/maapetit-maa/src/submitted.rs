@@ -77,6 +77,12 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Auto-Cooking",
     },
     BuiltinTask {
+        key: "value_cook",
+        entry: "MaaPetit_ValueCook",
+        zh: "性价比做饭",
+        en: "Best-Value Cooking",
+    },
+    BuiltinTask {
         key: "cooking_inventory_scan_next",
         entry: "MaaPetit_CookingInventoryScanNext",
         zh: "扫描料理库存（重构版）",
@@ -183,6 +189,12 @@ const ORDINARY: &[BuiltinTask] = &[
         entry: "MaaPetit_TreeChopping",
         zh: "自动砍树",
         en: "Auto Tree Chopping",
+    },
+    BuiltinTask {
+        key: "tree_chopping_pickup",
+        entry: "MaaPetit_TreeChoppingPickup",
+        zh: "拾取砍树掉落物",
+        en: "Pick Up Tree Drops",
     },
     BuiltinTask {
         key: "beachcombing",

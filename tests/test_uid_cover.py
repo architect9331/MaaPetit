@@ -1,5 +1,6 @@
 """Reading the account while the app's own UID cover hides it in the picture."""
 import ctypes
+import os
 import re
 import sys
 from pathlib import Path
@@ -212,6 +213,12 @@ def test_the_window_picture_leaves_out_the_window_on_top():
         for style in (0x6, 0x4):  # SS_WHITERECT below, SS_BLACKRECT on top.
             windows.append(create(quiet, "STATIC", "", 0x80000000 | style, 0, 0, 64, 40, None, None, None, None))
             show_window(windows[-1], 4)
+        assert all(windows)
+        visible = uid_cover._user32().IsWindowVisible
+        # Over ssh Windows does not show the desktop itself, and so no window on it. Never skip in CI.
+        if not visible(api(u, "GetDesktopWindow", wintypes.HWND)()) and "GITHUB_ACTIONS" not in os.environ:
+            pytest.skip("needs a desktop that shows windows, which a session over ssh does not have")
+        assert all(map(visible, windows))
         for _ in range(3):  # Let both paint themselves and reach the desktop.
             service_messages()
             windll.dwmapi.DwmFlush()

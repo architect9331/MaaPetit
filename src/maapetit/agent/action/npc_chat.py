@@ -4,7 +4,7 @@ Pure vision / OCR state machine reusing existing repository primitives:
 - `daily.catalog.resident_name_candidates` for bidirectional OCR variant lookup.
 - `navigation.beacon_nav.start_map_tracking` & `BeaconNavigator` for overworld beacon nav
   (skipped whenever dialogue is already open or `[F] <target>` is visible nearby).
-- `daily.exploration.DialogueDetector` for cream dialogue bubble, choice pills,
+- `shared.dialogue.DialogueDetector` for cream dialogue bubble, choice pills,
   3-dot waiting wave (`○ ○ ○`), teardrop, and typing detection.
 - `daily.runtime.Runtime` for key bindings (`interact` / `skip`, including `MouseLeft`),
   OCR, box clicking, and cooperative stop handling.
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import sys
 from typing import Any, Callable, Literal, Sequence
 
 from maa.custom_action import CustomAction
@@ -29,11 +30,12 @@ from maapetit.agent.daily.catalog import (
 )
 from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
 from maapetit.agent.registration import agent_action
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.task_control import TaskStopped, task_time
 from maapetit.agent.zh_text import normalize_zh_ocr
 
 
-# 覆盖 `daily/exploration.py:40` 与 `beacon_nav.py:50` 下边界（y=60..520）的 1280×720 右侧选项列 ROI。
+# 覆盖 `shared/dialogue.py` 的 `CHOICE_ROI` 与 `beacon_nav.py:50` 下边界（y=60..520）的 1280×720 右侧选项列 ROI。
 CHOICE_ROI = (800, 60, 440, 460)
 # 大世界 `[F] 友邻` 交互胶囊在 1280×720 下的经验位置（仅作 `interact_f.png` 模板漏检时的兜底）。
 INTERACT_PILL_X_MIN, INTERACT_PILL_X_MAX = 840, 930
@@ -967,17 +969,57 @@ def _wait_dialogue_exit(
     return False
 
 
-def _track_and_navigate(
+MAP_OPEN_FAILED_REASONS: frozenset[str] = frozenset({"map_open_failed", "map_unavailable"})
+
+
+@dataclass(frozen=True)
+class _NavAttemptResult:
+    arrived: bool
+    failure_reason: str | None = None
+
+
+def _clear_tracker_failure_reason(tracker: Any) -> None:
+    del tracker
+    beacon_nav_mod = sys.modules.get("maapetit.agent.navigation.beacon_nav")
+    clear_fn = (
+        getattr(beacon_nav_mod, "clear_last_map_tracking_failure", None)
+        if beacon_nav_mod is not None
+        else None
+    )
+    if callable(clear_fn):
+        clear_fn()
+
+
+def _read_tracker_failure_reason(tracker: Any) -> str | None:
+    direct = getattr(tracker, "last_failure_reason", None)
+    if isinstance(direct, str) and direct:
+        return direct
+    beacon_nav_mod = sys.modules.get("maapetit.agent.navigation.beacon_nav")
+    getter = (
+        getattr(beacon_nav_mod, "get_last_map_tracking_failure", None)
+        if beacon_nav_mod is not None
+        else None
+    )
+    if callable(getter):
+        reason = getter()
+        if isinstance(reason, str) and reason:
+            return reason
+    return None
+
+
+def _track_and_navigate_detail(
     runtime,
     navigator,
     tracker,
     config: NpcChatConfig,
     *,
     canceler: Callable[..., Any] | None = None,
-) -> bool:
+) -> _NavAttemptResult:
     matched_name: str | None = None
+    tracker_failure_reason: str | None = None
     primary = config.target_candidates[0]
     aliases = config.target_candidates[1:]
+    _clear_tracker_failure_reason(tracker)
     try:
         if aliases:
             try:
@@ -986,21 +1028,31 @@ def _track_and_navigate(
                 ok = False
                 for candidate in config.target_candidates:
                     if runtime.stopped:
-                        return False
+                        return _NavAttemptResult(False, "stopped")
+                    _clear_tracker_failure_reason(tracker)
                     if tracker(runtime, candidate, category="友邻"):
                         matched_name = candidate
                         ok = True
                         break
+                    tracker_failure_reason = _read_tracker_failure_reason(tracker)
+                    if tracker_failure_reason in MAP_OPEN_FAILED_REASONS:
+                        break
+            else:
+                if not ok:
+                    tracker_failure_reason = _read_tracker_failure_reason(tracker)
             if ok and matched_name is None:
                 matched_name = primary
         elif tracker(runtime, primary, category="友邻"):
             matched_name = primary
+        else:
+            tracker_failure_reason = _read_tracker_failure_reason(tracker)
     except (TaskStopped, GameWindowClosed):
         raise
     except NavigationError as err:
         runtime.log(f"【自动找友邻聊天】地图追踪「{primary}」异常：{err}")
+        tracker_failure_reason = "navigation_error"
     if matched_name is None:
-        return False
+        return _NavAttemptResult(False, tracker_failure_reason)
 
     effective_canceler = canceler
     if (
@@ -1014,6 +1066,7 @@ def _track_and_navigate(
 
     other_candidates = tuple(c for c in config.target_candidates if c != matched_name)
     arrived = False
+    nav_failure_reason: str | None = None
     skip_cleanup = False
     try:
         if other_candidates:
@@ -1023,13 +1076,17 @@ def _track_and_navigate(
                 arrived = bool(navigator.navigate_to(matched_name, timeout_s=config.nav_timeout_s))
         else:
             arrived = bool(navigator.navigate_to(matched_name, timeout_s=config.nav_timeout_s))
-        return arrived
+        if not arrived:
+            raw_nav_reason = getattr(navigator, "last_failure_reason", None)
+            if isinstance(raw_nav_reason, str) and raw_nav_reason:
+                nav_failure_reason = raw_nav_reason
+        return _NavAttemptResult(arrived, None if arrived else nav_failure_reason)
     except (TaskStopped, GameWindowClosed):
         skip_cleanup = True
         raise
     except NavigationError as err:
         runtime.log(f"【自动找友邻聊天】寻路前往「{matched_name}」异常：{err}")
-        return False
+        return _NavAttemptResult(False, "navigation_error")
     finally:
         # 寻路失败、超时或抛出异常（且窗口未关闭、未收到停止信号）时清理青色信标，避免残留 HUD。
         if not arrived and not skip_cleanup and not runtime.stopped and effective_canceler is not None:
@@ -1049,6 +1106,19 @@ def _track_and_navigate(
                 runtime.log(f"【自动找友邻聊天】清理残留地图信标失败（已忽略）：{err}")
 
 
+def _track_and_navigate(
+    runtime,
+    navigator,
+    tracker,
+    config: NpcChatConfig,
+    *,
+    canceler: Callable[..., Any] | None = None,
+) -> bool:
+    return _track_and_navigate_detail(
+        runtime, navigator, tracker, config, canceler=canceler,
+    ).arrived
+
+
 def _format_summary(config: NpcChatConfig, completed_rounds: int, reason: str) -> str:
     goal = "持续循环" if config.max_rounds == 0 else f"{config.max_rounds} 轮"
     return (
@@ -1061,6 +1131,13 @@ def _indoor_nav_hint(target_name: str) -> str:
     return (
         f"连续 {MAX_CONSECUTIVE_NAV_FAILURES} 次未能定位/寻路到「{target_name}」。"
         "若当前在室内、友邻不在本星球或超出地图首屏 9 个头像槽，请先走到友邻面前并切换为「仅原地聊天」模式"
+    )
+
+
+def _map_unavailable_hint(target_name: str) -> str:
+    return (
+        f"未能打开地图界面，无法自动寻路前往「{target_name}」（当前可能处于室内或地图不可用场景），"
+        "已停止重试。请先走到室外，或走到友邻面前并切换为「仅原地聊天」模式"
     )
 
 
@@ -1415,7 +1492,12 @@ def run_npc_chat(
                 if pre_nav == "none":
                     nav_attempts += 1
                     runtime.log(f"【自动找友邻聊天】附近未见「{config.target_name}」，启动地图信标寻路（第 {nav_attempts} 次）……")
-                    if not _track_and_navigate(runtime, navigator, tracker, config, canceler=canceler):
+                    nav_res = _track_and_navigate_detail(runtime, navigator, tracker, config, canceler=canceler)
+                    if runtime.stopped:
+                        exit_reason = "收到手动停止信号"
+                        succeeded = config.max_rounds == 0 and completed_rounds > 0
+                        break
+                    if not nav_res.arrived:
                         # 寻路返回 False（如 open_map 对话保护）时补检是否已进目标对话，命中则不计失败。
                         post_fail = _recheck_dialogue_compatible()
                         if post_fail == "stopped":
@@ -1427,6 +1509,9 @@ def run_npc_chat(
                             succeeded = False
                             break
                         if post_fail == "none":
+                            if nav_res.failure_reason in MAP_OPEN_FAILED_REASONS:
+                                exit_reason = _map_unavailable_hint(config.target_name)
+                                break
                             consecutive_nav_failures += 1
                             if consecutive_nav_failures >= MAX_CONSECUTIVE_NAV_FAILURES:
                                 exit_reason = _indoor_nav_hint(config.target_name)
@@ -1482,7 +1567,6 @@ class NpcChatAction(CustomAction):
     """Automatic cyclic chat with a chosen villager (overworld nav or nearby-only)."""
 
     def run(self, context, argv):
-        from maapetit.agent.daily.exploration import DialogueDetector
         from maapetit.agent.daily.runtime import Runtime
         from maapetit.agent.navigation.beacon_nav import BeaconNavigator, cancel_map_tracking, start_map_tracking
 

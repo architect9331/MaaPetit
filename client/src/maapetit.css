@@ -1076,21 +1076,44 @@ table.mp-table.mp-table-compact td {
   background: var(--mp-accent-soft);
   color: var(--mp-tint-text);
 }
-.mp-cook-thumb-normal {
-  background: var(--color-bg-tertiary);
-  border-color: var(--color-border);
-}
 .mp-chip-blue {
   background: var(--mp-chip-blue-bg);
   border-color: var(--mp-chip-blue-border);
   color: var(--mp-chip-blue-text);
 }
-.mp-chip-gold, .mp-cook-thumb-gold, .mp-cook-tag.is-gold {
+.mp-chip-gold, .mp-cook-tag.is-gold {
   background: var(--mp-chip-gold-bg);
   border-color: var(--mp-chip-gold-border);
   color: var(--mp-chip-gold-text);
 }
-.mp-chip-purple, .mp-cook-thumb-purple, .mp-cook-tag.is-purple {
+.mp-chip-miracle {
+  background: linear-gradient(135deg, #ffe3ef, #ece4ff 34%, #dff1ff 62%, #fff3cf);
+  border-color: #e3bfe6;
+}
+html.dark .mp-chip-miracle {
+  background: linear-gradient(135deg, rgb(244 114 182 / 0.34), rgb(168 122 255 / 0.3) 34%, rgb(96 165 250 / 0.28) 62%, rgb(245 177 74 / 0.3));
+  border-color: rgb(240 171 252 / 0.5);
+}
+/* 图标右下角的件数，外面的框要是 relative */
+.mp-icon-count {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding-inline: 6px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.mp-chip-purple, .mp-cook-tag.is-purple {
   background: var(--mp-chip-purple-bg);
   border-color: var(--mp-chip-purple-border);
   color: var(--mp-chip-purple-text);
@@ -1332,6 +1355,261 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 强调色全展开球阵。
+   球体的画法照搬 t3 code 的 ThemePreviewCircle：两层错位的径向渐变 + 模糊 + 放大，
+   由外圈裁掉溢出的模糊边缘。错位是「受光」的来源——居中的渐变只会像一块平涂圆片。
+   混色用 oklab 而不是 sRGB：饱和色向透明过渡时，sRGB 会中途穿过灰色，
+   这就是普通 rgb(.../50%) 渐变看着发脏的原因。 */
+.mp-accent-panel {
+  padding: 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.mp-accent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 14px 8px;
+}
+
+/* 单选组只是语义包装，不产生额外网格项；球与网格末尾的新增按钮共用同一套列。 */
+.mp-accent-radiogroup {
+  display: contents;
+}
+
+.mp-accent-orb-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mp-accent-orb-cell.is-dragging {
+  z-index: 1;
+  cursor: grabbing;
+}
+
+.mp-accent-orb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border-radius: 50%;
+  background: transparent;
+  transition: transform var(--mp-motion-press) var(--mp-ease);
+}
+.mp-accent-orb:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+/* 悬停只是轻微放大，和 t3 的 hover:scale-105 一致——动态感来自这里，不来自旋转。 */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-mp-motion='off']) .mp-accent-orb:hover {
+    transform: scale(1.06);
+  }
+  html:not([data-mp-motion='off']) .mp-accent-orb.is-selected:hover {
+    transform: none;
+  }
+}
+
+/* 球本体：圆形容器负责裁切，里面的渐变层被放大到 1.1 并模糊，溢出部分在这里被剪掉。 */
+.mp-accent-orb-orb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border-radius: 50%;
+  /* 边缘：亮色主题用内描边，暗色主题用更亮的描边，保证球与背景有分界。 */
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.08);
+}
+html.dark .mp-accent-orb-orb {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.18);
+}
+
+/* 渐变层：模糊 3px + 放大 1.1，由上面的 overflow:hidden 裁边。 */
+.mp-accent-orb-paint {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+/* 选中态：一圈内描边，不加投影、不缩放。 */
+.mp-accent-orb.is-selected .mp-accent-orb-orb {
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 0.1),
+    inset 0 0 0 2px var(--color-accent);
+}
+html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.14),
+    inset 0 0 0 2px var(--color-accent);
+}
+
+.mp-accent-orb-add .mp-accent-orb-orb {
+  border: 1px dashed var(--color-border-strong);
+  box-shadow: none;
+  color: var(--color-text-muted);
+}
+
+.mp-accent-orb-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  line-height: 1.35;
+  color: var(--color-text-secondary);
+}
+.mp-accent-orb.is-selected + .mp-accent-orb-name {
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+/* 自定义强调色的编辑 / 删除：悬停或聚焦时浮在球右上角，触屏常显。 */
+.mp-accent-orb-actions {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  display: flex;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity var(--mp-motion-press) var(--mp-ease);
+}
+.mp-accent-orb-cell:hover .mp-accent-orb-actions,
+.mp-accent-orb-cell:focus-within .mp-accent-orb-actions {
+  opacity: 1;
+}
+@media (any-hover: none) {
+  .mp-accent-orb-actions {
+    opacity: 1;
+  }
+}
+.mp-accent-orb-action {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-panel, var(--color-bg-primary));
+  color: var(--color-text-muted);
+  box-shadow: 0 0 0 1px var(--color-border);
+}
+.mp-accent-orb-action:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-accent-orb,
+  .mp-accent-orb-actions {
+    transition: none !important;
+  }
+}
+
+/* 主题模式：浅色、深色、系统三个预览球，照 t3 的做法。
+   球面本身是「该模式下界面的样子」——亮色球用浅底，暗色球用深底，
+   由 CSS 变量取当前强调色，因此换强调色时预览跟着变。
+   系统球预览 OS 当前报告的外观；跟随系统是独立按钮。 */
+.mp-theme-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mp-theme-mode {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  border-radius: 50%;
+  background: transparent;
+  transition: transform var(--mp-motion-press) var(--mp-ease);
+}
+.mp-theme-mode:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-mp-motion='off']) .mp-theme-mode:hover {
+    transform: scale(1.06);
+  }
+}
+
+.mp-theme-mode-orb {
+  display: block;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+/* 球的底色由 data-preview 决定，且必须是**固定**的浅色/深色。
+   这里不能用 var(--color-bg-primary)：那是当前主题的底色，深色主题下它本身是深色，
+   浅色预览球就会跟着变黑，两个球看起来一模一样。
+   系统球不带自己的图形，它预览的是系统当前报告的外观，所以同样走这两条规则。 */
+.mp-theme-mode[data-preview='light'] .mp-theme-mode-orb {
+  background-color: #fbfbfc;
+  background-image:
+    radial-gradient(circle at 72% 22% in oklab, var(--color-accent) 0%, color-mix(in oklab, var(--color-accent) 55%, transparent) 30%, transparent 62%),
+    radial-gradient(circle at 20% 84% in oklab, rgb(24 30 40 / 0.16) 0%, transparent 58%);
+}
+
+/* 暗色球：深底，光反向从右下打过来。 */
+.mp-theme-mode[data-preview='dark'] .mp-theme-mode-orb {
+  background-color: #15171c;
+  background-image:
+    radial-gradient(circle at 28% 78% in oklab, var(--color-accent) 0%, color-mix(in oklab, var(--color-accent) 50%, transparent) 30%, transparent 62%),
+    radial-gradient(circle at 80% 16% in oklab, rgb(255 255 255 / 0.16) 0%, transparent 58%);
+}
+
+/* 已启用：一圈强调色内环，和强调色球阵的选中态一致。 */
+.mp-theme-mode[data-active='true'] .mp-theme-mode-orb {
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 0.12),
+    inset 0 0 0 2px var(--color-accent);
+}
+
+/* 被选中的那个再加一圈外扩，区分「正在生效」与「system 下同时生效」。
+   只用实色环，不加模糊阴影。 */
+.mp-theme-mode[data-selected='true'] {
+  box-shadow: 0 0 0 2px var(--color-bg-panel, var(--color-bg-primary)), 0 0 0 3px var(--color-accent);
+  border-radius: 50%;
+}
+
+/* 角标：太阳/月亮/显示器，压在球右下。
+   配色跟随**当前选中的主题模式**，而不是每个球各自的明暗——整排角标看起来才是一个控件。
+   浅色模式一律浅底深字，深色模式一律深底浅字；系统模式下取 OS 报告的外观。
+   容器上的 data-mode 由 ThemeModePicker 写入。 */
+.mp-theme-mode-badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  /* 浅色模式：浅底深字 */
+  background: #f2f4f8;
+  color: #1b1e26;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.28);
+}
+
+/* 深色模式：深底浅字 */
+.mp-theme-modes[data-mode='dark'] .mp-theme-mode-badge {
+  background: #1b1e26;
+  color: #f2f4f8;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-theme-mode {
+    transition: none !important;
+  }
 }
 
 /* Unified WCAG AA semantic pills (backed by theme semantic tokens) */
@@ -1915,6 +2193,25 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   );
 }
 
+/* 运行日志抽屉展开/收起：外层高度在「标题栏」与「标题栏 + 正文」之间插值，
+   正文保持完整高度、由外层 overflow 裁剪，动画中文字不重排、滚动位置不跳。
+   拖拽调整高度时手柄处于 :active，此时关掉过渡，拖动跟手。 */
+.mp-logs-drawer {
+  /* 加 2px 是 .mp-island-logs 的上下描边：border-box 下算进高度，收起时正好露出 40px 标题栏。 */
+  height: calc(2.5rem + var(--mp-logs-height, var(--mp-log-height)) + 2px);
+  transition: height 260ms var(--mp-ease);
+}
+.mp-logs-drawer[data-open='false'] {
+  height: calc(2.5rem + 2px);
+}
+.mp-logs-drawer:has(> .mp-resize-h:active) {
+  transition: none;
+}
+.mp-logs-drawer > .mp-flow-logs-body {
+  /* 正文保持自身高度、不被 flex 压缩，超出部分由抽屉 overflow 裁剪。 */
+  flex-shrink: 0;
+}
+
 /* 相邻按钮合并为一组的容器（小地图开关/编辑/窗口模式等紧凑工具组）：
    首尾保留 8px 圆角，中间无缝共享边框，悬停/聚焦项抬高层级避免边框被邻项遮挡。 */
 .mp-btn-group {
@@ -2274,10 +2571,6 @@ html.dark .mp-scale-rail[popover]::before {
   animation: mpHeartPop 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Recipe quality uses the same swatches as the handbook. */
-.mp-cook-thumb-normal, .mp-cook-thumb-purple, .mp-cook-thumb-gold {
-  border-width: 1px;
-}
 .mp-cook-tag {
   white-space: nowrap;
   flex-shrink: 0;
@@ -2754,7 +3047,9 @@ html.dark .mp-fish-empty {
   }
 
   html:not([data-mp-motion='off']) .mp-motion-scope
-    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close) {
+    /* data-mp-no-press 连同后代一起退出共享按压反馈：通栏标题栏这类整条元素
+       缩放/上浮会让整条看起来在抖，展开收起只交给高度过渡表达。 */
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):not([data-mp-no-press], [data-mp-no-press] *) {
     transition:
       color 120ms var(--mp-ease),
       background-color 120ms var(--mp-ease),
@@ -2768,14 +3063,14 @@ html.dark .mp-fish-empty {
 
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {
   html:not([data-mp-motion='off']) .mp-motion-scope
-    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):hover {
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):not([data-mp-no-press], [data-mp-no-press] *):hover {
     translate: 0 -1px;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-mp-motion='off']) .mp-motion-scope
-    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):active {
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):not([data-mp-no-press], [data-mp-no-press] *):active {
     translate: 0 0;
     scale: 0.98;
   }
@@ -2808,38 +3103,55 @@ img[data-thumbnail-pending] {
   opacity: 0;
 }
 
-/* Keep the content canvas opaque. Custom wallpapers own both surfaces. */
-html[data-system-backdrop] body:has([data-window-platform]:not(.has-background-image) .mp-nav-rail),
-html[data-system-backdrop] [data-window-platform]:not(.has-background-image):has(.mp-nav-rail) {
+/* Floating islands (desktop >= 768px) let the system backdrop flow seamlessly
+   behind both the rail and the right-hand workspace. Narrow (< 768px) keeps the
+   edge-to-edge opaque main pane; custom wallpapers and winter sky own both surfaces. */
+html[data-system-backdrop] body:has([data-window-platform]:not(.has-background-image) .mp-nav-rail) {
   background-color: transparent;
+}
+html[data-system-backdrop] [data-window-platform]:not(.has-background-image):has(.mp-nav-rail) {
+  background-color: color-mix(in srgb, var(--color-bg-canvas) var(--mp-backdrop-tint, 0%), transparent);
 }
 
 html[data-system-backdrop] [data-window-platform]:not(.has-background-image) .mp-nav-rail {
   background-color: color-mix(in srgb, var(--color-bg-chrome) var(--mp-chrome-tint, 32%), transparent);
 }
 
+@media (min-width: 768px) {
+  html[data-system-backdrop] [data-window-platform]:not(.has-background-image):has(.mp-nav-rail) .mp-page {
+    background-color: transparent;
+  }
+}
+
 /* Keep text legible when macOS vibrancy and the app use opposite appearances. */
 @media (prefers-color-scheme: light) {
   html.dark [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
+    --mp-backdrop-tint: 84%;
   }
 }
 @media (prefers-color-scheme: dark) {
   html:not(.dark) [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
+    --mp-backdrop-tint: 84%;
   }
 }
 
 /* GTK compositors may provide alpha without blur. */
 html[data-system-backdrop="transparent"] {
   --mp-chrome-tint: 94%;
+  --mp-backdrop-tint: 94%;
 }
 html[data-system-backdrop="blur"] {
   --mp-chrome-tint: 56%;
+  --mp-backdrop-tint: 36%;
 }
 
 /* WebKitGTK may treat a negated, unsupported media feature as unknown. */
 @media (prefers-reduced-transparency: reduce) {
+  html[data-system-backdrop] [data-window-platform]:not(.has-background-image) {
+    --mp-backdrop-tint: 100%;
+  }
   html[data-system-backdrop] .mp-nav-rail {
     --mp-chrome-tint: 100%;
   }

@@ -44,6 +44,29 @@ def test_six_tasks_are_opt_in_and_translated():
         assert all(strings[k] for k in re.findall(r'"\$([\w.]+)"', raw))
 
 
+def test_six_fishing_target_quality_option():
+    ui = json.loads((ROOT / "tasks/PondRoute.json").read_bytes())
+    nodes = json.loads((ROOT / "resource/pipeline/pond_route.json").read_bytes())
+    task = next(t for t in ui["task"] if t["name"] == "six_fishing")
+    assert "SixFishing_TargetQuality" in task["option"]
+    opt = ui["option"]["SixFishing_TargetQuality"]
+    assert opt["type"] == "select"
+    assert (
+        opt["default_case"]
+        == nodes["MaaPetit_SixFishing"]["custom_action_param"]["target_quality"]
+        == "all"
+    )
+    cases = {
+        c["name"]: c["pipeline_override"]["MaaPetit_SixFishing"]["custom_action_param"]["target_quality"]
+        for c in opt["cases"]
+    }
+    assert cases == {
+        "all": "all",
+        "gold_priority": "gold_priority",
+        "gold_only": "gold_only",
+    }
+
+
 def test_separate_cast_models_and_viewport_keys():
     models = [six.seed_model(calibration.SEED_KEY, n) for n in "123"]
     assert all(models) and len({id(m) for m in models}) == 3
@@ -619,3 +642,61 @@ def test_food_receipt_requires_recognized_high_digit_on_fresh_frames(value, expe
 def test_food_receipt_skips_invalid_rois(key):
     frame = np.zeros((200, 200, 3), np.uint8)
     assert not portable.PortableGauge().restored(frame, key, 1.0, 0.1)
+
+
+def make_six_fishing(tmp_path, monkeypatch):
+    from maapetit.agent.action import pond_fishing as pf
+
+    route = make_route(tmp_path)
+    route.rt.controller = object()
+    route.rt.display_profile = None
+    route.rt.context = None
+    monkeypatch.setattr(
+        six.SixFishing, "water_segmenter", staticmethod(lambda: NS(ready=True))
+    )
+    monkeypatch.setattr(six.lake, "get_fish_detector", lambda: NS(ready=True))
+    monkeypatch.setattr(
+        six.PairFishing,
+        "vision_type",
+        staticmethod(
+            lambda *a, **kw: NS(bite_ready=True, first_check=None, hooked_at=None)
+        ),
+    )
+    monkeypatch.setattr(six.lake, "CoastalVision", lambda: NS(reticle_ready=True))
+    monkeypatch.setattr(six.lake, "FoodVision", lambda **kw: NS(ready=True))
+    monkeypatch.setattr(six.lake, "DialogueDetector", lambda **kw: NS())
+    monkeypatch.setattr(
+        six.lake.NetworkReconnectGuard, "from_context", lambda *a, **kw: NS()
+    )
+    monkeypatch.setattr(six.lake, "FishingSessionTracker", lambda *a, **kw: NS())
+    monkeypatch.setattr(six, "SixCastVision", lambda cv, fv, rt: cv)
+    monkeypatch.setattr(six, "StaminaService", lambda *a, **kw: None)
+    assert pf.PondFishing.sample_mode == "inland_lake"
+    return six.SixFishing(route, "task-1815")
+
+
+def test_six_fishing_initializes_visual_sampler(tmp_path, monkeypatch):
+    from maapetit.agent.coastal_samples import CoastalSampleCollector
+
+    monkeypatch.delenv("PI_MAAPETIT_COASTAL_SAMPLES", raising=False)
+    session = make_six_fishing(tmp_path, monkeypatch)
+    assert isinstance(session.sampler, CoastalSampleCollector)
+    assert session.sampler.mode == "inland_lake"
+    assert session.sampler.controller is session.rt.controller
+    assert session.sampler.enabled is False
+
+
+def test_six_fishing_cast_forwards_sampler(tmp_path, monkeypatch):
+    session = make_six_fishing(tmp_path, monkeypatch)
+    session.pond = "A1"
+    monkeypatch.setattr(session, "cast_setup", lambda frame: (session.adapter, {}))
+    fish_target = Mock(return_value=NS(status="caught", cancel_reason=""))
+    monkeypatch.setattr(six.lake, "_fish_confirmed_target", fish_target)
+
+    target = NS(cx=320.0, cy=240.0, is_gold=False)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    result = session.cast(target, frame)
+
+    assert result.status == "caught"
+    fish_target.assert_called_once()
+    assert fish_target.call_args.kwargs["sampler"] is session.sampler

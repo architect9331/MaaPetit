@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
-import { useFlowerSolver } from '@/hooks/useFlowerSolver';
-import { FlowerSolverWorker, type FlowerSolution } from '@/services/flowerSolverWorker';
-import { getFamilyRecipes, solveMultiRecipeFlowerLayout, type SolveMultiRecipeParams } from '@/utils/flowerHybrid';
-import type { FlowerCheckpoint, FlowerMinimums, FlowerProgress, FlowerResume } from '@/utils/flowerSearch';
-import { FLOWER_SECONDS_KEY, flowerInputKey, loadFlowerSeconds } from '@/utils/flowerTimeBudget';
-import type { FlowerReply, FlowerRequest } from '@/workers/flowerSolver.worker';
+import { useFlowerSolver } from '@/features/flowers/useFlowerSolver';
+import { FlowerSolverWorker, type FlowerSolution } from '@/features/flowers/flowerSolverWorker';
+import { getFamilyRecipes } from '@/catalog/flowerHybrid';
+import {
+  flowerInputKey, flowerSeconds, type SolveMultiRecipeParams, type FlowerCheckpoint, type FlowerMinimums,
+  type FlowerProgress, type FlowerResume,
+} from '@/catalog/flowerLayout';
+import { solveMultiRecipeFlowerLayout } from '@/catalog/flowerLayout/flowerFromScratch';
+import type { FlowerReply, FlowerRequest } from '@/features/flowers/flowerSolver.worker';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
 const params: SolveMultiRecipeParams = {
@@ -53,7 +56,7 @@ const scope = {
 };
 async function connectWorker(deliver: (worker: TestWorker, data: FlowerReply) => void) {
   vi.stubGlobal('self', scope);
-  await import('@/workers/flowerSolver.worker');
+  await import('@/features/flowers/flowerSolver.worker');
   return (worker: TestWorker) => {
     scope.postMessage = message => deliver(worker, structuredClone(message));
     scope.onmessage({ data: structuredClone(worker.lastRequest) });
@@ -303,20 +306,9 @@ describe('flower solver worker', () => {
 });
 
 describe('flower solver budget and continuation', () => {
-  it('reads a single stored integer across families and defaults to five on bad or inaccessible storage', () => {
-    const getItem = vi.fn();
-    vi.stubGlobal('localStorage', { getItem });
-    for (const raw of [null, '', '0', '31', '-1', '6.5', '12s', '1e1', 'NaN']) {
-      getItem.mockReturnValueOnce(raw);
-      expect(loadFlowerSeconds()).toBe(5);
-    }
-    for (const seconds of [1, 9, 30]) {
-      getItem.mockReturnValueOnce(String(seconds));
-      expect(loadFlowerSeconds()).toBe(seconds);
-    }
-    getItem.mockImplementationOnce(() => { throw new Error('disabled'); });
-    expect(loadFlowerSeconds()).toBe(5);
-    expect(getItem).toHaveBeenCalledWith(FLOWER_SECONDS_KEY);
+  it('takes a whole number of seconds within its limits, and five for anything else', () => {
+    for (const stored of [undefined, null, '', 0, 31, -1, 6.5, '12', NaN]) expect(flowerSeconds(stored)).toBe(5);
+    for (const seconds of [1, 9, 30]) expect(flowerSeconds(seconds)).toBe(seconds);
   });
 
   async function mount() {

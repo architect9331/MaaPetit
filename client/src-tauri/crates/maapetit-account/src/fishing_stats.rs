@@ -54,7 +54,8 @@ fn empty_stats(key: &str) -> Value {
 }
 
 fn read_stats_file(path: &Path, key: &str) -> Result<Value, String> {
-    Ok(normalize_ledger(read_json(path)?.unwrap_or_default(), key))
+    let doc = read_json(path).map_err(|error| Fishing.unread(error))?;
+    Ok(normalize_ledger(doc.unwrap_or_default(), key))
 }
 
 fn normalize_ledger(mut doc: Value, key: &str) -> Value {
@@ -344,7 +345,7 @@ where
     let _lock = match Fishing.lock(root) {
         Ok(lock) => lock,
         Err(err) => {
-            log::warn!("[fishing_stats] cannot lock store for cleanup: {err}");
+            log::warn!("钓鱼统计账本未清理：{err}");
             return Ok(doc);
         }
     };
@@ -352,20 +353,14 @@ where
     let raw_bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) => {
-            log::warn!(
-                "[fishing_stats] failed to re-read ledger {} under lock: {err}",
-                path.display()
-            );
+            log::warn!("钓鱼统计账本未清理，重新读取失败：{err}");
             return Ok(doc);
         }
     };
     let locked_doc = match parse_json_bytes_strip_bom(&raw_bytes) {
         Ok(parsed) => parsed,
         Err(err) => {
-            log::warn!(
-                "[fishing_stats] failed to parse ledger {} under lock: {err}",
-                path.display()
-            );
+            log::warn!("钓鱼统计账本未清理，内容解析失败：{err}");
             return Ok(doc);
         }
     };
@@ -378,30 +373,21 @@ where
     if clean_polluted_new_catches_in_doc(&mut cleaned_doc) > 0 {
         let backup_path = next_backup_archive_path(path, "new-catches-backup");
         if let Err(err) = write_fn(&backup_path, &raw_bytes) {
-            log::warn!(
-                "[fishing_stats] failed to write pre-cleanup backup {}: {err}",
-                backup_path.display()
-            );
+            log::warn!("钓鱼统计账本未清理，备份写入失败：{err}");
             normalize_stale_running_sessions(&mut result_doc);
             return Ok(result_doc);
         }
         let updated_bytes = match serde_json::to_vec_pretty(&cleaned_doc) {
             Ok(bytes) => bytes,
             Err(err) => {
-                log::warn!(
-                    "[fishing_stats] failed to serialize cleaned ledger {}: {err}",
-                    path.display()
-                );
+                log::warn!("钓鱼统计账本未清理，编码失败：{err}");
                 let _ = std::fs::remove_file(&backup_path);
                 normalize_stale_running_sessions(&mut result_doc);
                 return Ok(result_doc);
             }
         };
         if let Err(err) = write_fn(path, &updated_bytes) {
-            log::warn!(
-                "[fishing_stats] failed to persist cleaned ledger {}: {err}",
-                path.display()
-            );
+            log::warn!("钓鱼统计账本未清理，写入失败：{err}");
             let _ = std::fs::remove_file(&backup_path);
             normalize_stale_running_sessions(&mut result_doc);
             return Ok(result_doc);
@@ -473,7 +459,8 @@ fn read_account_summary(root: &Path, path: &Path, key: &str) -> Result<(usize, V
         }
         // Decode from the same bytes even if the agent replaces the file meanwhile.
         serde_json::from_str(text).map(Decoded::Full)
-    })?;
+    })
+    .map_err(|error| Fishing.unread(error))?;
     match ledger {
         None => Ok((0, Value::Null)),
         Some(Decoded::Summary(count, stamp)) => Ok((count, stamp)),
@@ -520,7 +507,7 @@ pub(super) fn read_scoped_stats(
 ) -> Result<Value, String> {
     let key = account_key.trim();
     let path = Fishing.path(root, key)?;
-    let raw = read_json(&path)?;
+    let raw = read_json(&path).map_err(|error| Fishing.unread(error))?;
     if bot_account.is_some() && raw.as_ref().is_some_and(|doc| !Fishing.supports(doc, key)) {
         return Err("钓鱼账本账号或格式不匹配。".into());
     }

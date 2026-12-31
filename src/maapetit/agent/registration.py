@@ -119,8 +119,9 @@ def agent_action(
                             raise
                         except Exception as error:
                             if (isinstance(error, NavigationError) and not isinstance(error, GameWindowClosed)
-                                    and session and session.stopped()):
+                                    and session and session.stopped(fresh=True)):
                                 # 停止后按键、截图等操作都会失败，由此抛出的错误按正常停止处理。
+                                # 停止状态会缓存一小会儿，可能还是停止前一刻的答案，所以重新查。
                                 raise TaskStopped(str(error)) from error
                             outcome = "exception"
                             if session:
@@ -129,7 +130,7 @@ def agent_action(
                                     "traceback": traceback.format_exc()[-3000:]},
                                     generation=session.generation)
                             raise
-                        if (session and not result and not session.stopped()
+                        if (session and not result and not session.stopped(fresh=True)
                                 and session.evidence.saved == saved
                                 and name not in {"maapetit.daily_config", "maapetit.feature_settings"}):
                             session.evidence.save("action_failed", "动作返回失败", details={

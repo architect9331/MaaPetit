@@ -145,13 +145,13 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "fertilizer-timer-changed",
                 self.0.emit("fertilizer-timer-changed", ()),
             ),
-            maapetit_maa::CoreEvent::CuisineRecordChanged => (
-                "cuisine-record-changed",
-                self.0.emit("cuisine-record-changed", ()),
+            maapetit_maa::CoreEvent::RecordsWritten => (
+                "records-written",
+                self.0.emit("records-written", ()),
             ),
-            maapetit_maa::CoreEvent::WishlistChanged => (
-                "wishlist-changed",
-                self.0.emit("wishlist-changed", ()),
+            maapetit_maa::CoreEvent::AccountRecordChanged => (
+                "account-record-changed",
+                self.0.emit("account-record-changed", ()),
             ),
             maapetit_maa::CoreEvent::IntegrityChanged => (
                 "integrity-changed",
@@ -500,6 +500,12 @@ pub fn run() {
                 qq_start,
                 qq_stats,
             ));
+            app.manage(maapetit_web::Inside::new(maapetit_web::Host {
+                aggregator: aggregator.clone(),
+                app_config: app_config.clone(),
+                maa_state: maa_state.clone(),
+                events: events.clone(),
+            }));
             app.manage(maa_state);
             if let Err(err) = app
                 .state::<commands::task_video::VideoHub>()

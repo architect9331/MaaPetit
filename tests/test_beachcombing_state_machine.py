@@ -19,7 +19,7 @@ from maapetit.agent.beachcombing_ai import (
     BeachDetection,
     BeachSegResult,
 )
-from maapetit.agent.daily.exploration import DialogueHit
+from maapetit.agent.shared.dialogue import DialogueHit
 from maapetit.agent.daily.runtime import OCRHit, RESOURCE
 from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.game_keys import GameKeys
@@ -2902,6 +2902,55 @@ def test_late_shell_reward_does_not_credit_a_more_recent_crab(run, blank):
     assert [p.kind for p in run._pending_clamps] == [1]
 
 
+@pytest.mark.parametrize("outcome", ["success", "timeout", "late_dialogue"])
+def test_cross_day_pending_clamp_preserves_origin_day_counts(tmp_path, run, blank, monkeypatch, outcome):
+    import json
+    from datetime import datetime, timedelta, timezone
+    from maapetit.agent.harvest_stats import HarvestSessionTracker, harvest_stats_path
+
+    start = datetime(2026, 12, 13, 5, 59, 59, tzinfo=timezone(timedelta(hours=8)))
+    t0 = beach.task_time.monotonic()
+    tracker = HarvestSessionTracker(
+        "shore",
+        mode="beachcombing",
+        root=tmp_path,
+        min_flush_interval_s=0.0,
+        clock=lambda: beach.task_time.monotonic() - t0,
+        now_dt=lambda: start + timedelta(seconds=beach.task_time.monotonic() - t0),
+    )
+    run._harvest_stats = tracker
+    _queue_clamp(run, blank, 4)
+    assert run._pending_clamps[0].session_id == tracker.session_id
+
+    if outcome == "success":
+        run.rt.sleep(2.0)  # 06:00:01 on the new game day
+        run._credit_clamp("椰子螺", blank, radiant=False, new=False, dialogue=False)
+    elif outcome == "timeout":
+        run.rt.sleep(3.0)  # 06:00:02 (> 2.8s confirm timeout)
+        run._expire_clamps(beach.task_time.monotonic())
+    else:
+        run.rt.sleep(3.0)  # 06:00:02 expires the clamp into _late_clamp
+        run._expire_clamps(beach.task_time.monotonic())
+        assert run._late_clamp is not None
+        run.rt.sleep(7.0)  # 06:00:09 (<= 15s late dialogue window)
+        hit = DialogueHit("typing", "arrow", 1, 1)
+        monkeypatch.setattr(beach, "wait_for_catch_dialogue_settle", lambda *_a, **_kw: (blank, None))
+        monkeypatch.setattr(beach, "_dialogue_species_info", lambda *_a, **_kw: ("椰子螺", False, True))
+        with pytest.raises(beach._Rescan):
+            run._handle_catch_dialogue(blank, hit)
+
+    assert tracker.finish()
+    days = json.loads(harvest_stats_path(tmp_path, "default").read_text(encoding="utf-8"))["kinds"]["shore"]["days"]
+    old = days["2026-12-12"]["sessions"][0]
+    new = days["2026-12-13"]["sessions"][0]
+    if outcome == "timeout":
+        assert (old["meta"]["attempts"], old["catches"], old["meta"]["unconfirmed"]) == (1, 0, 1)
+    else:
+        assert (old["meta"]["attempts"], old["catches"], old["meta"].get("unconfirmed", 0)) == (1, 1, 0)
+        assert old["species"] == {"椰子螺": 1}
+    assert (new["meta"]["attempts"], new["catches"], new["meta"].get("unconfirmed", 0)) == (0, 0, 0)
+
+
 def test_fishing_contour_is_the_default_route():
     assert beach._Options.parse({}).contour_patrol
     assert beach._Options().contour_patrol
@@ -3657,9 +3706,9 @@ def test_exit_frame_uses_last_good_capture_without_recapturing_or_leaking_uid(ru
     assert data["screenshot"] in run.rt.log.call_args.args[0]
     assert data["rechase_confidence_percent"] == 18
     saved = cv2.imdecode(np.fromfile(tmp_path / data["screenshot"], dtype=np.uint8), cv2.IMREAD_COLOR)
-    _, (x, y, w, h) = diagnostic_image(last, full_frame=True)
+    _, boxes = diagnostic_image(last, full_frame=True)
     assert saved[0, 0].mean() == pytest.approx(210, abs=2)
-    assert saved[y + h // 2, x + w // 2].max() < 4
+    assert boxes and all(saved[y + h // 2, x + w // 2].max() < 4 for x, y, w, h in boxes)
     assert last.min() == 210 and len(list(tmp_path.glob("*.jpg"))) == 1
 
 
@@ -4683,3 +4732,120 @@ def test_langoustine_checks_yellow_immediately_after_the_step(run, blank, yellow
     assert run._approach(waiting, blank) is yellow
     assert run.adapter.events == [("down", 0), ("down", ord("W")), ("up", ord("W")), ("up", 0)]
     assert_single_release(run)
+
+
+@pytest.mark.parametrize("clawed", [False, True])
+def test_rescan_after_catch_guard_still_expires_pending_clamp(run, yellow, tmp_path, clawed):
+    run.summary_path = tmp_path / "summary.json"
+    kind = 7 if clawed else 1
+    run._last_approach_target = target(kind)
+    if clawed:
+        run._set("primary_action", True)
+        run.adapter.foreground = lambda: run._held("primary_action")
+    else:
+        lost_focus = False
+
+        def tap(*args, **kwargs):
+            nonlocal lost_focus
+            lost_focus = True
+            return True
+
+        run.rt.press_key.side_effect = tap
+        run.adapter.foreground = lambda: not lost_focus
+
+    with pytest.raises(beach._Rescan):
+        run._catch(yellow, clawed=clawed)
+    assert run.attempts == 1
+    assert len(run._pending_clamps) == 1
+    assert run._pending_clamps[0].number == 1 and run._pending_clamps[0].kind == kind
+    data = beach.read_json(run.summary_path)
+    assert data["attempts"] == data["pending"] == 1
+    assert data["catches"] == data["unconfirmed"] == 0
+
+    run.adapter.foreground = lambda: True
+    run.rt.sleep(beach._CONFIRM_TIMEOUT)
+    run._frame()
+    assert not run._pending_clamps
+    assert run.unconfirmed == 1 and run.catches == 0
+    assert "结果待确认" not in run._attempt_summary()
+    settled = beach.read_json(run.summary_path)
+    assert settled["attempts"] == settled["unconfirmed"] == 1
+    assert settled["catches"] == settled["pending"] == 0
+
+
+@pytest.mark.parametrize("clawed", [False, True])
+def test_harvest_toast_after_catch_guard_rescan_credits_registered_clamp(run, blank, yellow, tmp_path, clawed):
+    run.summary_path = tmp_path / "summary.json"
+    kind, toast_text = (7, "获得了螯龙虾") if clawed else (1, "获得了青蟹")
+    run._last_approach_target = target(kind)
+    if clawed:
+        run._set("primary_action", True)
+        run.adapter.foreground = lambda: run._held("primary_action")
+    else:
+        lost_focus = False
+
+        def tap(*args, **kwargs):
+            nonlocal lost_focus
+            lost_focus = True
+            return True
+
+        run.rt.press_key.side_effect = tap
+        run.adapter.foreground = lambda: not lost_focus
+
+    with pytest.raises(beach._Rescan):
+        run._catch(yellow, clawed=clawed)
+    assert len(run._pending_clamps) == 1
+
+    run.adapter.foreground = lambda: True
+    run.rt.capture.return_value = blank
+    run.rt.ocr.side_effect = lambda *, roi, frame: (
+        _toast(toast_text) if frame is blank and roi == beach.CATCH_TOAST_STACK_ROI else []
+    )
+    run.rt.sleep(0.30)
+    with pytest.raises(beach._Rescan):
+        run._frame()
+    assert run.catches == 1 and run.unconfirmed == 0 and not run._pending_clamps
+    assert "结果待确认" not in run._attempt_summary()
+    settled = beach.read_json(run.summary_path)
+    assert settled["attempts"] == settled["catches"] == 1
+    assert settled["unconfirmed"] == settled["pending"] == 0
+
+
+def test_normal_catch_then_confirm_registers_single_pending_clamp(run, blank, yellow):
+    run._pursue(target(1), yellow, prompt=True)
+    assert run.attempts == 1
+    assert len(run._pending_clamps) == 1
+    assert run._pending_clamps[0].number == 1 and run._pending_clamps[0].kind == 1
+    run.rt.sleep(beach._CONFIRM_TIMEOUT)
+    run._frame()
+    assert run.unconfirmed == 1 and run.catches == 0 and not run._pending_clamps
+    assert "结果待确认" not in run._attempt_summary()
+
+
+def test_rescan_in_run_loop_settles_expired_clamp_before_exit(run, yellow, tmp_path):
+    run.summary_path = tmp_path / "summary.json"
+    run._ensure_tongs = Mock(return_value=True)
+    run._level = Mock()
+    calls = 0
+
+    def patrol():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            run._last_approach_target = target(7)
+            run._set("primary_action", True)
+            run.adapter.foreground = lambda: run._held("primary_action")
+            run._catch(yellow, clawed=True)
+        run.adapter.foreground = lambda: True
+        run.rt.sleep(beach._CONFIRM_TIMEOUT)
+        raise TaskStopped("stop")
+
+    run._patrol = patrol
+    with pytest.raises(TaskStopped, match="stop"):
+        run.run()
+    assert calls == 2
+    assert run.attempts == run.unconfirmed == 1 and run.catches == 0 and not run._pending_clamps
+    assert "结果待确认" not in run._attempt_summary()
+    settled = beach.read_json(run.summary_path)
+    assert settled["attempts"] == settled["unconfirmed"] == 1
+    assert settled["catches"] == settled["pending"] == 0

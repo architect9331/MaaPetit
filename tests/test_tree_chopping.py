@@ -335,8 +335,8 @@ class _VirtualTileWorld:
     def click(self, x: int, y: int, post_delay: float = 0.0) -> None:
         del x, y, post_delay
 
-    def ocr(self, roi=None, frame=None):
-        del roi, frame
+    def ocr(self, roi=None, frame=None, anchor="auto"):
+        del roi, frame, anchor
         return []
 
     def find_text(self, keywords, roi=None, frame=None, ignore_case=False):
@@ -2211,7 +2211,7 @@ class TreeChoppingSafetyTests(unittest.TestCase):
         for label in ("拾取雪球", "采摘", "打开", "拾取铃铛", "对话", "拾取"):
             runtime.ocr.return_value = [SimpleNamespace(text=label, box=(875, 430, 60, 30))]
             tc.pickup_on_walk_frame(runtime, adapter, detector, frame)
-            self.assertEqual(adapter.waits, [tc.Exploration.PICKUP_HOLD_SECONDS] if label == "拾取" else [])
+            self.assertEqual(adapter.waits, [tc.HOLD_SECONDS] if label == "拾取" else [])
         self.assertEqual(adapter.released, [("mouse", 3)])
         runtime.capture.assert_not_called()
         runtime.sleep.assert_not_called()

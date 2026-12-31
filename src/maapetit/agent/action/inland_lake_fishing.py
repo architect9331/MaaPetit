@@ -63,7 +63,7 @@ from maapetit.agent.coastal_vision import (
     reacquire_nearby_fish,
     resolve_inland_cast_strategy,
 )
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_audio import KNOCK_SILENCE_SECONDS, KnockGate, KnockMonitor
 from maapetit.agent.fishing_shared import (
@@ -304,8 +304,16 @@ from .inland.settings import (
     CORNER_TAP_PX_PER_S_MIN,
     CORNER_TAP_PX_PER_S_MAX,
     CORNER_TAP_MIN_S,
+    CORNER_TAP_GLIDE_PX,
+    CORNER_MIN_TAP_MAX_PX,
     CORNER_TAP_MAX_S,
     CORNER_ARRIVED_PX,
+    CORNER_OVERSHOOT_BACK_PX,
+    CORNER_OVERSHOOT_SIDE_ARM_BACK_PX,
+    CORNER_BACK_TURN_S,
+    CORNER_BACK_MIN_S,
+    CORNER_BACK_MAX_S,
+    CORNER_MAX_BACK_STEPS,
     CORNER_SETTLE_S,
     CORNER_TAP_FRESH_S,
     CORNER_PAUSE_S,

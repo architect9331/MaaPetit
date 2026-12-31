@@ -4,6 +4,10 @@
 //! task later fails, this module reads bounded log tails for Sentry Logs and packages
 //! only images newly written to `on_error/` as an attachment. It deliberately excludes
 //! configuration, `vision/`, crash dumps, and a standalone manifest.
+//!
+//! Both writers of `on_error/` save the whole game picture: MaaFramework a PNG with nothing
+//! masked, the agent a JPEG with the UID masked. Every picture is masked again on its way out,
+//! whoever wrote it, and one that cannot be is left out.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -125,6 +129,10 @@ pub enum ImageBundleError {
         selected_raw_bytes: u64,
         bundle_bytes: Option<usize>,
     },
+    /// There were pictures, but none that could be masked.
+    NotMaskable {
+        skipped: usize,
+    },
     Io(String),
 }
 
@@ -141,6 +149,10 @@ impl std::fmt::Display for ImageBundleError {
                 bundle_bytes
                     .map(|size| size.to_string())
                     .unwrap_or_else(|| "not-built".to_string())
+            ),
+            Self::NotMaskable { skipped } => write!(
+                formatter,
+                "none of the task screenshots could be masked ({skipped} left out)"
             ),
             Self::Io(message) => formatter.write_str(message),
         }
@@ -420,8 +432,15 @@ pub fn build_image_bundle(
     // commonly makes screenshots slightly larger, while Sentry bills final bytes.
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
+    let mut image_count = 0;
     for entry in &mut selection.images {
-        write_image(&mut archive, entry, options)?;
+        if write_image(&mut archive, entry, options)? {
+            image_count += 1;
+        }
+    }
+    let skipped = selection.images.len() - image_count;
+    if image_count == 0 {
+        return Err(ImageBundleError::NotMaskable { skipped });
     }
 
     let buffer = archive
@@ -438,9 +457,13 @@ pub fn build_image_bundle(
     Ok(ImageBundle {
         buffer,
         filename: format!("mxu-task-failure-{run_id}-{maa_task_id}-screenshots.zip"),
-        image_count: selection.images.len(),
+        image_count,
         selected_raw_bytes,
-        warnings: Vec::new(),
+        warnings: if skipped > 0 {
+            vec![format!("not_maskable_images_skipped:{skipped}")]
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -642,20 +665,20 @@ fn read_log_slice(entry: &mut LogSlice, start: u64, len: u64) -> Result<Vec<u8>,
     Ok(bytes)
 }
 
+/// Returns whether the picture went in: one that cannot be masked stays out.
 fn write_image<W: Write + Seek>(
     archive: &mut ZipWriter<W>,
     entry: &mut ImageEntry,
     options: SimpleFileOptions,
-) -> Result<(), ImageBundleError> {
+) -> Result<bool, ImageBundleError> {
     let mut selected = (&mut entry.source).take(entry.len);
     let mut bytes = Vec::new();
     selected.read_to_end(&mut bytes).map_err(|error| {
         ImageBundleError::Io(format!("read attachment [{}]: {error}", entry.archive_name))
     })?;
-    if entry.archive_name.to_ascii_lowercase().ends_with(".png") {
-        bytes = super::diagnostic_images::sanitize_png(&bytes)
-            .map_err(|error| ImageBundleError::Io(format!("sanitize screenshot: {error}")))?;
-    }
+    let Ok(bytes) = super::diagnostic_images::mask_picture(&bytes) else {
+        return Ok(false);
+    };
     archive
         .start_file(&entry.archive_name, options)
         .map_err(|error| ImageBundleError::Io(format!("start ZIP entry: {error}")))?;
@@ -665,7 +688,7 @@ fn write_image<W: Write + Seek>(
             entry.source_path.display()
         ))
     })?;
-    Ok(())
+    Ok(true)
 }
 
 fn discover_files(root: &Path) -> (Vec<PathBuf>, Vec<String>) {
@@ -838,4 +861,135 @@ fn modified_since(metadata: &std::fs::Metadata, started_at: SystemTime) -> bool 
             .checked_add(MTIME_TOLERANCE)
             .is_some_and(|adjusted| adjusted >= started_at)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageFormat, Rgb, RgbImage};
+    use std::fs;
+
+    struct Folder(PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A 16:9 game between bars above and below, or without any. Its UID is pure red.
+    fn picture(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
+        let mut image = RgbImage::new(width, height);
+        let inner = width * 9 / 16;
+        let top = (height - inner) / 2;
+        for y in top..top + inner {
+            for x in 0..width {
+                image.put_pixel(x, y, Rgb([70, 140, 90]));
+            }
+        }
+        for y in top + inner - 12..top + inner - 4 {
+            for x in width - 120..width - 36 {
+                image.put_pixel(x, y, Rgb([255, 0, 0]));
+            }
+        }
+        let mut bytes = Cursor::new(Vec::new());
+        image.write_to(&mut bytes, format).unwrap();
+        bytes.into_inner()
+    }
+
+    /// What a task that failed after writing `files` to `on_error/` would send.
+    fn sent(
+        folder: &str,
+        files: &[(&str, Vec<u8>)],
+    ) -> Result<(ImageBundle, BTreeMap<String, Vec<u8>>), ImageBundleError> {
+        let root = std::env::temp_dir().join(format!("{folder}-{}", std::process::id()));
+        fs::create_dir_all(root.join("on_error")).unwrap();
+        let _cleanup = Folder(root.clone());
+        let start = capture_task_start(&root);
+        for (name, bytes) in files {
+            fs::write(root.join("on_error").join(name), bytes).unwrap();
+        }
+        let bundle = build_image_bundle(capture_task_end(start), "run", 1)?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(&bundle.buffer)).unwrap();
+        let mut entries = BTreeMap::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            entries.insert(entry.name().to_string(), bytes);
+        }
+        Ok((bundle, entries))
+    }
+
+    #[test]
+    fn only_pictures_that_are_masked_are_sent() {
+        // MaaFramework names its pictures like the first one, the agent like the second.
+        let (native, own) = (
+            "2026.12.28-10.41.45.363_Node.png",
+            "20261228-104145-000000-failed-0a1b2c3d.jpg",
+        );
+        let (bundle, entries) = sent(
+            "masked-bundle",
+            &[
+                (native, picture(1152, 720, ImageFormat::Png)),
+                (own, picture(1280, 720, ImageFormat::Jpeg)),
+                (
+                    "of-unknown-origin.jpeg",
+                    picture(1152, 720, ImageFormat::Jpeg),
+                ),
+                ("crop.png", picture(320, 180, ImageFormat::Png)),
+                (
+                    "cut-short.jpg",
+                    picture(1280, 720, ImageFormat::Jpeg)[..200].to_vec(),
+                ),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            entries.keys().collect::<Vec<_>>(),
+            [
+                &format!("on_error/{native}"),
+                &format!("on_error/{own}"),
+                "on_error/of-unknown-origin.jpeg"
+            ]
+        );
+        assert_eq!(bundle.image_count, 3);
+        assert_eq!(bundle.warnings, ["not_maskable_images_skipped:2"]);
+        for (name, bytes) in &entries {
+            let image = image::load_from_memory(bytes).unwrap().into_rgb8();
+            assert!(
+                image
+                    .pixels()
+                    .all(|pixel| pixel[0] <= pixel[1].saturating_add(100)),
+                "{name}"
+            );
+            let [red, green, blue] = image.get_pixel(640, 360).0;
+            assert!(
+                red.abs_diff(70) < 6 && green.abs_diff(140) < 6 && blue.abs_diff(90) < 6,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_is_sent_when_no_picture_can_be_masked() {
+        let error = sent(
+            "unmaskable-bundle",
+            &[
+                ("crop.png", picture(320, 180, ImageFormat::Png)),
+                ("text.jpg", b"not a picture".to_vec()),
+            ],
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            ImageBundleError::NotMaskable { skipped: 2 }
+        ));
+        let (bundle, _) = sent(
+            "clean-bundle",
+            &[("whole.png", picture(1280, 720, ImageFormat::Png))],
+        )
+        .unwrap();
+        assert!(bundle.warnings.is_empty());
+    }
 }

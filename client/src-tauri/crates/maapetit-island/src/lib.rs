@@ -14,6 +14,20 @@ pub use renderer::*;
 #[cfg(windows)]
 pub mod window;
 
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssistStatus {
+    Enabled,
+    Disabled,
+    Paused,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct ResidentAssist {
+    pub status: AssistStatus,
+    pub text: String,
+}
+
 #[derive(Clone, PartialEq, Deserialize, Default)]
 pub struct Capsule {
     #[serde(skip)]
@@ -37,6 +51,8 @@ pub struct Capsule {
     pub values: [String; 4],
     pub status: String,
     pub detail: String,
+    #[serde(skip)]
+    pub resident_assist: Option<ResidentAssist>,
     pub progress: f32,
     #[serde(default)]
     pub shimmer: f32,
@@ -102,6 +118,7 @@ pub struct VersionCard {
 #[serde(default)]
 pub struct StrategyPanel {
     pub scopes: Vec<String>,
+    pub scope_ids: Vec<u32>,
     pub scope: usize,
     pub views: Vec<String>,
     pub view: usize,
@@ -158,6 +175,8 @@ pub struct SpeciesPanel {
     pub summary: String,
     pub filters: [String; 4],
     pub counts: [u64; 4],
+    pub total_catches: u64,
+    pub radiant_total: u64,
     pub gold_total: u64,
     pub purple_total: u64,
     pub filter: u8,
@@ -199,6 +218,14 @@ pub struct Drawer {
 }
 
 impl Capsule {
+    pub fn assist_height(&self) -> u32 {
+        if self.resident_assist.is_some() {
+            20
+        } else {
+            0
+        }
+    }
+
     pub fn compact(&self) -> bool {
         self.show_dot && self.width == self.height
     }
@@ -222,6 +249,7 @@ impl Capsule {
                     &self.status,
                     &self.detail,
                 ])
+                .chain(self.resident_assist.iter().map(|assist| &assist.text))
                 .all(|s| s.len() <= 1024)
     }
 }
@@ -294,6 +322,7 @@ mod tests {
             values: ["0条", "—/时", "—/时", "—"].map(String::from),
             status: "待机中".into(),
             detail: "开始自动钓鱼后将实时展示抛竿、瞄准、收线与巡逻状态".into(),
+            resident_assist: None,
             progress: 0.0,
             shimmer: 0.0,
             accent: 0x94a3b8,
@@ -415,6 +444,8 @@ mod tests {
                 summary: "合计 33条 · ≈6,420".into(),
                 filters: ["全部".into(), "金".into(), "紫".into(), "焕彩".into()],
                 counts: [1, 3, 9, 20],
+                total_catches: 33,
+                radiant_total: 1,
                 gold_total: 4,
                 purple_total: 9,
                 filter: 0,

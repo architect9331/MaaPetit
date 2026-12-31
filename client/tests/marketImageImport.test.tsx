@@ -4,14 +4,14 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(),
+  marketImageOcr: vi.fn(),
   onDragDrop: vi.fn(),
   readDrop: vi.fn(),
   toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() },
   parse: vi.fn(),
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
+vi.mock('@/services/marketImageOcr', () => ({ marketImageOcr: mocks.marketImageOcr }));
 vi.mock('@tauri-apps/api/webview', () => ({
   getCurrentWebview: () => ({ onDragDropEvent: mocks.onDragDrop }),
 }));
@@ -19,8 +19,8 @@ vi.mock('@/utils/tileArtDesktop', () => ({ readDrop: mocks.readDrop }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => true }));
 vi.mock('sonner', () => ({ toast: mocks.toast }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('@/components/aggregator/aggregatorUtils', () => ({ openExternalUrl: vi.fn() }));
-vi.mock('@/components/aggregator/AggregatorDialog', () => ({ buttonClass: 'mp-btn' }));
+vi.mock('@/utils/externalUrl', () => ({ openExternalUrl: vi.fn() }));
+vi.mock('@/features/aggregator/AggregatorDialog', () => ({ buttonClass: 'mp-btn' }));
 vi.mock('@/services/marketImageParse', async importOriginal => {
   const actual = await importOriginal<typeof import('@/services/marketImageParse')>();
   return {
@@ -31,7 +31,7 @@ vi.mock('@/services/marketImageParse', async importOriginal => {
   };
 });
 
-import { MarketImageImport } from '@/components/aggregator/MarketImageImport';
+import { MarketImageImport } from '@/features/aggregator/MarketImageImport';
 
 const goodPayload = {
   source: 'hyg_wet_market', version: 1, captured_at: 0, region: 'prod_gf_cn', timezone: 8,
@@ -91,7 +91,7 @@ describe('MarketImageImport 生命周期', () => {
 
   it('StrictMode 双挂载后首次扫描可正常回填', async () => {
     const onNames = vi.fn();
-    mocks.invoke.mockResolvedValue({ width: 1500, height: 1000, boxes: [], slots: [] });
+    mocks.marketImageOcr.mockResolvedValue({ width: 1500, height: 1000, boxes: [], slots: [] });
     mocks.parse.mockReturnValue({ payload: goodPayload, issues: [] });
     const strictRoot = createRoot(host);
     await act(async () => {
@@ -113,7 +113,7 @@ describe('MarketImageImport 生命周期', () => {
   it('卸载后在途结果丢弃且不回填', async () => {
     const onNames = vi.fn();
     const gate = deferred<{ width: number; height: number; boxes: never[]; slots: never[] }>();
-    mocks.invoke.mockReturnValue(gate.promise);
+    mocks.marketImageOcr.mockReturnValue(gate.promise);
     mocks.parse.mockReturnValue({ payload: goodPayload, issues: [] });
     render(0, onNames);
     let pasted = false;
@@ -137,7 +137,7 @@ describe('MarketImageImport 生命周期', () => {
     const onBusyChange = vi.fn();
     const dropGate = deferred<File>();
     mocks.readDrop.mockReturnValue(dropGate.promise);
-    mocks.invoke.mockResolvedValue({ width: 1500, height: 1000, boxes: [], slots: [] });
+    mocks.marketImageOcr.mockResolvedValue({ width: 1500, height: 1000, boxes: [], slots: [] });
     mocks.parse.mockReturnValue({ payload: goodPayload, issues: [] });
     render(0, onNames, onBusyChange);
     await act(async () => {}); // 冲刷 effect 里的动态 import，拿到 dropHandler

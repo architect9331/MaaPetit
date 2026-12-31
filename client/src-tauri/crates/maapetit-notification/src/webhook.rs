@@ -406,6 +406,8 @@ mod tests {
             format!("http://{addr}/notify"),
             "http://127.0.0.1:1/notify".to_string(),
             "http://[::1]:1/notify".to_string(),
+            "http://100.64.0.1/notify".to_string(),
+            "http://[::ffff:100.64.0.1]/notify".to_string(),
             "http://10.1.2.3/notify".to_string(),
             "http://172.16.0.1/notify".to_string(),
             "http://192.168.1.1/notify".to_string(),

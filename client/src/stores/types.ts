@@ -1,3 +1,4 @@
+import type { PageView } from '@/components/shell/pages';
 import type { ChannelDeliveryResult } from '@/notifications/delivery';
 import type {
   ProjectInterface,
@@ -12,13 +13,11 @@ import type {
   WindowPosition,
   UpdateChannel,
   GameServer,
-  MirrorChyanSettings,
   ProxySettings,
   RecentlyClosedInstance,
   HotkeySettings,
   ExternalNotificationConfig,
   ExternalNotificationDeliverySettings,
-  ExternalNotificationSettings,
   FishingOverlaySettings,
   WindowPinSettings,
   DebugOverlaySettings,
@@ -31,7 +30,8 @@ import type {
   GamescopeInstance,
 } from '@/types/maa';
 import type { AccentColor, CustomAccent } from '@/themes';
-import type { CredentialStatus } from '@/services/credentialService';
+import type { CredentialStatus } from './credentials';
+import type { Settings } from './settings';
 import type { LockedSecretEntry, SecretLockStatus } from '@/utils/lockedSecrets';
 
 /** 单个任务的运行状态 */
@@ -61,31 +61,6 @@ export interface LogEntry {
   /** 可选的富文本 HTML 内容（用于 focus 消息） */
   html?: string;
 }
-
-export type Theme = 'light' | 'dark' | 'system';
-export type Language = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
-/** 当前可用根页面。运行期用于校验「页面记忆」中保存的页面是否仍然存在。 */
-export const PAGE_VIEWS = [
-  'main',
-  'settings',
-  'statistics',
-  'aggregator',
-  'tileArt',
-  'crop',
-  'flower',
-  'cooking',
-  'neighbor',
-  'creature',
-  'furniture',
-  'clothing',
-  'starsea',
-  'assist',
-  'minigames',
-  'album',
-  'music',
-] as const;
-
-export type PageView = (typeof PAGE_VIEWS)[number];
 
 // 定时执行状态信息
 export interface ScheduleExecutionInfo {
@@ -186,7 +161,21 @@ export interface DeliveryHistory {
   latest: { at: number; source: DeliverySource; results: ChannelDeliveryResult[] } | null;
 }
 
-export interface AppState {
+/** 改这几个设置的函数不叫它们的名字，例如 `setBackgroundEffects` 一次改两个 */
+type ChangedByAnotherName = keyof Pick<
+  Settings,
+  'backgroundOpacity' | 'backgroundBlur' | 'logRetentionConfigured' | 'preflightAcks' | 'autoStartRemovedInstanceName' | 'explorationSettings' | 'mirrorChyanSettings'
+>;
+/** 改了就行、别的什么都不用做的设置：下面没有给它写专门的函数，也就是没有哪个叫 `set`、`update` 或 `toggle` 加上它的名字 */
+type PlainSetting = Exclude<
+  { [Name in keyof Settings]-?: Extract<keyof AppState, `${'set' | 'update' | 'toggle'}${Capitalize<Name>}${string}`> extends never ? Name : never }[keyof Settings],
+  ChangedByAnotherName
+>;
+
+export interface AppState extends Settings {
+  /** 改一个设置，什么别的都不用做时用它。改了还要通知主机、换主题之类的，下面各有专门的函数，这里不收 */
+  changeSetting: <Name extends PlainSetting>(name: Name, value: Settings[Name]) => void;
+
   // 配置持久化保护（防止启动早期空状态覆盖用户配置）
   configPersistenceReady: boolean;
   setConfigPersistenceReady: (ready: boolean) => void;
@@ -200,42 +189,15 @@ export interface AppState {
   resetLockedConfigSecrets: () => Promise<boolean>;
 
   // 主题和语言
-  theme: Theme;
-  accentColor: AccentColor;
-  language: Language;
-  backgroundImage?: string;
-  backgroundOpacity: number;
-  winterSnowEnabled: boolean;
-  backgroundBlur: number;
-  /** 删除等危险操作是否需要二次确认 */
-  confirmBeforeDelete: boolean;
-  /** 界面轻动效；系统的减少动态效果设置始终优先 */
-  interfaceMotionEnabled: boolean;
   setInterfaceMotionEnabled: (enabled: boolean) => void;
-  /** 社区市场（聚合站）数据源 */
-  gameServer: GameServer;
   setGameServer: (server: GameServer) => void;
-  /** 每个实例最多保留的日志条数（超出自动丢弃最旧的） */
-  maxLogsPerInstance: number;
-  autoClearLogsOnLaunch: boolean;
-  logRetentionDays: number;
-  logRetentionConfigured: boolean;
-  lastLogCleanupAt: number;
-  lastCacheCleanupAt: number;
-  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
-  helpImproveSoftware: boolean;
-  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
-  helpImproveUsageTelemetry: boolean;
-  /** 是否开启视觉场景采样上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
-  helpImproveCoastalSamples: boolean;
   customAccents: CustomAccent[];
-  setTheme: (theme: Theme) => void;
+  setTheme: (theme: Settings['theme']) => void;
   setAccentColor: (accent: AccentColor) => void;
-  setLanguage: (lang: Language) => void;
+  setLanguage: (lang: Settings['language']) => void;
   setBackgroundImage: (path?: string) => void;
   setBackgroundEffects: (opacity: number, blur: number) => void;
   setWinterSnowEnabled: (enabled: boolean) => void;
-  setConfirmBeforeDelete: (enabled: boolean) => void;
   setMaxLogsPerInstance: (value: number) => void;
   setAutoClearLogsOnLaunch: (enabled: boolean) => void;
   setLogRetentionDays: (days: number) => void;
@@ -457,34 +419,26 @@ export interface AppState {
   ) => void;
 
   // 右侧面板折叠状态
-  sidePanelExpanded: boolean;
   toggleSidePanelExpanded: () => void;
 
   // 右侧面板宽度和折叠状态
-  rightPanelWidth: number;
-  rightPanelCollapsed: boolean;
   setRightPanelWidth: (width: number) => void;
   setRightPanelCollapsed: (collapsed: boolean) => void;
 
   // 添加任务面板高度
-  addTaskPanelHeight: number;
   setAddTaskPanelHeight: (height: number) => void;
 
   // 卡片展开状态
-  connectionPanelExpanded: boolean;
   setConnectionPanelExpanded: (expanded: boolean) => void;
 
   // 窗口大小
-  windowSize: WindowSize;
   setWindowSize: (size: WindowSize) => void;
 
   // 窗口位置
-  windowPosition: WindowPosition | undefined;
   setWindowPosition: (position: WindowPosition | undefined) => void;
 
   // MirrorChyan 更新设置
   // 完整 CDK / PAT 只存在于操作系统凭据库，前端仅保留非敏感元数据。
-  mirrorChyanSettings: MirrorChyanSettings;
   /** 最近一次凭据状态查询结果（含存储可用性、末四位等） */
   credentialStatus: CredentialStatus | null;
   refreshCredentialStatus: () => Promise<void>;
@@ -499,56 +453,35 @@ export interface AppState {
   setMirrorChyanCustomMirrorsOnly: (only: boolean) => void;
 
   // 代理设置
-  proxySettings: ProxySettings | undefined;
   setProxySettings: (settings: ProxySettings | undefined) => void;
 
   // 快捷键设置
-  hotkeys: HotkeySettings;
   setHotkeys: (hotkeys: HotkeySettings) => void;
 
   // 独立透明悬浮小地图配置
-  minimapSettings: import('../windows/minimapTypes').MinimapSettings;
-  updateMinimapSettings: (patch: Partial<import('../windows/minimapTypes').MinimapSettings>) => void;
+  updateMinimapSettings: (patch: Partial<import('@/types/minimap').MinimapSettings>) => void;
 
   // 全局快捷键注册失败信息（不落盘，仅本次运行）
   globalHotkeyError: GlobalHotkeyError | null;
   setGlobalHotkeyError: (err: GlobalHotkeyError | null) => void;
 
-  // 任务选项预览显示设置
-  showOptionPreview: boolean;
-  setShowOptionPreview: (show: boolean) => void;
-
   // Welcome 弹窗显示记录
-  welcomeShownHash: string;
   setWelcomeShownHash: (hash: string) => void;
 
   // 开发模式
-  devMode: boolean;
   setDevMode: (devMode: boolean) => void;
 
   // 独立调试信息悬浮窗
-  debugOverlay: DebugOverlaySettings;
   setDebugOverlay: (patch: Partial<DebugOverlaySettings>) => void;
 
-  // 通信兼容模式
-  tcpCompatMode: boolean;
-  explorationEnabled: boolean;
+  // 常驻辅助
   setExplorationEnabledPreference: (enabled: boolean) => void;
-  explorationSettings: import('@/types/exploration').ExplorationSettings;
   setExplorationFeature: (key: import('@/types/exploration').ExplorationFeature | 'starOrderMuted', enabled: boolean) => void;
   setStarOrderOptions: (value: import('@/types/exploration').StarOrderOptions) => void;
-  setTcpCompatMode: (enabled: boolean) => void;
 
-  /** Web 服务器是否启用（默认 true，重启生效） */
-  webServerEnabled: boolean;
+  // Web 服务器
   setWebServerEnabled: (enabled: boolean) => void;
-
-  /** Web UI 允许局域网访问（绑定 0.0.0.0，重启生效） */
-  allowLanAccess: boolean;
   setAllowLanAccess: (enabled: boolean) => void;
-
-  /** Web 服务器监听端口（默认 12701，重启生效） */
-  webServerPort: number;
   setWebServerPort: (port: number) => void;
 
   /** 后端真实 OS（运行时从后端获取，'' = 未知；用于控制器平台过滤、更新资产匹配等，不持久化） */
@@ -557,25 +490,16 @@ export interface AppState {
   setBackendOS: (os: string, arch: string) => void;
 
   // 托盘设置
-  minimizeToTray: boolean;
   setMinimizeToTray: (enabled: boolean) => void;
 
-  // 没有任务时断开游戏窗口（一直捕获画面会让游戏在显示鼠标的界面掉帧），开始任务时再连接
-  releaseWindowWhenIdle: boolean;
-  setReleaseWindowWhenIdle: (enabled: boolean) => void;
-
-  // 多账号统计隔离（默认开启；关闭后钓鱼与收获统计统一记录到默认记录，不再识别 UID）
-  multiAccountStats: boolean;
+  // 多账号统计隔离
   setMultiAccountStats: (enabled: boolean) => void;
 
-  // Windows HDR 画面兼容设置（自动 / 强制 FP16 / 关闭 + 50-150% 亮度补偿）
-  hdrCaptureMode: 'auto' | 'force' | 'off';
-  hdrBrightness: number;
+  // Windows HDR 画面兼容设置
   setHdrCaptureMode: (mode: 'auto' | 'force' | 'off') => void;
   setHdrBrightness: (brightness: number) => void;
 
-  // 钓鱼数据悬浮窗设置（屏幕半透明 HUD）
-  fishingOverlay: FishingOverlaySettings;
+  // 钓鱼数据悬浮窗
   fishingOverlayPreview: boolean;
   fishingOverlayPreviewResetNonce: number;
   setFishingOverlay: (patch: Partial<FishingOverlaySettings>) => void;
@@ -584,7 +508,6 @@ export interface AppState {
   resetFishingOverlayPosition: () => void;
 
   // 主窗口置顶（Pin）与置顶态透明度
-  windowPin: WindowPinSettings;
   setWindowPin: (patch: Partial<WindowPinSettings>) => void;
 
   // 是否为开机自启动模式（无人值守，跳过阻塞式弹窗）
@@ -592,28 +515,19 @@ export interface AppState {
   setIsAutoStartMode: (mode: boolean) => void;
 
   // 启动后自动执行的实例 ID
-  autoStartInstanceId: string | undefined;
   setAutoStartInstanceId: (id: string | undefined) => void;
 
-  // 被删除的自动执行实例名称（用于提示用户）
-  autoStartRemovedInstanceName: string | undefined;
-
   // 手动启动时是否也自动执行
-  autoRunOnLaunch: boolean;
   setAutoRunOnLaunch: (enabled: boolean) => void;
 
   // 新用户引导
-  onboardingCompleted: boolean;
   setOnboardingCompleted: (completed: boolean) => void;
 
   // 首次设置与运行前检查
-  setupVersion: number;
   setSetupVersion: (version: number) => void;
-  preflightAcks: string[];
   acknowledgePreflight: (id: string) => void;
 
   // 外部通知（多渠道 + 投递条件）
-  externalNotification: ExternalNotificationSettings;
   setExternalNotificationDelivery: (patch: Partial<ExternalNotificationDeliverySettings>) => void;
   addExternalNotificationConfig: (config: ExternalNotificationConfig) => boolean;
   updateExternalNotificationConfig: (id: string, config: ExternalNotificationConfig) => void;
@@ -622,9 +536,6 @@ export interface AppState {
   notificationDeliveryHistory: DeliveryHistory;
   beginNotificationDispatch: (targets: readonly Pick<ChannelDeliveryResult, 'id' | 'type'>[], source: DeliverySource) => number;
   finishNotificationDispatch: (generation: number, results: ChannelDeliveryResult[], source: DeliverySource) => void;
-
-  /** 前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改） */
-  preActionConnectDelaySec: number;
 
   // 更新检查状态
   updateInfo: UpdateInfo | null;

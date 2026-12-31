@@ -5,8 +5,8 @@
  * semantics; the data source is now the parsed result of an uploaded market
  * share picture instead of a clipboard JSON string.
  */
-import { CROP_PRICE_RANGES, isValidCropPrice } from '@/market/listingRules';
-import { splitShopItemNames } from '@/services/aggregatorService';
+import { CROP_PRICE_RANGES, isValidCropPrice } from '@/catalog/listing';
+import { splitShopItemNames } from '@/utils/shopItemNames';
 
 export const MARKET_IMPORT_SOURCE = 'hyg_wet_market';
 export const MARKET_IMPORT_VERSION = 1;

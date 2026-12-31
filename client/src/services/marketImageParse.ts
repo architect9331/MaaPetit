@@ -13,9 +13,10 @@ import {
   parseMarketImportPayload,
   type MarketImportPayload,
 } from './marketImport';
-import { CROP_PRICE_RANGES, isValidStarCode, normalizeStarCode } from '@/market/listingRules';
+import { CROP_PRICE_RANGES } from '@/catalog/listing';
+import { isValidStarCode, normalizeStarCode } from '@/catalog/starCode';
 // isValidGameUid is the publish-side single source for UID shape (exactly 9 digits).
-import { isValidGameUid } from '@/services/aggregatorService';
+import { isValidGameUid } from '@/utils/uid';
 
 export interface OcrBoxDto {
   text: string;

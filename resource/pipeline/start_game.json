@@ -58,7 +58,7 @@
     "any_of": [
       "MaaPetit_StartGame_Enter", "MaaPetit_StartGame_Login",
       "MaaPetit_StartGame_Loading",
-      "MaaPetit_MainDetected", "MaaPetit_RewardLayer", "MaaPetit_StartGame_RestartConfirm"
+      "MaaPetit_RewardLayer", "MaaPetit_StartGame_RestartConfirm"
     ],
     "action": "DoNothing"
   },

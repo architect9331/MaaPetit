@@ -4,7 +4,7 @@ import {
   getEffectivePortDisplay,
   resolvePortInputCommit,
   type WebServerInfo,
-} from '@/components/settings/WebServerSection';
+} from '@/features/settings/WebServerSection';
 
 const info: WebServerInfo = {
   running: true,

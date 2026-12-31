@@ -8,8 +8,8 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 
 | 文件路径 | 节点数 | 关键节点示例 | 职责说明 |
 | --- | --- | --- | --- |
-| `resource/pipeline/common.json` | 24 | `MaaPetit_ClaimMail`, `MaaPetit_CoastalFishing`, `MaaPetit_CoastalPatrolTest`, `MaaPetit_AutoCook`, `MaaPetit_Daily_Message`, `MaaPetit_UITemplate` | 全部日常、钓鱼、做菜、关闭游戏与开发调试任务的 `entry` 入口节点，外加通用消息回传、全屏 OCR 与主界面/奖励层检测节点 |
-| `resource/pipeline/exploration.json` | 18 | `MaaPetit_Exploration`, `MaaPetit_Assist_Dialogue`, `MaaPetit_Assist_DialogueChoice`, `MaaPetit_Assist_Pickup`, `MaaPetit_Assist_PickupFilter` | 常驻辅助主循环入口节点，以及辅助开关、过滤参数与节奏挑战识别方式的载体节点 |
+| `resource/pipeline/common.json` | 24 | `MaaPetit_ClaimMail`, `MaaPetit_CoastalFishing`, `MaaPetit_CoastalPatrolTest`, `MaaPetit_AutoCook`, `MaaPetit_Daily_Message`, `MaaPetit_UITemplate` | 全部日常、钓鱼、做菜、关闭游戏与开发调试任务的 `entry` 入口节点，外加通用消息回传、全屏 OCR 与奖励层检测节点 |
+| `resource/pipeline/exploration.json` | 20 | `MaaPetit_Exploration`, `MaaPetit_Assist_Dialogue`, `MaaPetit_Assist_DialogueChoice`, `MaaPetit_Assist_Pickup`, `MaaPetit_Assist_PickupFilter` | 常驻辅助主循环入口节点，以及辅助开关、过滤参数、节奏挑战识别方式与自由按键试按的载体节点 |
 | `resource/pipeline/start_game.json` | 14 | `MaaPetit_StartGame`, `MaaPetit_StartGame_Enter`, `MaaPetit_StartGame_UpdateConfirm`, `MaaPetit_StartGame_Login` | 预任务启动器拉起、热更新弹窗确认（`And` / `Or` 组合识别）、登录点击与主界面就绪检测 |
 | `resource/pipeline/game_keys.json` | 7 | `MaaPetit_Key_Phone`, `MaaPetit_Key_Map`, `MaaPetit_Key_Backpack`, `MaaPetit_Key_Menu`, `MaaPetit_Key_Interact`, `MaaPetit_Key_Jump`, `MaaPetit_Key_Skip` | 逻辑按键动作节点，默认绑定 `PressConfiguredKeyAction`，接收全局键位选项的覆盖参数 |
 | `resource/pipeline/runtime_options.json` | 3 | `MaaPetit_FocusLost`, `MaaPetit_DisplayProfile`, `MaaPetit_MouseMotion` | 窗口失焦行为、画面比例配置与鼠标/镜头移动风格载体节点，由 `agent/task_control.py`、`agent/game_view.py` 和 `agent/navigation/controller.py` 在运行期读取 |
@@ -55,12 +55,14 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `maapetit.auto_navigate` | `agent/action/claim_tasks.py:1449` | `False` | `MaaPetit_AutoNavigate` | 基于地图信标追踪与 3D 视角伺服，自动跑向星空街市传送口或指定友邻 |
 | `maapetit.coastal_fishing` | `agent/action/coastal_fishing.py:302` | `False` | `MaaPetit_CoastalFishing`, `MaaPetit_CoastalPatrolTest` | 海岸巡逻钓鱼：水岸分割沿线奔跑、礁石尽头平滑掉头、`M` 图内陆定位返海与品质筛选（支持 `patrol_only: true` 纯巡逻测试） |
 | `maapetit.bazaar_bridge_fishing` | `agent/action/bazaar_bridge_fishing.py:120` | `False` | `MaaPetit_BazaarBridgeFishing` | 星空街市 H 形双桥面巡回寻鱼、多人抢鱼回避与连续垂钓 |
-| `maapetit.auto_cook` | `agent/action/cooking.py` | `False` | — | 旧版自动做菜，没有节点在用，稳定一段时间后删除：灶台连续烹饪，内置槽位双帧品质范围校验（蓝色/紫色/金色及以下）与高品质食材确认弹窗自动取消/确认 |
-| `maapetit.next.cooking_inventory_scan` | `agent/next/wiring/cooking_inventory_scan.py` | `False` | `MaaPetit_CookingInventoryScanNext` | 重构版实验任务：切换到自由烹饪的「全部」，逐屏读取食材种类、星级和数量，写入账号料理记录；图标认不出的格子点开读名字后从托盘取出，不用掉食材、不做菜 |
-| `maapetit.next.cooking_recipe_scan` | `agent/next/wiring/cooking_recipe_scan.py` | `False` | `MaaPetit_CookingRecipeScanNext` | 重构版实验任务：依次打开菜谱列表四个分类，按卡片图案认菜（先点开一张核对），读取熟练度，写入账号料理记录；不做菜 |
-| `maapetit.next.auto_cook` | `agent/next/wiring/cooking_auto_cook.py` | `False` | `MaaPetit_AutoCook` | 自动做菜：做当前选中的菜或按菜谱清单逐道制作，按份数自动分轮，也可以按轮数限定，可为槽位指定食材，开火前检查食材品质范围 |
-| `maapetit.next.album_scan` | `agent/next/wiring/album_scan.py` | `False` | `MaaPetit_AlbumScanNext` | 客户端「同步万象收藏」使用：从万象收藏首页逐栏翻阅生物、植物、菜肴、家具和服饰，读出已收集物品的名字，写入 `cache/album-sync.json`；只查看和翻页 |
-| `maapetit.next.bag_scan` | `agent/next/wiring/bag_scan.py` | `False` | `MaaPetit_BagScanNext` | 客户端「扫描背包」使用：打开背包，从头到尾翻阅家具页和服装页，用图标资源包（可选）或客户端下载过的图标、之前扫描存下的图片和排列顺序认出物品，剩下的点开从说明里读名字，再读右下角的数量，写入 `cache/bag-scan.json`；只查看、翻页和点开说明 |
+| `maapetit.next.cooking_inventory_scan` | `agent/cooking/wiring/inventory_scan.py` | `False` | `MaaPetit_CookingInventoryScanNext` | 重构版实验任务：切换到自由烹饪的「全部」，逐屏读取食材种类、星级和数量，写入 `cache/inventory-scan.json`，任务结束后由客户端存进账号料理记录；图标认不出的格子点开读名字后从托盘取出，不用掉食材、不做菜 |
+| `maapetit.next.cooking_recipe_scan` | `agent/cooking/wiring/recipe_scan.py` | `False` | `MaaPetit_CookingRecipeScanNext` | 重构版实验任务：依次打开菜谱列表四个分类，按卡片图案认菜（先点开一张核对），读取熟练度，写入 `cache/recipe-scan.json`，任务结束后由客户端存进账号料理记录；不做菜 |
+| `maapetit.next.auto_cook` | `agent/cooking/wiring/auto_cook.py` | `False` | `MaaPetit_AutoCook` | 自动做菜：做当前选中的菜或按菜谱清单逐道制作，按份数自动分轮，也可以按轮数限定，可为槽位指定食材，开火前检查食材品质范围 |
+| `maapetit.next.value_cook` | `agent/cooking/wiring/value_cook.py` | `False` | `MaaPetit_ValueCook` | 性价比做饭：读出当前选中的「完美」菜能用的食材，先做售价四舍五入后多卖最多的搭配，食材用完换下一种；可以只写方案不做菜 |
+| `maapetit.next.album_scan` | `agent/album/wiring/album_scan.py` | `False` | `MaaPetit_AlbumScanNext` | 客户端「同步万象收藏」使用：从万象收藏首页逐栏翻阅生物、植物、菜肴、家具和服饰，读出已收集物品的名字，写入 `cache/album-sync.json`；只查看和翻页 |
+| `maapetit.next.bag_scan` | `agent/backpack/wiring/backpack_scan.py` | `False` | `MaaPetit_BagScanNext` | 客户端「扫描背包」使用：打开背包，从头到尾翻阅选中的页签（`tabs`：`consumables`、`planting`、`creatures`、`clothing`、`furniture`、`others`），用图标资源包（可选）或客户端下载过的图标、之前扫描存下的图片认出物品，家具和服装还参照排列顺序，剩下的点开从说明里读名字，再读右下角的数量和生物的星级，写入 `cache/bag-scan.json`；只查看、翻页和点开说明 |
+| `maapetit.neighbor_scan` | `agent/neighbors/wiring/neighbor_scan.py` | `False` | `MaaPetit_NeighborScan` | 扫描友邻喜好：打开星湾的「资料」，从第一位友邻到最后一位，读出「喜爱」「好感」「反感」里哪些已经解锁，写入 `cache/neighbor-scan.json`；认不准的不写，只查看，不送礼 |
+| `maapetit.craft_queue` | `agent/crafting/wiring/craft_queue.py` | `False` | `MaaPetit_CraftQueue` | 客户端家具页「自动制作」使用：玩家先打开手工图桌的家具列表，任务按 `queue`（每项 `id`、`name`、`count`）从上往下做，按名字找到家具，用减号和加号调数量，点「确认制作」并核对结果页，进度写入 `cache/craft-queue.json`，连同列表里看到做过的（`crafted`）和背包里有的（`carried`）家具名；材料不够时能做几件做几件，没看到结果就停下 |
 | `maapetit.exploration` | `agent/action/exploration.py:9` | `False` | `MaaPetit_Exploration` | 手操探索期间的常驻后台轮询入口，按开关调度 11 项轻量辅助 |
 | `maapetit.feature_settings` | `agent/action/daily_config.py:19` | `False` | `MaaPetit_FocusLost`, `MaaPetit_Assist_*` | 静态遥测豁免的配置载体动作，供运行时查询 `pipeline_override` 参数 |
 | `maapetit.daily_module` | `agent/action/daily_tasks.py:116` | `False` | `MaaPetit_CropMarket`, `MaaPetit_GalacticBazaar` | 单独运行 `MODULE_REGISTRY` 中的指定开发中日常子模块 |

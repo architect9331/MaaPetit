@@ -79,7 +79,8 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
                         if (15..375).contains(&x) && !s.scopes.is_empty() {
                             let width = (360 / s.scopes.len() as i32).min(96);
                             if width > 0 && (x - 15) / width < s.scopes.len() as i32 {
-                                return Action::StrategyScope(((x - 15) / width) as u32);
+                                let slot = ((x - 15) / width) as usize;
+                                return Action::StrategyScope(s.scope_ids.get(slot).copied().unwrap_or(slot as u32));
                             }
                         }
                     }
@@ -156,10 +157,10 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
                     };
                 }
                 if drawer.controls[0].1 {
-                    if (40..68).contains(&row) && x >= 134 {
-                        return Action::Series(((x - 134) / 84).min(3) as u8);
+                    if (49..66).contains(&row) && (134..470).contains(&x) && (x - 134) % 84 < 79 {
+                        return Action::Series(((x - 134) / 84) as u8);
                     }
-                    if (68..191).contains(&row) {
+                    if (36..191).contains(&row) {
                         return Action::Ignore;
                     }
                 }
@@ -246,6 +247,9 @@ mod tests {
         assert_eq!(hit(&frame, 200, 235), Action::Ignore);
         // Legend toggle still works on row = 50
         assert_eq!(hit(&frame, 150, 165), Action::Series(0));
+        assert_eq!(hit(&frame, 60, 170), Action::Ignore);
+        assert_eq!(hit(&frame, 215, 170), Action::Ignore);
+        assert_eq!(hit(&frame, 469, 170), Action::Ignore);
         // Species filter pill still works on row = 205
         assert_eq!(hit(&frame, 240, 320), Action::SpeciesFilter(0));
     }

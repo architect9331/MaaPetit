@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { fetchSellers } from '@/components/aggregator/shopSellers';
-import { sortClientItems } from '@/components/aggregator/aggregatorUtils';
-import { fetchAggregatedPages } from '@/market/listingPages';
+import { fetchSellers } from '@/services/shopSellersService';
+import { sortClientItems } from '@/catalog/listingSearch';
+import { fetchAggregatedPages } from '@/services/aggregatorPages';
 
-vi.mock('@/market/listingPages', async importOriginal => ({
-  ...await importOriginal<typeof import('@/market/listingPages')>(),
+vi.mock('@/services/aggregatorPages', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/aggregatorPages')>(),
   fetchAggregatedPages: vi.fn(),
 }));
 

@@ -1,42 +1,26 @@
-import { migrateSpotFlow } from '@/utils/spotFishingMigration';
-import { getInterfaceLangKey } from '@/i18n';
-import { isTelemetryBlockedByBuild } from '@/services/telemetryService';
 import {
-  type AccentColor,
-  clearCustomAccents,
-  type CustomAccent,
-  registerCustomAccent,
-} from '@/themes';
-import type { MirrorChyanSettings, MxuConfig, SavedInstance } from '@/types/config';
-import {
-  DEFAULT_MAX_LOGS_PER_INSTANCE,
-  normalizeDebugOverlaySettings,
-  defaultWindowSize,
-  normalizeAddTaskPanelHeight,
-  parseGameServer,
-  serverForSource,
-} from '@/types/config';
-import type { Instance, OptionValue, SelectedTask } from '@/types/interface';
-import { isMxuSpecialTask, MXU_SPECIAL_TASKS } from '@/types/specialTasks';
-import { getPretaskItems, pretaskName, isPretaskName, getPretaskItem } from '@/types/pretasks';
-import {
+  migrateSpotFlow,
+  isMxuSpecialTask,
+  MXU_SPECIAL_TASKS,
+  getPretaskItems,
+  pretaskName,
+  isPretaskName,
+  getPretaskItem,
   isStartGameTaskName,
   normalizeLegacyTaskName,
   START_GAME_TASK_NAME,
-} from '@/utils/startGameTask';
-import { loadExternalNotificationSettings } from '@/utils/notificationConfig';
+  createDefaultOptionValue,
+  initializeAllOptionValues,
+} from '@/tasks';
+import { getInterfaceLangKey } from '@/i18n';
+import { clearCustomAccents, type CustomAccent, registerCustomAccent } from '@/themes';
+import type { MirrorChyanSettings, MxuConfig, SavedInstance } from '@/types/config';
+import type { Instance, OptionValue, SelectedTask } from '@/types/interface';
+import { generateId } from '@/utils/generateId';
 import { loggers } from '@/utils/logger';
-import { normalizeExplorationSettings } from '@/types/exploration';
-import { clampBackgroundBlur } from '@/utils/wallpaper';
-import {
-  cacheBackendAppearance,
-  cacheBackendLayout,
-  loadWebUIAppearance,
-  loadWebUILayout,
-} from '@/services/appearanceStorage';
+import { loadWebUIAppearance, loadWebUILayout } from '@/stores/appearanceStorage';
 import { isTauri } from '@/utils/paths';
-import { createDefaultOptionValue, generateId, initializeAllOptionValues } from '../helpers';
-import { resolveLogRetentionPolicy } from '@/utils/storagePolicy';
+import { readSettings } from '../settings';
 import type { AppState, ImportConfigOptions } from '../types';
 import type { AppStore } from './storeTypes';
 import {
@@ -44,12 +28,6 @@ import {
   restoreOptionValuesFromConfig,
   normalizeSchedulePolicies,
 } from './instanceConfig';
-import {
-  clampHdrBrightness,
-  normalizeHdrCaptureMode,
-  normalizeFishingOverlaySettings,
-  normalizeWindowPinSettings,
-} from './overlayAndWindowSlice';
 import { syncPresetInstanceNames } from './interfaceI18n';
 
 // 内置任务使用独立选项表。缺失的开关须与预检和执行时采用的默认值一致。
@@ -67,17 +45,10 @@ function legacyFishingOptions(instances: { tasks: { taskName: string; optionValu
   return Object.fromEntries(Object.entries(values).filter(([key]) => key.startsWith('Fishing')));
 }
 
-/** 已移除的内置强调色，读取旧配置时回到默认主题。 */
-const RETIRED_ACCENTS = new Set<string>([
-  'emerald', 'lava', 'titanium', 'celadon', 'danxia', 'deepsea', 'cambrian', 'pearl',
-  'rosegold', 'gold', 'celeste', 'meadow', 'starsea', 'dream', 'slate',
-  'clover', 'lagoon', 'pebble',
-]);
-
 export function prepareConfigImport(
   get: AppStore['getState'],
   config: MxuConfig,
-  loadMirrorChyanSettings: (saved: MxuConfig['settings']['mirrorChyan']) => MirrorChyanSettings,
+  withoutCredentials: (saved: MxuConfig['settings']['mirrorChyan']) => MirrorChyanSettings,
   options?: ImportConfigOptions,
 ) {
   const currentState = get();
@@ -86,7 +57,14 @@ export function prepareConfigImport(
   const oldExploration = [...config.instances].sort((a, b) =>
     Number(b.id === config.lastActiveInstanceId) - Number(a.id === config.lastActiveInstanceId))
     .flatMap((instance) => instance.tasks).find((task) => task.taskName === 'exploration');
-  const explorationSettings = normalizeExplorationSettings(config.settings.exploration, oldExploration?.optionValues);
+
+  // WebUI 模式下，外观和布局用这个浏览器自己存的
+  const browser = !isTauri();
+  const appearance = browser ? loadWebUIAppearance() : null;
+  const layout = browser ? loadWebUILayout() : null;
+  const settings = readSettings({
+    saved: config.settings, appearance, layout, browser, goesOn: preserveLocal, now: currentState, oldAssist: oldExploration?.optionValues, withoutCredentials,
+  });
 
   const previousInstances = new Map(currentState.instances.map(item => [item.id, item]));
 
@@ -134,7 +112,7 @@ export function prepareConfigImport(
   function migrateFlow<T extends SavedInstance>(flow: T): T {
     const normalized = { ...flow, schedulePolicies: normalizeSchedulePolicies(flow) };
     const migrated = migrateSpotFlow(normalized, {
-      projectInterface: pi, globalOptionValues, devMode: config.settings.devMode ?? false,
+      projectInterface: pi, globalOptionValues, devMode: settings.devMode,
     });
     if (migrated !== normalized && !migratedFlows.includes(flow.name)) migratedFlows.push(flow.name);
     return migrated;
@@ -328,38 +306,10 @@ export function prepareConfigImport(
     }
   });
 
-  // 配置里可能保存着已移除的旧预设，自定义强调色稍后注册，这里只认旧预设名。
-  const savedAccent = config.settings.accentColor as AccentColor | undefined;
-  const configAccentColor: AccentColor = !savedAccent || RETIRED_ACCENTS.has(savedAccent) ? 'quece' : savedAccent;
-
-  // WebUI 模式下：缓存后端外观 & 布局设置，使用 localStorage 本地值
-  const isWebUI = !isTauri();
-  if (isWebUI) {
-    cacheBackendAppearance(config.settings, config.customAccents);
-    cacheBackendLayout(config.settings, config.lastActiveInstanceId);
-  }
-
-  // 确定实际使用的外观设置
-  const localAppearance = isWebUI ? loadWebUIAppearance() : null;
-  const localLayout = isWebUI ? loadWebUILayout() : null;
-  const effectiveTheme = localAppearance?.theme ?? config.settings.theme;
-  const effectiveAccentColor = localAppearance?.accentColor ?? configAccentColor;
-  const effectiveLanguage = localAppearance?.language ?? config.settings.language;
-  const effectiveBgImage = localAppearance
-    ? localAppearance.backgroundImage
-    : config.settings.backgroundImage;
-  const effectiveBgOpacity =
-    localAppearance?.backgroundOpacity ?? config.settings.backgroundOpacity ?? 50;
-  const effectiveWinterSnow =
-    (isWebUI ? localAppearance : config.settings)?.winterSnowEnabled ?? true;
-  const effectiveBgBlur = clampBackgroundBlur(
-    localAppearance?.backgroundBlur ?? config.settings.backgroundBlur,
-  );
-  const effectiveCustomAccents = localAppearance?.customAccents ?? config.customAccents ?? [];
-
   // 加载自定义强调色
+  const customAccents = appearance?.customAccents ?? config.customAccents ?? [];
   clearCustomAccents();
-  effectiveCustomAccents.forEach((accent: CustomAccent) => {
+  customAccents.forEach((accent: CustomAccent) => {
     registerCustomAccent(accent);
   });
 
@@ -367,7 +317,7 @@ export function prepareConfigImport(
   // 1. 外部热同步（preserveLocalState）且本端当前选中的实例仍存在时保持不变，防止切 Tab 闪回或被对端切走；
   // 2. WebUI 冷启动优先使用浏览器本地保存的 lastActiveInstanceId；
   // 3. 回退到后端配置的 lastActiveInstanceId，最后回退到第一个实例。
-  const localActiveId = isWebUI ? localLayout?.lastActiveInstanceId : undefined;
+  const localActiveId = layout?.lastActiveInstanceId;
   const savedActiveId = config.lastActiveInstanceId;
   const currentActiveId = currentState.activeInstanceId;
   const activeInstanceId =
@@ -385,115 +335,17 @@ export function prepareConfigImport(
     instances,
     pi,
     get().interfaceTranslations,
-    getInterfaceLangKey(effectiveLanguage),
+    getInterfaceLangKey(settings.language),
   );
 
   const nextStoreState: Partial<AppState> = {
     instances: syncedInstances,
     activeInstanceId,
-    explorationSettings,
-    explorationEnabled: config.settings.explorationEnabled ?? false,
-    theme: effectiveTheme,
-    accentColor: effectiveAccentColor,
-    language: effectiveLanguage,
-    backgroundImage: effectiveBgImage,
-    backgroundOpacity: effectiveBgOpacity,
-    winterSnowEnabled: effectiveWinterSnow,
-    backgroundBlur: effectiveBgBlur,
-    confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
-    interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
-    gameServer: parseGameServer(config.settings.gameServer) ?? serverForSource(config.settings.aggregatorSource),
-    maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
-    autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,
-    ...resolveLogRetentionPolicy(
-      config.settings.logRetentionDays,
-      config.settings.logRetentionConfigured,
-    ),
-    lastLogCleanupAt: config.settings.lastLogCleanupAt ?? 0,
-    lastCacheCleanupAt: config.settings.lastCacheCleanupAt ?? 0,
-    // 默认开启；调试 / 开发版本强制关闭
-    helpImproveSoftware: isTelemetryBlockedByBuild(get().projectInterface)
-      ? false
-      : (config.settings.helpImproveSoftware ?? true),
-    // 首次从旧版升级时，匿名功能统计默认继承原 helpImproveCoastalSamples 偏好
-    helpImproveUsageTelemetry: isTelemetryBlockedByBuild(get().projectInterface)
-      ? false
-      : (config.settings.helpImproveUsageTelemetry ??
-        config.settings.helpImproveCoastalSamples ??
-        true),
-    helpImproveCoastalSamples: isTelemetryBlockedByBuild(get().projectInterface)
-      ? false
-      : (config.settings.helpImproveCoastalSamples ?? true),
-    customAccents: effectiveCustomAccents,
+    ...settings,
+    customAccents,
     selectedController,
     selectedResource,
     nextInstanceNumber: maxNumber + 1,
-    windowSize: localLayout?.windowSize ?? config.settings.windowSize ?? defaultWindowSize,
-    windowPosition: localLayout ? localLayout.windowPosition : config.settings.windowPosition,
-    mirrorChyanSettings: loadMirrorChyanSettings(config.settings.mirrorChyan),
-    proxySettings: config.settings.proxy,
-    showOptionPreview:
-      localLayout?.showOptionPreview ?? config.settings.showOptionPreview ?? true,
-    sidePanelExpanded:
-      localLayout?.sidePanelExpanded ?? config.settings.sidePanelExpanded ?? true,
-    rightPanelWidth: localLayout?.rightPanelWidth ?? config.settings.rightPanelWidth ?? 320,
-    rightPanelCollapsed:
-      localLayout?.rightPanelCollapsed ?? config.settings.rightPanelCollapsed ?? false,
-    addTaskPanelHeight: normalizeAddTaskPanelHeight(
-      localLayout?.addTaskPanelHeight ?? config.settings.addTaskPanelHeight,
-    ),
-    connectionPanelExpanded:
-      localLayout?.connectionPanelExpanded ?? config.settings.connectionPanelExpanded ?? true,
-    welcomeShownHash: config.settings.welcomeShownHash ?? '',
-    devMode: config.settings.devMode ?? false,
-    debugOverlay: normalizeDebugOverlaySettings(config.settings.debugOverlay),
-    tcpCompatMode: config.settings.tcpCompatMode ?? false,
-    allowLanAccess: config.settings.allowLanHttp === true,
-    webServerEnabled: config.settings.webServerEnabled ?? false,
-    webServerPort: config.settings.webServerPort ?? 12701,
-    autoStartInstanceId: config.settings.autoStartInstanceId,
-    autoRunOnLaunch: config.settings.autoRunOnLaunch ?? false,
-    autoStartRemovedInstanceName: config.settings.autoStartRemovedInstanceName,
-    minimizeToTray: config.settings.minimizeToTray ?? false,
-    minimapSettings: {
-      enabled: false,
-      autoShow: true,
-      width: 300,
-      height: 300,
-      opacity: 0.88,
-      viewMode: 'follow',
-      zoom: 1.5,
-      editHotkey: 'Alt+Shift+M',
-      windowMode: 'overlay',
-      allowCapture: false,
-      ...(config.settings.minimap ?? {}),
-    },
-    releaseWindowWhenIdle: config.settings.releaseWindowWhenIdle ?? true,
-    multiAccountStats: config.settings.multiAccountStats ?? true,
-    hdrCaptureMode: normalizeHdrCaptureMode(config.settings.hdrCaptureMode),
-    hdrBrightness: clampHdrBrightness(config.settings.hdrBrightness),
-    fishingOverlay: normalizeFishingOverlaySettings(config.settings.fishingOverlay),
-    // 热同步不干扰当前窗口。冷启动只恢复偏好，始终从未置顶开始。
-    windowPin: preserveLocal
-      ? currentState.windowPin
-      : normalizeWindowPinSettings({
-          clickThrough: config.settings.windowPinClickThrough,
-          opacity: config.settings.windowPinOpacity,
-        }),
-    onboardingCompleted: config.settings.onboardingCompleted ?? false,
-    setupVersion: config.settings.setupVersion ?? 0,
-    preflightAcks: config.settings.preflightAcks ?? [],
-    externalNotification: loadExternalNotificationSettings(
-      config.settings,
-      get().projectInterface?.name,
-      currentState.lockedSecrets,
-    ),
-    preActionConnectDelaySec: config.settings.preActionConnectDelaySec ?? 5,
-    hotkeys: config.settings.hotkeys ?? {
-      startTasks: 'F10',
-      stopTasks: 'F11',
-      globalEnabled: false,
-    },
     recentlyClosed: (config.recentlyClosed || []).map(migrateFlow).map((rc) => ({
       ...rc,
       tasks: rc.tasks.map((t) => {
@@ -521,8 +373,6 @@ export function prepareConfigImport(
     nextStoreState,
     preserveLocal,
     migratedFlows,
-    effectiveTheme,
-    effectiveAccentColor,
-    effectiveLanguage,
+    settings,
   };
 }
