@@ -91,10 +91,10 @@ class ListedItems:
     def icons(self) -> Iterator[Frame | None]:
         """The RGBA icon of every item, unpacked while the caller goes through them."""
         for picture in self.pictures:
-            yield _icon(picture)
+            yield decode_icon(picture)
 
 
-def _icon(picture: Frame | bytes | Path | None) -> Frame | None:
+def decode_icon(picture: Frame | bytes | Path | None) -> Frame | None:
     """An RGBA icon; None when there is none, or none that can be read."""
     if picture is not None and not isinstance(picture, (bytes, Path)):
         return picture
@@ -158,9 +158,17 @@ def _single_icons(folder: Path) -> dict[str, Path]:
 
 
 @cache
-def _listed_items(path: Path) -> tuple[tuple[int, str, int, int], ...]:
+def listed_items(path: Path) -> tuple[tuple[int, str, int, int], ...]:
     return tuple((int(number), str(name), int(quality), int(shared))
                  for number, name, quality, shared in json.loads(path.read_bytes()))
+
+
+def goods_icons(pack: Path | None = None, icons: Path | None = None) -> dict[str, bytes | Path]:
+    """The installed goods section, with the client's single-icon fallback."""
+    goods: dict[str, bytes | Path] = {**_single_icons(icons or client_icons())}
+    goods.update((name, image) for (section, name), image in _installed(pack or living_pack()).items()
+                 if section == "goods" and image)
+    return goods
 
 
 def backpack_goods(listed: Path = BAG_LIST, icons: Path | None = None,
@@ -169,10 +177,8 @@ def backpack_goods(listed: Path = BAG_LIST, icons: Path | None = None,
     list all goods, as a card may name any, but have pictures only of what the tab can show. The
     atlases have the ingredients and dishes; the rest is in ``pack`` (``living_pack``) when the user
     has installed it, or among what the client downloaded into ``icons`` (``client_icons``)."""
-    pack, icons = pack or living_pack(), icons or client_icons()
-    rows = _listed_items(Path(listed).resolve())
-    packed = {name: picture for (section, name), picture in _installed(pack).items() if section == "goods" and picture}
-    drawn = {**_single_icons(icons), **packed, **icon_atlas(DISH_ATLAS).by_name, **icon_atlas(INGREDIENT_ATLAS).by_name}
+    rows = listed_items(Path(listed).resolve())
+    drawn = {**goods_icons(pack, icons), **icon_atlas(DISH_ATLAS).by_name, **icon_atlas(INGREDIENT_ATLAS).by_name}
     names = tuple(name for _, name, _, _ in rows)
     first = {name: number for number, name, _, _ in reversed(rows)}  # of two with one name, the picture is this one's
     quality = read_only(np.array([quality for _, _, quality, _ in rows], np.uint8))

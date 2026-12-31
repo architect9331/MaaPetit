@@ -114,7 +114,7 @@ def draw_cell(seed: int, count: int = 1, moment: int = 0, stars: int = 0, eared:
     if count > 1:
         digits = str(count)
         for digit, x in zip(digits, (19.5,) if len(digits) == 1 else (14.5, 21.8)):
-            glyph = cv2.warpAffine(item_cell._GLYPHS[digit], np.float32([[1, 0, x % 1 + 2], [0, 1, 2.5]]), (14, 18),
+            glyph = cv2.warpAffine(item_cell.DIGIT_TEMPLATES[digit], np.float32([[1, 0, x % 1 + 2], [0, 1, 2.5]]), (14, 18),
                                    borderValue=15)
             left, top = 32 + int(x) - 6, 32 + 8
             area = cell[top:top + 18, left:left + 14]
@@ -1248,7 +1248,7 @@ def test_goods_take_their_icons_from_the_pack_too(tmp_path):
 def test_the_goods_with_an_icon_in_the_pack_are_those_the_program_has_no_picture_of():
     load = lambda file: json.loads((ROOT / "client/src/data" / file).read_text(encoding="utf-8"))
     goods_icons, all_icons = load("bagWikiIcons.json"), load("aggregatorWikiIcons.json")
-    listed = {name for _, name, _, _ in item_lists._listed_items(item_lists.BAG_LIST)}
+    listed = {name for _, name, _, _ in item_lists.listed_items(item_lists.BAG_LIST)}
     drawn = {*icon_atlas(DISH_ATLAS).names, *icon_atlas(INGREDIENT_ATLAS).names}
     assert set(goods_icons) <= listed - drawn
     assert all(all_icons.get(name, path) == path for name, path in goods_icons.items())

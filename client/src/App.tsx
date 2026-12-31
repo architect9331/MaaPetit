@@ -25,6 +25,7 @@ import { useAppHotkeys } from '@/hooks/app/useAppHotkeys';
 import { useMinimapSync } from '@/hooks/app/useMinimapSync';
 import { useTrayCommands } from '@/hooks/app/useTrayCommands';
 
+const ItemLabelStatus = lazy(() => import('@/features/assist/ItemLabelStatus'));
 const LazyAutoWelcomeDialog = lazy(async () => {
   const module = await import('@/components/WelcomeDialog');
   return { default: module.AutoWelcomeDialog };
@@ -157,6 +158,7 @@ function App() {
   // 队列宽度与页边距），因此跨断点缩放时展开态宽度不会跳变，导航名称也不会被截断。
   const globalModals = (
     <>
+      <Suspense fallback={null}><ItemLabelStatus /></Suspense>
       {projectInterface?.welcome && setupVersion >= SETUP_VERSION && (
         <Suspense
           fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
