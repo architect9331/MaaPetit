@@ -2842,6 +2842,11 @@ export default {
         shortLabel: '吃食',
         hint: '力氣為 0 且已配置食物時自動按 Z，空欄位自動跳過',
       },
+      AssistPlanetGift: {
+        label: '自動贈禮',
+        shortLabel: '贈禮',
+        hint: '靠近贈禮台時自動贈送友情驚喜禮盒。點擊贈送後暫停辨識 5 秒。',
+      },
       AssistAutoJump: {
         label: '自動跳躍',
         shortLabel: '跳躍',

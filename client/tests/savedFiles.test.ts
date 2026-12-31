@@ -61,12 +61,13 @@ async function open(kept: Kept) {
   const [shopping, listed, prices, aggregator] = await Promise.all([
     import('@/records/shoppingList/store'), import('@/records/shoppingList/shoppingList'), import('@/records/priceAlerts/store'), import('@/records/aggregator/store'),
   ]);
-  const [marks, marking, album, corrections, albumMarks, plans, plan, reserve, queue, gifts, dishes, neighbors, starsea, flowers, flowerPlan, flowerJournal, cropNotes] = await Promise.all([
+  const [marks, marking, album, corrections, albumMarks, plans, plan, reserve, queue, gifts, dishes, neighbors, starsea, flowers, flowerPlan, flowerJournal, cropNotes, dailyChecklist] = await Promise.all([
     import('@/records/marks/handbookMarksStore'), import('@/records/marks/handbookMarks'), import('@/records/album/albumSync'),
     import('@/records/album/albumCorrectionsStore'), import('@/records/album/albumMarksStore'), import('@/records/cookingPlan/cookingAutoCookPlanStore'),
     import('@/records/cookingPlan/cookingAutoCookPlan'), import('@/records/cookingPlan/cookingPlanReserve'), import('@/records/craftQueue/store'),
     import('@/records/giftPlan/giftPlanOptionsStore'), import('@/records/cooking/collectedRecipes'), import('@/catalog/handbookNeighbors'), import('@/catalog/handbookStarsea'),
     import('@/records/flowerInventory/store'), import('@/records/flowerPlan/store'), import('@/records/flowerJournal/store'), import('@/records/cropNotes/store'),
+    import('@/records/dailyChecklist/store'),
   ]);
   await (await import('@/catalog/livingCatalogs')).loadLivingCatalogs(['furniture', 'clothing']);
   const handbooks: Handbook<MarkId>[] = [
@@ -75,7 +76,7 @@ async function open(kept: Kept) {
   return {
     kept: () => Object.fromEntries([...storage].map(([key, text]) => [key, WORDS.includes(key) ? text : JSON.parse(text) as unknown])) as Kept,
     ...shopping, ...listed, ...prices, ...aggregator,
-    ...marks, ...marking, ...corrections, ...albumMarks, ...plans, ...plan, ...reserve, ...queue, ...gifts, ...dishes, ...flowers, ...flowerPlan, ...flowerJournal, ...cropNotes, handbooks,
+    ...marks, ...marking, ...corrections, ...albumMarks, ...plans, ...plan, ...reserve, ...queue, ...gifts, ...dishes, ...flowers, ...flowerPlan, ...flowerJournal, ...cropNotes, ...dailyChecklist, handbooks,
   };
 }
 type Pages = Awaited<ReturnType<typeof open>>;
@@ -141,6 +142,10 @@ const READ: Record<string, Read> = {
   'maapetit-crop-meta-v1': ({ useCropNotes }, saved: object) => {
     const { plantingLevel, pityCount } = useCropNotes.getState();
     return [{ plantingLevel, pityCount }, saved];
+  },
+  'maapetit-daily-checklist-v1': ({ useDailyChecklistStore }, saved: object) => {
+    const { progressByBucket, autoSyncedByBucket, hiddenIds, customItems, autoSyncTasks } = useDailyChecklistStore.getState();
+    return [{ progressByBucket, autoSyncedByBucket, hiddenIds, customItems, autoSyncTasks }, saved];
   },
   'maapetit-flower-max-count-v1': ({ useFlowerPlanStore }, count: number) => [useFlowerPlanStore.getState().maxFlowerCount, count],
   'maapetit-flower-solver-seconds-v1': ({ useFlowerPlanStore }, seconds: number) => [useFlowerPlanStore.getState().seconds, seconds],
@@ -221,6 +226,14 @@ describe('what the pages keep now', () => {
     flowerPlan.setSeconds(9);
     pages.useCropNotes.getState().setLevel(9);
     pages.useCropNotes.getState().setPity(3);
+    const checklist = pages.useDailyChecklistStore.getState();
+    const checklistDay = Date.UTC(2026, 11, 28, 8, 0, 0);
+    checklist.toggleItem('buy_star_anchors', 1, 'server_daily', 'cn', checklistDay);
+    checklist.clickStep('star_orders', 2, 3, 'server_daily', 'cn', checklistDay);
+    checklist.toggleItem('hoyolab_checkin', 1, 'hoyolab_daily', 'asia', checklistDay);
+    checklist.syncTaskCompletion('MaaPetit_ClaimMail', 'cn', checklistDay);
+    checklist.toggleHidden('monthly_card');
+    checklist.addCustomItem({ title: '检查花园', desc: '补浇水', category: 'planet', maxSteps: 2 });
     pages.useFlowerJournal.getState().add({
       day: '2026-12-27', version: '1.2', weather: '雪', stage: '盛开', watered: true, guest: 2, npc: 1, rate: 0.417, model: 'm1', predicted: 1.5, actual: [0, 2, 1, 0], byproducts: 0, interference: false,
       garden: { family: 'daisy', rows: 3, cols: 3, cells: [null, 'white', null, 'yellow', null, null, null, null, null], obstacles: Array.from({ length: 9 }, () => false), boundaryMode: 'open_grass', targets: ['pastel_pink'] },

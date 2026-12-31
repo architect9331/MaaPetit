@@ -396,7 +396,7 @@ impl Runner {
                     if group.expected() == ids.len() {
                         let entries = FishingScene::ALL.map(FishingScene::entry);
                         match group.ids_for_entries(&entries) {
-                            Some(found) => evidence.fishing_tasks.extend(found),
+                            Some(found) => evidence.fishing_tasks.extend(group.with_six_fishing(found)),
                             None => evidence.fishing_complete = false,
                         }
                     } else {
@@ -426,7 +426,7 @@ impl Runner {
                         || start_game_failed
                         || aborted_early
                     {
-                        evidence.expected += remaining_tasks;
+                        evidence.skip_continuations(remaining_tasks);
                         if !evidence.stopped {
                             evidence.failed = true;
                         }
@@ -436,7 +436,7 @@ impl Runner {
                     }
 
                     let Some((reconnect, template)) = reconnect_and_template.as_ref() else {
-                        evidence.expected += remaining_tasks;
+                        evidence.skip_continuations(remaining_tasks);
                         evidence.failed = true;
                         permit.finalize_incomplete(
                             next_seg.launch.selected_task_id.as_deref(),
@@ -457,7 +457,7 @@ impl Runner {
                             log::error!("Mid-run segment reset failed for {id}: {err}");
                             evidence.failed = true;
                         }
-                        evidence.expected += remaining_tasks;
+                        evidence.skip_continuations(remaining_tasks);
                         permit.finalize_incomplete(
                             next_seg.launch.selected_task_id.as_deref().filter(|_| !stopped),
                             stopped,
@@ -492,7 +492,7 @@ impl Runner {
                             log::error!("Mid-run start_game launch/reconnect failed for {id}: {err}");
                             evidence.failed = true;
                         }
-                        evidence.expected += remaining_tasks;
+                        evidence.skip_continuations(remaining_tasks);
                         permit.finalize_incomplete(
                             next_seg.launch.selected_task_id.as_deref().filter(|_| !stopped),
                             stopped,
@@ -514,16 +514,14 @@ impl Runner {
                             group = next_group;
                         }
                         Err((permit, err)) => {
-                            let stopped = permit.signal().requested()
-                                || self.maa.runs.is_closed()
-                                || err == "MXU_PRE_ACTION_CANCELLED";
-                            if stopped {
-                                evidence.stopped = true;
-                            } else {
-                                log::error!("Mid-run segment submit failed for {id}: {err}");
-                                evidence.failed = true;
+                            evidence.record_submission_error(
+                                remaining_tasks,
+                                &err,
+                                permit.signal().requested() || self.maa.runs.is_closed(),
+                            );
+                            if let maa::SubmissionError::Failed(message) = err {
+                                log::error!("Mid-run segment submit failed for {id}: {message}");
                             }
-                            evidence.expected += remaining_tasks;
                             active_reservation = Some(permit);
                             break;
                         }

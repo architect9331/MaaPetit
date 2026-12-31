@@ -660,7 +660,7 @@ def test_the_mouse_is_no_longer_watched_when_the_fertilizer_page_is_out_of_sight
 PACE = {
     "ItemLabels": (0.2, None), "FlowerPairs": (0.2, None),
     "FertilizerReminder": (0.35, None), "Rhythm": (0.1, 0.4), "Dialogue": (0.2, 0.5), "AutoSprint": (0.2, None),
-    "AutoEat": (0.6, None), "Fishing": (0.1, 0.4), "HarvestStats": (0.25, None), "Pickup": (0.2, None),
+    "AutoEat": (0.6, None), "Fishing": (0.1, 0.4), "HarvestStats": (0.25, None), "Pickup": (0.2, None), "PlanetGift": (0.25, None),
     "AutoJump": (0.1, None), "AutoCatch": (0.1, None), "AutoBug": (0.1, None), "Cooking": (0.2, 0.5),
     "Crafting": (0.2, 0.5), "Footprints": (0.6, None), "Encyclopedia": (0.6, None),
 }
@@ -731,6 +731,7 @@ def test_back_from_another_window_it_helps_again_within_a_second():
 SAID = {
     "ItemLabels": "物品名浮窗", "FlowerPairs": "花卉杂交助手",
     "Dialogue": "自动对话（推进键 F，选项：自动选第一项，避开友邻/功能菜单）",
+    "PlanetGift": "自动赠礼（友情惊喜礼盒）",
     "Pickup": "自动拾取（点按拾取，[F] 拾取）",
     "Fishing": "自动提竿（咬钩自动收线 + 红线点按防断线，支持后台收线）",
     "AutoEat": "自动吃食物（力气为 0 且已配置食物时按 Z）",

@@ -60,7 +60,7 @@ const CHANGED = {
   },
   tcpCompatMode: true, explorationEnabled: true,
   exploration: {
-    AssistDialogue: true, AssistPickup: true, AssistAutoJump: true, AssistAutoSprint: false, AssistAutoEat: true, AssistFishing: false, AssistAutoCatch: false, AssistAutoBug: true, AssistHarvestStats: true,
+    AssistDialogue: true, AssistPickup: true, AssistPlanetGift: true, AssistAutoJump: true, AssistAutoSprint: false, AssistAutoEat: true, AssistFishing: false, AssistAutoCatch: false, AssistAutoBug: true, AssistHarvestStats: true,
     AssistRhythm: true, AssistCooking: true, AssistCrafting: false, AssistFertilizerReminder: true, AssistFootprints: true, AssistEncyclopedia: false, AssistStarOrder: true,
     starOrderMuted: true, starOrderOptions: { fishing: false, minimum: 600, quiet: false, from: 23, until: 8 },
   },

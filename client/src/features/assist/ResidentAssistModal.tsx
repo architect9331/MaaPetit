@@ -75,6 +75,7 @@ const PICKUP_MODES: readonly PickupMode[] = ['tap', 'hold', 'step_forward'];
 export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistDialogue', category: 'explore', icon: MessageSquareMore },
   { key: 'AssistPickup', category: 'explore', icon: Hand },
+  { key: 'AssistPlanetGift', category: 'explore', icon: Gift },
   { key: 'AssistAutoJump', category: 'explore', icon: ChevronsUp },
   { key: 'AssistAutoSprint', category: 'explore', icon: Rabbit },
   { key: 'AssistAutoEat', category: 'explore', icon: Utensils },

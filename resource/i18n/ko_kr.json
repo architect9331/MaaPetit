@@ -514,6 +514,8 @@
   "option.AssistPickupWhitelist.input.keywords.label": "트리거 단어",
   "option.AssistDialogue.label": "자동 대화",
   "option.AssistDialogue.description": "대화 말풍선 감지 시 넘기기 키를 자동 입력하고 선택지는 설정대로 처리합니다.",
+  "option.AssistPlanetGift.label": "자동 선물",
+  "option.AssistPlanetGift.description": "선물대에서 우정 깜짝 선물 상자를 자동으로 보냅니다. 보내기 버튼을 누른 후 5초 동안 인식을 멈춥니다.",
   "option.AssistPickup.label": "자동 줍기",
   "option.AssistPickup.description": "이동 중 활성화된 [F] 줍기·수확 안내가 뜨면 자동 상호작용합니다(NPC 대화·가구 오작동 방지).",
   "option.AssistFishing.label": "자동 릴링",

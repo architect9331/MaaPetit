@@ -8,6 +8,7 @@ Sprint          runs while the player walks                 0.2     -       1.8
 Eating          eats when no strength is left               0.6     -       4.2     as ``stamina`` says
 Fishing         reels in when a fish bites                  0.1     0.4     0.8
 HarvestStats    counts what is caught                       0.25    -       0.25
+GiftStand       sends a friendship surprise box            0.25    -       0.55    5 after clicking Send
 Pickup          picks up what the player chose              0.2     -       0.24
 Jump            jumps over what is in the way               0.1     -       0.55
 Tongs           uses the tongs on the shore                 0.1     -       0.75
@@ -39,6 +40,7 @@ from maapetit.agent.action.assist.kinds.harvest import HarvestStats
 from maapetit.agent.action.assist.kinds.jump import Jump
 from maapetit.agent.action.assist.kinds.labels import FlowerPairs, ItemLabels
 from maapetit.agent.action.assist.kinds.pickup import Pickup
+from maapetit.agent.action.assist.kinds.planet_gift import GiftStand
 from maapetit.agent.action.assist.kinds.rhythm import Rhythm
 from maapetit.agent.action.assist.kinds.sprint import Sprint
 from maapetit.agent.action.assist.kinds.tools import BugNet, Tongs
@@ -51,6 +53,7 @@ KINDS: tuple[type[Help], ...] = (
     Eating,         # before all who ask ``assist.strength``: without strength a tool does nothing (57c3e623b)
     Fishing,        # before those who press or count something: the picture of a bite is its alone (2d4024c3f)
     HarvestStats,
+    GiftStand,
     Pickup,
     Jump,
     Tongs,          # only one of these two clicks on a picture, the first that sees its prompt (50b1d1a33)

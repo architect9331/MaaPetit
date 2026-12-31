@@ -19,6 +19,13 @@ const allAgentFeatures = [
     defaultValue: false,
   },
   {
+    key: 'AssistPlanetGift',
+    category: 'explore' as ExplorationCategory,
+    label: '自动赠礼',
+    description: '靠近赠礼台时自动赠送友情惊喜礼盒，赠送后暂停识别 5 秒。',
+    defaultValue: false,
+  },
+  {
     key: 'AssistAutoJump',
     category: 'explore' as ExplorationCategory,
     label: '自动跳跃',

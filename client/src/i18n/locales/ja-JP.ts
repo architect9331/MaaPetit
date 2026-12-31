@@ -2884,6 +2884,11 @@ export default {
         shortLabel: '食事',
         hint: 'スタミナが 0 かつ料理セット時に自動で Z を押します（空きスロットはスキップ）',
       },
+      AssistPlanetGift: {
+        label: '自動ギフト',
+        shortLabel: 'ギフト',
+        hint: 'ギフト台で友情サプライズボックスを自動で贈ります。送信ボタンを押してから5秒後に認識を再開します。',
+      },
       AssistAutoJump: {
         label: '自動ジャンプ',
         shortLabel: 'ジャンプ',

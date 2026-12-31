@@ -182,6 +182,13 @@ class Hands(Runtime):
         return pressed
 
     # On a page that the player has opened. Each waits for the page to follow, and does nothing once the player has left the game.
+    def picture_current(self) -> bool:
+        """Discard positions recognised before a focus change or pause."""
+        session = active_session()
+        return not self.stopped_by_now and self.window.foreground() and (
+            session is None or (not session.waiting and self._viewport_generation == session.generation)
+        )
+
     def page_click(self, x: int, y: int, delay: float = 0.65) -> bool:
         if self.stopped or not self.window.foreground():
             return False

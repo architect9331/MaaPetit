@@ -2872,6 +2872,11 @@ export default {
         shortLabel: '음식',
         hint: '스태미나가 0이고 퀵슬롯에 음식이 있으면 자동으로 Z를 누르며 빈 슬롯은 건너뜁니다',
       },
+      AssistPlanetGift: {
+        label: '자동 선물',
+        shortLabel: '선물',
+        hint: '선물대에서 우정 깜짝 선물 상자를 자동으로 보냅니다. 보내기 버튼을 누른 후 5초 동안 인식을 멈춥니다.',
+      },
       AssistAutoJump: {
         label: '자동 점프',
         shortLabel: '점프',

@@ -514,6 +514,8 @@
   "option.AssistPickupWhitelist.input.keywords.label": "トリガー語",
   "option.AssistDialogue.label": "自動会話",
   "option.AssistDialogue.description": "会話吹き出しを検知して自動で送りキーを押し、選択肢は設定に従って処理します。",
+  "option.AssistPlanetGift.label": "自動ギフト",
+  "option.AssistPlanetGift.description": "ギフト台で友情サプライズボックスを自動で贈ります。送信ボタンを押してから5秒後に認識を再開します。",
   "option.AssistPickup.label": "自動拾得",
   "option.AssistPickup.description": "移動中に有効化された [F] 拾う／収穫プロンプトが出ると自動でインタラクトします（NPC 会話や家具には誤反応しません）。",
   "option.AssistFishing.label": "自動巻き上げ",

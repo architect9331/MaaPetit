@@ -2888,6 +2888,11 @@ export default {
         shortLabel: 'Eat',
         hint: 'Presses Z when Strength hits 0 and quick-slot food is equipped; skips empty slots',
       },
+      AssistPlanetGift: {
+        label: 'Auto gift',
+        shortLabel: 'Gift',
+        hint: 'Send a friendship surprise box at the gift stand. Resume detection 5 seconds after clicking Send.',
+      },
       AssistAutoJump: {
         label: 'Auto-Jump',
         shortLabel: 'Jump',

@@ -42,6 +42,14 @@ export interface MenuPage extends Page {
  * A page opens another one with `openPage` of `useShell`. What it can be opened at itself, it says in its props: `PageProps<…>`.
  */
 const MENU = {
+  dailyChecklist: {
+    title: 'dailyChecklist.title',
+    shortTitle: 'dailyChecklist.navLabel',
+    icon: GAME_ICONS.checklist,
+    group: 'planning',
+    worksIn: 'everywhere',
+    component: lazy(() => import('@/features/dailyChecklist/DailyChecklistPage')),
+  },
   crop: {
     title: 'quickAssist.cropTileTitle',
     icon: GAME_ICONS.wheat,
