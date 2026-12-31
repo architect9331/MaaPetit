@@ -1,9 +1,12 @@
 //! Instances HTTP endpoints.
-use super::*;
+use super::{
+    inside::{withheld, Withheld},
+    *,
+};
 
 /// GET /api/maa/state
-/// 返回所有 Maa 实例状态快照（与 maa_get_all_states invoke 命令返回格式相同）
-pub(super) async fn get_maa_state(State(state): State<WebState>) -> impl IntoResponse {
+/// 返回所有 Maa 实例状态快照
+pub(super) async fn get_maa_state(State(state): State<Host>) -> impl IntoResponse {
     match maapetit_maa::get_all_states(&state.maa_state) {
         Ok(states) => Json(states).into_response(),
         Err(e) => (
@@ -46,7 +49,7 @@ pub(super) async fn get_maa_initialized(State(state): State<WebState>) -> impl I
 
 /// GET /api/maa/devices
 /// 扫描并返回 ADB 设备列表（会更新 MaaState 缓存）
-pub(super) async fn get_adb_devices(State(state): State<WebState>) -> impl IntoResponse {
+pub(super) async fn get_adb_devices(State(state): State<Host>) -> impl IntoResponse {
     match find_adb_devices(state.maa_state).await {
         Ok(devices) => Json(serde_json::to_value(&devices).unwrap_or_default()).into_response(),
         Err(e) => (
@@ -58,7 +61,7 @@ pub(super) async fn get_adb_devices(State(state): State<WebState>) -> impl IntoR
 }
 
 /// GET /api/maa/macos-permissions
-pub(super) async fn get_macos_permissions(State(state): State<WebState>) -> impl IntoResponse {
+pub(super) async fn get_macos_permissions(State(state): State<Host>) -> impl IntoResponse {
     match maapetit_maa::get_macos_permissions(&state.maa_state) {
         Ok(permissions) => Json(serde_json::json!(permissions)).into_response(),
         Err(e) => (
@@ -92,7 +95,7 @@ pub(super) async fn request_macos_permissions(
 /// GET /api/maa/windows
 /// 扫描并返回 Win32 窗口列表（可选 class_regex / window_regex 过滤参数）
 pub(super) async fn get_win32_windows(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> impl IntoResponse {
     let class_regex = params.get("class_regex").cloned();
@@ -123,7 +126,7 @@ pub(super) async fn get_win32_windows(
 
 /// GET /api/maa/wlroots-sockets
 /// 扫描并返回 WlRoots socket 列表（会更新 MaaState 缓存）
-pub(super) async fn get_wlroots_sockets(State(state): State<WebState>) -> impl IntoResponse {
+pub(super) async fn get_wlroots_sockets(State(state): State<Host>) -> impl IntoResponse {
     match find_wlroots_sockets(state.maa_state).await {
         Ok(sockets) => Json(serde_json::to_value(&sockets).unwrap_or_default()).into_response(),
         Err(e) => (
@@ -136,7 +139,7 @@ pub(super) async fn get_wlroots_sockets(State(state): State<WebState>) -> impl I
 
 /// GET /api/maa/gamescope-instances
 /// 扫描并返回 gamescope 实例列表（会更新 MaaState 缓存）
-pub(super) async fn get_gamescope_instances(State(state): State<WebState>) -> impl IntoResponse {
+pub(super) async fn get_gamescope_instances(State(state): State<Host>) -> impl IntoResponse {
     match find_gamescope_instances(state.maa_state).await {
         Ok(instances) => Json(serde_json::to_value(&instances).unwrap_or_default()).into_response(),
         Err(e) => (
@@ -150,19 +153,18 @@ pub(super) async fn get_gamescope_instances(State(state): State<WebState>) -> im
 /// PUT /api/maa/instances/:id
 /// 创建实例（幂等）
 pub(super) async fn create_instance(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
-    if maapetit_maa::create_instance(&state.maa_state, &instance_id).is_err() {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-    Json(serde_json::json!({ "ok": true })).into_response()
+    maapetit_maa::create_instance(&state.maa_state, &instance_id)
+        .map(|()| Json(serde_json::json!({ "ok": true })))
+        .map_err(withheld(StatusCode::INTERNAL_SERVER_ERROR))
 }
 
 /// DELETE /api/maa/instances/:id
 /// 销毁实例
 pub(super) async fn destroy_instance(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
     match maapetit_maa::destroy_instance(&state.maa_state, &instance_id) {
@@ -179,9 +181,9 @@ pub(super) async fn destroy_instance(
 }
 
 /// POST /api/maa/instances/:id/disconnect
-/// 只断开游戏窗口，保留实例、资源、日志和任务结果，与 Tauri invoke `maa_release_controller` 使用同一套实现
+/// 只断开游戏窗口，保留实例、资源、日志和任务结果
 pub(super) async fn release_controller(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
     match maapetit_maa::release_controller(&state.maa_state, &instance_id) {
@@ -202,7 +204,7 @@ pub(super) async fn release_controller(
 /// POST /api/maa/instances/:id/window-hold
 /// 开始任务期间占用游戏窗口，避免桌面端空闲断开；返回占用 ID
 pub(super) async fn acquire_window_hold(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
     match maapetit_maa::acquire_window_hold(&state.maa_state, &instance_id) {
@@ -218,7 +220,7 @@ pub(super) async fn acquire_window_hold(
 /// DELETE /api/maa/instances/:id/window-hold/:hold_id
 /// 释放开始任务期间的窗口占用
 pub(super) async fn release_window_hold(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path((_instance_id, hold_id)): axum::extract::Path<(String, u64)>,
 ) -> impl IntoResponse {
     match maapetit_maa::release_window_hold(&state.maa_state, hold_id) {
@@ -396,14 +398,14 @@ pub(super) async fn load_resource(
 
 /// Unload the previous resource bundle before hot switching.
 pub(super) async fn release_resource(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     axum::extract::Path(id): axum::extract::Path<String>,
     axum::extract::Query(owner): axum::extract::Query<SetupOwner>,
 ) -> impl IntoResponse {
     maapetit_maa::destroy_resource(&state.maa_state, &id, owner.run_id.as_deref())
-        .map_err(|_| StatusCode::CONFLICT)?;
+        .map_err(withheld(StatusCode::CONFLICT))?;
     emit_state_changed(&state.events, &id, "resource-released");
-    Ok::<_, StatusCode>(Json(serde_json::json!({"ok":true})))
+    Ok::<_, Withheld>(Json(serde_json::json!({"ok":true})))
 }
 
 #[cfg(test)]

@@ -4,10 +4,10 @@ import type { Instance, OptionValue, ProjectInterface } from '@/types/interface'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => undefined) }));
 
-import { migrateAutoCookTask } from '@/utils/autoCookMigration';
-import { validateInstanceInputOptions } from '@/utils/inputOptionValidation';
-import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
-import { buildTabConfigExportText, importTabConfigFromText, materializeImportedTabTasks } from '@/utils/tabExportImport';
+import { migrateAutoCookTask } from '@/tasks/autoCookMigration';
+import { validateInstanceInputOptions } from '@/tasks/inputOptionValidation';
+import { generateTaskPipelineOverride } from '@/tasks/pipelineOverride';
+import { buildTabConfigExportText, importTabConfigFromText, materializeImportedTabTasks } from '@/features/tasks/tabExportImport';
 
 const projectInterface = {
   interface_version: 2,

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,11 @@ def orchard_dir() -> Path:
     """默认跟随当前配置目录。便携测试包仍可把地图和记录放在独立的数据目录。"""
     value = os.environ.get("MAAPETIT_ORCHARD_DIR", "").strip()
     return Path(value).resolve() if value else account_state_path().parent / "orchard"
+
+
+def _locked() -> AbstractContextManager[None]:
+    """树位记录和账号状态共用一把锁，存不下时说的是树位记录。"""
+    return account_state_lock(label="当日树位记录")
 
 
 def _account_hash(key: str) -> str:
@@ -89,7 +95,7 @@ class Ledger:
         """把凭证和待补捡状态与次数放在同一份每日快照中，不按扫描次数生成文件。"""
         if not book.attempts:
             return
-        with account_state_lock():
+        with _locked():
             data = self._read()
             results = data.setdefault("results", {})
             pending = data.setdefault("returns", {})
@@ -114,7 +120,7 @@ class Ledger:
 
     def returns(self, token: str, trees: list[Tree], remaining: dict[str, Point]) -> list[Tree]:
         """只复查当前选区、当前底图和游戏日内已预留的目标，按登记的反序折返。"""
-        with account_state_lock():
+        with _locked():
             data = self._read()
             rows = data["trees"]
             selected = {self._tree_key(rows, t.center): t for t in trees
@@ -128,7 +134,7 @@ class Ledger:
 
     def selection_status(self, token: str, trees: list[Tree]) -> tuple[set[str], set[str]]:
         """分开返回当日尝试过、在本张地图上已有木材凭证的树位。"""
-        with account_state_lock():
+        with _locked():
             data = self._read()
             anonymous = self._load(self._anonymous)["trees"]
             attempted: set[str] = set()
@@ -151,7 +157,7 @@ class Ledger:
             return attempted, verified
 
     def checked(self, token: str, tree: Tree) -> None:
-        with account_state_lock():
+        with _locked():
             data = self._read()
             key = self._tree_key(data["trees"], tree.center)
             if key not in data["trees"]:
@@ -160,7 +166,7 @@ class Ledger:
             write_json(self.file, data)
 
     def refresh_picker(self, token: str) -> None:
-        with account_state_lock():
+        with _locked():
             data = self._read()
             results = data.get("results", {})
             markers: list[list[object]] = []
@@ -180,7 +186,7 @@ class Ledger:
             })
 
     def count(self, tree: Tree) -> int:
-        with account_state_lock():
+        with _locked():
             rows = self._read()["trees"]
             return int(rows.get(self._tree_key(rows, tree.center), 0))
 
@@ -188,7 +194,7 @@ class Ledger:
         """在同一把锁内核对当日剩余额度并落盘，输入中断也不重放。"""
         if not uid or _account_hash(f"CN:{uid}") != self.account:
             raise OrchardError("无法确认仍为同一游戏账号，未挥斧")
-        with account_state_lock():
+        with _locked():
             data = self._read()
             rows = data["trees"]
             key = self._tree_key(rows, tree.center)

@@ -1,19 +1,16 @@
-import {
-  aggregatorWindowKey, aggregatorWindowStartMs, CROP_PRICE_RANGES, isValidCropPrice, isValidStarCode,
-  normalizeStarCode, parseCropsData, pickItemStarCode, type CropPrice,
-} from '@/market/listingRules';
-export {
-  aggregatorWindowKey, aggregatorWindowStartMs, CROP_PRICE_RANGES, isValidCropPrice,
-  isValidStarCode, normalizeStarCode, parseCropsData, pickItemStarCode, type CropPrice,
-} from '@/market/listingRules';
+import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/catalog/aggregatorSource';
+import { aggregatorWindowKey, filterAggregatorWindowItems, isValidCropPrice, type AggregatorEndpoint } from '@/catalog/listing';
+import { isValidStarCode, normalizeStarCode } from '@/catalog/starCode';
 import { getAggregatorClientToken } from './publicationStore';
 import { invoke } from '@tauri-apps/api/core';
-import { apiGet, apiPost } from '@/utils/backendApi';
+import { apiGet, apiPost } from '@/utils/hostClient';
 import { isTauri } from '@/utils/paths';
 import { matchesPinyinQuery } from '@/utils/pinyinSearch';
-import { maskUid } from '@/utils/uid';
-import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
-import type { AggregatorCacheStatus, AggregatorEndpoint, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorIdentity, AggregatorIdentityProfile, AggregatorIdentityStore, AggregatorMutateRequest, AggregatorMutateResponse, AggregatorOwnerTokens, ShopItemCatalogData, ShopItemCatalogEntry } from '@/market/contract';
+import { isValidGameUid } from '@/utils/uid';
+import type {
+  AggregatorCacheStatus, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorMutateRequest, AggregatorMutateResponse,
+  AggregatorOwnerTokens, ShopItemCatalogData, ShopItemCatalogEntry,
+} from './aggregatorContract';
 
 const paths: Record<AggregatorEndpoint, string> = {
   shop_items: '/shop/shop/items', shop_hot: '/shop/shop/items/hot',
@@ -116,11 +113,6 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
   return { endpoint: e, path, query: sorted, key: `${sourcePrefix}${e}:${JSON.stringify(sorted)}`, page, limit, habitat, ttl, search: text(r.search, 64).toLocaleLowerCase() };
 }
 
-/** Absolute Unix ms of the next 12:00/20:00 reset, not a duration. */
-export function nextVegetableResetMs(now = Date.now()): number {
-  const start = aggregatorWindowStartMs('vegetable_prices', now);
-  return start + (aggregatorWindowKey('vegetable_prices', now).endsWith('#12') ? 8 : 16) * 3_600_000;
-}
 /** UI owner may use this when scheduling a detected window rollover. No timer starts here. */
 export const aggregatorWindowJitter = () => 3000 + Math.floor(Math.random() * 9001);
 
@@ -151,29 +143,6 @@ function normalizeBody(endpoint: AggregatorEndpoint, raw: unknown, now = Date.no
     result.items ??= result.tickets; delete result.tickets; return filterAggregatorWindowItems(endpoint, result, now);
   }
   return filterAggregatorWindowItems(endpoint, data, now);
-}
-function parseItemTime(value: unknown): number | null {
-  if (typeof value !== 'string' || !value) return null;
-  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
-  const normalized = value.replace(' ', 'T') + (hasZone ? '' : '+08:00');
-  const timestamp = Date.parse(normalized); return Number.isFinite(timestamp) ? timestamp : null;
-}
-/** Also exported for UI-side filtering before rendering responses received near reset. */
-export function filterAggregatorWindowItems(endpoint: AggregatorEndpoint, data: unknown, now = Date.now(), source?: AggregatorSource): unknown {
-  if (!['vegetable_prices', 'shop_items'].includes(endpoint) || !data || typeof data !== 'object') return data;
-  const record = data as Record<string, unknown>;
-  if (!Array.isArray(record.items)) return data;
-  const start = aggregatorWindowStartMs(endpoint, now, source);
-  const items = record.items.filter(item => {
-    const timestamp = parseItemTime(item?.published_at) ?? parseItemTime(item?.created_at);
-    return timestamp === null || timestamp >= start;
-  });
-  const removed = record.items.length - items.length;
-  if (!removed) return data;
-  const pagination = { ...record.pagination as Record<string, number> };
-  pagination.total = Math.max(0, Number(pagination.total ?? record.items.length) - removed);
-  if (pagination.limit > 0) pagination.totalPages = Math.ceil(pagination.total / pagination.limit);
-  return { ...record, items, pagination };
 }
 function present(r: AggregatorFetchResponse, n: ReturnType<typeof normalizeAggregatorRequest>): AggregatorFetchResponse {
   const data = r.data as Record<string, unknown>;
@@ -346,7 +315,6 @@ export async function aggregatorFetch<T = unknown>(request: AggregatorFetchReque
   }
 }
 export async function aggregatorCacheStatus(): Promise<AggregatorCacheStatus> {
-  if (isTauri()) return invoke('aggregator_cache_status');
   if (import.meta.env.DEV && devFallback) return devClient.status();
   try { return await apiGet('/aggregator/status'); }
   catch (error) {
@@ -355,7 +323,6 @@ export async function aggregatorCacheStatus(): Promise<AggregatorCacheStatus> {
   }
 }
 export async function aggregatorClearCache(endpoint?: AggregatorEndpoint): Promise<AggregatorCacheStatus> {
-  if (isTauri()) return invoke('aggregator_clear_cache', { endpoint: endpoint ?? null });
   if (import.meta.env.DEV && devFallback) return devClient.clear(endpoint);
   try { return await apiPost('/aggregator/cache/clear', { endpoint }); }
   catch (error) {
@@ -399,28 +366,6 @@ export interface ShopOcrCaptureResult {
   rawTexts: string[];
 }
 
-const SHOP_OCR_HOTKEY_STORAGE_KEY = 'maapetit.aggregator.shopOcrHotkey';
-export const DEFAULT_SHOP_OCR_HOTKEY = 'F8';
-
-export function getShopOcrHotkey(): string {
-  try {
-    const raw = localStorage.getItem(SHOP_OCR_HOTKEY_STORAGE_KEY)?.trim();
-    return raw && raw.length <= 32 ? raw : DEFAULT_SHOP_OCR_HOTKEY;
-  } catch {
-    return DEFAULT_SHOP_OCR_HOTKEY;
-  }
-}
-
-export function setShopOcrHotkey(hotkey: string): string {
-  const normalized = hotkey.trim() || DEFAULT_SHOP_OCR_HOTKEY;
-  try {
-    localStorage.setItem(SHOP_OCR_HOTKEY_STORAGE_KEY, normalized);
-  } catch {
-    // Ignore storage quota / disabled storage errors.
-  }
-  return normalized;
-}
-
 /** Capture the running Petit Planet window and OCR the focused shop item name. */
 export async function captureShopItemFromGame(): Promise<ShopOcrCaptureResult> {
   if (!isTauri()) {
@@ -435,12 +380,10 @@ export async function releaseShopOcrSession(): Promise<void> {
   await invoke<void>('aggregator_release_shop_ocr');
 }
 
-export const isValidGameUid = (value: string) => value === '' || /^\d{9}$/.test(value);
 export function validateAggregatorId(id: string): string {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error('Invalid resource id');
   return id;
 }
-export const splitShopItemNames = (value: string) => [...new Set(value.split(/[\n,，]+/).map(v => v.trim()).filter(Boolean))];
 function requiredText(data: Record<string, unknown>, key: string, max: number, required = true): string {
   const raw = data[key];
   if (raw != null && typeof raw !== 'string') throw new Error(`Invalid ${key}`);
@@ -527,185 +470,5 @@ function sanitizeMutationResponse(value: unknown, allowOwnerToken: boolean): unk
   return Object.fromEntries(Object.entries(value).filter(([key]) => !key.toLowerCase().endsWith('token') || allowOwnerToken && key === 'ownerToken').map(([key, child]) => [key, sanitizeMutationResponse(child, allowOwnerToken)]));
 }
 
-const STORAGE_PREFIX = 'maapetit.aggregator.';
-function readLocal<T>(key: string, fallback: T): T {
-  try { const value = localStorage.getItem(STORAGE_PREFIX + key); return value ? JSON.parse(value) as T : fallback; } catch { return fallback; }
-}
-function writeLocal(key: string, value: unknown): void { try { localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value)); } catch { /* private mode/full storage: identity remains optional */ } }
 export { getAggregatorClientToken, getAggregatorOwnerTokens, setAggregatorOwnerToken,
   clearAggregatorOwnerTokens } from './publicationStore';
-const MAX_IDENTITY_PROFILES = 20;
-const MAX_IDENTITY_LABEL_LEN = 20;
-const SAFE_PROFILE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const EMPTY_IDENTITY: AggregatorIdentity = { starCode: '', authorName: '', authorUid: '' };
-
-function hasAnyIdentityField(identity: AggregatorIdentity): boolean {
-  return Boolean(identity.starCode || identity.authorName || identity.authorUid);
-}
-
-function sanitizeLegacyIdentity(raw: unknown): AggregatorIdentity {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...EMPTY_IDENTITY };
-  const v = raw as Record<string, unknown>;
-  const starCode = typeof v.starCode === 'string' ? normalizeStarCode(v.starCode) : '';
-  return {
-    starCode: isValidStarCode(starCode) ? starCode : '',
-    authorName: typeof v.authorName === 'string' ? Array.from(v.authorName.trim()).slice(0, 15).join('') : '',
-    authorUid: typeof v.authorUid === 'string' && isValidGameUid(v.authorUid.trim()) ? v.authorUid.trim() : '',
-  };
-}
-
-function sanitizeStoredProfile(raw: unknown, fallbackIndex: number): AggregatorIdentityProfile | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const v = raw as Record<string, unknown>;
-  const id = typeof v.id === 'string' && SAFE_PROFILE_ID_RE.test(v.id) ? v.id : `id-${fallbackIndex + 1}`;
-  const label = typeof v.label === 'string' ? Array.from(v.label.trim()).slice(0, MAX_IDENTITY_LABEL_LEN).join('') : '';
-  const identity = sanitizeLegacyIdentity(v);
-  if (!label && !hasAnyIdentityField(identity)) return null;
-  return { id, label, ...identity };
-}
-
-export function createAggregatorIdentityProfileId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `id-${crypto.randomUUID().slice(0, 8)}`;
-  }
-  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-export function formatAggregatorIdentityLabel(
-  profile: Pick<AggregatorIdentityProfile, 'label' | 'starCode' | 'authorName' | 'authorUid'>,
-  fallback: string,
-): string {
-  const label = profile.label.trim();
-  const name = profile.authorName.trim();
-  const code = normalizeStarCode(profile.starCode);
-  const uid = profile.authorUid.trim();
-  const maskedUid = uid ? `UID ${maskUid(uid)}` : '';
-  const main = label || name || code || maskedUid || fallback;
-  const details: string[] = [];
-  if (name && name !== main) details.push(name);
-  if (code && code !== main) details.push(code);
-  else if (!code && maskedUid && maskedUid !== main) details.push(maskedUid);
-  return details.length ? `${main} (${details.join(' · ')})` : main;
-}
-
-/** 读取本机保存的聚合站多身份配置；尚未迁移时自动兼容旧版单身份。 */
-export function getAggregatorIdentityStore(): AggregatorIdentityStore {
-  const stored = readLocal<unknown>('identities', null);
-  if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-    const rec = stored as Record<string, unknown>;
-    const rawList = Array.isArray(rec.profiles) ? rec.profiles.slice(0, MAX_IDENTITY_PROFILES) : [];
-    const profiles: AggregatorIdentityProfile[] = [];
-    const seenIds = new Set<string>();
-    for (let i = 0; i < rawList.length; i++) {
-      const profile = sanitizeStoredProfile(rawList[i], i);
-      if (!profile || seenIds.has(profile.id)) continue;
-      seenIds.add(profile.id);
-      profiles.push(profile);
-    }
-    const rawDefault = typeof rec.defaultId === 'string' ? rec.defaultId : null;
-    const defaultId = rawDefault && seenIds.has(rawDefault) ? rawDefault : (profiles[0]?.id ?? null);
-    return { profiles, defaultId };
-  }
-
-  const legacy = sanitizeLegacyIdentity(readLocal<unknown>('identity', {}));
-  if (!hasAnyIdentityField(legacy)) {
-    return { profiles: [], defaultId: null };
-  }
-  return {
-    profiles: [{ id: 'default', label: '', ...legacy }],
-    defaultId: 'default',
-  };
-}
-
-/** 保存聚合站多身份配置，并同步将默认身份回写到旧键 `identity` 保持兼容。 */
-export function saveAggregatorIdentityStore(store: AggregatorIdentityStore): AggregatorIdentityStore {
-  if (!store || !Array.isArray(store.profiles) || store.profiles.length > MAX_IDENTITY_PROFILES) {
-    throw new Error('Invalid identity');
-  }
-  const profiles: AggregatorIdentityProfile[] = [];
-  const seenIds = new Set<string>();
-  for (let i = 0; i < store.profiles.length; i++) {
-    const item = store.profiles[i];
-    const starCode = normalizeStarCode(item.starCode ?? '');
-    const authorName = (item.authorName ?? '').trim();
-    const authorUid = (item.authorUid ?? '').trim();
-    const label = (item.label ?? '').trim();
-    if (!label && !starCode && !authorName && !authorUid) continue;
-    if (
-      (starCode && !isValidStarCode(starCode)) ||
-      !isValidGameUid(authorUid) ||
-      Array.from(authorName).length > 15 ||
-      Array.from(label).length > MAX_IDENTITY_LABEL_LEN
-    ) {
-      throw new Error('Invalid identity');
-    }
-    const rawId = typeof item.id === 'string' && SAFE_PROFILE_ID_RE.test(item.id) ? item.id : `id-${i + 1}`;
-    const id = seenIds.has(rawId) ? `${rawId}-${i + 1}` : rawId;
-    seenIds.add(id);
-    profiles.push({ id, label, starCode, authorName, authorUid });
-  }
-  const defaultId = store.defaultId && seenIds.has(store.defaultId) ? store.defaultId : (profiles[0]?.id ?? null);
-  const normalizedStore: AggregatorIdentityStore = { profiles, defaultId };
-  writeLocal('identities', normalizedStore);
-  const defaultProfile = profiles.find(p => p.id === defaultId);
-  writeLocal(
-    'identity',
-    defaultProfile
-      ? { starCode: defaultProfile.starCode, authorName: defaultProfile.authorName, authorUid: defaultProfile.authorUid }
-      : { ...EMPTY_IDENTITY },
-  );
-  return normalizedStore;
-}
-
-export function getAggregatorIdentity(): AggregatorIdentity {
-  const { profiles, defaultId } = getAggregatorIdentityStore();
-  const active = profiles.find(p => p.id === defaultId) ?? profiles[0];
-  return active
-    ? { starCode: active.starCode, authorName: active.authorName, authorUid: active.authorUid }
-    : { ...EMPTY_IDENTITY };
-}
-
-export function setAggregatorIdentity(identity: AggregatorIdentity): AggregatorIdentity {
-  const normalized = { starCode: normalizeStarCode(identity.starCode), authorName: identity.authorName.trim(), authorUid: identity.authorUid.trim() };
-  if (normalized.starCode && !isValidStarCode(normalized.starCode) || !isValidGameUid(normalized.authorUid) || Array.from(normalized.authorName).length > 15) throw new Error('Invalid identity');
-  const existing = readLocal<unknown>('identities', null);
-  if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
-    const store = getAggregatorIdentityStore();
-    const targetId = store.defaultId ?? store.profiles[0]?.id ?? null;
-    if (targetId) {
-      const nextProfiles = store.profiles.map(p => p.id === targetId ? { ...p, ...normalized } : p);
-      saveAggregatorIdentityStore({ profiles: nextProfiles, defaultId: targetId });
-    } else if (hasAnyIdentityField(normalized)) {
-      saveAggregatorIdentityStore({ profiles: [{ id: 'default', label: '', ...normalized }], defaultId: 'default' });
-    } else {
-      saveAggregatorIdentityStore({ profiles: [], defaultId: null });
-    }
-    return normalized;
-  }
-  writeLocal('identity', normalized); return normalized;
-}
-
-export function vegetablePrices(item: AggregatorItem): CropPrice[] {
-  const prices = parseCropsData(item.crops_data);
-  if (prices.length) return prices;
-  const price = Number(item.related_value);
-  if (item.related_name && Number.isFinite(price) && price > 0) return [{ crop: item.related_name, price }];
-
-  // Some CN tickets retain only the generated title. Never infer a price from free-form notes.
-  const match = /^(\S+)\s+(\d+)碎钱$/.exec(typeof item.title === 'string' ? item.title.trim() : '');
-  if (!match || !Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, match[1]) || !isValidCropPrice(match[1], Number(match[2]))) return [];
-  return [{ crop: match[1], price: Number(match[2]) }];
-}
-
-export interface MergedVegetablePlayer { key: string; authorName: string; authorUid: string; starCode: string; crops: CropPrice[]; items: AggregatorItem[] }
-export function mergeVegetablePlayers(items: AggregatorItem[]): MergedVegetablePlayer[] {
-  const groups = new Map<string, MergedVegetablePlayer>();
-  for (const item of items) {
-    const starCode = pickItemStarCode(item);
-    const key = item.author_uid ? `uid:${item.author_uid}` : starCode ? `star:${starCode}` : `item:${item.id}`;
-    const group = groups.get(key) ?? { key, authorName: item.author_name ?? '', authorUid: item.author_uid ?? '', starCode, crops: [], items: [] };
-    group.crops.push(...vegetablePrices(item));
-    group.items.push(item); groups.set(key, group);
-  }
-  return [...groups.values()];
-}

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from pathlib import Path
 import time
 from typing import Any
 
@@ -78,6 +79,9 @@ class PoseConfig:
     sigma_yaw_thresh: float = 18.0
     trees_per_reprobe: int = 5
     min_reprobe_cooldown_sec: float = 4.0
+    emergency_reprobe_cooldown_sec: float = 0.0
+    zero_periodic_reprobe: bool = False
+    checkpoint_density: str = "medium"
     soft_anchor_neighbor_ratio: float = 0.45
     min_snap_tol_px: float = 8.0
     online_cal_ema: float = 0.25
@@ -290,6 +294,7 @@ class PoseEstimator2D:
     def predict_motion(
         self, dt: float, *, move_forward: float = 0.0, move_right: float = 0.0,
         sprinting: bool = False, dx_mouse: float = 0.0, sprint_age_s: float | None = None,
+        now_sec: float | None = None,
     ) -> tuple[float, float, float]:
         """按转镜增量与相机系移动指令推进正北位姿与不确定度，支持两段式冲刺（起步突进 + 巡航稳态）。"""
         dt_s = max(0.0, float(dt))
@@ -439,8 +444,8 @@ class PoseEstimator2D:
                 self.sigma_xy = max(float(self.config.sigma_xy_floor), self.sigma_xy - pred_dist * float(self.config.sigma_xy_per_px) * w_vo * 0.45)
                 self.source = f"fused_{method}"
 
-        if method == "orb" and w_vo > 1e-6 and not turn_mismatch:
-            # 背景顺时针转 ang>0 对应相机逆时针左转，故相机航向增量为 -last_dtheta_deg。
+        if method == "orb" and w_vo > 1e-6 and not turn_mismatch and not self.camera_locked:
+            # 锁定相机时绝不用 ORB 地面旋转噪声污染 yaw；仅在非锁定转镜态融合航向增量。
             self.yaw_deg = _wrap_deg(self.yaw_deg + w_vo * (vo_dyaw - eff_dyaw))
             self.sigma_yaw = max(float(self.config.sigma_yaw_floor), math.sqrt(max(0.0, self.sigma_yaw ** 2 - (abs(eff_dyaw) * float(self.config.sigma_yaw_per_deg) * w_vo * 0.4) ** 2)))
 
@@ -547,7 +552,8 @@ class PoseEstimator2D:
         # 图面 +x 为东：东西向能量占比 w_x，南北向为 w_y（与 sin²θ / cos²θ 等价）。
         w_x = (cmd_de / metric_net) ** 2 if metric_net > 1e-6 else 0.0
         w_y = (cmd_dn / metric_net) ** 2 if metric_net > 1e-6 else 0.0
-        v_key, v_lo, v_hi = ("v_walk_px_s", 3.0, 180.0) if walk else ("v_sprint_px_s", 4.0, 240.0)
+        # 支持 32 px/cell 精矫正底图（walk ~156 px/s, sprint ~221-265 px/s）
+        v_key, v_lo, v_hi = ("v_walk_px_s", 3.0, 260.0) if walk else ("v_sprint_px_s", 4.0, 380.0)
         v_now = float(getattr(cfg, v_key))
 
         if w_x >= 0.20 and abs(pred_x) >= 0.20 * pred_net:
@@ -578,6 +584,7 @@ class PoseEstimator2D:
         self.last_yaw_inferred = False
         self.last_online_cal_updated = False
         self.last_speed_cal_updated = False
+
         if preserve_camera_yaw:
             # 调用方刚执行过纯原地转镜/砍树对准，橙箭头仍为旧身向：仅校正位置 (x,y)，保留当前相机航向。
             nyaw, skip_cal = self.yaw_deg, True
@@ -657,12 +664,17 @@ class PoseEstimator2D:
         self, *, now_sec: float | None = None, target_missing: bool = False,
         hard_stalled: bool = False, jump_failed: bool = False,
     ) -> ReprobeDecision:
-        """事件驱动纠偏调度：硬异常不受冷却限制，常规漂移/树间隔受最小冷却保护。"""
-        for flag, reason in ((target_missing, "target_missing"), (hard_stalled, "hard_stalled"), (jump_failed, "jump_failed")):
-            if flag:
-                return ReprobeDecision(True, reason, forced=True)
+        """事件驱动纠偏调度：硬异常不受常规长冷却锁死，低密度档仅由硬异常触发开图。"""
         now = float(self._clock() if now_sec is None else now_sec)
         last_ts = [t for t in (self._last_anchor_at, self._last_reprobe_attempt_at) if t is not None]
+        for flag, reason in ((target_missing, "target_missing"), (hard_stalled, "hard_stalled"), (jump_failed, "jump_failed")):
+            if flag:
+                em_cd = max(0.0, float(self.config.emergency_reprobe_cooldown_sec))
+                if em_cd > 0.0 and last_ts and (now - max(last_ts)) < min(em_cd, float(self.config.min_reprobe_cooldown_sec)):
+                    return ReprobeDecision(False, "emergency_cooldown", forced=False)
+                return ReprobeDecision(True, reason, forced=True)
+        if bool(self.config.zero_periodic_reprobe):
+            return ReprobeDecision(False, "zero_periodic_reprobe", forced=False)
         if last_ts and (now - max(last_ts)) < float(self.config.min_reprobe_cooldown_sec):
             return ReprobeDecision(False, "cooldown", forced=False)
         for hit, reason in ((self.sigma_xy >= float(self.config.sigma_reprobe_thresh), "sigma_xy"),
@@ -671,6 +683,27 @@ class PoseEstimator2D:
             if hit:
                 return ReprobeDecision(True, reason, forced=False)
         return ReprobeDecision(False, "", forced=False)
+
+
+def apply_checkpoint_density_to_pose_config(
+    config: PoseConfig,
+    density: Any,
+    *,
+    tile_px: float | None = None,
+) -> PoseConfig:
+    """将移动端对齐的寻路检查点密度档位（`low`/`medium`/`high`）应用到 `PoseConfig`。"""
+    from .models import checkpoint_density_spec
+
+    spec = checkpoint_density_spec(density)
+    eff_tile = max(1.0, float(config.tile_px if tile_px is None else tile_px))
+    config.checkpoint_density = spec.density.value
+    config.zero_periodic_reprobe = bool(spec.zero_periodic_reprobe)
+    config.sigma_reprobe_thresh = max(12.0, eff_tile * float(spec.sigma_reprobe_thresh_cells))
+    config.sigma_yaw_thresh = float(spec.sigma_yaw_thresh_deg)
+    config.trees_per_reprobe = int(spec.events_per_reprobe)
+    config.min_reprobe_cooldown_sec = float(spec.min_reprobe_cooldown_sec)
+    config.emergency_reprobe_cooldown_sec = min(float(spec.min_reprobe_cooldown_sec), float(spec.emergency_reprobe_cooldown_sec))
+    return config
 
 
 
@@ -719,7 +752,7 @@ def _step_grid_swipe(
 
 
 def reprobe_player_on_map(
-    runtime: Any, pano_cache: IslandPanoramaCache, h_rect: Frame,
+    runtime: Any, pano_cache: IslandPanoramaCache | None, h_rect: Frame | None = None,
     *, predicted_xy: tuple[float, float] | None = None, self_name: str | None = None,
     planet_name: str | None = None, viewport_step_xy: tuple[float, float] | None = None,
     grid_rows: int = 3, grid_cols: int = 3, max_directed_swipes: int = 3,
@@ -729,27 +762,46 @@ def reprobe_player_on_map(
     calibration_mode: str | None = None,
     coord_mapper: CoordinateMapper | None = None,
     context: Any = None,
+    cache_root: Any = None,
+    island_id: str = "",
 ) -> PlayerMapAnchor | None:
     """安全开图闭环定位：「缩放到最大 → 中心帧 → 离屏小箭头顺向追 → 定向拖拽 → 螺旋兜底」。
 
-    `zoom_mode` 默认 `max`：放大后每个屏幕像素对应的地面距离最稳定，球面拱曲的像素→米制
-    畸变也最小，pano 匹配明显更准；代价是一屏覆盖窄，靠拖拽补搜索范围。
-    `min` 退回旧的「缩到最小一次看全」，`keep` 不动缩放。
-    若全局设置或 `calibration_mode` 选用 `axis_intersection` 等非图像识别校准器，则优先派发该校准器，
-    失败时记录日志并自动回退图像识别链路。
+    `pano_cache` 允许传 `None`（零 60 步拼接缓存地图模式）：此时强制走 `grid_diff` 16×16 相位锁
+    / 冷启动轮廓匹配，不触碰全景底图；仅在提供了 `pano_cache` 且校准器失败时才回退图像识别。
     """
     eff_mode = calibration_mode
     eff_ctx = context if context is not None else (getattr(runtime, "context", None) or getattr(runtime, "_context", None))
     if eff_mode is None and eff_ctx is not None:
         from .positioning import resolve_position_calibration_mode
         eff_mode = resolve_position_calibration_mode(eff_ctx)
+    if pano_cache is None and (not eff_mode or str(eff_mode).strip().lower() == "image_recognition"):
+        eff_mode = "grid_diff"
     if eff_mode and str(eff_mode).strip().lower() != "image_recognition":
         from .positioning import get_position_calibrator
         cal = get_position_calibrator(str(eff_mode).strip().lower())
         if cal is not None:
+            eff_cache_root = cache_root
+            if eff_cache_root is None:
+                cdir = getattr(pano_cache, "cache_dir", None)
+                if isinstance(cdir, (str, Path)):
+                    cpath = Path(cdir)
+                    # `_tmp_nav` 或单岛目录的父目录即 islands 缓存根目录。
+                    if (cpath.parent / "_tmp_nav").exists() or cpath.name == "_tmp_nav" or (cpath / "meta.json").is_file():
+                        eff_cache_root = cpath.parent
+            raw_cm_id = getattr(coord_mapper, "island_id", "") if coord_mapper is not None else ""
+            raw_meta = getattr(pano_cache, "meta", None)
+            raw_meta_id = raw_meta.get("island_id", "") if isinstance(raw_meta, dict) else ""
+            eff_island_id = str(
+                island_id
+                or (raw_cm_id if isinstance(raw_cm_id, str) else "")
+                or (raw_meta_id if isinstance(raw_meta_id, str) else "")
+            ).strip()
             try:
                 pos3d = cal.calibrate(
                     runtime,
+                    cache_root=eff_cache_root,
+                    island_id=eff_island_id,
                     coord_mapper=coord_mapper,
                     target_name=self_name,
                     predicted_pano_xy=predicted_xy,
@@ -782,7 +834,18 @@ def reprobe_player_on_map(
                     calibration_mode=pos3d.calibration_mode or str(eff_mode),
                 )
             if callable(log_fn := getattr(runtime, "log", None)):
-                log_fn(f"[reprobe] 校准器 {eff_mode} 未返回有效全景坐标，回退图像识别。", detail=True)
+                log_fn(
+                    f"[reprobe] 校准器 {eff_mode} 未返回有效全景坐标"
+                    + ("（无全景底图，停止回退）。" if pano_cache is None else "，回退图像识别。"),
+                    detail=True,
+                )
+
+    if pano_cache is None:
+        return None
+    if h_rect is None:
+        import numpy as np
+
+        h_rect = np.eye(3, dtype=np.float64)
 
     session = map_session if map_session is not None else MapViewSession()
     ocr_fn = getattr(runtime, "ocr", None)
@@ -969,7 +1032,8 @@ def reprobe_player_on_map(
                 center_frame = pre_sum.frame
                 if pre_sum.final_state == MapPlayerLocateState.IN_VIEW and pre_sum.detection is not None:
                     fh_p, fw_p = center_frame.shape[:2]
-                    pre_frame_xy = to_normalized_1280x720(pre_sum.detection.player_pos, fw_p, fh_p)
+                    foot_pos = getattr(pre_sum.detection, "effective_foot_pos", pre_sum.detection.player_pos)
+                    pre_frame_xy = to_normalized_1280x720(foot_pos, fw_p, fh_p)
             if want_zoom_max and (pre_sum.succeeded or getattr(pre_sum, "zoomed_to_max", False)):
                 wasd_zoomed_max = True
 
@@ -1067,8 +1131,13 @@ def reprobe_player_on_map(
     return None
 
 
+# 向后兼容别名：保持 `PoseEstimator2D` 与 `PoseFusionTracker` 两种称呼均可用。
+PoseFusionTracker = PoseEstimator2D
+
+
 __all__ = [
-    "DetailedPanoLocate", "PlayerMapAnchor", "PoseConfig", "PoseEstimate", "PoseEstimator2D", "ReprobeDecision",
+    "DetailedPanoLocate", "PlayerMapAnchor", "PoseConfig", "PoseEstimate", "PoseEstimator2D", "PoseFusionTracker",
+    "ReprobeDecision", "apply_checkpoint_density_to_pose_config",
     "compute_offscreen_follow_swipe", "locate_player_on_pano_720p", "locate_player_on_pano_detailed",
     "reprobe_player_on_map", "rotate_camera_delta_to_north",
 ]

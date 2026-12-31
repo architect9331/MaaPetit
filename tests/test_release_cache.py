@@ -77,11 +77,7 @@ class ReleaseCacheTests(unittest.TestCase):
             fake_root = Path(tmp) / "repo"
             (fake_root / "client").mkdir(parents=True)
             (fake_root / "client/package.json").write_text('{"version":"1.0.0"}\n', encoding="utf-8")
-            embedded = {
-                "build/update-mirrors.json": ('{"repository":"a/b"}', '{"repository":"a/c"}'),
-                "resource/data/diagnostic_images.json": ('{"mask":1}', '{"mask":2}'),
-                "src/maapetit/agent/no_catch_minutes.json": ("5", "6"),
-            }
+            embedded = dict.fromkeys(release.CLIENT_EMBEDDED_INPUTS, ("5", "6"))
             for rel, (initial, _) in embedded.items():
                 path = fake_root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)

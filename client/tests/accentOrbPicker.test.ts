@@ -2,15 +2,15 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const appearance = readFileSync(
-  new URL('../src/components/settings/basic/AppearanceSection.tsx', import.meta.url),
+  new URL('../src/features/settings/basic/AppearanceSection.tsx', import.meta.url),
   'utf8',
 );
 const orb = readFileSync(
-  new URL('../src/components/settings/basic/AccentOrb.tsx', import.meta.url),
+  new URL('../src/features/settings/basic/AccentOrb.tsx', import.meta.url),
   'utf8',
 );
 const grid = readFileSync(
-  new URL('../src/components/settings/basic/AccentOrbGrid.tsx', import.meta.url),
+  new URL('../src/features/settings/basic/AccentOrbGrid.tsx', import.meta.url),
   'utf8',
 );
 const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');

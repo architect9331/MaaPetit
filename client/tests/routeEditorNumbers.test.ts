@@ -25,7 +25,7 @@ vi.mock('@/components/routes/RouteMapCanvas', () => ({
 }));
 vi.mock('@/components/ui/SelectDropdown', () => ({ SelectDropdown: () => null }));
 vi.mock('@/components/ui/Segmented', () => ({ Segmented: () => null }));
-vi.mock('@/components/ConfirmDialog', () => ({
+vi.mock('@/components/ui/ConfirmDialog', () => ({
   ConfirmDialog: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) =>
     open && createElement('button', { onClick: onConfirm }, 'Confirm delete'),
 }));

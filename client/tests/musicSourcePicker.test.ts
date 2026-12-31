@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { MusicSourcePicker } from '@/components/MusicSourcePicker';
+import { MusicSourcePicker } from '@/features/mini-games/music/MusicSourcePicker';
 import zhCN from '@/i18n/locales/zh-CN';
 
 const i18n = createInstance();

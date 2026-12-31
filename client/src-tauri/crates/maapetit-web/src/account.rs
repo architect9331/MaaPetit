@@ -1,4 +1,6 @@
 //! Account HTTP endpoints.
+use maapetit_account::{AccountRecordError, ScanReport, ScanReportError};
+
 use super::*;
 
 pub(super) async fn get_account_state() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
@@ -38,7 +40,7 @@ pub(super) async fn get_redeem_codes_state(
 }
 
 pub(super) async fn set_redeem_code_status(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Json(payload): Json<RedeemCodeStatusPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::set_redeem_code_status(
@@ -57,136 +59,50 @@ pub(super) async fn set_redeem_code_status(
 }
 
 #[derive(serde::Deserialize)]
-pub(super) struct CuisineRecordQuery {
+pub(super) struct AccountRecordQuery {
+    record: maapetit_account::AccountRecord,
     #[serde(rename = "accountKey")]
     account_key: Option<String>,
+    #[serde(rename = "toChange", default)]
+    to_change: bool,
 }
 
-#[derive(serde::Deserialize)]
-pub(super) struct CuisineRecordPayload {
-    #[serde(rename = "accountKey")]
-    account_key: Option<String>,
-    patch: serde_json::Value,
+fn account_record_error(error: AccountRecordError) -> (StatusCode, String) {
+    let status = match error {
+        AccountRecordError::InvalidAccount(_) => StatusCode::BAD_REQUEST,
+        AccountRecordError::Unreadable(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, error.to_string())
 }
 
-pub(super) async fn get_cuisine_record(
-    Query(query): Query<CuisineRecordQuery>,
+pub(super) async fn get_account_record(
+    Query(query): Query<AccountRecordQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::get_cuisine_record(query.account_key)
+    maapetit_account::get_account_record(query.record, query.account_key, query.to_change)
         .await
         .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-pub(super) async fn update_cuisine_record(
-    State(state): State<WebState>,
-    Json(payload): Json<CuisineRecordPayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::update_cuisine_record(
-        || {
-            state
-                .events
-                .emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
-        },
-        payload.account_key,
-        payload.patch,
-    )
-    .await
-    .map(Json)
-    .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-pub(super) async fn get_backpack(
-    Query(query): Query<CuisineRecordQuery>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::get_backpack(query.account_key)
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+        .map_err(account_record_error)
 }
 
 #[derive(serde::Deserialize)]
-pub(super) struct BackpackScanPayload {
-    #[serde(rename = "accountKey")]
-    account_key: String,
-    sections: serde_json::Map<String, serde_json::Value>,
-    ingredients: Option<serde_json::Value>,
-}
-
-pub(super) async fn save_backpack_scan(
-    State(state): State<WebState>,
-    Json(payload): Json<BackpackScanPayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::save_backpack_scan(
-        || {
-            state
-                .events
-                .emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
-        },
-        payload.account_key,
-        payload.sections,
-        payload.ingredients,
-    )
-    .await
-    .map(Json)
-    .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(serde::Deserialize)]
-pub(super) struct IngredientGroupsPayload {
-    groups: serde_json::Map<String, serde_json::Value>,
-}
-
-pub(super) async fn get_ingredient_groups()
--> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::get_ingredient_groups()
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-pub(super) async fn update_ingredient_groups(
-    State(state): State<WebState>,
-    Json(payload): Json<IngredientGroupsPayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::update_ingredient_groups(
-        || {
-            state
-                .events
-                .emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
-        },
-        payload.groups,
-    )
-    .await
-    .map(Json)
-    .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(serde::Deserialize)]
-pub(super) struct WishlistPayload {
+pub(super) struct AccountRecordChanges {
+    record: maapetit_account::AccountRecord,
     #[serde(rename = "accountKey")]
     account_key: String,
     changes: serde_json::Map<String, serde_json::Value>,
 }
 
-pub(super) async fn get_wishlist()
--> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::get_wishlist()
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-pub(super) async fn update_wishlist(
-    State(state): State<WebState>,
-    Json(payload): Json<WishlistPayload>,
+pub(super) async fn update_account_record(
+    State(state): State<Host>,
+    Json(payload): Json<AccountRecordChanges>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::update_wishlist(
+    maapetit_account::update_account_record(
         || {
             state
                 .events
-                .emit(maapetit_maa::CoreEvent::WishlistChanged);
+                .emit(maapetit_maa::CoreEvent::AccountRecordChanged);
         },
+        payload.record,
         payload.account_key,
         payload.changes,
     )
@@ -202,7 +118,7 @@ pub(super) struct FishingStatsQuery {
 }
 
 pub(super) async fn get_fertilizer_timer(
-    State(state): State<WebState>,
+    State(state): State<Host>,
 ) -> Result<Json<Option<maapetit_app::fertilizer::TimerView>>, (StatusCode, String)> {
     maapetit_app::fertilizer::get(&state.app_config)
         .map(Json)
@@ -215,7 +131,7 @@ pub(super) struct ClearTimer {
 }
 
 pub(super) async fn clear_fertilizer_timer(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Json(request): Json<ClearTimer>,
 ) -> Result<Json<()>, (StatusCode, String)> {
     maapetit_app::fertilizer::clear(&state.app_config, &state.events, &request.id)
@@ -239,7 +155,7 @@ pub(super) struct FlickReset {
 }
 
 pub(super) async fn reset_flick_calibration(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Json(request): Json<FlickReset>,
 ) -> Result<Json<usize>, (StatusCode, String)> {
     maapetit_maa::reset_flick_calibration(&state.maa_state, &request.mode, request.confirmed)
@@ -248,7 +164,7 @@ pub(super) async fn reset_flick_calibration(
 }
 
 pub(super) async fn reset_cast_aim_calibration(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Json(request): Json<FlickReset>,
 ) -> Result<Json<usize>, (StatusCode, String)> {
     maapetit_maa::reset_cast_aim_calibration(&state.maa_state, &request.mode, request.confirmed)
@@ -257,7 +173,7 @@ pub(super) async fn reset_cast_aim_calibration(
 }
 
 pub(super) async fn clear_fishing_stats(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Query(query): Query<FishingStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::clear_fishing_stats(
@@ -291,36 +207,50 @@ pub(super) async fn get_harvest_stats(
 
 #[derive(serde::Deserialize)]
 pub(super) struct ScanReportQuery {
+    report: ScanReport,
+    session: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ScanSessionQuery {
     session: String,
 }
 
 type ScanReportResponse = Result<Json<Option<serde_json::Value>>, (StatusCode, String)>;
 
-fn scan_report_error(error: maapetit_account::ScanReportError) -> (StatusCode, String) {
+fn scan_report_error(error: ScanReportError) -> (StatusCode, String) {
     let status = match error {
-        maapetit_account::ScanReportError::InvalidSession => StatusCode::BAD_REQUEST,
-        maapetit_account::ScanReportError::Io(_)
-        | maapetit_account::ScanReportError::InvalidData(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        ScanReportError::InvalidSession => StatusCode::BAD_REQUEST,
+        ScanReportError::Io(_) | ScanReportError::InvalidData(_) => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
     };
     (status, error.to_string())
 }
 
-pub(super) async fn read_album_sync(Query(query): Query<ScanReportQuery>) -> ScanReportResponse {
-    maapetit_account::read_album_sync(query.session)
+async fn scan_report(report: ScanReport, session: Option<String>) -> ScanReportResponse {
+    maapetit_account::read_scan_report(report, session)
         .await
         .map(Json)
         .map_err(scan_report_error)
 }
 
-pub(super) async fn read_bag_scan(Query(query): Query<ScanReportQuery>) -> ScanReportResponse {
-    maapetit_account::read_bag_scan(query.session)
-        .await
-        .map(Json)
-        .map_err(scan_report_error)
+pub(super) async fn read_scan_report(Query(query): Query<ScanReportQuery>) -> ScanReportResponse {
+    scan_report(query.report, query.session).await
+}
+
+// Released under a name of their own, before there was one for all. A new report needs none.
+
+pub(super) async fn read_album_sync(Query(query): Query<ScanSessionQuery>) -> ScanReportResponse {
+    scan_report(ScanReport::AlbumSync, Some(query.session)).await
+}
+
+pub(super) async fn read_bag_scan(Query(query): Query<ScanSessionQuery>) -> ScanReportResponse {
+    scan_report(ScanReport::BagScan, Some(query.session)).await
 }
 
 pub(super) async fn clear_harvest_stats(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Query(query): Query<HarvestStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::clear_harvest_stats(
@@ -344,7 +274,7 @@ pub(super) struct DeleteStatsAccountPayload {
 }
 
 pub(super) async fn delete_stats_account(
-    State(state): State<WebState>,
+    State(state): State<Host>,
     Json(payload): Json<DeleteStatsAccountPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::delete_stats_account(
@@ -361,4 +291,43 @@ pub(super) async fn delete_stats_account(
     .await
     .map(Json)
     .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_scan_report_is_asked_for_by_name_and_nothing_else_can_be() {
+        let asked = |query: &str| {
+            let uri = format!("/scan-report?{query}").parse().unwrap();
+            Query::<ScanReportQuery>::try_from_uri(&uri)
+        };
+        for report in ["album-sync", "bag-scan", "craft-queue", "inventory-scan", "neighbor-scan", "recipe-scan"] {
+            // No scan has this session, so it is refused before a file is read.
+            let query = asked(&format!("report={report}&session=none")).unwrap();
+            let refused = (StatusCode::BAD_REQUEST, "扫描会话无效".to_string());
+            assert_eq!(read_scan_report(query).await.unwrap_err(), refused);
+        }
+        for query in [
+            "report=config&session=none",
+            "report=../config/mxu-MaaPetit&session=none",
+            "session=none",
+        ] {
+            assert!(asked(query).is_err(), "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_record_of_something_that_is_no_account_is_a_bad_request() {
+        for key in ["CN:", "CN:..%2Fx", "100000001", "DEFAULT"] {
+            let uri = format!("/account-record?record=neighbors&accountKey={key}").parse().unwrap();
+            // It is refused before a file is looked for.
+            let refused = (StatusCode::BAD_REQUEST, "账号 UID 无效。".to_string());
+            let query = Query::<AccountRecordQuery>::try_from_uri(&uri).unwrap();
+            assert_eq!(get_account_record(query).await.unwrap_err(), refused, "{key}");
+        }
+        let unreadable = AccountRecordError::Unreadable("友邻记录文件格式无效。".into());
+        assert_eq!(account_record_error(unreadable).0, StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }

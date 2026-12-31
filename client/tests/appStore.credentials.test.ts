@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { beforeEach, describe, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 // ---------------------------------------------------------------------------
 // Test doubles. The real appStore imports these two services by name, so the
@@ -31,13 +31,13 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('@/services/configService', () => ({
+vi.mock('@/stores/configFile', () => ({
   saveConfig: async (dataPath: string, config: unknown, projectName: string) => {
     h.saved.push({ dataPath, config, projectName });
   },
 }));
 
-vi.mock('@/services/credentialService', () => {
+vi.mock('@/stores/credentials', () => {
   const maybeThrow = (): void => {
     if (h.nextError) {
       const error = h.nextError;
@@ -267,6 +267,10 @@ describe('silent update settings remain non-sensitive and backward compatible', 
 });
 
 describe('wallpaper settings', () => {
+  // On the desktop: a browser keeps its wallpaper itself, and gives the host's back as it came
+  beforeEach(() => vi.stubGlobal('window', { __TAURI__: {}, __TAURI_INTERNALS__: { invoke: async () => undefined } }));
+  afterEach(() => vi.unstubAllGlobals());
+
   it('defaults existing wallpapers and round trips both axes together', () => {
     const config = asConfig({});
     config.settings.backgroundOpacity = 42;

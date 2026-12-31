@@ -2,16 +2,16 @@ import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AddTaskPanel } from '@/components/AddTaskPanel';
-import { FlowerPlacementPanel } from '@/components/FlowerPlacementPanel';
-import { TaskItem } from '@/components/TaskItem';
+import { AddTaskPanel } from '@/features/tasks/AddTaskPanel';
+import { FlowerPlacementPanel } from '@/features/flowers/FlowerPlacementPanel';
+import { TaskItem } from '@/features/tasks/task-item/TaskItem';
 import { useAppStore } from '@/stores/appStore';
-import { TextInput } from '@/components/FormControls';
-import { MaskedOptionInput, OptionEditor } from '@/components/OptionEditor';
+import { TextInput } from '@/components/ui/FormControls';
+import { MaskedOptionInput, OptionEditor } from '@/components/options/OptionEditor';
 import { maskUid, maskUidInText } from '@/utils/uid';
 import treeChopping from '../../tasks/TreeChopping.json';
 import runtime from '../../options/Runtime.json';
-import { createDefaultOptionValue } from '@/stores/helpers';
+import { createDefaultOptionValue } from '@/tasks/optionValues';
 import type { OptionDefinition, ProjectInterface } from '@/types/interface';
 
 // Render the current fixture instead of Zustand's empty server snapshot.

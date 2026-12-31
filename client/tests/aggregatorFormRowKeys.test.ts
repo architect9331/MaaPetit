@@ -11,14 +11,13 @@ const hooks = vi.hoisted(() => ({
 const mocks = vi.hoisted(() => ({
   aggregatorMutate: vi.fn(),
   searchShopItemCatalog: vi.fn(),
-  getAggregatorIdentity: vi.fn(() => ({ starCode: 'AB12CD34', authorName: 'Alice', authorUid: '123456789' })),
-  getAggregatorIdentityStore: vi.fn(() => ({
+  savedIdentity: vi.fn(() => ({ starCode: 'AB12CD34', authorName: 'Alice', authorUid: '123456789' })),
+  savedIdentities: vi.fn(() => ({
     profiles: [{ id: 'p1', label: 'Main', starCode: 'AB12CD34', authorName: 'Alice', authorUid: '123456789' }],
     defaultId: 'p1',
   })),
   getAggregatorClientToken: vi.fn(() => 'client-token-test'),
   setAggregatorOwnerToken: vi.fn(),
-  getShopOcrHotkey: vi.fn(() => 'F8'),
   toastSuccess: vi.fn(),
   toastInfo: vi.fn(),
   toastError: vi.fn(),
@@ -73,20 +72,20 @@ vi.mock('@/services/aggregatorService', async importOriginal => {
     ...actual,
     aggregatorMutate: mocks.aggregatorMutate,
     searchShopItemCatalog: mocks.searchShopItemCatalog,
-    getAggregatorIdentity: mocks.getAggregatorIdentity,
-    getAggregatorIdentityStore: mocks.getAggregatorIdentityStore,
     getAggregatorClientToken: mocks.getAggregatorClientToken,
     setAggregatorOwnerToken: mocks.setAggregatorOwnerToken,
-    getShopOcrHotkey: mocks.getShopOcrHotkey,
   };
 });
+vi.mock('@/records/aggregator/store', async importOriginal => ({
+  ...await importOriginal<typeof import('@/records/aggregator/store')>(),
+  savedIdentity: mocks.savedIdentity,
+  savedIdentities: mocks.savedIdentities,
+}));
 
-import type { AggregatorChannel } from '../src/market/contract';
-import { PublishDialog, IdentityFields } from '../src/components/aggregator/AggregatorForms';
-import { CatalogItemNameInput } from '../src/components/aggregator/CatalogItemNameInput';
+import { FEATURED_FLOWER_TYPES, type AggregatorChannel } from '@/catalog/listing';
+import { PublishDialog, IdentityFields } from '../src/features/aggregator/AggregatorForms';
+import { CatalogItemNameInput } from '../src/features/aggregator/CatalogItemNameInput';
 import { SelectDropdown } from '../src/components/ui/SelectDropdown';
-import { FEATURED_FLOWER_TYPES } from '../src/components/aggregator/aggregatorUtils';
-import { PUBLISH_DRAFT_STORAGE_KEY } from '../src/components/aggregator/aggregatorDraft';
 import i18n from '../src/i18n';
 
 interface AnyElement extends ReactElement<Record<string, unknown>> {
@@ -388,13 +387,13 @@ describe('PublishDialog stable dynamic row keys', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].key).toBe(key1);
     expect(getNoteInput(rows[0]).props.value).toBe('unsent');
-    expect(globalThis.localStorage.getItem(PUBLISH_DRAFT_STORAGE_KEY)).toBeNull();
+    expect(globalThis.localStorage.getItem('maapetit.aggregator.publishDrafts.v1')).toBeNull();
   });
 
   it('assigns fresh rowIds when restoring drafts without leaking rowId', () => {
     const store = stubStorage();
     store.set(
-      PUBLISH_DRAFT_STORAGE_KEY,
+      'maapetit.aggregator.publishDrafts.v1',
       JSON.stringify({
         consignment: {
           channel: 'consignment',

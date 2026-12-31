@@ -2,23 +2,23 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const picker = readFileSync(
-  new URL('../src/components/settings/basic/ThemeModePicker.tsx', import.meta.url),
+  new URL('../src/features/settings/basic/ThemeModePicker.tsx', import.meta.url),
   'utf8',
 );
 const appearance = readFileSync(
-  new URL('../src/components/settings/basic/AppearanceSection.tsx', import.meta.url),
+  new URL('../src/features/settings/basic/AppearanceSection.tsx', import.meta.url),
   'utf8',
 );
 const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
 
 /**
  * `ThemeMode` is the resolved pair ('light' | 'dark'); the picker needs the tri-state
- * `Theme` from the store. Importing the wrong one type-checks every value except 'system'
+ * `theme` of the settings. Importing the wrong one type-checks every value except 'system'
  * and only fails in `tsc`, which the test runner never invokes.
  */
 describe('theme mode picker types', () => {
-  it('uses the tri-state Theme type, not the resolved ThemeMode', () => {
-    expect(picker).toContain("import type { Theme } from '@/stores/types';");
+  it('uses the tri-state theme of the settings, not the resolved ThemeMode', () => {
+    expect(picker).toContain("type Theme = AppSettings['theme'];");
     expect(picker).not.toContain("import type { ThemeMode } from '@/themes';");
     expect(picker).toContain('value: Theme;');
     expect(picker).toContain('onChange: (mode: Theme) => void;');

@@ -592,6 +592,20 @@ pub async fn shutdown(maa: &MaaState) {
     }
 }
 
+/// What a task found goes into the records when it has ended, whoever is watching. The host before this one may
+/// have gone down before it came to that.
+fn keep_scans(maa: &MaaState, events: &Arc<EventBus>) {
+    let events = Arc::clone(events);
+    let tell = move |taken: maapetit_account::Taken| {
+        if taken.saved {
+            events.emit(maa::CoreEvent::AccountRecordChanged);
+        }
+        taken.lost
+    };
+    tell(maapetit_account::keep_reports_left_over());
+    maa.on_task_ended(move |session, stopped| tell(maapetit_account::keep_scan_report(session?, stopped)));
+}
+
 /// Run a host-owned clock and execution queue. Only the host reads launch arguments.
 pub async fn unattended(
     config: Arc<AppConfigState>,
@@ -601,6 +615,7 @@ pub async fn unattended(
     on_startup_finished: impl Fn() + Send + 'static,
 ) {
     super::apply_capture_settings(&config);
+    keep_scans(&maa, &events);
     #[cfg(windows)]
     {
         maa.watch_uid_mask(&config);

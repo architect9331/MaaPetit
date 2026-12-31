@@ -1,27 +1,20 @@
+/**
+ * 页面停在哪个频道，搜什么、筛什么、怎么排，和照这些显示哪几条。换频道、换区服、从别处带着一个名字跳来，哪些要从头来，都在这里定。
+ *
+ * 问网站什么归 `useListings`，挑哪几条归 `records/listingFilters`，商店的标签归 `useAggregatorShopFilters`，对一条信息做什么归 `useAggregatorActions`。
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { toast } from 'sonner';
+import { serverForSource, sourceForServer, type AggregatorSource } from '@/catalog/aggregatorSource';
+import { gameItemName } from '@/catalog/itemNames';
+import { aggregatorWindowStartMs, CHANNEL_ENDPOINT_MAP, getWantedMatchChannel, vegetablePrices, type AggregatorChannel, type AggregatorItem } from '@/catalog/listing';
+import type { LocalItemOrder } from '@/catalog/listingSearch';
 import { selectedSort } from '@/components/ui/SortControl';
-import { marketItemName } from '@/components/aggregator/aggregatorLocale';
-import {
-  buildAggregatorPageView,
-  CHANNEL_OWNER_ENDPOINT,
-  feedFailureDetail,
-  getChannelSiteUrl,
-  getWantedMatchChannel,
-  loadSavedViewMode,
-  nextChannelResetMs,
-  saveViewMode,
-  type AggregatorViewMode,
-  type LocalItemOrder,
-} from '@/components/aggregator/aggregatorUtils';
-import { responseBelongsToWindow } from '@/components/aggregator/useAggregatorFeed';
-import { marketFor, useMarketFeed } from '@/components/aggregator/useMarketFeed';
-import type { AggregatorChannel, AggregatorItem } from '@/market/contract';
-import { aggregatorWindowStartMs } from '@/market/listingRules';
-import { getAggregatorOwnerTokens, vegetablePrices } from '@/services/aggregatorService';
+import { keepViewMode, savedViewMode, type AggregatorViewMode } from '@/records/aggregator/store';
+import { buildAggregatorPageView } from '@/records/listingFilters';
+import { getAggregatorOwnerTokens } from '@/services/aggregatorService';
 import { useAppStore } from '@/stores/appStore';
-import { marketSource, serverForSource, type AggregatorSource } from '@/types/config';
 import {
   buildLocalOrderFields,
   buildVegetablePriceFields,
@@ -29,49 +22,47 @@ import {
   resolveInitialExactShopTarget,
   type AggregatorOverlay,
   type AggregatorPanel,
+  type AggregatorTarget,
   type ExactShopTarget,
 } from './channelState';
+import { feedFailureDetail } from './errorText';
+import { nextChannelResetMs } from './resetScheduler';
+import { getChannelSiteUrl } from './siteLinks';
 import { useAggregatorActions } from './useAggregatorActions';
+import { responseBelongsToWindow } from './useAggregatorFeed';
 import { useAggregatorShopFilters, useShopSnapshotAndFacets } from './useAggregatorShopFilters';
+import { siteFor, useListings } from './useListings';
 
 const EMPTY_OWNERS: Record<string, string> = {};
 
-export function useAggregatorChannel({
-  initialSearch,
-  initialPanel,
-  clearInitialSearch,
-  isDesktopRuntime,
-  language,
-  t,
-}: {
-  initialSearch: string;
-  initialPanel?: AggregatorPanel;
-  clearInitialSearch?: () => void;
+/** 从图鉴的「聚合站」按钮跳来时，直接在它给的频道带着物品名搜索 */
+const searchOf = (target?: AggregatorTarget | null) => (target && 'search' in target ? target : { search: '', channel: 'shop' as const });
+
+export function useAggregatorChannel({ target, isDesktopRuntime, language, t }: {
+  target?: AggregatorTarget | null;
   isDesktopRuntime: boolean;
   language: string;
   t: TFunction;
 }) {
-  const source = useAppStore((state) => marketSource(state.gameServer));
-  const market = marketFor(source);
-  const initialQuery = initialSearch ? marketItemName(initialSearch, language) : '';
+  const source = useAppStore((state) => sourceForServer(state.gameServer));
+  const site = siteFor(source);
+  const { search: initialSearch, channel: initialChannel } = searchOf(target);
+  const initialQuery = initialSearch ? gameItemName(initialSearch, language) : '';
   const [trackedSource, setTrackedSource] = useState(source);
-  const [channel, setChannel] = useState<AggregatorChannel>('shop');
-  const [activePanel, setActivePanel] = useState<AggregatorPanel>(
-    isDesktopRuntime && initialPanel ? initialPanel : 'channel',
-  );
+  const [channel, setChannel] = useState<AggregatorChannel>(fallbackChannelForSource(source, initialChannel));
+  const [activePanel, setActivePanel] = useState<AggregatorPanel>(isDesktopRuntime && target && 'panel' in target ? target.panel : 'channel');
   const [search, setSearch] = useState(initialQuery);
   const [debounced, setDebounced] = useState(initialQuery);
-  const [exactShopTarget, setExactShopTarget] = useState<ExactShopTarget | null>(() =>
-    resolveInitialExactShopTarget(initialSearch, initialQuery),
-  );
+  const [exactShopTarget, setExactShopTarget] = useState<ExactShopTarget | null>(() => resolveInitialExactShopTarget(initialSearch, initialQuery));
   const [serverSearchFallback, setServerSearchFallback] = useState(false);
   const [flower, setFlower] = useState('');
   const [habitat, setHabitat] = useState(false);
   const [priceSort, setPriceSort] = useState('');
-  const [view, setView] = useState<AggregatorViewMode>(loadSavedViewMode);
+  const [view, setView] = useState<AggregatorViewMode>(savedViewMode);
   const [overlay, setOverlay] = useState<AggregatorOverlay>(null);
   const [selectedOrder, setLocalOrder] = useState<LocalItemOrder>('recent');
 
+  // 换了区服，当场就从头来，不等画完再改：不然第一次提问会带着上一个区服搜的词，或者问一个这里没有的频道
   const sourceChanged = trackedSource !== source;
   const activeChannel = sourceChanged ? fallbackChannelForSource(source, channel) : channel;
   const activeSearch = sourceChanged ? '' : search;
@@ -134,55 +125,50 @@ export function useAggregatorChannel({
     return cancelSearchDebounce;
   }, [source, search, debounced, cancelSearchDebounce]);
 
-  // 每次非空 initialSearch 只消费一次，避免 clearInitialSearch 缺省时手动切换频道被拉回 shop
-  const lastConsumedSearchRef = useRef(initialSearch);
-  const initialMountClearedRef = useRef(false);
-  useEffect(() => {
-    if (!initialSearch || initialMountClearedRef.current) return;
-    if (lastConsumedSearchRef.current === initialSearch) {
-      initialMountClearedRef.current = true;
-      clearInitialSearch?.();
-    }
-  }, [initialSearch, clearInitialSearch]);
-
-  useEffect(() => {
-    if (!initialSearch) {
-      lastConsumedSearchRef.current = '';
-      return;
-    }
-    if (lastConsumedSearchRef.current === initialSearch) return;
-    lastConsumedSearchRef.current = initialSearch;
+  /** A channel from its beginning, with nothing set in it and nothing open over it */
+  const openChannelAnew = useCallback((next: AggregatorChannel) => {
     cancelSearchDebounce();
-    setChannel('shop');
+    setChannel(next);
     setActivePanel('channel');
-    setOverlay(null);
-    setLocalOrder('recent');
+    setSearch('');
+    setDebounced('');
+    setExactShopTarget(null);
+    setServerSearchFallback(false);
     setPriceSort('');
     setFlower('');
     setHabitat(false);
     resetShop(true);
+    setLocalOrder('recent');
+    setOverlay(null);
+  }, [cancelSearchDebounce, resetShop]);
+
+  // 页面已经开着时也要换频道搜：每次跳来只照着做一次，之后玩家自己换到哪就是哪
+  const followed = useRef(target);
+  useEffect(() => {
+    if (followed.current === target) return;
+    followed.current = target;
+    if (!initialSearch) return;
+    openChannelAnew(fallbackChannelForSource(source, initialChannel));
     applySearchImmediate(initialQuery, initialSearch);
-    clearInitialSearch?.();
-  }, [initialSearch, initialQuery, cancelSearchDebounce, resetShop, applySearchImmediate, clearInitialSearch]);
+  }, [target, source, initialSearch, initialChannel, initialQuery, openChannelAnew, applySearchImmediate]);
 
   const trade = activeChannel === 'consignment' || activeChannel === 'wanted' || activeChannel === 'featured_flower';
   const useShopCatalog = activeChannel === 'shop';
-  const fields = buildLocalOrderFields(useShopCatalog, market.canPost, t);
+  const fields = buildLocalOrderFields(useShopCatalog, site.canPost, t);
   const localOrder = selectedSort(fields, activeSelectedOrder) ? activeSelectedOrder : fields[0].value;
 
-  const { query, feed, localFilters, aggregateAllPages, localPinyinSearch, habitatLocalPinyin, clientSearch } =
-    useMarketFeed({
-      source,
-      channel: activeChannel,
-      language,
-      search: activeDebounced,
-      exact: activeExactShopTarget?.display === activeDebounced ? activeExactShopTarget.canonical : null,
-      serverSearchFallback: activeServerSearchFallback,
-      filters: shop.filters,
-      fullShop: shop.filterCollection || activeSelectedOrder !== 'recent',
-      habitat: activeHabitat,
-      flower: activeFlower,
-    });
+  const { query, feed, localFilters, aggregateAllPages, localPinyinSearch, habitatLocalPinyin, clientSearch } = useListings({
+    source,
+    channel: activeChannel,
+    language,
+    search: activeDebounced,
+    exact: activeExactShopTarget?.display === activeDebounced ? activeExactShopTarget.canonical : null,
+    serverSearchFallback: activeServerSearchFallback,
+    filters: shop.filters,
+    fullShop: shop.filterCollection || activeSelectedOrder !== 'recent',
+    habitat: activeHabitat,
+    flower: activeFlower,
+  });
 
   const actions = useAggregatorActions({ channel: activeChannel, loadFeed: feed.load, updateFeedItem: feed.updateItem, t });
 
@@ -215,21 +201,21 @@ export function useAggregatorChannel({
   const sortCrop = activePrice?.crop;
   const ascending = activePrice?.reverse === activePriceSort;
 
+  // Rebuild the catalog on window rollover, not on every countdown tick.
   const windowStart = aggregatorWindowStartMs(query.endpoint, feed.now, source);
   const pageView = useMemo(
-    () =>
-      buildAggregatorPageView(activeChannel, displayResponse, {
-        search: clientSearch,
-        shopFilters: useShopCatalog ? localFilters : undefined,
-        shopCollection: shop.collection,
-        localOrder,
-        cropOrder: sortCrop ? { crop: sortCrop, ascending } : undefined,
-        localSearchPaginated: effectiveLocalSearchPaginated,
-        continuous: true,
-        now: windowStart,
-        language,
-        source,
-      }),
+    () => buildAggregatorPageView(activeChannel, displayResponse, {
+      search: clientSearch,
+      shopFilters: useShopCatalog ? localFilters : undefined,
+      shopCollection: shop.collection,
+      localOrder,
+      cropOrder: sortCrop ? { crop: sortCrop, ascending } : undefined,
+      localSearchPaginated: effectiveLocalSearchPaginated,
+      continuous: true,
+      now: windowStart,
+      language,
+      source,
+    }),
     [
       activeChannel, source, displayResponse, clientSearch, useShopCatalog, localFilters, shop.collection,
       localOrder, sortCrop, ascending, effectiveLocalSearchPaginated, windowStart, language,
@@ -239,7 +225,7 @@ export function useAggregatorChannel({
   const shopFacets = useShopSnapshotAndFacets({
     shop,
     isShop: useShopCatalog,
-    groupedProducts: market.groupedProducts,
+    groupedProducts: site.groupedProducts,
     scopeKey: shopScopeKey,
     response,
     baseItems: pageView.baseItems,
@@ -249,23 +235,8 @@ export function useAggregatorChannel({
   });
 
   const switchChannel = (next: AggregatorChannel) => {
-    if (next === activeChannel) {
-      setActivePanel('channel');
-      return;
-    }
-    cancelSearchDebounce();
-    setChannel(next);
-    setActivePanel('channel');
-    setSearch('');
-    setDebounced('');
-    setExactShopTarget(null);
-    setServerSearchFallback(false);
-    setPriceSort('');
-    setFlower('');
-    setHabitat(false);
-    resetShop(true);
-    setLocalOrder('recent');
-    setOverlay(null);
+    if (next === activeChannel) setActivePanel('channel');
+    else openChannelAnew(next);
   };
 
   const updateSearch = (value: string) => {
@@ -277,16 +248,14 @@ export function useAggregatorChannel({
   const searchSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     const preserved =
-      activeExactShopTarget && activeSearch.trim() === activeExactShopTarget.display
-        ? activeExactShopTarget.canonical
-        : undefined;
+      activeExactShopTarget && activeSearch.trim() === activeExactShopTarget.display ? activeExactShopTarget.canonical : undefined;
     applySearchImmediate(activeSearch, preserved);
   };
 
   const openMatchInChannel = (item: AggregatorItem) => {
     const targetChannel = getWantedMatchChannel(item) ?? 'shop';
     const rawName = String(item.item_name ?? item.flower ?? item.title ?? '').trim();
-    const displayQuery = rawName ? marketItemName(rawName, language) : '';
+    const displayQuery = rawName ? gameItemName(rawName, language) : '';
     switchChannel(targetChannel);
     if (targetChannel === 'shop') {
       setHabitat(false);
@@ -298,17 +267,20 @@ export function useAggregatorChannel({
 
   const clearAllFilters = () => {
     applySearchImmediate('');
-    setServerSearchFallback(false);
     setFlower('');
     setHabitat(false);
-    resetShop(false);
+    resetShop();
   };
 
   const appendPage = useCallback(() => { void feed.load(false, true); }, [feed.load]);
   const loadMore = feed.hasNextPage && !feed.loading && !feed.error && feed.visible ? appendPage : undefined;
+  // With no local matches there is no virtual row to trigger the next page.
   const searchingTrades =
     activePanel === 'channel' && trade && localPinyinSearch && activeSearch.trim() === activeDebounced &&
     !pageView.items.length && feed.hasNextPage && !feed.failure;
+  useEffect(() => {
+    if (searchingTrades) loadMore?.();
+  }, [searchingTrades, loadMore]);
 
   const reportedFailure = useRef<typeof feed.failure>(null);
   useEffect(() => {
@@ -318,22 +290,18 @@ export function useAggregatorChannel({
     if (activePanel !== 'channel') return;
     const description = feedFailureDetail(failure.reason, (key) => t(key));
     toast.error(t('aggregator.loadFailed'), {
-      id: 'market-sync',
+      id: 'aggregator-sync',
       duration: 5000,
       description: failure.cached ? description + '  ' + t('aggregator.errors.cached') : description,
     });
   }, [activePanel, feed.failure, t]);
-
-  useEffect(() => {
-    if (searchingTrades) loadMore?.();
-  }, [searchingTrades, loadMore]);
 
   const shopScannedCount = response?.data.items?.length ?? 0;
   const shopUpstreamTotal = Number(response?.data.pagination?.upstreamTotal ?? response?.data.pagination?.total ?? shopScannedCount);
 
   return {
     source,
-    market,
+    site,
     currentSiteUrl: getChannelSiteUrl(activeChannel, source, language),
     channel: activeChannel,
     activePanel,
@@ -345,7 +313,7 @@ export function useAggregatorChannel({
     overlay: activeOverlay,
     setOverlay,
     view,
-    changeViewMode: (mode: AggregatorViewMode) => { setView(mode); saveViewMode(mode); },
+    changeViewMode: (mode: AggregatorViewMode) => { setView(mode); keepViewMode(mode); },
     search: {
       value: activeSearch,
       debounced: activeDebounced,
@@ -390,9 +358,9 @@ export function useAggregatorChannel({
       response,
       displayResponse,
       aggregateAllPages,
-      owners: market.canPost ? getAggregatorOwnerTokens(CHANNEL_OWNER_ENDPOINT[activeChannel], feed.now) : EMPTY_OWNERS,
+      owners: site.canPost ? getAggregatorOwnerTokens(CHANNEL_ENDPOINT_MAP[activeChannel], feed.now) : EMPTY_OWNERS,
       cooldown: Math.max(0, Math.ceil(((response?.cooldownUntil ?? 0) - feed.now) / 1000)),
-      nextReset: market.hasResetSchedule ? nextChannelResetMs(activeChannel, feed.now) : null,
+      nextReset: site.hasResetSchedule ? nextChannelResetMs(activeChannel, feed.now) : null,
       loadMore,
       searchingTrades,
       scrollKey: useShopCatalog

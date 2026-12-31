@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { columnLabel, gardenHistogram, heatColor } from '@/utils/flowerGardenView';
+import { columnLabel, gardenHistogram, heatColor } from '@/features/flowers/flowerGardenView';
 
 describe('flower garden presentation', () => {
   it('labels columns independently of the grass margin', () => {

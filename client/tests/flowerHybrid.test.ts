@@ -1,21 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EMPIRICAL_NEW_COLOR_SHARE,
-  canToggleMultiRecipe,
-  computeEffectiveBreedingRate,
-  createFastMultiEvalContext,
-  estimateYieldDistribution,
-  evaluateGarden,
-  fastEvaluateMultiGrid,
-  getFamilyRecipes,
-  getMultiRecipeByproductColors,
-  getMultiRecipeTopology,
-  solveMultiRecipeFlowerLayout,
-  solveOptimalFlowerLayout,
-  type FlowerColorId,
-  type FlowerFamilyId,
-  type FlowerPlantCell,
-} from '@/utils/flowerHybrid';
+  computeEffectiveBreedingRate, estimateYieldDistribution, evaluateGarden, type FlowerPlantCell,
+} from '@/catalog/flowerGarden';
+import {
+  canToggleMultiRecipe, getFamilyRecipes, getMultiRecipeByproductColors, getMultiRecipeTopology,
+  type FlowerColorId, type FlowerFamilyId,
+} from '@/catalog/flowerHybrid';
+import { solveMultiRecipeFlowerLayout, solveOptimalFlowerLayout } from '@/catalog/flowerLayout/flowerFromScratch';
+import {
+  createFastMultiEvalContext, fastEvaluateMultiGrid,
+} from '@/catalog/flowerLayout/flowerEmpiricalEval';
+import { EMPIRICAL_NEW_COLOR_SHARE } from '@/catalog/flowerYield';
 
 function plant(color: FlowerColorId, family: FlowerFamilyId = 'moon_rose'): FlowerPlantCell {
   return { family, color };
@@ -223,7 +218,7 @@ describe('flowerHybrid eight-way pairing and orthogonal-first spawning with diag
     const ev = evaluateGarden(size, size, cells, options);
     expect(ev.plantedCount).toBeGreaterThanOrEqual(minPlants);
     expect(ev.targetJudgments).toBeGreaterThanOrEqual(minChecks);
-    const parents = parentA === parentB ? [parentA] : [parentA, parentB];
+    const parents: FlowerColorId[] = parentA === parentB ? [parentA] : [parentA, parentB];
     const ctx = createFastMultiEvalContext(size, size, false, 'moon_rose', parents, new Set([targetColor]), 0.08, undefined);
     const toGrid = (arr: typeof cells) => Int8Array.from(arr, c => c ? parents.indexOf(c.color) + 1 : 0);
     const baseScore = fastEvaluateMultiGrid(toGrid(cells), ctx);

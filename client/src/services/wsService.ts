@@ -7,6 +7,7 @@
  */
 
 import type { ConfigEvent } from '@/types/configEvent';
+import { journal, type JournalEvent } from '@/utils/hostClient';
 import { createLogger } from '@/utils/logger';
 
 const log = createLogger('wsService');
@@ -45,15 +46,6 @@ export interface WsAgentOutputPayload {
   instance_id: string;
   stream: string;
   line: string;
-}
-
-export type JournalEvent = 'fishing-stats-changed' | 'harvest-stats-changed' | 'redeem-codes-changed' | 'fertilizer-timer-changed' | 'cuisine-record-changed' | 'wishlist-changed' | 'integrity-changed';
-const journals = new Set<(event: JournalEvent) => void>();
-
-export function onJournalChanged(name: JournalEvent, refresh: () => void) {
-  const listener = (event: JournalEvent) => { if (event === name) refresh(); };
-  journals.add(listener);
-  return () => journals.delete(listener);
 }
 
 export type WsMessage =
@@ -238,20 +230,14 @@ function onMessage(event: MessageEvent) {
     case 'config-changed':
       safeInvoke(configChangedHandlers, 'config-changed', msg.payload);
       break;
-    case 'fishing-stats-changed':
-    case 'harvest-stats-changed':
-    case 'redeem-codes-changed':
-    case 'fertilizer-timer-changed':
-    case 'cuisine-record-changed':
-    case 'wishlist-changed':
-    case 'integrity-changed':
-      safeInvoke(journals, msg.type, msg.type);
-      break;
     case 'state-changed':
       safeInvoke(stateChangedHandlers, 'state-changed', msg.payload.instance_id, msg.payload.kind);
       break;
-    default:
-      log.debug('收到未知 WS 消息类型:', (msg as { type: string }).type);
+    default: {
+      const waiting = journal.get(msg.type);
+      if (waiting) safeInvoke(waiting, msg.type);
+      else log.debug('收到未知 WS 消息类型:', msg.type);
+    }
   }
 }
 

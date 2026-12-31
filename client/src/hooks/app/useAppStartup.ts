@@ -1,9 +1,10 @@
 import { initializeExploration } from '@/services/explorationService';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAppStore, flushSaveConfig } from '@/stores/appStore';
-import type { BadPathType } from '@/components';
-import { autoLoadInterface, loadConfig, maaService } from '@/services';
-import type { ConfigRecoveryNotice } from '@/services';
+import type { BadPathType } from '@/components/BadPathModal';
+import { autoLoadInterface } from '@/services/interfaceLoader';
+import { maaService } from '@/services/maaService';
+import { loadConfig, type ConfigRecoveryNotice } from '@/stores/configFile';
 import { clearIconDataUrlCache } from '@/services/contentResolver';
 import {
   peekUpdateCompleteInfo,
@@ -11,21 +12,23 @@ import {
   setLastSeenAppVersion,
   resolveUpdateCompletion,
   getPendingUpdateInfo,
-  isDebugVersion,
 } from '@/services/updateService';
 import { setAutoTaskLaunchPending, tryAutoInstallUpdate } from '@/services/silentUpdater';
 import { taskStartService, type DesktopStartupQueue } from '@/services/taskStartService';
-import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetryService';
+import { initTelemetry } from '@/services/telemetryService';
+import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
 import { invoke } from '@tauri-apps/api/core';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
-import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
+import { isDebugVersion } from '@/utils/version';
+import { collectRuntimeDiagnosticContext } from '@/services/runtimeDiagnostics';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
-import { cleanupOrphanCache } from '@/utils/logRetention';
+import { cleanupOrphanCache } from '@/services/logRetention';
 import i18n, { getInterfaceLangKey } from '@/i18n';
 import { applyTheme, resolveThemeMode, registerCustomAccent, clearCustomAccents } from '@/themes';
 import { isWeixinLab, watchWeixinSession } from '@/utils/weixinSession';
 import { toast } from 'sonner';
-import { loadWebUIAppearance, loadWebUILayout } from '@/services/appearanceStorage';
+import { loadWebUIAppearance, loadWebUILayout } from '@/stores/appearanceStorage';
+import { settingsOfThisBrowser } from '@/stores/settings';
 import {
   STARTUP_FREE_NOTICE_LOG_ID,
   clearPersistedRuntimeLogs,
@@ -35,14 +38,14 @@ import {
 } from '@/utils/runtimeLogPersistence';
 import { isTauri, isValidWindowSize, setWindowSize, setWindowPosition, showWindow } from '@/utils/windowUtils';
 import { resolveRestoredWindowBounds } from '@/utils/windowBounds';
-import { loadLastPage } from '@/utils/pageMemory';
+import { loadLastPage } from '@/components/shell/pageMemory';
 import {
   defaultConfig,
   defaultWindowSize,
   isValidMxuConfig,
   parseGameServer,
-  serverForSource,
 } from '@/types/config';
+import { serverForSource } from '@/catalog/aggregatorSource';
 import type { AppBindings } from './useAppBindings';
 import { SETUP_VERSION } from './useAppBindings';
 
@@ -172,6 +175,7 @@ export function useAppStartup(
         const channel = config.settings.mirrorChyan?.channel ?? 'production';
         void initTelemetry({
           dsn: sentryCfg.dsn,
+          // 问文件，不问 store：没有自动流的文件不读进 store，玩家关掉了的在那里还是一开始的开着
           enabled: config.settings.helpImproveSoftware ?? true,
           routeTelemetryEnabled: false,
           release: `MXU@${mxuVersion}+${appName}@${appVersion}`,
@@ -613,30 +617,9 @@ export function useAppStartup(
       if (localAppearance) {
         clearCustomAccents();
         localAppearance.customAccents?.forEach((a) => registerCustomAccent(a));
-        useAppStore.setState({
-          theme: localAppearance.theme,
-          accentColor: localAppearance.accentColor,
-          language: localAppearance.language,
-          backgroundImage: localAppearance.backgroundImage,
-          backgroundOpacity: localAppearance.backgroundOpacity,
-          winterSnowEnabled: localAppearance.winterSnowEnabled ?? true,
-          backgroundBlur: localAppearance.backgroundBlur,
-          customAccents: localAppearance.customAccents || [],
-        });
+        useAppStore.setState({ customAccents: localAppearance.customAccents || [] });
       }
-      const localLayout = loadWebUILayout();
-      if (localLayout) {
-        useAppStore.setState({
-          sidePanelExpanded: localLayout.sidePanelExpanded,
-          rightPanelWidth: localLayout.rightPanelWidth,
-          rightPanelCollapsed: localLayout.rightPanelCollapsed,
-          addTaskPanelHeight: localLayout.addTaskPanelHeight,
-          connectionPanelExpanded: localLayout.connectionPanelExpanded,
-          showOptionPreview: localLayout.showOptionPreview,
-          ...(localLayout.windowSize && { windowSize: localLayout.windowSize }),
-          ...(localLayout.windowPosition && { windowPosition: localLayout.windowPosition }),
-        });
-      }
+      useAppStore.setState(settingsOfThisBrowser({ appearance: localAppearance, layout: loadWebUILayout() }));
     }
     const { theme: initialTheme, accentColor: initialAccent } = useAppStore.getState();
     const mode = resolveThemeMode(initialTheme);

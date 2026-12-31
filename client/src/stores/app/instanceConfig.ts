@@ -7,9 +7,9 @@ import {
 } from '@/utils/lockedSecrets';
 import type { LegacyActionConfig } from '@/types/config';
 import type { ActionConfig, OptionValue, ProjectInterface, SchedulePolicy } from '@/types/interface';
-import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
+import { decryptPasswordOptionValues, sanitizeOptionValues } from '@/tasks';
+import { generateId } from '@/utils/generateId';
 import { loggers } from '@/utils/logger';
-import { generateId, sanitizeOptionValues } from '../helpers';
 
 function isScheduleTime(value: unknown): value is string {
   return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);

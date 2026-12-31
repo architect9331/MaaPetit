@@ -4,7 +4,7 @@ import { maaService } from '@/services/maaService';
 import { queueWindowWork } from '@/services/explorationService';
 import { syncDisplayProfile } from '@/services/displayProfileService';
 import { useAppStore } from '@/stores/appStore';
-import { isControllerAllowed } from '@/stores/helpers';
+import { isControllerAllowed } from '@/tasks';
 import { useShallow } from 'zustand/react/shallow';
 import { resolveI18nText } from '@/services/contentResolver';
 import { LinuxInputMethod, parseLinuxInputMethod } from '@/types/maa';
@@ -19,7 +19,7 @@ import {
   getLinuxDeviceName,
   getLinuxDiscoveryNeeds,
   isDesktopWindowControllerType,
-} from '@/utils/controller';
+} from '@/services/controller';
 import { getInterfaceLangKey } from '@/i18n';
 import {
   isResourceDirty,
@@ -31,7 +31,7 @@ import {
   startGlobalCallbackListener,
   waitForCtrlResult,
   waitForResResult,
-} from './index';
+} from '@/services/callbackCache';
 import { useDeviceDiscovery, ensureMaaInitialized } from './useDeviceDiscovery';
 import { isEligibleGamescopeInstance, isLinuxReady, parseUinputDimension } from './connectionLogic';
 

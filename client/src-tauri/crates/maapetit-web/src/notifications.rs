@@ -51,7 +51,7 @@ pub(super) struct BotKeyRequest {
 }
 
 pub(super) async fn botkey_start(
-    axum::Extension(lease): axum::Extension<session::Lease>,
+    lease: session::Lease,
     State(state): State<WebState>,
     Json(request): Json<BotKeyRequest>,
 ) -> impl IntoResponse {

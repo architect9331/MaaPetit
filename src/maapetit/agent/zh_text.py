@@ -3,7 +3,7 @@
 Registration-free module shared by `daily/runtime.py`, `fish_rarity.py`, `creature_catalog.py`,
 `fishing_vision.py`, `ui_overlays.py`, `harvest_vision.py`, `stamina/vision.py`,
 `network_recovery.py`, `recipe_survey.py`, `daily/ui.py`, `daily/catalog.py`,
-`daily/exploration.py`, and action modules.
+`action/assist/`, and action modules.
 
 Design goals:
 - Keep raw `OCRHit.text` intact for diagnostics, UIDs, English text, and custom player names.

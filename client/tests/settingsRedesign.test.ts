@@ -1,17 +1,17 @@
 import { readFileSync } from 'node:fs';
 import manifest from '../../interface.json';
-import { GameEngineSection } from '@/components/settings/game/GameEngineSection';
+import { GameEngineSection } from '@/features/settings/game/GameEngineSection';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it, expect, vi } from 'vitest';
-import { resolveSettingsTarget, settingsPages } from '@/components/settings/navigation';
-import { BotControlCard } from '@/components/settings/remote/BotControlCard';
+import { resolveSettingsTarget, settingsPages } from '@/features/settings/navigation';
+import { BotControlCard } from '@/features/settings/remote/BotControlCard';
 
-import { TaskSettingsSection } from '@/components/settings/game/TaskSettingsSection';
-import { TaskRuntimeSection } from '@/components/settings/game/TaskRuntimeSection';
-import { HotkeysPageSection } from '@/components/settings/game/HotkeysPageSection';
-import { PrivacySection } from '@/components/settings/system/PrivacySection';
-import { SettingFilter } from '@/components/settings/settingFilter';
+import { TaskSettingsSection } from '@/features/settings/game/TaskSettingsSection';
+import { TaskRuntimeSection } from '@/features/settings/game/TaskRuntimeSection';
+import { HotkeysPageSection } from '@/features/settings/game/HotkeysPageSection';
+import { PrivacySection } from '@/features/settings/system/PrivacySection';
+import { SettingFilter } from '@/features/settings/settingFilter';
 import dialogue from '../../options/GameKeys.json';
 import pickup from '../../tasks/Exploration.json';
 
@@ -34,7 +34,7 @@ vi.mock('@/utils/paths', async (original) => ({
   isTauri: () => platform.desktop,
 }));
 const platform = vi.hoisted(() => ({ desktop: false, backendOS: 'windows', controllerName: 'petit_windows' }));
-vi.mock('@/components/OptionEditor', () => ({
+vi.mock('@/components/options/OptionEditor', () => ({
   OptionEditor: ({ optionKey, globalScope }: { optionKey: string; globalScope: boolean }) =>
     globalScope ? createElement('span', { 'data-option': optionKey }) : null,
 }));
@@ -202,7 +202,7 @@ it.each([
   else expect(mac).toBe('');
 });
 
-vi.mock('@/components/settings/game/HotkeySection', () => ({ HotkeySection: () => null }));
+vi.mock('@/features/settings/game/HotkeySection', () => ({ HotkeySection: () => null }));
 
 it('splits game keys into Hotkeys and dialogue/pickup options into Task Runtime', () => {
   const runtimeHtml = renderToStaticMarkup(createElement(TaskRuntimeSection));
@@ -266,7 +266,7 @@ it('lets the LAN WebUI change the UID cover in Privacy, and finds it only by its
 
 it('anchors the support navigation group to the bottom outside active search', () => {
   const source = readFileSync(
-    new URL('../src/components/SettingsPage.tsx', import.meta.url),
+    new URL('../src/features/settings/SettingsPage.tsx', import.meta.url),
     'utf8',
   );
   expect(source).toContain("const pinSupportBottom = !matches && index > 0 && item.group === 'support';");

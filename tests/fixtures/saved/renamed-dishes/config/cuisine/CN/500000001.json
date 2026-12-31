@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "cooking_level": 4,
+  "recipes": {
+    "恬恬莓米酿": {
+      "state": "unlocked",
+      "proficiency": 3,
+      "source": "scan",
+      "updated_at": "2026-12-20T07:00:00Z"
+    },
+    "甜瓜花茶": {
+      "state": "locked",
+      "proficiency": null,
+      "source": "scan",
+      "updated_at": "2026-12-20T07:00:00Z"
+    },
+    "炒鲜蔬": {
+      "state": "unlocked",
+      "proficiency": 1,
+      "source": "scan",
+      "updated_at": "2026-12-20T07:00:00Z"
+    },
+    "还没有名字的菜": {
+      "state": "unlocked",
+      "proficiency": 2,
+      "source": "scan",
+      "updated_at": "2026-12-20T07:00:00Z"
+    }
+  },
+  "collected": null,
+  "collected_recipes": {
+    "items": [
+      "恬恬莓米酿",
+      "炒鲜蔬",
+      "还没有名字的菜"
+    ],
+    "updated_at": "2026-12-20T07:00:00Z"
+  },
+  "updated_at": "2026-12-20T07:00:00Z"
+}

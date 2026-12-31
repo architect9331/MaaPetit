@@ -2,17 +2,15 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '@/i18n';
-import type { CuisineRecordView } from '@/services/cuisineRecordService';
+import type { CookingRecord } from '@/records/cooking/cookingRecord';
+import { forget, toldRecord } from './stubs/accountRecord';
+import { inventoryOf } from './stubs/inventory';
 import { makeWorkbenchDom, WorkbenchElement } from './stubs/workbenchDom';
 
-const backend = vi.hoisted(() => ({ view: null as unknown }));
-
-vi.mock('@/services/hostClient', () => ({ watchJournal: () => () => {} }));
-vi.mock('@/services/cuisineRecordService', () => ({
-  fetchCuisineRecord: async () => backend.view,
-  updateCuisineRecord: async () => backend.view,
+vi.mock('@/utils/hostClient', async () => (await import('./stubs/accountRecord')).withRecords({
+  read: (name) => toldRecord('CN:100001', name === 'backpack' ? { inventory: inventoryOf() } : record),
 }));
-vi.mock('@/components/handbook/HandbookItemIcon', async () => {
+vi.mock('@/components/items/HandbookItemIcon', async () => {
   const { createElement } = await import('react');
   return {
     HandbookItemIcon: ({ name, className }: { name: string; className?: string }) =>
@@ -20,28 +18,21 @@ vi.mock('@/components/handbook/HandbookItemIcon', async () => {
   };
 });
 
-import { CookingCatalogList } from '@/components/CookingCatalogCards';
-import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
-import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
-import { NO_STATUS_CATEGORIES } from '@/utils/cuisineRecipeStatus';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { RecipeList } from '@/features/cooking/RecipeCards';
+import { CookingWorkbenchModal } from '@/features/cooking/CookingWorkbenchModal';
+import { useCookingRecordStore } from '@/records/cooking/cookingRecordStore';
+import { useBackpack } from '@/records/inventory/backpackStore';
+import { NO_STATUS_CATEGORIES } from '@/records/recipeStatus/recipeStatus';
+import { RECIPES } from '@/catalog/recipes';
 
-const [locked, unlocked, unknown] = CUISINE_RECIPES.filter((recipe) => !NO_STATUS_CATEGORIES.has(recipe.category));
-const notApplicable = CUISINE_RECIPES.find((recipe) => NO_STATUS_CATEGORIES.has(recipe.category))!;
-const view: CuisineRecordView = {
-  selected_key: 'CN:100001',
-  active_key: 'CN:100001',
-  accounts: [{ key: 'CN:100001', uid: '100001', is_active: true }],
-  record: {
-    schema_version: 1,
-    cooking_level: null,
-    recipes: {
-      [locked.id]: { state: 'locked', proficiency: null, source: 'manual', updated_at: null },
-      [unlocked.id]: { state: 'unlocked', proficiency: 2, source: 'manual', updated_at: null },
-    },
-    inventory: null,
-    updated_at: null,
-  } as unknown as CuisineRecordView['record'],
+const [locked, unlocked, unknown] = RECIPES.filter((recipe) => !NO_STATUS_CATEGORIES.has(recipe.category));
+const notApplicable = RECIPES.find((recipe) => NO_STATUS_CATEGORIES.has(recipe.category))!;
+const record: CookingRecord = {
+  cooking_level: null,
+  recipes: {
+    [locked.id]: { state: 'locked', proficiency: null, source: 'manual', updated_at: null },
+    [unlocked.id]: { state: 'unlocked', proficiency: 2, source: 'manual', updated_at: null },
+  },
 };
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
@@ -58,8 +49,8 @@ beforeEach(async () => {
   vi.stubGlobal('requestAnimationFrame', dom.scheduleFrame);
   vi.stubGlobal('cancelAnimationFrame', dom.cancelFrame);
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
-  backend.view = view;
-  useCuisineRecordStore.setState({ view: null, chosenKey: null, error: null, loading: false });
+  forget(useCookingRecordStore);
+  forget(useBackpack);
   const { createRoot } = await import('react-dom/client');
   root = createRoot(dom.document.body.appendChild(dom.document.createElement('div')) as unknown as HTMLElement);
 });
@@ -90,7 +81,7 @@ describe('the dish icon on a recipe card', () => {
   it('is grey in the list layout too', async () => {
     await React.act(async () =>
       root!.render(
-        React.createElement(CookingCatalogList, {
+        React.createElement(RecipeList, {
           recipes: [locked, unlocked],
           onOpen: () => {},
           isLocked: (id: string) => id === locked.id,

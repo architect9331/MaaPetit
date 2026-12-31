@@ -49,7 +49,7 @@ beforeEach(() => {
 describe('logRetention maintenance while active', () => {
   it('runs cleanupExpiredLogs even when tasks are actively running', async () => {
     mocks.invoke.mockResolvedValueOnce(5);
-    const { cleanupExpiredLogs } = await import('../src/utils/logRetention');
+    const { cleanupExpiredLogs } = await import('../src/services/logRetention');
 
     await cleanupExpiredLogs();
 
@@ -66,7 +66,7 @@ describe('logRetention maintenance while active', () => {
 
   it('runs trimLogBudgets even when tasks are actively running and honors cooldown', async () => {
     mocks.invoke.mockResolvedValueOnce({ deletedFiles: 3, freedBytes: 120_000_000 });
-    const { trimLogBudgets } = await import('../src/utils/logRetention');
+    const { trimLogBudgets } = await import('../src/services/logRetention');
 
     await trimLogBudgets();
 

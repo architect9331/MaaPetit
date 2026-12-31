@@ -1,27 +1,32 @@
 //! The ingredient groups of 自动做菜: named sets of ingredients that any slot of any dish in a
 //! cooking plan can use, each ingredient with its own star limit.
 //!
-//! Stored in `config/cuisine/ingredient_groups.json`, one list for every account. The desktop
-//! and web clients edit it; the agent only reads it. The built-in groups (by ingredient
+//! Stored in `config/cuisine/ingredient_groups.json`, one list for every account (`account_files`).
+//! The desktop and web clients edit it; the agent only reads it. The built-in groups (by ingredient
 //! category) are not stored: both sides work them out from the ingredient tags.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use super::cuisine::{cuisine_dir, lock_store, now, valid_material_id};
-use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
+use super::account_files::{now, LockedFiles};
+pub(super) use super::account_files::INGREDIENT_GROUPS as FILES;
+use super::entries::{as_it_stands, Entries, Form, Part, Told};
+use super::materials::valid_material_id;
 
-const SCHEMA_VERSION: u64 = 1;
+/// Read as a whole or not at all: a group left out would look deleted, and the plans using it would cook with other ingredients.
+pub(super) const FORM: Form = Form { version: 1, parts: &[GROUPS], whole: true, from_earlier: |file| file, told };
+/// `[{"id", "name", "items"}]`, in the order they were made.
+const GROUPS: Part = Part {
+    name: "groups",
+    depth: 0,
+    read: |_, groups| groups.as_array()?.iter().map(|group| clean_group(group.get("id")?.as_str()?, group)).collect(),
+};
 const MAX_GROUPS: usize = 50;
 const MAX_ITEMS: usize = 1024;
 const MAX_NAME_CHARS: usize = 24;
 const MAX_ID_LEN: usize = 32;
 /// Every stored group's id starts with this, so it can never name a built-in one.
 const ID_PREFIX: &str = "u-";
-
-fn groups_path(root: &Path) -> PathBuf {
-    cuisine_dir(root).join("ingredient_groups.json")
-}
 
 fn valid_group_id(id: &str) -> bool {
     id.len() > ID_PREFIX.len()
@@ -70,39 +75,21 @@ fn clean_group(id: &str, value: &Value) -> Option<Value> {
     Some(json!({ "id": id, "name": name, "items": items }))
 }
 
-/// The stored groups in their order. A file that does not read is refused as a whole: a group
-/// left out would look deleted, and the plans using it would cook with other ingredients.
-fn read_groups(root: &Path) -> Result<Vec<Value>, String> {
-    let Some(value) = read_json(&groups_path(root))? else {
-        return Ok(Vec::new());
-    };
-    let invalid = || "食材组文件格式无效。".to_string();
-    if value.get("schema_version").and_then(Value::as_u64) != Some(SCHEMA_VERSION) {
-        return Err(invalid());
-    }
-    value
-        .get("groups")
-        .and_then(Value::as_array)
-        .ok_or_else(invalid)?
-        .iter()
-        .map(|group| clean_group(group.get("id")?.as_str()?, group))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(invalid)
+fn groups_in(entries: &Entries) -> Vec<Value> {
+    entries.get(&[GROUPS.name]).and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
-fn response(groups: &[Value]) -> Value {
-    json!({ "groups": groups })
-}
-
-fn read_ingredient_groups_in(root: &Path) -> Result<Value, String> {
-    Ok(response(&read_groups(root)?))
+/// No group was made yet, and that is known: an empty list.
+fn told(form: &Form, entries: &Entries, root: &Path, key: &str) -> Result<Told, String> {
+    let mut told = as_it_stands(form, entries, root, key)?;
+    told.insert(GROUPS.name.into(), groups_in(entries).into());
+    Ok(told)
 }
 
 /// Apply `{group id: {"name", "items"} | null}`: each group is added at the end, replaced in
 /// place, or removed, so two clients editing different groups keep each other's changes.
-fn update_ingredient_groups_in(root: &Path, changes: &Map<String, Value>) -> Result<Value, String> {
-    let _lock = lock_store(root)?;
-    let mut groups = read_groups(root)?;
+pub(super) fn update(locked: &LockedFiles, key: &str, entries: &mut Entries, changes: &Map<String, Value>) -> Result<(), String> {
+    let mut groups = groups_in(entries);
     for (id, change) in changes {
         let at = groups.iter().position(|group| group["id"] == json!(id));
         if change.is_null() {
@@ -120,36 +107,17 @@ fn update_ingredient_groups_in(root: &Path, changes: &Map<String, Value>) -> Res
     if groups.len() > MAX_GROUPS {
         return Err(format!("食材组最多 {MAX_GROUPS} 个。"));
     }
-    let file = json!({ "schema_version": SCHEMA_VERSION, "groups": groups, "updated_at": now() });
-    let bytes = serde_json::to_vec_pretty(&file).map_err(|_| "食材组编码失败。")?;
-    write_atomic(&groups_path(root), bytes).map_err(|_| "无法保存食材组。")?;
-    Ok(response(&groups))
-}
-
-pub async fn get_ingredient_groups() -> Result<Value, String> {
-    let root = get_app_data_dir()?;
-    tokio::task::spawn_blocking(move || read_ingredient_groups_in(&root))
-        .await
-        .map_err(|error| error.to_string())?
-}
-
-/// Apply the changes, then call `notify` so other clients reload.
-pub async fn update_ingredient_groups(
-    notify: impl FnOnce(),
-    changes: Map<String, Value>,
-) -> Result<Value, String> {
-    let root = get_app_data_dir()?;
-    let result =
-        tokio::task::spawn_blocking(move || update_ingredient_groups_in(&root, &changes))
-            .await
-            .map_err(|error| error.to_string())??;
-    notify();
-    Ok(result)
+    entries.set(&[GROUPS.name], Some(groups.into()));
+    FILES.save(locked, key, &entries.file(&FORM, &now()))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::account_records::AccountRecord;
+    use crate::account_rules::DEFAULT_KEY;
 
     struct TempRoot(PathBuf);
 
@@ -159,8 +127,16 @@ mod tests {
         }
     }
 
+    fn groups_path(root: &Path) -> PathBuf {
+        FILES.path(root, DEFAULT_KEY)
+    }
+
+    fn read(root: &Path) -> Result<Value, String> {
+        AccountRecord::ingredient_groups.read(root, None)
+    }
+
     fn update(root: &Path, changes: Value) -> Result<Value, String> {
-        update_ingredient_groups_in(root, changes.as_object().unwrap())
+        AccountRecord::ingredient_groups.update(root, DEFAULT_KEY, changes.as_object().unwrap())
     }
 
     fn ids(value: &Value) -> Vec<&str> {
@@ -176,10 +152,10 @@ mod tests {
     fn groups_are_added_replaced_in_place_and_removed() {
         let temp = TempRoot(crate::make_temp_root("groups"));
         let root = &temp.0;
-        assert_eq!(read_ingredient_groups_in(root).unwrap(), json!({ "groups": [] }));
+        assert_eq!(read(root).unwrap(), json!({ "account_key": "default", "accounts": [], "groups": [] }));
         update(root, json!({ "u-a": { "name": " 下饭鱼 ", "items": [{ "id": "41002", "max_stars": 1 }, { "id": "41006" }] } })).unwrap();
         update(root, json!({ "u-b": { "name": "蔬菜", "items": [] } })).unwrap();
-        let saved = read_ingredient_groups_in(root).unwrap();
+        let saved = read(root).unwrap();
         assert_eq!(ids(&saved), ["u-a", "u-b"]);
         assert_eq!(
             saved["groups"][0],
@@ -211,12 +187,12 @@ mod tests {
         ] {
             let mut changes = Map::new();
             changes.insert(id.to_string(), group.clone());
-            assert!(update_ingredient_groups_in(root, &changes).is_err(), "{id} {group}");
+            assert!(update(root, Value::Object(changes)).is_err(), "{id} {group}");
         }
         let many: Map<String, Value> = (0..MAX_GROUPS)
             .map(|n| (format!("u-{n}"), json!({ "name": "组", "items": [] })))
             .collect();
-        assert!(update_ingredient_groups_in(root, &many).is_err());
+        assert!(update(root, Value::Object(many)).is_err());
         assert_eq!(std::fs::read(groups_path(root)).unwrap(), before);
     }
 
@@ -224,14 +200,14 @@ mod tests {
     fn a_file_that_does_not_read_is_reported_not_overwritten() {
         let temp = TempRoot(crate::make_temp_root("groups-file"));
         let root = &temp.0;
-        std::fs::create_dir_all(cuisine_dir(root)).unwrap();
+        std::fs::create_dir_all(FILES.dir(root)).unwrap();
         for text in [
             r#"{"schema_version": 2, "groups": []}"#,
             r#"{"schema_version": 1}"#,
             r#"{"schema_version": 1, "groups": [{"id": "u-a", "name": "鱼"}]}"#,
         ] {
             std::fs::write(groups_path(root), text).unwrap();
-            assert!(read_ingredient_groups_in(root).is_err(), "{text}");
+            assert!(read(root).is_err(), "{text}");
             assert!(update(root, json!({ "u-b": { "name": "菜", "items": [] } })).is_err());
             assert_eq!(std::fs::read_to_string(groups_path(root)).unwrap(), text);
         }
