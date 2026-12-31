@@ -29,10 +29,11 @@ async function open() {
   vi.resetModules();
   vi.stubGlobal('window', new EventTarget());
   const [shopping, prices, aggregator] = await Promise.all([import('@/records/shoppingList/store'), import('@/records/priceAlerts/store'), import('@/records/aggregator/store')]);
-  const [plans, queue, options, corrections, albumMarks, flowers, flowerPlan, flowerJournal, cropNotes] = await Promise.all([
+  const [plans, queue, options, corrections, albumMarks, flowers, flowerPlan, flowerJournal, cropNotes, dailyChecklist] = await Promise.all([
     import('@/records/cookingPlan/cookingAutoCookPlanStore'), import('@/records/craftQueue/craftQueueStore'), import('@/records/giftPlan/giftPlanOptionsStore'),
     import('@/records/album/albumCorrectionsStore'), import('@/records/album/albumMarksStore'), import('@/records/flowerInventory/store'),
     import('@/records/flowerPlan/store'), import('@/records/flowerJournal/store'), import('@/records/cropNotes/store'),
+    import('@/records/dailyChecklist/store'),
   ]);
   return {
     ...options, ...corrections, ...albumMarks, ...shopping, ...prices, ...aggregator,
@@ -41,6 +42,7 @@ async function open() {
     crafts: queue.useCraftQueueStore.getState(), cook: plans.useAutoCookPlanStore.getState(), explore: plans.useExplorePlanStore.getState(),
     flowers: flowers.useFlowerInventory.getState(), garden: flowerPlan.useFlowerPlanStore.getState(), journal: flowerJournal.useFlowerJournal.getState(),
     crops: cropNotes.useCropNotes.getState(),
+    checklist: dailyChecklist.useDailyChecklistStore.getState(),
   };
 }
 type Page = Awaited<ReturnType<typeof open>>;
@@ -116,6 +118,26 @@ const CHANGES: Record<string, { says: string; kept?: unknown; beside?: Record<st
   ],
   'maapetit-crop-meta-v1': [
     { says: 'one sets the level, one the pity', one: ({ crops }) => crops.setLevel(9), other: ({ crops }) => crops.setPity(3), both: (saved) => [saved, { plantingLevel: 9, pityCount: 3 }] },
+  ],
+  'maapetit-daily-checklist-v1': [
+    {
+      says: 'one ticks an item, one ticks another on the same day',
+      one: ({ checklist }) => checklist.toggleItem('buy_star_anchors', 1, 'server_daily', 'cn', Date.UTC(2026, 11, 28, 8, 0, 0)),
+      other: ({ checklist }) => checklist.toggleItem('check_mailbox', 1, 'server_daily', 'cn', Date.UTC(2026, 11, 28, 8, 0, 0)),
+      both: ({ progressByBucket }: { progressByBucket: Record<string, Record<string, number>> }) => [
+        progressByBucket['cn:2026-12-28'],
+        { buy_star_anchors: 1, check_mailbox: 1 },
+      ],
+    },
+    {
+      says: 'one hides an item, one toggles auto-sync',
+      one: ({ checklist }) => checklist.toggleHidden('monthly_card'),
+      other: ({ checklist }) => checklist.setAutoSyncTasks(false),
+      both: ({ hiddenIds, autoSyncTasks }: { hiddenIds: string[]; autoSyncTasks: boolean }) => [
+        [hiddenIds, autoSyncTasks],
+        [['monthly_card'], false],
+      ],
+    },
   ],
   // One number each: the later one counts
   'maapetit-flower-max-count-v1': [{ says: 'each sets another limit', one: ({ garden }) => garden.setMaxFlowerCount(50), other: ({ garden }) => garden.setMaxFlowerCount(60), both: (saved) => [saved, 60] }],
