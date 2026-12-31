@@ -476,6 +476,9 @@ def test_recovery_respects_deadline_before_more_inputs(session_factory, monkeypa
     s.start_session = Mock()
     s.route.run = Mock(side_effect=Lost("bank missing"))
     s.route.turn, s.route.top, s.route.burst = Mock(), Mock(), Mock()
+    # The deadline expires on a straight road, without a water-side turn cue.
+    s.route.seg = Mock()
+    s.route.seg.segment.return_value = NS(water_mask=np.zeros((720, 1280), dtype=np.uint8))
     recovery = six.SixRecovery(s)
     recovery.clear_popup = Mock()
     recovery.clear_view = Mock(return_value=True)
