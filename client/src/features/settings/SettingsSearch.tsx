@@ -67,6 +67,7 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
       ...(desktop ? ['aiAssistantSection.title', 'aiAssistantSection.allowWrite'] : []),
     ],
     privacy: [
+      'legal.cardTitle', 'legal.docs.privacyPolicy', 'legal.docs.userAgreement', 'legal.docs.riskDisclaimer',
       ...(windows ? ['settings.cards.screenPrivacy'] : []),
       ...(desktop && windows ? ['settings.overlayAntiCapture', 'settings.debugOverlayAntiCapture'] : []),
       'settings.helpImproveSoftware',
@@ -102,7 +103,8 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
       ...(desktop && windows ? ['debug.debugOverlayTitle', ...(devMode ? ['debug.videoPreview', 'debug.saveReplay'] : [])] : []),
     ],
     feedback: ['docs.faq', 'feedback.problem', 'feedback.steps', 'feedback.expected', 'feedback.preview', 'feedback.includeLogs'],
-    about: ['docs.center', 'changelog.viewButton', 'welcome.viewAgain', 'about.supportProject',
+    about: ['docs.center', 'legal.docs.privacyPolicy', 'legal.docs.userAgreement', 'legal.docs.riskDisclaimer',
+      'changelog.viewButton', 'welcome.viewAgain', 'about.supportProject',
       'about.freeNoticeTitle', 'about.contact', 'about.license'],
   };
 }

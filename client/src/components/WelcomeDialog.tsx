@@ -12,6 +12,7 @@ import {
 import { getInterfaceLangKey } from '@/i18n';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
+import { computeWelcomeHash } from '@/utils/welcomeHash';
 import { DialogFrame } from '@/components/ui/DialogFrame';
 import './WelcomeDialog.css';
 
@@ -32,16 +33,7 @@ interface ManualWelcomeDialogProps {
   onClose: () => void;
 }
 
-/** 计算字符串的简单 hash，用于判断 welcome 内容是否变化。 */
-function simpleHash(str: string): string {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = (hash << 5) - hash + char;
-    hash = hash & hash;
-  }
-  return hash.toString(36);
-}
+// Hash helper shared via @/utils/welcomeHash so FirstRunSetup and AutoWelcomeDialog agree.
 
 /**
  * 解析当前语言下的 welcome 内容。
@@ -92,7 +84,7 @@ function useWelcomeContent() {
       }
 
       if (cancelled) return;
-      setContent({ status: 'ready', html, hash: simpleHash(resolvedContent) });
+      setContent({ status: 'ready', html, hash: computeWelcomeHash(resolvedContent) });
     };
 
     void loadWelcome();
