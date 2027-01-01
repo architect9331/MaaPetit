@@ -26,6 +26,7 @@ The screens:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import cv2
 import numpy as np
@@ -124,27 +125,27 @@ class Button:
         return self.box.center
 
 
-def _gray(frame: Frame) -> np.ndarray:
+def _gray(frame: Frame) -> np.ndarray[Any, Any]:
     return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
 
-def _hsv(frame: Frame) -> np.ndarray:
+def _hsv(frame: Frame) -> np.ndarray[Any, Any]:
     return cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
 
 
-def _boxes(mask: np.ndarray, min_area: int) -> list[tuple[int, int, int, int, int]]:
+def _boxes(mask: np.ndarray[Any, Any], min_area: int) -> list[tuple[int, int, int, int, int]]:
     """``(x, y, w, h, area)`` of every connected blob of ``mask`` with at least ``min_area`` pixels."""
     count, _, stats, _ = cv2.connectedComponentsWithStats(np.ascontiguousarray(mask, dtype=np.uint8))
     return [(int(x), int(y), int(w), int(h), int(area))
             for x, y, w, h, area in stats[1:count].tolist() if area >= min_area]
 
 
-def _closed(mask: np.ndarray, size: int) -> np.ndarray:
+def _closed(mask: np.ndarray[Any, Any], size: int) -> np.ndarray[Any, Any]:
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
     return cv2.morphologyEx(np.ascontiguousarray(mask, dtype=np.uint8), cv2.MORPH_CLOSE, kernel)
 
 
-def _yellow(hsv: np.ndarray, low: tuple[int, int, int], high: tuple[int, int, int]) -> np.ndarray:
+def _yellow(hsv: np.ndarray[Any, Any], low: tuple[int, int, int], high: tuple[int, int, int]) -> np.ndarray[Any, Any]:
     """Pixels whose hue, saturation and value lie within ``low`` and ``high`` (each: hue, saturation, value)."""
     hue, saturation, value = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
     return ((hue >= low[0]) & (hue <= high[0]) & (saturation >= low[1]) & (saturation <= high[1])
