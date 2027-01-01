@@ -204,7 +204,7 @@ describe('Theme color-scheme, CSS contract & InstallConfirmModal', () => {
       );
       expect(modalSrc).not.toContain('mp-welcome-prose');
       expect(modalSrc).toContain('data-mp-blocking-modal="true"');
-      expect(appSrc).toContain("showInstallConfirmModal || installStatus === 'installing'");
+      expect(appSrc).toContain("(showInstallConfirmModal && !legalGateBlocking) || installStatus === 'installing'");
       expect(workspaceSrc).toContain('preset.exportShareHint');
       expect(workspaceSrc).toContain('preset.exportShareFooter');
       expect(workspaceSrc).not.toContain("t('preset.exportHint')");

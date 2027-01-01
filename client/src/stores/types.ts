@@ -164,7 +164,7 @@ export interface DeliveryHistory {
 /** 改这几个设置的函数不叫它们的名字，例如 `setBackgroundEffects` 一次改两个 */
 type ChangedByAnotherName = keyof Pick<
   Settings,
-  'backgroundOpacity' | 'backgroundBlur' | 'logRetentionConfigured' | 'preflightAcks' | 'autoStartRemovedInstanceName' | 'explorationSettings' | 'mirrorChyanSettings'
+  'backgroundOpacity' | 'backgroundBlur' | 'logRetentionConfigured' | 'preflightAcks' | 'autoStartRemovedInstanceName' | 'explorationSettings' | 'mirrorChyanSettings' | 'legalConsent'
 >;
 /** 改了就行、别的什么都不用做的设置：下面没有给它写专门的函数，也就是没有哪个叫 `set`、`update` 或 `toggle` 加上它的名字 */
 type PlainSetting = Exclude<
@@ -208,6 +208,12 @@ export interface AppState extends Settings {
   setHelpImproveCoastalSamples: (enabled: boolean) => void;
   /** 一键开启或关闭全部「帮助改进软件」遥测与采样开关 */
   setAllHelpImprove: (enabled: boolean) => void;
+  /** 确认当前版本的必选法律协议并保存三个默认关闭的可选遥测开关 */
+  confirmLegalConsent: (choices: {
+    diagnostics: boolean;
+    usageTelemetry: boolean;
+    coastalSamples: boolean;
+  }) => void;
   addCustomAccent: (accent: CustomAccent) => void;
   updateCustomAccent: (id: string, accent: CustomAccent) => void;
   removeCustomAccent: (id: string) => void;
