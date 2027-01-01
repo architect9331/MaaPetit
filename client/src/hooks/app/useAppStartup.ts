@@ -23,7 +23,7 @@ import { isDebugVersion } from '@/utils/version';
 import { collectRuntimeDiagnosticContext } from '@/services/runtimeDiagnostics';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupOrphanCache } from '@/services/logRetention';
-import i18n, { getInterfaceLangKey } from '@/i18n';
+import i18n from '@/i18n';
 import { applyTheme, resolveThemeMode, registerCustomAccent, clearCustomAccents } from '@/themes';
 import { isWeixinLab, watchWeixinSession } from '@/utils/weixinSession';
 import { toast } from 'sonner';
@@ -54,6 +54,7 @@ import {
   hasValidTelemetryConsent,
   normalizeLegalConsent,
 } from '@/utils/legalProtocols';
+import { ensureInitialInstancesIfNeeded } from '@/flows/legalConsentFlow';
 
 import type { useStartupNotices } from './useStartupNotices';
 
@@ -73,7 +74,6 @@ export function useAppStartup(
     setConfigPersistenceReady,
     importConfig,
     setLockedSecretStatus,
-    createInstance,
     setCurrentPage,
     setWindowSizeStore,
     setWindowPositionStore,
@@ -484,37 +484,7 @@ export function useAppStartup(
       // 预设初始化：新用户由首次引导（FirstRunSetup）第 2 步自主选择要创建的预设实例；
       // 老用户升级且尚未完成预设初始化时，自动为每个预设创建一个 tab
       setTimeout(() => {
-        const storeState = useAppStore.getState();
-        const currentInstances = storeState.instances;
-        const pi = storeState.projectInterface;
-        const presets = pi?.preset;
-        const waitingForFirstRunWizard =
-          storeState.setupVersion < SETUP_VERSION &&
-          !storeState.onboardingCompleted &&
-          currentInstances.length === 0;
-        const waitingForLegalConsent = !hasAcceptedRequiredLegal(storeState.legalConsent);
-
-        if (waitingForFirstRunWizard || waitingForLegalConsent) {
-          return;
-        }
-
-        if (presets && presets.length > 0 && !storeState.presetInitialized) {
-          // 有预设且尚未完成预设初始化 → 为每个预设创建一个 tab 并应用
-          const langKey = getInterfaceLangKey(storeState.language);
-          let firstInstanceId: string | null = null;
-          for (const preset of presets) {
-            const label = storeState.resolveI18nText(preset.label, langKey) || preset.name;
-            const instanceId = storeState.createInstance(label, true, { blank: true });
-            storeState.applyPreset(instanceId, preset.name);
-            if (!firstInstanceId) firstInstanceId = instanceId;
-          }
-          // 创建完成后选中第一个预设 tab
-          if (firstInstanceId) storeState.setActiveInstance(firstInstanceId);
-          storeState.setPresetInitialized(true);
-        } else if (currentInstances.length === 0) {
-          // 无预设或已初始化且无实例 → 创建默认实例
-          createInstance(t('instance.defaultName'));
-        }
+        ensureInitialInstancesIfNeeded();
       }, 0);
 
       // Selection survives a reload. Only the host can hand off a launch.
