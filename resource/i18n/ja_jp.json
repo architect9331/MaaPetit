@@ -888,7 +888,7 @@
   "option.Beachcombing_Debug.label": "追加の診断画像を保存",
   "option.Beachcombing_Debug.description": "終了時は常に UID を隠した最後の画像を debug/beachcombing に保存します。有効にすると見失ったときの画像と詳細ログも保存します。エラー報告を有効にしている場合、診断画像が報告に含まれることがあります。",
   "option.AllowGameCacheRead.label": "ゲームローカルキャッシュの読み取りを許可（読み取り専用・高度）",
-  "option.AllowGameCacheRead.description": "デフォルトは無効（ディスクアクセスなし）。有効にすると、島マップ構築やミニマップ指定移動などの高度なナビゲーション機能が LocalLow 内のゲームローカルマップキャッシュ（BTID/NVDB）を読み取り専用で参照し、標高や 3D NavMesh を取得します。MaaPetit はゲームファイルの改変やメモリ読み取りを行いませんが、ローカルファイル参照にも規約上のリスクが伴う可能性があります。リスクをご理解のうえ自己責任で有効にしてください。",
+  "option.AllowGameCacheRead.description": "デフォルトは無効（ゲームローカルキャッシュを読み取りません）。有効にすると、島マップ構築やミニマップ指定移動などの高度なナビゲーション機能が LocalLow 内のゲームローカルマップキャッシュ（BTID/NVDB）を読み取り専用で参照し、標高や 3D NavMesh を取得します。MaaPetit はゲームファイルの改変やメモリ読み取りを行いませんが、ローカルファイル参照にも規約上のリスクが伴う可能性があります。リスクをご理解のうえ自己責任で有効にしてください。",
   "option.AllowGameCacheRead.case.Yes.description": "リスク注意：有効にすると LocalLow のゲームローカルマップキャッシュ（BTID/NVDB）への読み取り専用アクセスを許可します。本機能は任意かつデフォルト無効であり、有効化はリスクを理解・承諾したものとみなされます。",
   "option.IslandMap_UseGameCache.label": "ゲームローカルキャッシュを使用（読み取り専用）",
   "option.IslandMap_UseGameCache.description": "このタスクで標高・チャンク整列のため LocalLow のゲームマップキャッシュを参照するか制御します。グローバル設定「ゲームローカルキャッシュの読み取りを許可」が上限となり、グローバルが無効な場合はここで「オン」にしても読み取りません。",

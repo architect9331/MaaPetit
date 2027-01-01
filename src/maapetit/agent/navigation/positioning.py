@@ -473,10 +473,10 @@ def query_player_position(
 
     from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_enabled
 
-    eff_allow_cache = (
-        resolve_game_cache_read_enabled(context if context is not None else runtime, root=eff_root)
-        if allow_game_cache is None
-        else bool(allow_game_cache)
+    eff_allow_cache = resolve_game_cache_read_enabled(
+        context if context is not None else runtime,
+        explicit=allow_game_cache,
+        root=eff_root,
     )
     return calibrator.calibrate(
         runtime,

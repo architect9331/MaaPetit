@@ -57,9 +57,11 @@ if TYPE_CHECKING:
     )
     from .coordinates import IslandCoordinateMapper, IslandElevationProvider
     from .game_cache_map import (
+        CacheReadPolicy,
         GAME_CACHE_READ_NODE,
         GAME_CACHE_READ_OPTION,
         resolve_game_cache_read_enabled,
+        resolve_game_cache_read_policy,
     )
     from .grid_diff_localizer import (
         extract_green_grid_perspective_fit,
@@ -103,10 +105,12 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "BarrierKind": (".air_wall", "BarrierKind"),
     "DynamicAirWallTracker": (".air_wall", "DynamicAirWallTracker"),
     "DynamicBarrierSegment": (".air_wall", "DynamicBarrierSegment"),
+    "CacheReadPolicy": (".game_cache_map", "CacheReadPolicy"),
     "GAME_CACHE_READ_NODE": (".game_cache_map", "GAME_CACHE_READ_NODE"),
     "GAME_CACHE_READ_OPTION": (".game_cache_map", "GAME_CACHE_READ_OPTION"),
     "IslandCoordinateMapper": (".coordinates", "IslandCoordinateMapper"),
     "resolve_game_cache_read_enabled": (".game_cache_map", "resolve_game_cache_read_enabled"),
+    "resolve_game_cache_read_policy": (".game_cache_map", "resolve_game_cache_read_policy"),
     "IslandElevationProvider": (".coordinates", "IslandElevationProvider"),
     "LkMotionSample": (".odometry", "LkMotionSample"),
     "MotionVerdict": (".odometry", "MotionVerdict"),

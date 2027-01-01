@@ -718,6 +718,28 @@ def _build_homography(sw: int, sh: int, cfg: RectifyConfig) -> Frame:
     )
 
 
+def _preserve_existing_local_terrain(
+    runtime: Any,
+    grid: WeightedTraversableGrid,
+    old_grid: WeightedTraversableGrid | None,
+    *,
+    shift_xy: tuple[float, float] = (0.0, 0.0),
+) -> bool:
+    """在未开启 LocalLow 读取时，若旧网格尺寸一致且无显著平移，保留本地既有高程并按新可走掩码重建跳边。"""
+    if grid.terrain is not None or old_grid is None or old_grid.terrain is None:
+        return False
+    old_terrain = old_grid.terrain
+    if tuple(old_terrain.height.shape) != tuple(grid.cost.shape):
+        return False
+    if abs(float(shift_xy[0])) >= float(grid.resolution_px) or abs(float(shift_xy[1])) >= float(grid.resolution_px):
+        return False
+    from maapetit.agent.navigation.jump_edges import rebuild_terrain_jumps
+
+    grid.terrain = rebuild_terrain_jumps(old_terrain, np.isfinite(grid.cost))
+    runtime.log("未开启游戏本地缓存读取，已保留本地既有地形高程数据（不访问 LocalLow）。")
+    return True
+
+
 def run_island_map_init(
     runtime: Any, *, grid_rows: int = 4, grid_cols: int = 4, run_calibration: bool = False,
     preserve_overrides: bool = True, export_diagnostic: bool = True, auto_estimate_rectify: bool = False,
@@ -886,9 +908,10 @@ def run_island_map_init(
     if not self_name and cal_name:
         self_name = cal_name
 
+    shift_xy = (0.0, 0.0)
+    old_grid = store.load_grid(island_id) if (existing_id and not allow_cache) else None
     if existing_id and preserve_overrides:
         old_pano, old_obj, old_ov = store.load_pano(island_id), store.load_objects(island_id), store.load_overrides(island_id)
-        shift_xy = (0.0, 0.0)
         if old_pano is not None:
             ok_sh, sdx, sdy, _ = _align_panorama_shift(old_pano, clean_pano)
             if ok_sh:
@@ -912,6 +935,8 @@ def run_island_map_init(
         else:
             _inject_game_cache_meta(runtime, pano_cache.meta, game_cache_root)
             attach_terrain_from_meta(runtime, grid, pano_cache.meta, allow_game_cache=allow_cache)
+    elif grid.terrain is None and old_grid is not None:
+        _preserve_existing_local_terrain(runtime, grid, old_grid, shift_xy=shift_xy)
     obj_result = _refresh_approach_points(obj_result, grid)
     if run_calibration and not runtime.stopped:
         eff_r, eff_c = clamp_reprobe_grid(pano_cache.meta, grid_rows, grid_cols)
@@ -1089,6 +1114,7 @@ def run_island_map_update(
         and clean_pano.shape[0] == cache_world.grid.height * int(resolution_px)
     )
     old_pano = store.load_pano(island_id)
+    old_grid = store.load_grid(island_id) if not allow_cache else None
     old_obj = store.load_objects(island_id) or MapObjectResult()
     old_ov, old_cal = store.load_overrides(island_id), store.load_calibration(island_id)
 
@@ -1129,6 +1155,8 @@ def run_island_map_update(
         else:
             _inject_game_cache_meta(runtime, pano_cache.meta, game_cache_root)
             attach_terrain_from_meta(runtime, grid, pano_cache.meta, allow_game_cache=allow_cache)
+    elif grid.terrain is None and old_grid is not None:
+        _preserve_existing_local_terrain(runtime, grid, old_grid, shift_xy=shift_xy)
     merged = _refresh_approach_points(merged, grid)
 
     ph, pw = clean_pano.shape[:2]

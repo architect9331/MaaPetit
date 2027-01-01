@@ -22,7 +22,6 @@ from maapetit.agent.navigation.game_cache_map import (
     extract_cache_account_tag,
     redact_sensitive_path_text,
     resolve_active_cache_uid,
-    resolve_game_cache_read_enabled,
 )
 from maapetit.agent.navigation.island_cache import (
     IslandCacheStore, default_calibration, default_overrides,

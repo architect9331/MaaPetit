@@ -888,7 +888,7 @@
   "option.Beachcombing_Debug.label": "추가 진단 스크린샷 저장",
   "option.Beachcombing_Debug.description": "종료 시 UID를 가린 마지막 화면을 항상 debug/beachcombing에 저장합니다. 켜면 대상을 놓쳤을 때의 화면과 추적 세부 기록도 저장합니다. 오류 보고를 켜면 진단 화면이 함께 전송될 수 있습니다.",
   "option.AllowGameCacheRead.label": "게임 로컬 캐시 읽기 허용 (읽기 전용, 고급)",
-  "option.AllowGameCacheRead.description": "기본값은 꺼짐(디스크 접근 없음)입니다. 켜면 섬 지도 구축 및 미니맵 지정 이동 등 고급 길찾기 기능이 지형 고도와 3D NavMesh 확보를 위해 LocalLow의 게임 로컬 지도 캐시(BTID/NVDB)를 읽기 전용으로 참조합니다. MaaPetit은 게임 파일을 수정하거나 메모리를 읽지 않지만 로컬 게임 파일 참조에도 잠재적 약관 위험이 있을 수 있으므로 위험을 이해하고 동의한 경우에만 켜세요.",
+  "option.AllowGameCacheRead.description": "기본값은 꺼짐(게임 로컬 캐시를 읽지 않음)입니다. 켜면 섬 지도 구축 및 미니맵 지정 이동 등 고급 길찾기 기능이 지형 고도와 3D NavMesh 확보를 위해 LocalLow의 게임 로컬 지도 캐시(BTID/NVDB)를 읽기 전용으로 참조합니다. MaaPetit은 게임 파일을 수정하거나 메모리를 읽지 않지만 로컬 게임 파일 참조에도 잠재적 약관 위험이 있을 수 있으므로 위험을 이해하고 동의한 경우에만 켜세요.",
   "option.AllowGameCacheRead.case.Yes.description": "위험 안내: 켜면 LocalLow의 게임 로컬 지도 캐시(BTID/NVDB)에 대한 읽기 전용 접근을 허용합니다. 이 기능은 선택 사항이며 기본 꺼짐 상태이고, 활성화 시 관련 위험을 이해하고 감수하는 것으로 간주됩니다.",
   "option.IslandMap_UseGameCache.label": "게임 로컬 캐시 사용 (읽기 전용)",
   "option.IslandMap_UseGameCache.description": "이 작업에서 지형 고도 및 청크 정렬을 위해 LocalLow 게임 지도 캐시를 읽을지 제어합니다. 전역 스위치 '게임 로컬 캐시 읽기 허용'이 상한으로 적용되며, 전역 스위치가 꺼져 있으면 여기서 '켜기'를 선택해도 캐시를 읽지 않습니다.",

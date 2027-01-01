@@ -982,7 +982,7 @@
   "option.SixCalibration_Debug.case.Yes.label": "On",
   "option.SixCalibration_Debug.case.No.label": "Off",
   "option.AllowGameCacheRead.label": "Allow Reading Local Game Cache (Read-Only, Advanced)",
-  "option.AllowGameCacheRead.description": "Disabled by default (zero disk access). When enabled, advanced mapping and navigation features read local game map cache files (BTID/NVDB) under LocalLow in read-only mode for elevation and 3D NavMesh data. MaaPetit never modifies game files or reads process memory, but accessing local game files may still carry compliance risks. Enable only if you understand and accept the risk.",
+  "option.AllowGameCacheRead.description": "Disabled by default (does not read game local cache). When enabled, advanced mapping and navigation features read local game map cache files (BTID/NVDB) under LocalLow in read-only mode for elevation and 3D NavMesh data. MaaPetit never modifies game files or reads process memory, but accessing local game files may still carry compliance risks. Enable only if you understand and accept the risk.",
   "option.AllowGameCacheRead.case.Yes.description": "Risk notice: Enabling this allows read-only access to LocalLow game map caches (BTID/NVDB). This feature is optional and disabled by default; enabling it means you understand and assume the associated risks.",
   "option.IslandMap_UseGameCache.label": "Use Local Game Cache (Read-Only)",
   "option.IslandMap_UseGameCache.description": "Controls whether this task reads LocalLow game map caches for elevation and chunk alignment. Hard-capped by the global \"Allow Reading Local Game Cache\" switch: when the global switch is off, local game caches are never accessed even if set to On here.",

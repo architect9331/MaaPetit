@@ -294,6 +294,35 @@ def resolve_game_cache_read_enabled(
     return True if task_flag is None else task_flag
 
 
+@dataclass(frozen=True)
+class CacheReadPolicy:
+    """入口边界解析后的游戏本地缓存读取策略。"""
+
+    allowed: bool
+    explicit_on: bool = False
+    explicit_off: bool = False
+
+
+def resolve_game_cache_read_policy(
+    context_or_runtime: Any = None,
+    *,
+    explicit: bool | str | None = None,
+    root: Path | str | None = None,
+) -> CacheReadPolicy:
+    """一次解析全局硬上限与任务级三态覆写，避免调用方重复调用 `parse_tri_bool`。"""
+    task_flag = parse_tri_bool(explicit)
+    allowed = resolve_game_cache_read_enabled(
+        context_or_runtime,
+        explicit=task_flag,
+        root=root,
+    )
+    return CacheReadPolicy(
+        allowed=allowed,
+        explicit_on=(task_flag is True),
+        explicit_off=(task_flag is False),
+    )
+
+
 def check_existing_cache_account(
     meta: Mapping[str, Any] | None,
     *,
@@ -895,11 +924,11 @@ def _draw_grid(image: Frame, xs: tuple[float, ...], ys: tuple[float, ...]) -> No
 
 
 __all__ = [
-    "AmbiguousGameCacheAccountError", "CacheWaterMasks",
+    "AmbiguousGameCacheAccountError", "CacheReadPolicy", "CacheWaterMasks",
     "GAME_CACHE_READ_NODE", "GAME_CACHE_READ_OPTION", "account_cache_tag",
     "align_chunk_grid_to_world", "attach_game_cache", "build_cache_bundle",
     "check_existing_cache_account", "compute_btid_inland_water_mask",
     "extract_cache_account_tag", "flat_cell_to_world", "is_synthetic_cache_pano",
     "make_cache_island_id", "parse_tri_bool", "redact_sensitive_path_text", "resolve_active_cache_uid",
-    "resolve_game_cache_read_enabled", "select_cache_set", "world_grid_meta",
+    "resolve_game_cache_read_enabled", "resolve_game_cache_read_policy", "select_cache_set", "world_grid_meta",
 ]

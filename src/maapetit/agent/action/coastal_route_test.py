@@ -469,11 +469,11 @@ def run_coastal_route_test(
     account_uid: str = "",
 ) -> CoastalRouteTestResult:
     """自动生成环岛巡海路线标注图，并以「贴海走线 + 镜头朝海」模式闭环执行巡海测试（支持零全景缓存地图直启）。"""
-    from maapetit.agent.navigation.game_cache_map import parse_tri_bool, resolve_game_cache_read_enabled
-    parsed_use_cache = parse_tri_bool(use_game_cache)
-    allow_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
-    explicit_on = parsed_use_cache is True
-    explicit_off = parsed_use_cache is False
+    from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_policy
+    cache_policy = resolve_game_cache_read_policy(runtime, explicit=use_game_cache)
+    allow_cache = cache_policy.allowed
+    explicit_on = cache_policy.explicit_on
+    explicit_off = cache_policy.explicit_off
     store = IslandCacheStore(cache_root)
     runtime_base = store.root.parent if store.root.name == "islands" else store.root
     loaded = _load_verified_island_cache(

@@ -909,7 +909,7 @@
   "option.Beachcombing_Debug.label": "儲存額外診斷截圖",
   "option.Beachcombing_Debug.description": "每次退出都會在 debug/beachcombing 儲存最後一幀，並遮住 UID。開啟後另存丟失目標的截圖和追蹤細節。若已開啟錯誤診斷，診斷截圖可能隨失敗報告上傳。",
   "option.AllowGameCacheRead.label": "允許讀取遊戲本地快取（唯讀，進階）",
-  "option.AllowGameCacheRead.description": "預設關閉（零磁碟觸達）。開啟後，島嶼建圖與定點尋路等進階導航功能將以唯讀方式讀取 LocalLow 目錄下的遊戲本地地圖快取（BTID/NVDB），用於取得地形高程與 3D 導航網格。MaaPetit 不會修改任何遊戲檔案或讀取遊戲記憶體，但讀取遊戲本地檔案仍存在潛在合規風險，請確認知悉並自行承擔風險後再開啟。",
+  "option.AllowGameCacheRead.description": "預設關閉（不讀取遊戲本地快取）。開啟後，島嶼建圖與定點尋路等進階導航功能將以唯讀方式讀取 LocalLow 目錄下的遊戲本地地圖快取（BTID/NVDB），用於取得地形高程與 3D 導航網格。MaaPetit 不會修改任何遊戲檔案或讀取遊戲記憶體，但讀取遊戲本地檔案仍存在潛在合規風險，請確認知悉並自行承擔風險後再開啟。",
   "option.AllowGameCacheRead.case.Yes.description": "風險提示：開啟後將允許唯讀存取 LocalLow 遊戲本地地圖快取（BTID/NVDB）；本功能預設關閉且非必需，開啟即表示您了解並自行承擔相關使用風險。",
   "option.IslandMap_UseGameCache.label": "使用遊戲本地快取（唯讀）",
   "option.IslandMap_UseGameCache.description": "控制本任務是否讀取 LocalLow 遊戲地圖快取以補充地形高程與區塊對齊。受全域開關「允許讀取遊戲本地快取」硬約束：全域關閉時即使此處選「開啟」也不會讀取遊戲本地快取。",

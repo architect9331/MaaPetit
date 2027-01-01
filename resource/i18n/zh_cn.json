@@ -982,7 +982,7 @@
   "option.SixCalibration_Debug.case.Yes.label": "开启",
   "option.SixCalibration_Debug.case.No.label": "关闭",
   "option.AllowGameCacheRead.label": "允许读取游戏本地缓存（只读，高级）",
-  "option.AllowGameCacheRead.description": "默认关闭（零磁盘触达）。开启后，岛屿建图与定点寻路等高级导航功能将以只读方式读取 LocalLow 目录下的游戏本地地图缓存（BTID/NVDB），用于获取地形高程与 3D 导航网格。MaaPetit 不会修改任何游戏文件或读取游戏内存，但读取游戏本地文件仍存在潜在合规风险，请确认知悉并自行承担风险后再开启。",
+  "option.AllowGameCacheRead.description": "默认关闭（不读取游戏本地缓存）。开启后，岛屿建图与定点寻路等高级导航功能将以只读方式读取 LocalLow 目录下的游戏本地地图缓存（BTID/NVDB），用于获取地形高程与 3D 导航网格。MaaPetit 不会修改任何游戏文件或读取游戏内存，但读取游戏本地文件仍存在潜在合规风险，请确认知悉并自行承担风险后再开启。",
   "option.AllowGameCacheRead.case.Yes.description": "风险提示：开启后将允许只读访问 LocalLow 游戏本地地图缓存（BTID/NVDB）；本功能默认关闭且非必需，开启即表示您了解并自行承担相关使用风险。",
   "option.IslandMap_UseGameCache.label": "使用游戏本地缓存（只读）",
   "option.IslandMap_UseGameCache.description": "控制本任务是否读取 LocalLow 游戏地图缓存以补充地形高程与区块对齐。受全局开关「允许读取游戏本地缓存」硬约束：全局关闭时即使此处选「开启」也不会读取游戏本地缓存。",

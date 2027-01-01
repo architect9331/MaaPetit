@@ -1208,9 +1208,6 @@ def test_interface_options_and_tasks_schema_for_game_cache_opt_in() -> None:
     assert gath_pipe["MaaPetit_IslandMapInit"]["custom_action_param"]["use_game_cache"] == "inherit"
     assert gath_pipe["MaaPetit_IslandMapUpdate"]["custom_action_param"]["use_game_cache"] == "inherit"
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 def test_parse_tri_bool_supports_int_zero_and_one() -> None:
     """旧式 pipeline 数值 0/1 仍应被 parse_tri_bool 正确识别，不退化为继承。"""
@@ -1392,3 +1389,204 @@ def test_motion_calibration_and_query_player_position_propagate_global_opt_in(tm
         )
         assert mock_cal.called
         assert mock_cal.call_args.kwargs.get("allow_game_cache") is False
+
+
+def test_resolve_game_cache_read_policy_tri_state() -> None:
+    """resolve_game_cache_read_policy 应一次性正确解析全局上限与三态显式标志。"""
+    from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_policy
+
+    rt_off = _OptInFakeRuntime(enabled=False)
+    rt_on = _OptInFakeRuntime(enabled=True)
+
+    p_off_on = resolve_game_cache_read_policy(rt_off, explicit="on")
+    assert (p_off_on.allowed, p_off_on.explicit_on, p_off_on.explicit_off) == (False, True, False)
+
+    p_on_inherit = resolve_game_cache_read_policy(rt_on, explicit="inherit")
+    assert (p_on_inherit.allowed, p_on_inherit.explicit_on, p_on_inherit.explicit_off) == (True, False, False)
+
+    p_on_off = resolve_game_cache_read_policy(rt_on, explicit=0)
+    assert (p_on_off.allowed, p_on_off.explicit_on, p_on_off.explicit_off) == (False, False, True)
+
+    p_on_on = resolve_game_cache_read_policy(rt_on, explicit=1)
+    assert (p_on_on.allowed, p_on_on.explicit_on, p_on_on.explicit_off) == (True, True, False)
+
+
+def test_query_player_position_caps_explicit_allow_game_cache_true_when_global_off(tmp_path: Path) -> None:
+    """全局关闭时，即使调用方显式传 allow_game_cache=True，query_player_position 也必须受全局上限约束返回 False。"""
+    from maapetit.agent.navigation.positioning import (
+        PositionCalibrationMode,
+        get_position_calibrator,
+        query_player_position,
+    )
+
+    rt_global_off = _OptInFakeRuntime(enabled=False)
+    cal = get_position_calibrator(PositionCalibrationMode.IMAGE_RECOGNITION.value)
+    assert cal is not None
+    with patch.object(cal, "calibrate", return_value=None) as mock_cal:
+        query_player_position(
+            rt_global_off,
+            context=rt_global_off.context,
+            cache_root=tmp_path / "islands",
+            mode=PositionCalibrationMode.IMAGE_RECOGNITION.value,
+            allow_game_cache=True,
+        )
+        assert mock_cal.called
+        assert mock_cal.call_args.kwargs.get("allow_game_cache") is False
+
+
+def test_island_map_update_preserves_existing_local_terrain_when_cache_disabled(tmp_path: Path) -> None:
+    """关闭 LocalLow 读取执行增量更新时，应保留本地既有 grid.terrain 且不触碰 LocalLow。"""
+    from contextlib import nullcontext
+    from maapetit.agent.action.island_map import run_island_map_update
+    from maapetit.agent.navigation.island_cache import IslandCacheStore
+    from maapetit.agent.navigation.jump_edges import HeightTerrain
+    from maapetit.agent.navigation.map_objects import MapObjectResult
+    from maapetit.agent.navigation.terrain_cost import TERRAIN_FLAT
+    from maapetit.agent.navigation.weighted_grid import WeightedTraversableGrid
+
+    rt_global_off = _OptInFakeRuntime(enabled=False)
+    rt_global_off.capture = lambda: np.zeros((720, 1280, 3), dtype=np.uint8)  # type: ignore[attr-defined]
+    rt_global_off.sleep = lambda _s: None  # type: ignore[attr-defined]
+
+    store = IslandCacheStore(tmp_path / "islands")
+    island_id = "home_terrain_keep"
+    pano = np.full((128, 128, 3), 140, dtype=np.uint8)
+    frame = np.full((720, 1280, 3), 140, dtype=np.uint8)
+    saved_height = np.full((8, 8), 1.2, dtype=np.float32)
+    old_grid = WeightedTraversableGrid(
+        cost=np.ones((8, 8), dtype=np.float32),
+        jump_mask=np.zeros((8, 8), dtype=np.uint8),
+        terrain_code=np.full((8, 8), TERRAIN_FLAT, dtype=np.uint8),
+        resolution_px=16,
+        pano_w=128,
+        pano_h=128,
+        terrain=HeightTerrain(height=saved_height, cell_meters=0.6, jumps=None),
+    )
+    store.save_pano(island_id, pano)
+    store.save_grid(island_id, old_grid)
+    store.save_objects(island_id, MapObjectResult(detector="noop"))
+    store.save_meta(
+        island_id,
+        {
+            "island_id": island_id,
+            "planet_name": "home",
+            "grid_resolution_px": 16,
+            "game_cache": {"root": str(tmp_path / "locallow"), "uid": "100000001", "scene": 2, "map_id": 10000040},
+        },
+    )
+
+    class _FakeSession:
+        def open(self, _rt):
+            return nullcontext(frame)
+
+    class _NoopDetector:
+        def detect(self, _img, meta=None):
+            return MapObjectResult(detector="noop", meta=meta or {})
+
+    def _fake_sweep(pano_cache, *_a, **_kw):
+        pano_cache.pano_bgr = pano.copy()
+        pano_cache.meta = {"tile_count": 1, "raw_tile_count": 1}
+        return True
+
+    with (
+        patch("maapetit.agent.navigation.game_cache_map._discover_distinct_cache_uids") as mock_discover,
+        patch("maapetit.agent.action.island_map.is_star_sea_island", return_value=False),
+        patch("maapetit.agent.action.island_map.read_planet_name", return_value="home"),
+        patch("maapetit.agent.action.island_map._zoom_out_to_min", return_value=frame),
+        patch("maapetit.agent.action.island_map._sweep_2d_rectified", side_effect=_fake_sweep),
+        patch("maapetit.agent.action.island_map._rectify_pano_by_chunk_grid", return_value=(pano.copy(), None, None)),
+        patch("maapetit.agent.navigation.game_cache_map.resolve_active_cache_uid", return_value="100000001"),
+        patch("maapetit.agent.action.island_map.match_existing_island_id", return_value=island_id),
+        patch("maapetit.agent.action.island_map._align_panorama_shift", return_value=(True, 0.0, 0.0, 1.0)),
+        patch(
+            "maapetit.agent.action.island_map.build_weighted_grid_from_panorama",
+            return_value=WeightedTraversableGrid(
+                cost=np.ones((8, 8), dtype=np.float32),
+                jump_mask=np.zeros((8, 8), dtype=np.uint8),
+                terrain_code=np.full((8, 8), TERRAIN_FLAT, dtype=np.uint8),
+                resolution_px=16,
+                pano_w=128,
+                pano_h=128,
+                terrain=None,
+            ),
+        ),
+    ):
+        res = run_island_map_update(
+            rt_global_off,
+            cache_root=tmp_path / "islands",
+            use_game_cache="off",
+            resolution_px=16,
+            detector=_NoopDetector(),  # type: ignore[arg-type]
+            map_session=_FakeSession(),  # type: ignore[arg-type]
+            export_diagnostic=False,
+        )
+
+    assert res.succeeded is True
+    mock_discover.assert_not_called()
+    reloaded = store.load_grid(island_id)
+    assert reloaded is not None and reloaded.terrain is not None
+    assert np.allclose(reloaded.terrain.height, saved_height)
+
+
+def test_run_calibrate_motion_and_map_player_locate_action_propagate_opt_in(tmp_path: Path) -> None:
+    """run_calibrate_motion 与 MapPlayerLocateAction.run 真实入口应按全局开关透传 allow_game_cache。"""
+    from maapetit.agent.action.map_player_locate import MapPlayerLocateAction
+    from maapetit.agent.action.motion_calibrate_action import run_calibrate_motion
+    from maapetit.agent.navigation.island_cache import IslandCacheStore
+    from maapetit.agent.navigation.map_objects import MapObjectResult
+    from maapetit.agent.navigation.positioning import PositionCalibrationMode
+    from maapetit.agent.navigation.weighted_grid import WeightedTraversableGrid
+
+    store = IslandCacheStore(tmp_path / "cache" / "islands")
+    island_id = "home_cal_entry"
+    pano = np.full((64, 64, 3), 100, dtype=np.uint8)
+    grid = WeightedTraversableGrid(
+        cost=np.ones((8, 8), dtype=np.float32),
+        jump_mask=np.zeros((8, 8), dtype=np.uint8),
+        terrain_code=np.zeros((8, 8), dtype=np.uint8),
+        resolution_px=8,
+    )
+    store.save_pano(island_id, pano)
+    store.save_grid(island_id, grid)
+    store.save_objects(island_id, MapObjectResult(detector="noop"))
+    store.save_meta(island_id, {"island_id": island_id, "planet_name": "home", "grid_resolution_px": 8})
+
+    for global_on in (False, True):
+        rt = _OptInFakeRuntime(enabled=global_on)
+        rt.capture = lambda: np.zeros((720, 1280, 3), dtype=np.uint8)  # type: ignore[attr-defined]
+        rt.sleep = lambda _s: None  # type: ignore[attr-defined]
+        fake_session = SimpleNamespace(open=lambda *_a, **_kw: True, close=lambda *_a, **_kw: None)
+        fake_driver = SimpleNamespace(release_all=lambda: None)
+        with (
+            patch("maapetit.agent.action.motion_calibrate_action.is_star_sea_island", return_value=False),
+            patch("maapetit.agent.action.motion_calibrate_action.read_planet_name", return_value="home"),
+            patch("maapetit.agent.action.motion_calibrate_action.run_multi_speed_calibration", return_value={"calibrated": False, "v_walk_px_s": 0.0, "v_sprint_px_s": 0.0, "v_slow_walk_px_s": 0.0, "deg_per_mouse_px": 0.0}) as mock_multi,
+        ):
+            run_calibrate_motion(
+                rt,
+                cache_root=tmp_path / "cache" / "islands",
+                island_id=island_id,
+                dry_run=True,
+                motion_driver=fake_driver,
+                map_session=fake_session,  # type: ignore[arg-type]
+            )
+            assert mock_multi.called
+            assert mock_multi.call_args.kwargs.get("allow_game_cache") is global_on
+
+        fake_argv = SimpleNamespace(custom_action_param='{"mode": "image_recognition", "island_id": "home_cal_entry"}', node_name="MaaPetit_MapPlayerLocate", task_detail=SimpleNamespace(task_id=1))
+        with (
+            patch("maapetit.agent.action.map_player_locate.Runtime", return_value=rt),
+            patch("maapetit.agent.runtime_paths.data_directory", return_value=tmp_path),
+            patch(
+                "maapetit.agent.action.map_player_locate.resolve_position_calibration_mode",
+                return_value=PositionCalibrationMode.IMAGE_RECOGNITION.value,
+            ),
+            patch("maapetit.agent.action.map_player_locate.query_player_position", return_value=None) as mock_qpp,
+        ):
+            MapPlayerLocateAction().run(rt.context, fake_argv)
+            assert mock_qpp.called
+            assert mock_qpp.call_args.kwargs.get("allow_game_cache") is global_on
+
+
+if __name__ == "__main__":
+    unittest.main()

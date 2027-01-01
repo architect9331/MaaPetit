@@ -41,9 +41,8 @@ from maapetit.agent.navigation.game_cache_map import (
     compute_btid_inland_water_mask,
     is_synthetic_cache_pano,
     make_cache_island_id,
-    parse_tri_bool,
     resolve_active_cache_uid,
-    resolve_game_cache_read_enabled,
+    resolve_game_cache_read_policy,
     select_cache_set,
 )
 from maapetit.agent.navigation.island_cache import IslandCacheStore, load_player_name
@@ -3049,10 +3048,10 @@ def run_minimap_goto(
     clock_fn: Callable[[], float] | None = None,
 ) -> MinimapGotoResult:
     """读取小地图定点目标并执行实时闭环寻路与路线日志输出。"""
-    parsed_use_cache = parse_tri_bool(use_game_cache)
-    allow_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
-    explicit_on = parsed_use_cache is True
-    explicit_off = parsed_use_cache is False
+    cache_policy = resolve_game_cache_read_policy(runtime, explicit=use_game_cache)
+    allow_cache = cache_policy.allowed
+    explicit_on = cache_policy.explicit_on
+    explicit_off = cache_policy.explicit_off
     store = IslandCacheStore(cache_root)
     runtime_base = store.root.parent if store.root.name == "islands" else store.root
     prep = _resolve_target_and_map(
