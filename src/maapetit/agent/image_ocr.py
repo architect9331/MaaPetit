@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Generator, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from contextlib import contextmanager
-from multiprocessing import get_context
+from multiprocessing import get_context, parent_process
+import os
 from pathlib import Path
-
+from threading import Thread
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -18,6 +19,20 @@ from maapetit.agent.img_types import Frame, OCRHit
 
 
 _worker: ImageOCR | None = None
+
+
+def _watch_agent() -> None:
+    # spawn already owns a sentinel for this exact parent, even if its PID is reused.
+    # An idle pool worker can otherwise wait forever on its queue after an agent crash.
+    agent = parent_process()
+    if agent is None:
+        raise RuntimeError("OCR worker has no parent process")
+
+    def exit_on_parent_death() -> None:
+        agent.join()
+        os._exit(1)
+
+    Thread(target=exit_on_parent_death, daemon=True, name="ocr-agent-watch").start()
 
 
 def _load(bundle: Path) -> None:
@@ -44,7 +59,7 @@ type OCRWorker = tuple[ProcessPoolExecutor, Future[None]]
 def ocr_worker(bundle: Path) -> Generator[OCRWorker]:
     # MaaAgentServer replaces the process-wide Maa API with IPC proxies.
     # Spawn a fresh interpreter so OCR has a real Tasker and no agent socket.
-    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"), initializer=_watch_agent) as pool:
         yield pool, pool.submit(_load, bundle)
 
 

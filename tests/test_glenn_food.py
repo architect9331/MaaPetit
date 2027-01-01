@@ -808,6 +808,51 @@ def test_market_refusal_requires_both_the_market_and_a_rejection(message, expect
     assert market_refusal(view, np.zeros((720, 1280, 3), np.uint8)) is expected
 
 
+def _run_idle_ocr_agent(pipe):
+    import os
+
+    from maapetit.agent.image_ocr import ocr_worker
+    from maapetit.paths import app_root
+
+    with ocr_worker(app_root() / "resource") as (pool, ready):
+        ready.result(timeout=30)
+        pipe.send(pool.submit(os.getpid).result(timeout=5))
+        pipe.recv()
+
+
+def test_idle_ocr_worker_exits_when_agent_is_killed():
+    import sys
+
+    if sys.platform != "win32":
+        pytest.skip("Checks a Windows process handle")
+    import _winapi
+    from multiprocessing import get_context
+
+    ctx = get_context("spawn")
+    parent, child = ctx.Pipe()
+    with parent, child:
+        agent = ctx.Process(target=_run_idle_ocr_agent, args=(child,))
+        agent.start()
+        child.close()
+        try:
+            assert parent.poll(45)
+            process_terminate = 0x0001
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE | process_terminate, False, parent.recv())
+            try:
+                agent.kill()
+                agent.join(5)
+                assert not agent.is_alive()
+                if _winapi.WaitForSingleObject(handle, 5000) != _winapi.WAIT_OBJECT_0:
+                    _winapi.TerminateProcess(handle, 1)
+                    pytest.fail("Idle OCR worker survived its agent")
+            finally:
+                _winapi.CloseHandle(handle)
+        finally:
+            if agent.is_alive():
+                agent.kill()
+            agent.join(5)
+
+
 def test_scanner_reads_frozen_pages_in_a_controller_free_process():
     import os
     from functools import partial
