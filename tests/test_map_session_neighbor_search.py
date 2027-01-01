@@ -782,7 +782,7 @@ class MapSessionNeighborSearchTests(unittest.TestCase):
         nav.runtime = _FakeNavRT(stopped=False)  # type: ignore[assignment]
         nav.detect_target_interact = lambda _frame, _name: True  # type: ignore[method-assign]
         with (
-            patch.object(beacon_nav, "_is_dialogue_open", return_value=False),
+            patch.object(beacon_nav, "_is_dialogue_open_for_runtime", return_value=False),
             patch.object(beacon_nav.task_time, "monotonic", return_value=100.0),
             patch.object(beacon_nav.wall_time, "monotonic", return_value=100.0),
         ):

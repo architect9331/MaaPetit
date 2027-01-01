@@ -6,7 +6,7 @@ import {
   minutesUntilDeadline,
   parseClockMinutes,
   pickTierForDeadline,
-} from '../src/features/crop/fertilizer';
+} from '../src/catalog/fertilizer';
 
 const at = (hours: number, minutes: number) => new Date(2026, 11, 30, hours, minutes, 0, 0);
 

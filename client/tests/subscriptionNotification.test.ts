@@ -1,6 +1,6 @@
 import { evidence } from './deliveryEvidence';
 import { invoke } from '@tauri-apps/api/core';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { beginSubscriptionNotification, createSubscriptionService } from '@/services/subscriptionNotification';
 import { automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
 
@@ -228,4 +228,37 @@ it('logs sanitized diagnostic counters when any subscription channel fails', asy
     not_attempted: 0,
   });
   warn.mockRestore();
+});
+
+describe('what the host answers to a message of 聚合站', () => {
+  async function start() {
+    vi.mocked(invoke).mockResolvedValueOnce({ token: 'once', recipients: [{ id: 'wx', type: 'clawbotLive' }] });
+    return (await beginSubscriptionNotification('shopping'))!;
+  }
+
+  it.each(['unknown', 'partial'] as const)('does not retry a %s submission or report success', async (status) => {
+    const plan = await start();
+    const receipt = {
+      id: 'wx', type: 'clawbotLive', status, success: false, safeErrorCode: 'weixin_candidate',
+      phase: 'response', acceptedSegments: status === 'partial' ? 1 : 0, totalSegments: 2,
+      currentSegment: { index: status === 'partial' ? 2 : 1, state: 'unknown' }, error: null,
+    };
+    vi.mocked(invoke).mockResolvedValueOnce([{ ...receipt, error: 'private host detail' }]);
+    expect(await plan.submit('title', 'body')).toMatchObject({ outcome: 'unconfirmed' });
+    expect(finish).toHaveBeenCalledWith(1, [receipt], 'run');
+  });
+
+  it('keeps revoked targets retryable and closes their pending history', async () => {
+    const plan = await start();
+    vi.mocked(invoke).mockResolvedValueOnce([]);
+    expect(await plan.submit('title', 'body')).toMatchObject({ outcome: 'notAccepted' });
+    expect(finish).toHaveBeenCalledWith(1, [expect.objectContaining({ id: 'wx', status: 'not_attempted', success: false })], 'run');
+  });
+
+  it('does not resubmit after losing the host reply', async () => {
+    const plan = await start();
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('IPC interrupted'));
+    expect(await plan.submit('title', 'body')).toMatchObject({ outcome: 'unconfirmed' });
+    expect(finish).toHaveBeenCalledWith(1, [expect.objectContaining({ id: 'wx', status: 'unknown', success: false })], 'run');
+  });
 });

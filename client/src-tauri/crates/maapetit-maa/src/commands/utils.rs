@@ -64,6 +64,7 @@ pub fn handle_task_callback(
         None => return,
     };
 
+    let (mut stopped, mut session) = (false, None);
     let all_done = {
         let mut instances = match maa_state.instances.lock() {
             Ok(g) => g,
@@ -90,6 +91,8 @@ pub fn handle_task_callback(
             false // 未完成
         } else {
             // 任务成功或失败
+            stopped = instance.stop.requested();
+            session = instance.sessions.get(&task_id).cloned();
             let status_str = if is_succeeded { "succeeded" } else { "failed" };
             if let Some(selected_id) = state.mappings.get(&task_id).cloned() {
                 state.statuses.insert(selected_id, status_str.to_string());
@@ -120,12 +123,15 @@ pub fn handle_task_callback(
     if is_started {
         maapetit_telemetry::on_task_start(instance_id, task_id);
     } else {
+        if let Some(line) = maa_state.task_ended.get().and_then(|work| work(session.as_deref(), stopped)) {
+            events.emit(CoreEvent::AgentOutput { instance_id: instance_id.to_owned(), stream: "stderr".to_owned(), line });
+        }
         maapetit_telemetry::on_task_finished(instance_id, task_id, is_succeeded);
         events.emit(CoreEvent::FishingStatsChanged);
         events.emit(CoreEvent::HarvestStatsChanged);
         events.emit(CoreEvent::RedeemCodesChanged);
-        // A scan task may have written the account's cooking record.
-        events.emit(CoreEvent::CuisineRecordChanged);
+        // It may have written the cooking record of the account.
+        events.emit(CoreEvent::RecordsWritten);
     }
     if all_done {
         maapetit_telemetry::on_run_finished(instance_id);
@@ -196,6 +202,74 @@ mod tests {
             }
         }
         assert!(final_emitted.contains(&"tasks-completed".to_string()));
+    }
+
+    #[test]
+    fn what_a_task_leaves_is_seen_to_before_anybody_hears_that_it_ended() {
+        let (state, events) = (Arc::new(MaaState::default()), Arc::new(EventBus::new(16)));
+        let stop = {
+            let mut instances = state.instances.lock().unwrap();
+            let rt = instances.entry("inst".into()).or_default();
+            rt.record_submitted_task(101, "Scan", r#"[{}, {"Scan": {"custom_action_param": {"session": "of the scan"}}}]"#);
+            rt.record_submitted_task(102, "Mail", "[]");
+            rt.task_run_state.register(101, Some("t1"));
+            rt.task_run_state.register(102, Some("t2"));
+            rt.stop.clone()
+        };
+        let mut heard = events.subscribe();
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (notes, before) = (told.clone(), std::sync::Mutex::new(events.subscribe()));
+        state.on_task_ended(move |session, stopped| {
+            let quiet = before.lock().unwrap().try_recv().is_err();
+            notes.lock().unwrap().push((session.map(str::to_owned), stopped, quiet));
+            session.map(|session| format!("nothing {session} was saved"))
+        });
+        let report = |message: &str, id: i64| {
+            handle_task_callback(&state, &events, "inst", message, &format!(r#"{{"task_id":{id}}}"#));
+        };
+        report("Tasker.Task.Succeeded", 101);
+        assert_eq!(*told.lock().unwrap(), [(Some("of the scan".to_owned()), false, true)]);
+        let first = heard.try_recv().unwrap();
+        let said = |event: &CoreEvent| matches!(event, CoreEvent::AgentOutput { line, instance_id, .. } if line == "nothing of the scan was saved" && instance_id == "inst");
+        assert!(said(&first), "in the log of its run: {first:?}");
+        // The pages read their records again when they hear this, and nothing else tells them to: the callback by which they hear that the
+        // task has ended is only passed on after it (`add_sink` in `maa_agent/lifecycle.rs`).
+        let mut written = || std::iter::from_fn(|| heard.try_recv().ok()).filter(|event| matches!(event, CoreEvent::RecordsWritten)).count();
+        assert_eq!(written(), 1);
+        report("Tasker.Task.Starting", 102);
+        report("Tasker.Task.Failed", 999); // not one of this queue
+        assert_eq!((told.lock().unwrap().len(), written()), (1, 0));
+        stop.set(crate::StopReason::User);
+        report("Tasker.Task.Failed", 102);
+        assert_eq!(written(), 1, "also of one that failed, or was stopped");
+        let told = told.lock().unwrap();
+        assert_eq!((&told[1].0, told[1].1), (&None, true), "a stop is told of the task it stopped");
+    }
+
+    #[test]
+    fn a_page_opened_during_a_run_is_told_which_report_is_of_that_run() {
+        let (state, events) = (Arc::new(MaaState::default()), EventBus::new(16));
+        let begin = |id: &str| {
+            let run = crate::ActiveRun { id: id.into(), trigger: crate::RunTrigger::Manual, started_at: 0, policy: None };
+            crate::Reservation::acquire(&state, "inst", run, &events).unwrap()
+        };
+        let session = || crate::get_instance_state(&state, "inst").unwrap().session;
+
+        let scan = begin("scan");
+        assert_eq!(session(), None, "it still looks for the game, and the last report is of a run before");
+        {
+            let mut instances = state.instances.lock().unwrap();
+            let rt = instances.get_mut("inst").unwrap();
+            rt.record_submitted_task(101, "Scan", r#"[{"Scan": {"custom_action_param": {"session": "of the scan"}}}]"#);
+            rt.task_run_state.register(101, Some("t1"));
+        }
+        assert_eq!(session().as_deref(), Some("of the scan"));
+        handle_task_callback(&state, &events, "inst", "Tasker.Task.Succeeded", r#"{"task_id":101}"#);
+        assert_eq!(session().as_deref(), Some("of the scan"), "the task has ended, the run has not");
+        drop(scan);
+        assert_eq!(session(), None);
+        let _next = begin("next");
+        assert_eq!(session(), None);
     }
 
     #[test]

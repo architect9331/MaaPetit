@@ -1,7 +1,8 @@
 import { FloatingScroll } from './FloatingScroll';
 import { TabRail, type TabRailProps } from './TabRail';
-import { useCallback, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import clsx from 'clsx';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 type PageFrameProps = ComponentPropsWithoutRef<'section'> & {
   as?: 'div' | 'section';
@@ -30,17 +31,21 @@ export function PageFrame({ as: Root = 'div', split, scrollKey, className, onScr
   );
 }
 
+/** The way back to the page that opened this one. The shell sets it, and the header of the page shows it. */
+export const PageBack = createContext<ReactNode>(null);
+
 interface PageHeaderProps {
   title: string;
   /** Optional control placed before the title, such as a back button. */
   leading?: ReactNode;
   /** Page-level view navigation, rendered inline after the title on the main header line. */
   navigation?: ReactNode;
-  /** Read-only status, progress, account context, or other compact metadata. */
+  /** Read-only status, progress, or other compact metadata. */
   context?: ReactNode;
+  /** Whose things the page shows, where it has to say so. On a phone it has a row of its own under the header, where it takes no room from the tabs and the commands. */
+  account?: ReactNode;
   /** Page-level commands. Keep at most one primary action. */
   actions?: ReactNode;
-  backBanner?: ReactNode;
   className?: string;
 }
 
@@ -49,16 +54,18 @@ export function PageHeader({
   leading,
   navigation,
   context,
+  account,
   actions,
-  backBanner,
   className,
 }: PageHeaderProps) {
+  const back = useContext(PageBack);
+  const below = useIsMobile() && Boolean(account);
   // Tauri stops at the nearest drag attribute. A bare attribute on a layout
   // wrapper would mask "deep" for its descendants. Buttons and tabs opt out automatically.
   return (
     <>
       <header aria-label={title} data-tauri-drag-region="deep" className={clsx('mp-page-header', className)}>
-        {backBanner && <span className="hidden md:inline-flex shrink-0">{backBanner}</span>}
+        {back && <span className="hidden md:inline-flex shrink-0">{back}</span>}
         {leading}
         <h1 className="mp-page-title">{title}</h1>
         {navigation && (
@@ -67,18 +74,19 @@ export function PageHeader({
             <div className="mp-page-header-nav">{navigation}</div>
           </>
         )}
-        {(context || actions) && (
+        {(context || account || actions) && (
           <div className="mp-page-header-right">
-            {context && <div className="mp-page-header-context">{context}</div>}
+            {(context || (account && !below)) && <div className="mp-page-header-context">{!below && account}{context}</div>}
             {actions && <div className="mp-page-header-actions">{actions}</div>}
           </div>
         )}
       </header>
-      {backBanner && (
+      {back && (
         <div className="mp-page-header-back-banner md:hidden shrink-0 h-[34px] px-3 bg-[var(--mp-accent-soft)] flex items-center">
-          {backBanner}
+          {back}
         </div>
       )}
+      {below && <div data-page-account className="shrink-0 flex items-center border-b border-border bg-bg-elevated/60 px-3 py-1.5">{account}</div>}
     </>
   );
 }

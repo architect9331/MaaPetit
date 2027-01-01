@@ -238,7 +238,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AutoCook_SelectedPortions` | 做菜份数 | `input` | `"5"` | 字段 `portions`（`pipeline_type: "int"`，`^[1-9][0-9]{0,2}$`），写入 `max_portions`：当前选中的菜一共做几份；只在 `AutoCook_MaxRounds` 选 `portions` 时出现 |
 | `AutoCook_Plan` | 菜谱清单 | `input` | `"[]"` | 字段 `plan`（`input_type: "cooking_plan"`），保存为 JSON 数组文本。每项包含菜谱 ID `recipe`、份数 `portions`，可带逐格选择 `materials` 和跟随位置 `followPrevious`。份数和库存上限见表后说明。 |
 | `AutoCook_MaxStars` | 默认可用星级 | `select` | `"3"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars`，只限制清单里指定的食材；`AutoCook_Reserve` 里设了 `stars` 的食材按它自己的 |
-| `AutoCook_Reserve` | 单独保留 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`），保存为 JSON 对象文本。以食材 ID 或 `all_fish` 为键，`keep` 按星级指定保留数量，单种食材可另设 `stars`。 |
+| `AutoCook_Reserve` | 单独保留 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`），保存为 JSON 对象文本。以食材 ID 或一整类食材（如 `all_fish`，见 `resource/data/ingredient_kinds.json`）为键，`keep` 按星级指定保留数量，单种食材可另设 `stars`。 |
 | `AutoCook_StopWhenFull` | 今日熟练度已满时停止 | `switch` | `"No"` | `Yes`, `No` |
 | `ValueCook_Least` | 凑整要求 | `select` | `"best"` | `best`（只做 +0.4）、`good`（+0.2 及以上）、`even`（0 及以上），写入 `least` |
 | `ValueCook_Portions` | 最多做几份 | `input` | `"0"` | 字段 `portions`（`pipeline_type: "int"`，0–999），写入 `max_portions`，0 表示不限 |
@@ -259,7 +259,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 - 新增菜品默认做 5 份。`portions` 为 1～999 时指定目标份数。界面填 0 跳过该菜，保存为字符串 `"skip"`。填 `-1`、`inf` 或在 0 时按下箭头显示 ∞，保存为数字 `-1`，做到可用食材用完。旧清单中的数字 `0` 仍按 ∞ 读取。
 - `materials` 每格可填一个食材 ID、多个候选 ID 的数组或 `null`（游戏自动放）。食材 ID 也可替换为 `"group:<组>"`。`followPrevious` 保存从 0 开始的跟随格下标。跟随格会沿用前面最近一个可选食材集合相同的槽位。示例 `{"recipe":"时鱼汤","portions":5,"materials":["41002","41002"],"followPrevious":[1]}` 中，第二格跟随第一格。编辑器同步写入 `materials`，智能体按实际选择执行。
-- `reserve` 示例为 `{"all_fish":{"keep":{"1":10,"2":-1}},"41002":{"stars":[1,2],"keep":{"1":15}}}`。`keep` 按星级 `"1"`～`"3"` 保留 0～999 个，缺省为 0，`-1` 表示 ∞（全部保留）。`all_fish` 只设 `keep`，与单种鱼逐星取保留数量较多的值。`stars` 指定单种食材可用的星级，省略时用 `max_stars`。无星级食材只用 `"0"`，省略 `stars`。旧格式 `{"食材 ID":4}` 仍按所有星级合计保留。
+- `reserve` 示例为 `{"all_fish":{"keep":{"1":10,"2":-1}},"41002":{"stars":[1,2],"keep":{"1":15}}}`。`keep` 按星级 `"1"`～`"3"` 保留 0～999 个，缺省为 0，`-1` 表示 ∞（全部保留）。一整类的只设 `keep`，与单种食材逐星取保留数量较多的值。`stars` 指定单种食材可用的星级，省略时用 `max_stars`。无星级食材只用 `"0"`，省略 `stars`。旧格式 `{"食材 ID":4}` 仍按所有星级合计保留。
 - 目标份数可以超过可用库存。多选食材的库存记录完整时，按品质、可用星级和保留数量计算最多可做的份数，各格共享的库存只算一次。运行时以此为上限，保留清单原值。记录不全时交给选料流程核对。
 - 「自动探索」页签单独发送 `target: "unlock"`、`portions: 0` 和任务参数 `explore: true`，表示只探索。自动做菜任务只做学会的菜，旧清单中的 `unlock` 条目为 0 份时跳过并记录，指定正数份数时照常做菜。
 
@@ -268,16 +268,21 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` 或 `inputs` 字段 |
 | --- | --- | --- | --- | --- |
 | `AssistDialogue` | 自动对话 | `switch` | `"Yes"` | `Yes`, `No` |
+| `AssistPlanetGift` | 自动赠礼 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistPickup` | 自动拾取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistFishing` | 自动提竿 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistAutoEat` | 自动吃食物 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistAutoJump` | 自动跳跃 | `switch` | `"No"` | `Yes`, `No` |
+| `AssistItemLabels` | 物品名浮窗 | `switch` | `"No"` | `Yes`, `No` |
+| `AssistFlowerPairs` | 花卉杂交助手 | `switch` | `"No"` | `Yes`, `No` |
+| `AssistAutoSprint` | 自动疾跑 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistAutoCatch` | 自动赶海 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistAutoBug` | 自动捕虫 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistHarvestStats` | 常驻收获统计 | `switch` | `"Yes"` | `Yes`, `No` |
 | `AssistRhythm` | 自动节奏挑战 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistCooking` | 辅助做菜 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistCrafting` | 辅助制作 | `switch` | `"No"` | `Yes`, `No` |
+| `AssistFertilizerReminder` | 配肥提醒 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistFootprints` | 络米足迹自动领取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistEncyclopedia` | 万象收藏自动领取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistPickupAllowPick` | 常规拾取（[F] 拾取） | `switch` | `"Yes"` | `Yes`, `No` |
@@ -312,6 +317,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | --- | --- | --- | --- | --- | --- |
 | `start_game_macos` | 启动游戏 | `tasks/StartGame.json` | pretask | `MaaPetit_StartGame` | `StartGameProgram`, `StartGameTimeout` |
 | `npc_chat` | 自动找友邻聊天 | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_CustomRounds`, `NpcChat_NavMode` |
+| `npc_visit` | 友邻任务 | `tasks/Routine.json` | task | `MaaPetit_NpcVisit` | `NpcVisit_Travel`, `NpcVisit_AcceptRequests`, `NpcVisit_Unknown`, `NpcVisit_EditMatrix` |
 | `star_visit` | 星空码拜访 | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | 鱼塘自动钓鱼 | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound`, `InlandLakeFishing_AutoAcceptVisit` |
 | `pier_bypass_test` | 木码头往返绕行测试（不钓鱼） | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |

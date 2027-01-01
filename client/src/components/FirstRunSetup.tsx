@@ -19,19 +19,19 @@ import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { markdownToHtml } from '@/services/contentResolver';
 import { lookupInterfaceI18n } from '@/stores/app/interfaceI18n';
-import { isTauri, loggers } from '@/utils';
+import { loggers } from '@/utils/logger';
 import './WelcomeDialog.css';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { getInterfaceLangKey } from '@/i18n';
 import { maaService } from '@/services/maaService';
 import { syncDisplayProfile } from '@/services/displayProfileService';
-import { buildDesktopWindowControllerConfig } from '@/utils/controller';
-import { isLinuxOS } from '@/utils/paths';
+import { buildDesktopWindowControllerConfig } from '@/services/controller';
+import { isLinuxOS, isTauri } from '@/utils/paths';
 import {
   autoReconnectAttempted,
   startGlobalCallbackListener,
   waitForCtrlResult,
-} from './connection';
+} from '@/services/callbackCache';
 import type { Win32Window } from '@/types/maa';
 import type { PresetItem } from '@/types/interface';
 

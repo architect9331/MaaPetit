@@ -9,7 +9,7 @@ import {
   selectQqStatsInstance,
   selectQqStatsSessions,
   statsContainsAccount,
-} from '@/utils/qqStatsReport';
+} from '@/services/qqStatsReport';
 import type {
   FishingSessionEntry,
   FishingStatsResponse,

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n, { uiLanguage } from '@/i18n';
-import { creatures, localizedCreatureName } from '@/utils/handbookCreatures';
+import { creatures, localizedCreatureName } from '@/catalog/handbookCreatures';
 import { FISH_TRAD_TO_SIMP, OCR_FISH_ALIASES } from '@/utils/fishRarity';
-import { MATERIAL_PRICES } from '@/utils/materialPrices';
+import { MATERIAL_PRICES } from '@/catalog/materialPrices';
 import { lookupHarvestPriceInfo } from '@/utils/harvestStats';
 import { lookupFishHandbookPrice } from '@/utils/fishingOverlayStats';
 import { loadFishingProfitSettings, getEffectiveSoupMultiplier, lookupFishPriceInfo,
@@ -13,6 +13,7 @@ const codes: Record<string, string> = {
   'mode.coastal': 'modeCoastal',
   'mode.bazaar_bridge': 'modeBridge',
   'mode.inland_lake': 'modeLake',
+  'mode.six_ponds': 'modeSixPonds',
   'mode.assist': 'modeAssist',
   'mode.spot': 'modeSpot',
   'shadow.searching': 'shadowSearching',

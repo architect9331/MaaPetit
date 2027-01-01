@@ -14,7 +14,7 @@ import {
 } from './utils/pairingUrl';
 import { classifyWebHeartbeat } from './utils/webHeartbeat';
 import { applyTheme, registerCustomAccent, resolveThemeMode } from './themes';
-import { loadWebUIAppearance } from './services/appearanceStorage';
+import { loadWebUIAppearance } from '@/stores/appearanceStorage';
 import ReactDOM from 'react-dom/client';
 import { AppTooltipProvider } from './components/ui/Tooltip';
 import '@fontsource-variable/noto-sans-sc';
@@ -197,6 +197,23 @@ function BrowserSession() {
         body: JSON.stringify(rawCode.trim()), signal: AbortSignal.timeout(15000),
       });
       if (response.status === 204) {
+        // 配对已登记，但反代可能吞掉 Set-Cookie；先确认浏览器确实拿到会话再刷新。
+        let sessionReady = false;
+        try {
+          const probe = await fetch('/api/heartbeat', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+          sessionReady = probe.status === 200;
+        } catch {
+          sessionReady = false;
+        }
+        if (!sessionReady) {
+          setInvite((prev) => applyPairSubmitOutcome(prev, {
+            submittedVersion,
+            fromInvite,
+            sessionReady: false,
+            outcome: 'cookieMissing',
+          }));
+          return;
+        }
         reloading = true;
         initialPairingInvite = null;
         setInvite((prev) => applyPairSubmitOutcome(prev, {

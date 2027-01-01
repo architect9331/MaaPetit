@@ -1,6 +1,6 @@
 """Shared OpenCV vision & beat-replay helpers for 阿莱舞台「节奏挑战」in 《星布谷地》(Petit Planet).
 
-Kept in a registration-free module so both resident assist (`daily/exploration.py`)
+Kept in a registration-free module so both resident assist (`action/assist/kinds/rhythm.py`)
 and future standalone tasks can import it cleanly without re-running `@agent_action`.
 
 Design overview (vision by default, optional audio chart, BPM-adaptive):

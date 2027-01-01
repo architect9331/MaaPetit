@@ -13,6 +13,7 @@ import type {
   SemanticColors,
 } from './types';
 import { createLogger } from '@/utils/logger';
+import { systemAppearance } from '@/utils/nativeAppearance';
 import { resolveLanguagePreference, type LanguagePreference } from '@/i18n';
 
 const logger = createLogger('Theme');
@@ -437,13 +438,13 @@ export function getAccentInfoList(
 
 /**
  * 解析主题模式，将 'system' 解析为 'light' 或 'dark'
+ *
+ * 「跟随系统」必须问 `systemAppearance()` 而不是直接读 `matchMedia`：窗口外观被强制成
+ * 具体明暗后，WebView 的 `prefers-color-scheme` 也会跟着变，直接读会得到我们自己刚写进去
+ * 的值。
  */
 export function resolveThemeMode(theme: ThemeMode | 'system'): ThemeMode {
-  return theme === 'system'
-    ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      ? 'dark'
-      : 'light'
-    : theme;
+  return theme === 'system' ? systemAppearance() : theme;
 }
 
 // 重新导出类型

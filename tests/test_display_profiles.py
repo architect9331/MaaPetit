@@ -10,10 +10,11 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from maapetit.agent.daily.exploration import ARROW_ROI, DialogueDetector, Exploration, QUOTE_ROI
-from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent import fishing_vision as fv_mod
 from maapetit.agent import task_control
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent.action.assist.bubble_text import is_other_text, read_bubble
+from maapetit.agent.action.assist.hands import Hands
+from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import (
     DisplayProfile,
     GameFrameSizeError,
@@ -30,6 +31,7 @@ from maapetit.agent.game_view import (
     scale_bottom_anchored_roi,
 )
 from maapetit.agent.jump_vision import has_jump_prompt
+from maapetit.agent.shared.dialogue import ARROW_ROI, DialogueDetector, QUOTE_ROI
 from maapetit.agent.vision import anisotropic_scale, prepared_template
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -156,15 +158,16 @@ class TestDisplayProfiles(unittest.TestCase):
     def test_fullscreen_letterbox_resident_click_keeps_content_offset(self):
         capture = np.zeros((800, 1280, 3), dtype=np.uint8)
         capture[40:760] = 60
-        assist = Exploration(self.make_context(capture, profile=DisplayProfile.FULLSCREEN))
-        frame = assist._capture_assist()
+        hands = Hands(self.make_context(capture, profile=DisplayProfile.FULLSCREEN))
+        frame = hands.take_picture()
         self.assertIsNotNone(frame)
         self.assertTrue(np.all(frame == 60))
-        self.assertEqual(assist.capture_vertical_scale, 1)
+        self.assertEqual(hands.capture_vertical_scale, 1)
         adapter = SimpleNamespace(click_window_pos=Mock(return_value=True))
-        self.assertTrue(assist._click_point(adapter, (640, 620), foreground=False))
+        hands._foreground_input = lambda: adapter
+        self.assertTrue(hands.click_at((640, 620), False))
         adapter.click_window_pos.assert_called_once_with(
-            640, 660, assist._assist_pause, seconds=0.05, ref_size=(1280, 800),
+            640, 660, hands.pause, seconds=0.05, ref_size=(1280, 800),
         )
 
     def test_fullscreen_letterbox_tolerates_corner_and_center_hud_overlay(self):
@@ -643,7 +646,8 @@ class TestUltrawideEndToEnd(unittest.TestCase):
         return capture
 
     def test_cook_start_button_is_detected_and_clicked_at_the_right_pixel(self):
-        from maapetit.agent.cooking_vision import COOK_START_BTN_ROI, CookingVision
+        from maapetit.agent.cooking.vision import CookingVision
+        from maapetit.agent.cooking.vision.buttons import COOK_START_BTN_ROI
 
         template = cv2.imdecode(
             np.fromfile(str(ROOT / "resource" / "image" / "cooking" / "cook_start_btn.png"), np.uint8),
@@ -702,7 +706,7 @@ class TestUltrawideEndToEnd(unittest.TestCase):
         self.assertLess(unscaled.rod_action_score(normalized), ROD_ACTION_CC_THRESHOLD)
 
     def test_pickup_prompt_is_found_in_the_centred_band(self):
-        from maapetit.agent.daily.exploration import INTERACT_F_ROI, PICKUP_PILL_X, PICKUP_PILL_W, PickupDetector
+        from maapetit.agent.action.assist.pickup_prompt import INTERACT_F_ROI, PICKUP_PILL_X, PICKUP_PILL_W, PickupDetector
 
         f_tpl = cv2.imdecode(
             np.fromfile(str(ROOT / "resource" / "image" / "exploration" / "interact_f.png"), np.uint8),
@@ -1273,10 +1277,7 @@ class TestRadiantHarvestUltrawide(unittest.TestCase):
         self.assertFalse(has_friend_subline_in_toast_slot(hits, roi=CATCH_TOAST_ROI, **kwargs))
 
     def test_harvest_toast_radiant_and_rarity_are_detected_on_ultrawide(self) -> None:
-        from maapetit.agent.harvest_vision import (
-            ResidentHarvestWatcher,
-            _compute_toast_text_mask,
-        )
+        from maapetit.agent.action.assist.harvest_vision import ResidentHarvestWatcher, _compute_toast_text_mask
         from maapetit.agent.fishing_vision import CATCH_TOAST_STACK_ROI
 
         frame = self._toast_frame()
@@ -1319,7 +1320,7 @@ class TestRadiantHarvestUltrawide(unittest.TestCase):
         self.assertGreater(int(np.count_nonzero(mask)), 0)
 
     def test_harvest_dialogue_radiant_uses_centred_panel_roi_on_ultrawide(self) -> None:
-        from maapetit.agent.harvest_vision import ResidentHarvestWatcher
+        from maapetit.agent.action.assist.harvest_vision import ResidentHarvestWatcher
         from maapetit.agent.fishing_vision import DIALOGUE_TEXT_ROI
 
         class _Hit:
@@ -1369,16 +1370,16 @@ class TestRadiantHarvestUltrawide(unittest.TestCase):
 
         one_line = _bubble([(420, 760)])
         two_lines = _bubble([(420, 640), (640, 780)])
-        ref_sig = Exploration._bubble_text_sig(one_line, 1.0)
+        ref_sig = read_bubble(one_line, 1.0)
         sq_one = self._squeeze_centre(one_line)
         sq_two = self._squeeze_centre(two_lines)
-        sig_one = Exploration._bubble_text_sig(sq_one, 1.0, horizontal_scale=self.H_SCALE)
-        sig_two = Exploration._bubble_text_sig(sq_two, 1.0, horizontal_scale=self.H_SCALE)
+        sig_one = read_bubble(sq_one, 1.0, horizontal_scale=self.H_SCALE)
+        sig_two = read_bubble(sq_two, 1.0, horizontal_scale=self.H_SCALE)
         # Without panel mapping the side world bars dominate the ink bbox (full 530x128 ROI).
-        unmapped = Exploration._bubble_text_sig(sq_one, 1.0)
+        unmapped = read_bubble(sq_one, 1.0)
         assert ref_sig is not None and sig_one is not None and sig_two is not None and unmapped is not None
-        self.assertEqual((unmapped.bbox_w, unmapped.bbox_h), (530, 128))
-        self.assertAlmostEqual(sig_one.bbox_w, ref_sig.bbox_w * self.H_SCALE, delta=4)
-        self.assertEqual(sig_one.bbox_h, ref_sig.bbox_h)
-        self.assertTrue(Exploration._bubble_text_changed(sig_one, sig_two))
-        self.assertFalse(Exploration._bubble_text_changed(sig_one, sig_one))
+        self.assertEqual((unmapped.width, unmapped.height), (530, 128))
+        self.assertAlmostEqual(sig_one.width, ref_sig.width * self.H_SCALE, delta=4)
+        self.assertEqual(sig_one.height, ref_sig.height)
+        self.assertTrue(is_other_text(sig_one, sig_two))
+        self.assertFalse(is_other_text(sig_one, sig_one))

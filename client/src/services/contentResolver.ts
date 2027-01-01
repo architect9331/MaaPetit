@@ -14,7 +14,7 @@ import DOMPurify from 'dompurify';
 import { PURIFY_CONFIG } from '@/utils/htmlPurify';
 import { cachedFetch } from './cacheService';
 import { isTauri, joinPath } from '@/utils/paths';
-import { getApiBase } from '@/utils/backendApi';
+import { getApiBase } from '@/utils/hostClient';
 import { hasInlineRichText } from '@/utils/richText';
 
 const log = loggers.app;

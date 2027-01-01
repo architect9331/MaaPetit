@@ -1,16 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { annealFlowerCandidate, exploreFlowerBatch } from '@/utils/flowerAnneal';
+import { getFamilyRecipes, getMultiRecipeTopology, TRIAL_RECIPES } from '@/catalog/flowerHybrid';
+import { annealFlowerCandidate, exploreFlowerBatch } from '@/catalog/flowerLayout/flowerAnneal';
+import { solveMultiRecipeFlowerLayout } from '@/catalog/flowerLayout/flowerFromScratch';
 import {
-  createFastMultiEvalContext,
-  fastEvaluateMultiGrid,
-  getFamilyRecipes,
-  getMultiRecipeTopology,
-  solveMultiRecipeFlowerLayout,
-  summarizeFlowerLayout,
-  TRIAL_RECIPES,
-  type SolveMultiRecipeParams,
-} from '@/utils/flowerHybrid';
-import { rearrangeFlowerNeighborhood } from '@/utils/flowerNeighborhood';
+  createFastMultiEvalContext, fastEvaluateMultiGrid,
+} from '@/catalog/flowerLayout/flowerEmpiricalEval';
+import { rearrangeFlowerNeighborhood } from '@/catalog/flowerLayout/flowerNeighborhood';
+import { summarizeFlowerLayout, type SolveMultiRecipeParams } from '@/catalog/flowerLayout/flowerRequest';
 
 const base: SolveMultiRecipeParams = {
   family: 'winter_adonis', recipes: getFamilyRecipes('winter_adonis').slice(0, 2),

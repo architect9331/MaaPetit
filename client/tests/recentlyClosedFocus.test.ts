@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { RecentlyClosedPanel } from '@/components/RecentlyClosedPanel';
+import { RecentlyClosedPanel } from '@/features/tasks/RecentlyClosedPanel';
 import i18n from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';

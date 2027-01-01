@@ -1,6 +1,6 @@
 # Crop Planning Data and Open Questions
 
-This reference covers a single crop planning calculation. The modules live under `client/src/utils/`. For the existing catalog and Radiant tools, see [Workbenches](../manual/features/workbenches.md).
+This reference covers a single crop planning calculation. The data and the rates are in `client/src/catalog/`, what is worked out from the player's entries in `client/src/records/cropPlan/`. For the existing catalog and Radiant tools, see [Crop & Compost Workbench](../manual/features/crops.md).
 
 ## Data shared with the community and player inputs
 
@@ -11,7 +11,7 @@ The project shares its crop catalog, harvest counts, Radiant weights and pity ru
 | `CROP_CATALOG` in `cropPlantingData.ts` | 17 crops, 153 fruits, 68 Radiant variants, single-day flag, harvest count and prices | Join crops by `seedId` and specific variants by `fruitId`. Prices do not affect King probability |
 | `client/src/data/handbook/cropDetails.json` | Fruit IDs for stunted, normal, Strange, Plump and Dreamcrown forms | Use `odd` for Strange and `bountiful` for Plump. The per-harvest fruit cap `maxFruits` cannot establish how many plants can be transplanted |
 | `RADIANT_PITY_TABLE`, `mutants` and `cropRadiant.ts` | Ordinary King streak, base weights, induction colors, thresholds and bonuses | These apply after King formation. The Radiant tool and planner use the same function |
-| `pityCount` in `useCropProgress` | A player-entered ordinary King streak from 0 to 4 | Use this as the initial streak. A collection mark only shows that the item was obtained at least once |
+| `pityCount` in `records/cropNotes` | A player-entered ordinary King streak from 0 to 4 | Use this as the initial streak. A collection mark only shows that the item was obtained at least once |
 | `petitServerDayKey` and `shiftDay` | The game date at the selected server's 06:00 reset, plus whole calendar days | A one-day crop matures at the next 06:00. Sowing at 05:59 and at 06:00 falls on different game days |
 
 ## Added planning data
@@ -32,7 +32,7 @@ Static config and player verification confirm that each harvest round and King r
 
 ### Snapshot and plots
 
-`cropPlannerInput.ts` captures one calculation. All groups share a total of 1–90 available plots. Goals can specify Plump, Strange, any King, any Radiant King or a specific Radiant variant. Any King includes Radiant variants. Subtract harvests already credited to each goal from the requested count, down to zero.
+`createCropPlanSnapshot` in `cropPlan.ts` captures one calculation; the time and the server are handed to it. All groups share a total of 1–90 available plots. Goals can specify Plump, Strange, any King, any Radiant King or a specific Radiant variant. Any King includes Radiant variants. Subtract harvests already credited to each goal from the requested count, down to zero.
 
 The caller allocates each existing harvest to a single goal before setting `owned`. For example, a player needs one King of any kind and one specific variant. Crediting their only matching fruit to the variant leaves the first goal one short. The snapshot stores counts, so it cannot detect duplicate credits. Only calculation fields from goals and rates pass to the worker.
 

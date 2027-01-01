@@ -27,7 +27,7 @@ Before starting implementation, please coordinate briefly so multiple contributo
 
 ## Pre-PR Verification & In-Game Testing
 
-Run all applicable automated checks locally before opening your pull request:
+Run all applicable automated checks locally before opening your pull request. Section 5 of [`AGENTS.md`](../../../AGENTS.md) in the repository root lists them by what you changed:
 
 ```powershell
 # Always run manifest, hash, i18n, docs, and unit tests
@@ -39,10 +39,11 @@ uv run --frozen pytest
 cd client && pnpm install --frozen-lockfile && pnpm test && pnpm run build
 
 # Run when modifying client/src-tauri/
-cd client/src-tauri && cargo check --locked && cargo test --locked
+cargo clippy --manifest-path client/src-tauri/Cargo.toml --workspace --all-targets --locked -- -D warnings
+cargo test --manifest-path client/src-tauri/Cargo.toml --workspace --locked
 ```
 
-Whenever a PR touches `client/src/` frontend code, you must attach screenshots of the built UI in the PR description.
+Whenever a PR touches `client/src/` frontend code, you must attach screenshots of the built UI in the PR description, in the light and the dark theme. If nothing visible changed, write `no-ui-change: <reason>` on a line of its own instead.
 
 ### Mandatory In-Game Verification
 

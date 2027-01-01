@@ -2,15 +2,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n, { setLanguage } from '@/i18n';
-import type { AggregatorFetchResponse, AggregatorItem, AggregatorListData } from '@/market/contract';
-import { clothingCatalog } from '@/utils/clothingCatalog';
-import { furnitureCatalog } from '@/utils/furnitureCatalog';
-import { AggregatorShopFilterBar } from '../src/components/aggregator/AggregatorShopFilterBar';
-import { collectAggregatorShopFacets, EMPTY_SHOP_FILTERS } from '../src/components/aggregator/aggregatorShopFilters';
-import { buildAggregatorPageView } from '../src/components/aggregator/aggregatorUtils';
-import { isUncollected, readShopCollection } from '../src/components/aggregator/shopCollection';
+import type { AggregatorFetchResponse } from '@/services/aggregatorContract';
+import type { AggregatorItem, AggregatorListData } from '@/catalog/listing';
+import { clothingCatalog } from '@/catalog/clothingCatalog';
+import { furnitureCatalog } from '@/catalog/furnitureCatalog';
+import { AggregatorShopFilterBar } from '../src/features/aggregator/AggregatorShopFilterBar';
+import { collectAggregatorShopFacets, EMPTY_SHOP_FILTERS } from '../src/catalog/shopTags';
+import { buildAggregatorPageView, isUncollected, shopCollection } from '@/records/listingFilters/listingFilters';
 
-const CATALOGS = [furnitureCatalog, clothingCatalog];
 const [ownedChair, missingChair] = furnitureCatalog.items;
 const [ownedCoat, missingCoat] = clothingCatalog.items;
 const listing = (id: string, item_name: string, extra: Partial<AggregatorItem> = {}): AggregatorItem => ({
@@ -20,25 +19,22 @@ const listing = (id: string, item_name: string, extra: Partial<AggregatorItem> =
   ...extra,
 });
 
+/** What is marked in the two handbooks */
+let marked: Record<'furniture' | 'clothing', readonly string[]>;
 beforeEach(async () => {
-  const storage = new Map<string, string>();
-  vi.stubGlobal('localStorage', {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => storage.set(key, value),
-    removeItem: (key: string) => storage.delete(key),
-  });
+  marked = { furniture: [], clothing: [] };
   await setLanguage('zh-CN');
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const mark = (catalog: typeof furnitureCatalog, ...ids: string[]) =>
-  localStorage.setItem(catalog.progressKey, JSON.stringify(ids));
+const mark = (catalog: typeof furnitureCatalog, ...ids: string[]) => { marked[catalog.id] = ids; };
+const collected = () => shopCollection([[furnitureCatalog, new Set(marked.furniture)], [clothingCatalog, new Set(marked.clothing)]]);
 
-describe('readShopCollection', () => {
+describe('shopCollection', () => {
   it('leaves only the names that are not marked as collected in either handbook', () => {
     mark(furnitureCatalog, String(ownedChair.id));
     mark(clothingCatalog, String(ownedCoat.id));
-    const collection = readShopCollection(CATALOGS);
+    const collection = collected();
 
     expect(collection.unmarked).toEqual([]);
     expect(isUncollected(listing('1', ownedChair.name), collection)).toBe(false);
@@ -48,15 +44,15 @@ describe('readShopCollection', () => {
   });
 
   it('does not call items outside the handbooks uncollected', () => {
-    const collection = readShopCollection(CATALOGS);
+    const collection = collected();
     expect(isUncollected(listing('1', '不在图鉴里的种子'), collection)).toBe(false);
     expect(isUncollected({ id: '2' } as AggregatorItem, collection)).toBe(false);
   });
 
   it('names the handbooks that have no marks at all', () => {
-    expect(readShopCollection(CATALOGS).unmarked).toEqual(['furniture', 'clothing']);
+    expect(collected().unmarked).toEqual(['furniture', 'clothing']);
     mark(furnitureCatalog, String(ownedChair.id));
-    expect(readShopCollection(CATALOGS).unmarked).toEqual(['clothing']);
+    expect(collected().unmarked).toEqual(['clothing']);
   });
 });
 
@@ -87,7 +83,7 @@ describe('buildAggregatorPageView with the collection record', () => {
   });
 
   it('works alone and together with the other filters', () => {
-    const shopCollection = readShopCollection(CATALOGS);
+    const shopCollection = collected();
     expect(ids({ shopCollection })).toEqual(['blue', 'purple']);
     expect(view({ shopCollection }).total).toBe(2);
     expect(ids({ shopCollection, shopFilters: { ...EMPTY_SHOP_FILTERS, categories: ['家具'] } })).toEqual(['blue']);

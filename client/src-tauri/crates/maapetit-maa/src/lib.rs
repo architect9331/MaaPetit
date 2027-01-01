@@ -18,6 +18,7 @@ pub use stop::{StopReason, StopSignal, EXPLORATION_INSTANCE_ID};
 mod mxu_actions;
 mod pipeline_guard;
 mod screenshot_service;
+mod session;
 mod stream;
 pub use mxu_actions::{
     MXU_KILLPROC_ACTION, MXU_LAUNCH_ACTION, MXU_POWER_ACTION, MXU_WEBHOOK_ACTION,
@@ -52,7 +53,7 @@ pub use commands::maa_library::{check_vcredist_missing, configure_logging};
 pub use commands::run::{
     end_update_install, is_update_installing, reset_cast_aim_calibration,
     reset_flick_calibration, try_begin_update_install, verify_update_restart, AdmissionError,
-    Reservation, TaskGroup,
+    Reservation, SubmissionError, TaskGroup,
 };
 pub use commands::state::{acquire_window_hold, release_window_hold};
 pub use commands::state::{

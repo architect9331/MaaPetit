@@ -1,13 +1,13 @@
 import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FeedbackScreenshots } from '@/components/settings/FeedbackScreenshots';
+import { FeedbackScreenshots } from '@/features/settings/FeedbackScreenshots';
 import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync, zipSync } from 'fflate';
 import { feedbackArchive, maxShotBytes, readShot, reportImage, uidMasks, wrapReport } from '@/utils/feedbackImages';
 import uidBoxes from '../../tests/fixtures/uid_boxes.json';
 
-vi.mock('@/utils/useExportLogs', () => ({ exportDiagnosticLogs: vi.fn() }));
+vi.mock('@/hooks/useExportLogs', () => ({ exportDiagnosticLogs: vi.fn() }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => false }));
 
 describe('feedback screenshots', () => {

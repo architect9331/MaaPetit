@@ -30,7 +30,7 @@ class ProcessFileLockTest(unittest.TestCase):
         self.assertEqual(self.hold(fake), b"0")
         self.assertEqual(fake.calls, [(FakeMsvcrt.LK_LOCK, 1, 0, 1), (FakeMsvcrt.LK_UNLCK, 1, 0, 1)])
 
-    def test_without_on_windows_error_the_os_error_is_unchanged(self):
+    def test_a_lock_that_is_held_is_an_os_error(self):
         fake = FakeMsvcrt(held=True)
         with patch.object(file_io, "_WINDOWS", True), patch.dict(sys.modules, {"msvcrt": fake}):
             with self.assertRaises(OSError) as raised:

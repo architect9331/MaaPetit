@@ -50,3 +50,6 @@ export function createSubscriptionService(ipc: typeof invoke) {
 }
 
 export const beginSubscriptionNotification = createSubscriptionService(invoke);
+
+/** Whether a message that the player waits for would go anywhere now: there is a channel that may send by itself */
+export const canNotify = () => invoke<boolean>('subscription_notification_available');

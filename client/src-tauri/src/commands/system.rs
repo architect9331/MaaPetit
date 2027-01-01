@@ -15,6 +15,14 @@ fn listener(state: &Web) -> Option<(u16, bool)> {
     state.lock().ok()?.as_ref()?.listener()
 }
 
+fn web_snapshot(state: &Web) -> Option<(u16, bool, Option<String>, &'static str)> {
+    let guard = state.lock().ok()?;
+    let handle = guard.as_ref()?;
+    let (port, lan) = handle.listener()?;
+    let (public_origin, public_origin_source) = handle.public_origin();
+    Some((port, lan, public_origin, public_origin_source))
+}
+
 /// 退出或重启前的统一收尾：在核心清理之外一并销毁桌面悬浮窗。
 ///
 /// 各子步骤均幂等，可安全在 `restart_app`、`restart_as_admin` 与 `RunEvent::Exit` 中重复调用。
@@ -141,28 +149,6 @@ pub fn restart_as_admin(app_handle: tauri::AppHandle) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
-pub async fn directml_adapters() -> Result<Vec<runtime::directml::DirectmlAdapter>, String> {
-    runtime::directml::directml_adapters().await
-}
-
-#[tauri::command]
-pub async fn run_inference_benchmark(
-    backend: Option<String>,
-    iterations: Option<u32>,
-    warmup: Option<u32>,
-    device: Option<String>,
-) -> Result<serde_json::Value, String> {
-    runtime::benchmark::run_inference_benchmark(runtime::benchmark::InferenceBenchmarkRequest {
-        backend,
-        iterations,
-        warmup,
-        device,
-    })
-    .await
-    .map_err(|error| error.to_string())
-}
-
 /// 获取系统信息（携带 Tauri 桌面壳版本号）
 #[tauri::command]
 pub fn get_system_info() -> SystemInfo {
@@ -172,21 +158,6 @@ pub fn get_system_info() -> SystemInfo {
 // ============================================================================
 // 薄 Tauri 命令封装（委托给 maapetit_core）
 // ============================================================================
-
-#[tauri::command]
-pub fn is_elevated() -> bool {
-    runtime::is_elevated()
-}
-
-#[tauri::command]
-pub fn is_workstation_locked() -> bool {
-    runtime::is_workstation_locked()
-}
-
-#[tauri::command]
-pub fn maa_set_save_draw(state: State<'_, Arc<MaaState>>, enabled: bool) -> Result<bool, String> {
-    state.library.set_save_draw(enabled)
-}
 
 #[tauri::command]
 pub async fn run_and_wait(file_path: String) -> Result<i32, String> {
@@ -277,6 +248,11 @@ pub fn get_start_instance(target: State<'_, Option<Box<str>>>) -> Option<Box<str
 }
 
 /// A WebView reload may restore selection, never replay an automatic launch.
+///
+/// 桌面启动时，主窗口用 `claim_desktop_startup` 一次性领取含内置任务的队列，只有目标自动流和已选任务的 ID、名称，
+/// 没有动作参数。预检失败或取消时用 `cancel_desktop_startup` 结束待处理的请求。`maa_begin_manual` 的
+/// `desktopStartup: true` 仅用于这个队列：宿主复核保存的配置后接管本次启动，后续取消交接不再生效。指定
+/// `--quit-after-run` 时，提前失败或取消也会退出；已经取得运行预约的，等宿主记录结果后再退出。
 pub(crate) struct DesktopStartup {
     queue: std::sync::Mutex<Option<DesktopStartupQueue>>,
     claimed: std::sync::OnceLock<()>,
@@ -379,10 +355,15 @@ pub fn get_web_server_port(web: State<'_, Web>) -> u16 {
 pub async fn get_web_server_info(
     web: State<'_, Web>,
 ) -> Result<maapetit_web::WebServerInfo, String> {
-    let addr = listener(&web);
-    tauri::async_runtime::spawn_blocking(move || maapetit_web::web_server_info(addr))
-        .await
-        .map_err(|e| e.to_string())
+    let (addr, public_origin, public_origin_source) = match web_snapshot(&web) {
+        Some((port, lan, origin, source)) => (Some((port, lan)), origin, source),
+        None => (None, None, "none"),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        maapetit_web::web_server_info(addr, public_origin, public_origin_source)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

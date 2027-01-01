@@ -27,16 +27,20 @@ def local_ocr_session(_selection: DmlCacheKey):
     ), keys
 
 
-def read_line_label(line: Frame) -> str:
-    """Recognize a single grayscale line locally, without logging private text."""
+def read_line_label(line: Frame, *, color: bool = False, confidence: float = .85) -> str:
+    """Recognize one line locally. Coloured inventory badges use a tightly cropped BGR line."""
     try:
         model, keys = local_ocr_session(dml_cache_key(_dml_enabled()))
         if model is None:
             return ""
         width = round(line.shape[1] * 48 / line.shape[0])
-        image = cv2.resize(line, (width, 48))
-        blob = np.zeros((1, 3, 48, max(width, 320)), np.float32)
-        blob[0, :, :, :width] = image.astype(np.float32) / 127.5 - 1
+        if color:
+            image = cv2.resize(line, (max(24, width), 48), interpolation=cv2.INTER_CUBIC)
+            blob = np.ascontiguousarray((image.astype(np.float32) / 127.5 - 1).transpose(2, 0, 1)[None])
+        else:
+            image = cv2.resize(line, (width, 48))
+            blob = np.zeros((1, 3, 48, max(width, 320)), np.float32)
+            blob[0, :, :, :width] = image.astype(np.float32) / 127.5 - 1
         scores = model.run(blob)[0]
     except (OSError, RuntimeError, ValueError):
         return ""
@@ -48,7 +52,7 @@ def read_line_label(line: Frame) -> str:
     for row in scores:
         k = int(row.argmax())
         if k and k != last:
-            if not float(row[k]) >= .85:
+            if not float(row[k]) >= confidence:
                 return ""
             chars.append(keys[k])
         last = k

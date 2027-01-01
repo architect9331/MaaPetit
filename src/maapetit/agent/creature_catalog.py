@@ -1,7 +1,7 @@
 """Unified creature catalog (fish / shore / insect) for 《星布谷地》(Petit Planet).
 
 Registration-free module safe to import from vision helpers, harvest stats, and
-resident assist (`daily/exploration.py`).
+resident assist (`action/assist/harvest_vision.py`).
 
 Primary Simplified Chinese species names and rarity tiers are loaded from
 `resource/data/material_prices.json` (the shared single source of truth for

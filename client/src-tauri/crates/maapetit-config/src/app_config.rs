@@ -790,7 +790,7 @@ impl AppConfigState {
 
         let config_path = config_dir.join(&config_filename);
 
-        // 防止空实例列表覆盖已有非空配置（与前端 configService.ts 保持一致）
+        // 防止空实例列表覆盖已有非空配置（与前端 stores/configFile.ts 保持一致）
         let new_instances_empty = config
             .get("instances")
             .and_then(|v| v.as_array())
@@ -926,7 +926,7 @@ impl AppConfigState {
 // ============================================================================
 
 /// 原子写入配置文件：先写到临时文件并落盘，再 rename 覆盖正式文件。
-/// 与前端 configService.ts 保持一致，避免进程在写入中途被杀时把配置文件截断为 0 字节。
+/// 与前端 stores/configFile.ts 保持一致，避免进程在写入中途被杀时把配置文件截断为 0 字节。
 fn atomic_write_config(config_path: &Path, content: &str) -> Result<(), String> {
     write_atomic(config_path, content).map_err(|e| format!("写入配置文件失败: {}", e))
 }

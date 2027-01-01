@@ -1,6 +1,5 @@
 import type { NotificationHistorySnapshot } from '@/notifications/delivery';
-import { ApiGetError } from '@/utils/backendApi';
-import { query } from './hostClient';
+import { ApiGetError, query } from '@/utils/hostClient';
 
 export type HistoryRead =
   | { status: 'loading' | 'legacy' | 'unavailable' }

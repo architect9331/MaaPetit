@@ -1,11 +1,11 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MobileSheet } from '@/components/shell/MobileSheet';
+import { MobileSheet } from '@/components/ui/MobileSheet';
 import { SelectDropdown, useDropdownPosition } from '@/components/ui/SelectDropdown';
-import { SwitchButton } from '@/components/FormControls';
-import { ScheduleButton } from '@/components/toolbar/ScheduleButton';
-import { SchedulePanel } from '@/components/SchedulePanel';
+import { SwitchButton } from '@/components/ui/FormControls';
+import { ScheduleButton } from '@/features/tasks/toolbar/ScheduleButton';
+import { SchedulePanel } from '@/features/tasks/SchedulePanel';
 import { useAppStore } from '@/stores/appStore';
 import cn from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';

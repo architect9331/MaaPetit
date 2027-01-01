@@ -1,9 +1,9 @@
 # 花朵单轮求解基准
 
-在包含提交 `69d41856` 的仓库根目录使用 Node.js 24 运行。脚本用 `git show` 读取原版模块，在同一进程中交替调用原版和工作树。无需切换分支或导入外部样本。
+在包含提交 `c3b2fc0d` 的仓库根目录使用 Node.js 24 运行。脚本用 `git show` 读取原版模块，在同一进程中交替调用原版和工作树。无需切换分支或导入外部样本。
 
 ```sh
-# 仅替换 flowerHybrid、flowerYield，逐个深比较 QUICK 与 DEEP 的完整返回值
+# 原版的求解器配上现在的配方、判定、评分和第一遍求解，逐个深比较 QUICK 与 DEEP 的完整返回值
 node client/benchmarks/flowerQuality.mjs --score
 
 # 先看典型输入和混合参数，再单独测试逐色下限
@@ -48,13 +48,13 @@ node client/benchmarks/flowerQuality.mjs
 
 ### 从 QUICK 预览保留当前期望
 
-`--protect-quick` 模拟在点击深度优化前，为每种有产出的目标色设置当前期望下限。与界面一致，使用未四舍五入的解析值。主目标及逐色期望与 QUICK 比较，串色、受阻、孤株、可摆放尺寸和逐色判定仍以原版完整 DEEP 为保护条件。该选项与 `--score`、`--protect` 互斥。
+`--protect-quick` 模拟在点击深度优化前，为每种有产出的目标色设置当前期望下限。与界面一致，使用未四舍五入的解析值。主目标及逐色期望与 QUICK 比较，串色、受阻、孤株和可摆放尺寸仍以原版完整 DEEP 为保护条件，原版 DEEP 有判定的花色仍要有判定。该选项与 `--score`、`--protect` 互斥。
 
 `--json` 中的 `before` 和 `delta` 以 QUICK 为参照，`deep` 和 `deltaDeep` 记录原版 DEEP 及相对它的变化。原版 DEEP 可能违反本次下限，`belowDeep` 单独列出主目标低于该参考值的可行结果数。回退时不输出两项差值。
 
 ### 通用统计
 
-- `up/same/down` 按各自选定的主目标计数，三项之和等于 `feasible`，比较容差为 10⁻⁶。`yieldDown` 统计总期望下降，`mixedDown / mixed` 表示多目标可行解中至少一个花色期望下降的组数及其分母。分色与总量均来自原版展示端的解析计算。分布采样数降至 64，基准不解读抽样分布。
+- `up/same/down` 按各自选定的主目标计数，「最高判定」比的是等效尝试次数，三项之和等于 `feasible`，比较容差为 10⁻⁶。`yieldDown` 统计总期望下降，`mixedDown / mixed` 表示多目标可行解中至少一个花色期望下降的组数及其分母。分色与总量均由原版求解器的评分给出，是近似值，不是页面上模拟出来的分布。
 - `proof` 包括已证明主目标最优的 `optimal` 和已证明不可行的 `infeasible`。后者属于 `unmet`，其余未达标组只说明本轮未找到。
 - `oldMs` 是原版 DEEP 耗时，`first` 为首次获得可用检查点的耗时，`ms` 为本次优化总耗时。均用毫秒，P50、P95 取向上取整的分位次序。限时统计排除 `noRecipe`、`insufficient` 和 `failed`，`first` 还会排除没有可用检查点的组。时长不含 QUICK、Worker 通信、渲染及基准自身的独立复算。
 - `timeout` 统计求解器因达到时间限制而停止的次数，可能已保留可行解。`overBudget` 统计纯函数实际耗时超过预算的次数。界面会在截止时终止 Worker，只采用此前收到的有效结果，因此与直接调用的结果可能有差异。

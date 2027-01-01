@@ -676,7 +676,16 @@ pub(super) async fn start_single_agent(launch: AgentLaunch) -> Result<Agent, Str
                                 || crate::tree_count::consume(clean_line, &tree_counts)
                                 || crate::no_catch::consume(clean_line, &timeouts)
                                 || event_bus.consume_fertilizer(clean_line, &event_instance_id)
+                                || event_bus.consume_records_written(clean_line)
                             {
+                                continue;
+                            }
+                            // Transient label status and flower counts belong to the UI only.
+                            // Keep even malformed snapshots out of logs and connection diagnostics.
+                            if clean_line.contains("__MAAPETIT_LABELS_V1__") {
+                                if clean_line.starts_with("__MAAPETIT_LABELS_V1__") && clean_line.len() <= 16 * 1024 {
+                                    let _ = output.send(("stdout", clean_line.to_owned()));
+                                }
                                 continue;
                             }
                             append_agent_log(&lf, lf_path.as_ref(), &format!("[stdout] {clean_line}"));

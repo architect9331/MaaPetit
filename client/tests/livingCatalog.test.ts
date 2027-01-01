@@ -1,28 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import enUS from '@/i18n/locales/en-US';
 import zhCN from '@/i18n/locales/zh-CN';
-import { clothingCatalog } from '@/utils/clothingCatalog';
-import { craftProfit } from '@/utils/craftProfit';
-import { furnitureCatalog } from '@/utils/furnitureCatalog';
-import { resolveHandbookIcon } from '@/utils/handbookIcons';
-import { neighborById, neighbors } from '@/utils/handbookNeighbors';
-import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/utils/neighborGifts';
+import furnitureData from '@/data/handbook/furniture.json';
+import { clothingCatalog } from '@/catalog/clothingCatalog';
+import { craftProfit } from '@/catalog/craftProfit';
+import { livingWayOptions } from '@/catalog/livingWayGroups';
+import { furnitureCatalog } from '@/catalog/furnitureCatalog';
+import { livingGiftReactions } from '@/catalog/giftReactions';
+import { resolveHandbookIcon } from '@/components/items/handbookIcons';
+import { neighborById, neighbors } from '@/catalog/handbookNeighbors';
+import { giftTagItems } from '@/catalog/handbookGiftTags';
+import { loadLivingEntries } from '@/catalog/livingLookup';
+import { EMPTY_NEIGHBOR_GIFT_FILTER, GIFT_REACTIONS } from '@/catalog/neighborGifts';
 import {
-  ANY,
   CRAFT_WAY,
-  DEFAULT_LIVING_FILTERS,
-  filterLiving,
   GLENN_WAY,
-  livingGiftReactions,
+  isGiftBoxWay,
   livingItemName,
   livingLabel,
   livingMaterialName,
-  livingSorts,
   livingWays,
   UNKNOWN_WAY,
   type LivingCatalog,
-  type LivingFilters,
-} from '@/utils/livingCatalog';
+} from '@/catalog/livingCatalog';
+import { ANY, DEFAULT_LIVING_FILTERS, filterLiving, livingSorts, type LivingFilters } from '@/records/living/livingFilters';
 
 const byName = (catalog: LivingCatalog, name: string) => catalog.items.find((item) => item.name === name)!;
 const find = (catalog: LivingCatalog, filters: Partial<LivingFilters>, owned: string[] = [], language = 'zh-CN') =>
@@ -30,6 +31,24 @@ const find = (catalog: LivingCatalog, filters: Partial<LivingFilters>, owned: st
 const LANGUAGES = ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'];
 
 describe.each([['furniture', furnitureCatalog, 1000], ['clothing', clothingCatalog, 700]] as const)('the %s catalog', (id, catalog, least) => {
+  it('keeps every original source selectable and counts each item once per source group', () => {
+    const groups = livingWayOptions(catalog);
+    const raw = groups.flatMap(({ ways }) => ways.map(([way]) => way));
+    expect(raw.sort()).toEqual([...new Set(catalog.items.flatMap(livingWays))].sort());
+    for (const { group, count, ways } of groups) {
+      const items = find(catalog, { wayGroup: group });
+      const expected = catalog.items.filter(item => ways.some(([way]) => livingWays(item).includes(way)));
+      expect(items).toEqual(expected);
+      expect(items).toHaveLength(count);
+      for (const [way, amount] of ways) {
+        const detail = find(catalog, { wayGroup: group, way });
+        expect(detail).toHaveLength(amount);
+        expect(detail).toEqual(find(catalog, { way }));
+      }
+    }
+    expect(groups.at(-1)?.group).toBe('other');
+  });
+
   it('puts every item into one group, groups in button order', () => {
     expect(catalog.items.length).toBeGreaterThan(least);
     expect(catalog.ids.size).toBe(catalog.items.length);
@@ -52,8 +71,8 @@ describe.each([['furniture', furnitureCatalog, 1000], ['clothing', clothingCatal
     }
   });
 
-  it('keeps its own progress', () => {
-    expect(catalog.progressKey).toBe(`maapetit-${id}-owned-v1`);
+  it('has marks of its own, under a name that stays', () => {
+    expect(catalog.id).toBe(id);
   });
 });
 
@@ -90,14 +109,34 @@ describe('where an item comes from', () => {
     expect(Object.entries(chair.craft!).map(([id, count]) => [furnitureCatalog.materialName(id), count])).toEqual([['陨星矿石', 10]]);
     expect(livingWays(byName(furnitureCatalog, '布艺小方凳'))).toEqual([GLENN_WAY]);
     expect(livingWays(byName(furnitureCatalog, '自然草坡'))).toEqual([UNKNOWN_WAY]);
-    // A material too new to have a number is still named.
+    // An event material is named too, although the price table does not have it.
     expect(Object.keys(byName(furnitureCatalog, '人和家顺红包塔').craft!).map(furnitureCatalog.materialName)).toEqual(['新春红包封面']);
+  });
+
+  it('calls a material what the game calls it, also where the data has another name', () => {
+    const [id] = Object.entries(furnitureData.materials).find(([, name]) => name === '石制')!;
+    expect(furnitureCatalog.materialName(id)).toBe('碎石');
   });
 
   it('translates every crafting material', () => {
     const names = new Set(furnitureCatalog.items.flatMap((item) => Object.keys(item.craft ?? {})).map(furnitureCatalog.materialName));
     const left = [...names].filter((name) => /[\u4e00-\u9fff]/.test(livingMaterialName(name, 'en-US')));
     expect(left).toEqual(['新春红包封面']);
+  });
+
+  it('adds the player-reported gift boxes to the 凉草 and 裁荷 sets, translated and searchable', () => {
+    const tafa = ['塔法创想礼盒·一', '塔法创想礼盒·二', '塔法创想礼盒·三'];
+    const hexia = ['禾夏创想礼盒·一', '禾夏创想礼盒·二', '禾夏创想礼盒·三'];
+    expect(livingWays(byName(furnitureCatalog, '凉草双人沙发'))).toEqual([CRAFT_WAY, '完成相关备忘事项', '每次打开漂流星有1%的概率。', ...tafa]);
+    expect(livingWays(byName(furnitureCatalog, '裁荷长沙发'))).toEqual([CRAFT_WAY, '完成相关备忘事项', '每次打开漂流星有1%的概率。', ...hexia]);
+    // Walls and floors only had the memo task before, and no drifting star.
+    expect(livingWays(byName(furnitureCatalog, '凉草编织地板'))).toEqual([CRAFT_WAY, '完成相关备忘事项', ...tafa]);
+    expect(livingWays(byName(furnitureCatalog, '裁荷地板'))).toEqual([CRAFT_WAY, '完成相关备忘事项', ...hexia]);
+    for (const box of [...tafa, ...hexia]) expect(isGiftBoxWay(box)).toBe(true);
+    for (const way of ['完成相关备忘事项', GLENN_WAY, '开启塔法星海旅行惊喜箱可能获得']) expect(isGiftBoxWay(way)).toBe(false);
+    for (const language of LANGUAGES) {
+      for (const box of [...tafa, ...hexia]) expect(livingLabel(box, language), `${language} ${box}`).not.toBe(box);
+    }
   });
 });
 
@@ -160,6 +199,36 @@ describe('neighbor reactions', () => {
     expect(loved.length).toBeGreaterThan(0);
     expect(loved.length).toBeLessThan(clothingCatalog.items.length);
     expect(livingGiftReactions(clothingCatalog, loved[0], 'nobody')).toEqual([]);
+  });
+
+  it('are given only by outfits with a version for neighbors', () => {
+    const giftable = clothingCatalog.items.filter((item) => item.neighbor);
+    expect(find(clothingCatalog, { neighborOnly: true })).toEqual(giftable);
+    expect(giftable.length).toBeLessThan(clothingCatalog.items.length / 2);
+    for (const { id } of neighbors) {
+      const found = filterLiving(clothingCatalog, DEFAULT_LIVING_FILTERS, new Set(), 'zh-CN', { neighbor: id, reactions: [] });
+      expect(found.filter((item) => !item.neighbor), id).toEqual([]);
+      const wide = found.filter(({ kind }) => kind === 'bottoms' || kind === 'footwear'); // these have no large size
+      if (neighborById.get(id)!.size === 'large') expect(wide, id).toEqual([]);
+    }
+  });
+
+  it('are the same in the handbook filter and in the lists of the neighbor page', async () => {
+    const living = await loadLivingEntries();
+    for (const neighbor of neighbors) {
+      for (const reaction of GIFT_REACTIONS) {
+        const listed = new Set(neighbor.gifts[reaction].flatMap((gift) =>
+          (gift.kind === 'tag' ? giftTagItems(gift.name, living, neighbor.id)?.items ?? [] : [gift.name]).filter((name) => living.has(name))));
+        const filtered = [furnitureCatalog, clothingCatalog].flatMap((catalog) =>
+          filterLiving(catalog, DEFAULT_LIVING_FILTERS, new Set(), 'zh-CN', { neighbor: neighbor.id, reactions: [reaction] }));
+        expect(new Set(filtered.map((item) => item.name)), `${neighbor.id} ${reaction}`).toEqual(listed);
+      }
+    }
+  });
+
+  it('sort by the price of the version for neighbors while choosing one', () => {
+    const prices = find(clothingCatalog, { neighborOnly: true, sortBy: 'priceAsc' }).map((item) => item.neighborPrice ?? Infinity);
+    expect(prices).toEqual([...prices].sort((a, b) => (a === b ? 0 : a - b)));
   });
 });
 

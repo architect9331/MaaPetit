@@ -1,7 +1,7 @@
-import { query, command } from './hostClient';
 // MaaFramework 服务层
 // 封装 Tauri 命令调用，提供前端友好的 API
 
+import { Win32ScreencapMethod } from '@/types/maa';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import type {
@@ -15,12 +15,11 @@ import type {
   InstanceRuntimeInfo,
   ReleaseControllerOutcome,
 } from '@/types/maa';
-import { MXU_LAUNCH_ENTRY, MXU_NOTIFY_ENTRY, MXU_WEBHOOK_ENTRY } from '@/types/specialTasks';
+import { MXU_LAUNCH_ENTRY, MXU_NOTIFY_ENTRY, MXU_WEBHOOK_ENTRY, redactSecretsInText } from '@/tasks';
 import { loggers } from '@/utils/logger';
-import { redactSecretsInText } from '@/utils/passwordOptionValues';
 import { isTauri } from '@/utils/paths';
 import i18n from '@/i18n';
-import { apiDelete, apiGet, apiPost, apiPut, getApiBase } from '@/utils/backendApi';
+import { apiDelete, apiGet, apiPost, apiPut, getApiBase } from '@/utils/hostClient';
 import * as wsService from '@/services/wsService';
 import { useAppStore } from '@/stores/appStore';
 
@@ -126,9 +125,7 @@ export type ActiveRun = {
 
 export const maaService = {
   async getMacOSPermissions(): Promise<MacOSPermissions> {
-    return isTauri()
-      ? invoke<MacOSPermissions>('maa_get_macos_permissions')
-      : apiGet<MacOSPermissions>('/maa/macos-permissions');
+    return apiGet<MacOSPermissions>('/maa/macos-permissions');
   },
 
   async requestMacOSPermissions(settings?: 'ScreenCapture' | 'Accessibility'): Promise<MacOSPermissions> {
@@ -212,9 +209,7 @@ export const maaService = {
    */
   async findAdbDevices(): Promise<AdbDevice[]> {
     log.info('搜索 ADB 设备...');
-    const devices = isTauri()
-      ? await invoke<AdbDevice[]>('maa_find_adb_devices')
-      : await apiGet<AdbDevice[]>('/maa/devices');
+    const devices = await apiGet<AdbDevice[]>('/maa/devices');
     log.info('找到 ADB 设备:', devices.length, '个');
     devices.forEach((device, i) => {
       log.debug(
@@ -239,19 +234,11 @@ export const maaService = {
           windowRegex || '(无)',
         );
       }
-      let windows: Win32Window[];
-      if (isTauri()) {
-        windows = await invoke<Win32Window[]>('maa_find_win32_windows', {
-          classRegex: classRegex || null,
-          windowRegex: windowRegex || null,
-        });
-      } else {
-        const params = new URLSearchParams();
-        if (classRegex) params.set('class_regex', classRegex);
-        if (windowRegex) params.set('window_regex', windowRegex);
-        const query = params.toString();
-        windows = await apiGet<Win32Window[]>(`/maa/windows${query ? `?${query}` : ''}`);
-      }
+      const params = new URLSearchParams();
+      if (classRegex) params.set('class_regex', classRegex);
+      if (windowRegex) params.set('window_regex', windowRegex);
+      const query = params.toString();
+      const windows = await apiGet<Win32Window[]>(`/maa/windows${query ? `?${query}` : ''}`);
       if (!quiet) log.info('找到桌面窗口:', windows.length, '个');
       windows.forEach((win, i) => {
         log.debug(
@@ -269,13 +256,11 @@ export const maaService = {
   async diagnoseWin32WindowSearch(classRegex?: string, windowRegex?: string): Promise<string> {
     if (!classRegex || !windowRegex) return 'controller.noWindowsHint';
     try {
-      const reason = isTauri()
-        ? await invoke<string>('maa_diagnose_win32_windows', { classRegex, windowRegex })
-        : await apiGet<string>('/maa/windows?' + new URLSearchParams({
-            class_regex: classRegex,
-            window_regex: windowRegex,
-            diagnostics: 'true',
-          }).toString());
+      const reason = await apiGet<string>('/maa/windows?' + new URLSearchParams({
+        class_regex: classRegex,
+        window_regex: windowRegex,
+        diagnostics: 'true',
+      }).toString());
       return 'controller.' + reason;
     } catch {
       return 'controller.noWindowsHint';
@@ -287,9 +272,7 @@ export const maaService = {
    */
   async findWlrootsSockets(quiet = false): Promise<string[]> {
     if (!quiet) log.info('搜索 WlRoots socket...');
-    const sockets = isTauri()
-      ? await invoke<string[]>('maa_find_wlroots_sockets')
-      : await apiGet<string[]>('/maa/wlroots-sockets');
+    const sockets = await apiGet<string[]>('/maa/wlroots-sockets');
     if (!quiet) {
       log.info('找到 WlRoots socket:', sockets.length, '个');
       sockets.forEach((socket, i) => {
@@ -304,9 +287,7 @@ export const maaService = {
    */
   async findGamescopeInstances(quiet = false): Promise<GamescopeInstance[]> {
     if (!quiet) log.info('搜索 gamescope 实例...');
-    const instances = isTauri()
-      ? await invoke<GamescopeInstance[]>('maa_find_gamescope_instances')
-      : await apiGet<GamescopeInstance[]>('/maa/gamescope-instances');
+    const instances = await apiGet<GamescopeInstance[]>('/maa/gamescope-instances');
     if (!quiet) {
       log.info('找到 gamescope 实例:', instances.length, '个');
       instances.forEach((inst, i) => {
@@ -324,12 +305,7 @@ export const maaService = {
    */
   async createInstance(instanceId: string): Promise<void> {
     log.info('创建实例:', instanceId);
-    if (!isTauri()) {
-      await apiPut(`/maa/instances/${instanceId}`, {});
-      log.info('创建实例成功 (HTTP):', instanceId);
-      return;
-    }
-    await invoke('maa_create_instance', { instanceId });
+    await apiPut(`/maa/instances/${encodeURIComponent(instanceId)}`, {});
     log.info('创建实例成功:', instanceId);
   },
 
@@ -339,12 +315,7 @@ export const maaService = {
    */
   async destroyInstance(instanceId: string): Promise<void> {
     log.info('销毁实例:', instanceId);
-    if (!isTauri()) {
-      await apiDelete(`/maa/instances/${instanceId}`);
-      log.info('销毁实例成功 (HTTP):', instanceId);
-      return;
-    }
-    await invoke('maa_destroy_instance', { instanceId });
+    await apiDelete(`/maa/instances/${encodeURIComponent(instanceId)}`);
     log.info('销毁实例成功:', instanceId);
   },
 
@@ -353,15 +324,11 @@ export const maaService = {
    * @param instanceId 实例 ID
    */
   async releaseController(instanceId: string): Promise<ReleaseControllerOutcome> {
-    const outcome = isTauri()
-      ? await invoke<ReleaseControllerOutcome>('maa_release_controller', { instanceId })
-      : (
-          await apiPost<{ outcome: ReleaseControllerOutcome }>(
-            `/maa/instances/${instanceId}/disconnect`,
-            {},
-          )
-        ).outcome;
-    if (outcome === 'released') log.info('已断开游戏窗口:', instanceId);
+    const { outcome } = await apiPost<{ outcome: ReleaseControllerOutcome }>(
+      `/maa/instances/${encodeURIComponent(instanceId)}/disconnect`,
+      {},
+    );
+    log.info('游戏窗口释放结果:', instanceId, outcome);
     return outcome;
   },
 
@@ -371,29 +338,35 @@ export const maaService = {
    * @returns 释放占用的函数（可重复调用）
    */
   async holdWindow(instanceId: string): Promise<() => Promise<void>> {
-    const holdId = isTauri()
-      ? await invoke<number>('maa_acquire_window_hold', { instanceId })
-      : (await apiPost<{ holdId: number }>(`/maa/instances/${instanceId}/window-hold`, {}))
-          .holdId;
+    const hold = `/maa/instances/${encodeURIComponent(instanceId)}/window-hold`;
+    const { holdId } = await apiPost<{ holdId: number }>(hold, {});
     let released = false;
     return async () => {
       if (released) return;
       released = true;
-      if (isTauri()) {
-        await invoke('maa_release_window_hold', { holdId });
-      } else {
-        await apiDelete(`/maa/instances/${instanceId}/window-hold/${holdId}`);
-      }
+      await apiDelete(`${hold}/${holdId}`);
     };
   },
 
   /**
    * 连接控制器（异步，通过回调通知完成状态）
    * @param instanceId 实例 ID
-   * @param config 控制器配置
+   * @param requested 控制器配置
    * @returns 连接请求 ID，通过监听 maa-callback 事件获取完成状态
    */
-  async connectController(instanceId: string, config: ControllerConfig, runId?: string): Promise<number> {
+  async connectController(instanceId: string, requested: ControllerConfig, runId?: string): Promise<number> {
+    // 所有入口在新连接时读取同一设置，不修改已保存的控制器配置或运行中的连接。
+    const compatible = requested.type === 'Win32' && useAppStore.getState().win32CaptureCompatibility === true;
+    const config = compatible ? {
+      ...requested,
+      screencap_method: Number(Win32ScreencapMethod.DXGI_DesktopDup_Window),
+      screencap_fallbacks: [Number(Win32ScreencapMethod.ScreenDC), Number(Win32ScreencapMethod.PrintWindow)],
+    } : requested;
+    if (config.type === 'Win32') {
+      log.info('Win32 截图方式及回退顺序:', instanceId, {
+        compatible, primary: config.screencap_method, fallbacks: config.screencap_fallbacks,
+      });
+    }
     log.info('连接控制器, 实例:', instanceId, '类型:', config.type);
     log.debug('控制器配置:', config);
 
@@ -450,12 +423,8 @@ export const maaService = {
    * @param instanceId 实例 ID
    */
   async destroyResource(instanceId: string, runId?: string): Promise<void> {
-    if (!isTauri()) {
-      await apiDelete(`/maa/instances/${encodeURIComponent(instanceId)}/resource` + (runId ? '?run_id=' + encodeURIComponent(runId) : ''));
-      return;
-    }
     log.info('销毁资源, 实例:', instanceId);
-    await invoke('maa_destroy_resource', { instanceId, runId });
+    await apiDelete(`/maa/instances/${encodeURIComponent(instanceId)}/resource` + (runId ? '?run_id=' + encodeURIComponent(runId) : ''));
     log.info('销毁资源成功:', instanceId);
   },
 
@@ -530,7 +499,6 @@ export const maaService = {
     runId: string,
     reason?: 'preparationFailed' | 'preparationCancelled' | 'explorationRestart',
   ): Promise<StopOutcome> {
-    if (isTauri()) return invoke<StopOutcome>('maa_stop_task', { instanceId, runId, reason });
     return apiPost<StopOutcome>(`/maa/instances/${encodeURIComponent(instanceId)}/tasks/stop`, { run_id: runId, reason });
   },
 
@@ -806,6 +774,8 @@ export const maaService = {
         taskerInited: boolean;
         isRunning: boolean;
         activeRun?: ActiveRun;
+        /** Under which its task reports, from when it has started until the run is over */
+        session?: string;
         taskRunState: {
           statuses: Record<string, string>;
           mappings: Record<string, string>;
@@ -834,6 +804,7 @@ export const maaService = {
         tasker_inited: boolean;
         is_running: boolean;
         active_run?: ActiveRun | null;
+        session?: string | null;
         task_run_state: RawTaskRunState;
       };
       type RawAllStates = {
@@ -844,10 +815,7 @@ export const maaService = {
         cached_gamescope_instances: GamescopeInstance[];
       };
 
-      // Tauri 环境：直接 invoke；浏览器环境：通过后端 HTTP API
-      const states = isTauri()
-        ? await invoke<RawAllStates>('maa_get_all_states')
-        : await apiGet<RawAllStates>('/maa/state');
+      const states = await apiGet<RawAllStates>('/maa/state');
 
       // 转换字段名（snake_case -> camelCase）
       const instances: Record<
@@ -858,6 +826,7 @@ export const maaService = {
           taskerInited: boolean;
           isRunning: boolean;
         activeRun?: ActiveRun;
+          session?: string;
           taskRunState: {
             statuses: Record<string, string>;
             mappings: Record<string, string>;
@@ -876,6 +845,7 @@ export const maaService = {
           taskerInited: state.tasker_inited,
           isRunning: state.is_running,
           activeRun: state.active_run ?? undefined,
+          session: state.session ?? undefined,
           taskRunState: {
             statuses: trs.statuses ?? {},
             mappings: trs.mappings ?? {},
@@ -904,9 +874,6 @@ export const maaService = {
    */
   async isElevated(): Promise<boolean> {
     try {
-      if (isTauri()) {
-        return await invoke<boolean>('is_elevated');
-      }
       const resp = await apiGet<{ elevated: boolean }>('/system/is-elevated');
       return resp.elevated;
     } catch {
@@ -919,7 +886,7 @@ export const maaService = {
    */
   async isWorkstationLocked(): Promise<boolean> {
     try {
-      return await query<boolean>('is_workstation_locked', '/system/locked');
+      return await apiGet<boolean>('/system/locked');
     } catch (err) {
       log.warn('检测锁屏状态失败，按未锁屏处理:', err);
       return false;
@@ -935,22 +902,6 @@ export const maaService = {
       throw new Error('请在运行 MaaPetit 的电脑上以管理员权限重启');
     }
     await invoke('restart_as_admin');
-  },
-
-  /**
-   * 设置保存调试图像
-   * @param enabled 是否启用
-   */
-  async setSaveDraw(enabled: boolean): Promise<boolean> {
-    log.info('设置保存调试图像:', enabled);
-    try {
-      const result = await command<boolean>('maa_set_save_draw', '/maa/save-draw', { enabled });
-      log.info('设置保存调试图像成功:', enabled);
-      return result;
-    } catch (err) {
-      log.error('设置保存调试图像失败:', err);
-      throw err;
-    }
   },
 
   /**

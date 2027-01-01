@@ -1,0 +1,62 @@
+{
+  "collected": {
+    "categories": [
+      "aquatic",
+      "coastal",
+      "crop",
+      "flower"
+    ],
+    "items": [
+      "30220",
+      "41002",
+      "43073",
+      "50195"
+    ],
+    "source": "album",
+    "updated_at": "2026-12-26T00:25:30Z"
+  },
+  "collected_recipes": {
+    "items": [
+      "时鱼汤",
+      "烤米布丁"
+    ],
+    "updated_at": "2026-12-26T00:25:30Z"
+  },
+  "cooking_level": 13,
+  "inventory": {
+    "items": {
+      "30161": [
+        12
+      ],
+      "41002": [
+        5,
+        0,
+        2
+      ]
+    },
+    "source": "manual",
+    "updated_at": "2026-12-26T00:25:30Z"
+  },
+  "recipes": {
+    "天然沙拉": {
+      "proficiency": null,
+      "source": "manual",
+      "state": "locked",
+      "updated_at": "2026-12-26T00:25:30Z"
+    },
+    "时鱼汤": {
+      "proficiency": 3,
+      "source": "manual",
+      "state": "unlocked",
+      "updated_at": "2026-12-26T00:25:30Z"
+    },
+    "绵绵麦奶": {
+      "proficiency": null,
+      "source": "manual",
+      "state": "unlocked",
+      "updated_at": "2026-12-26T00:25:30Z"
+    }
+  },
+  "schema_version": 1,
+  "updated_at": "2026-12-26T00:25:30Z"
+}

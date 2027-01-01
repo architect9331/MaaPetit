@@ -9,10 +9,11 @@ import type { FishingStatsResponse } from '@/components/FishingReportPanel';
 import { resolveLanguagePreference, uiLanguage, type LanguagePreference } from '@/i18n';
 import { useFishingSurface } from '@/hooks/useFishingSurface';
 import { defaultFishingOverlaySettings, type GameServer, type FishingOverlayUiMode } from '@/types/config';
+import { buildFishingStatsApiPath } from '@/utils/fishingAccounts';
 import { createFishingOverlayLoader } from '@/utils/fishingOverlayLoader';
 import { FISHING_PROFIT_STORAGE_KEY } from '@/utils/fishingProfit';
 import { withReadTimeout, type SessionCommit } from '@/utils/harvestSnapshot';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import {
   applyIncomingOverlayConfig,
   initializeOverlayConfigSubscription,
@@ -21,6 +22,7 @@ import {
   buildFishingOverlayViewModel,
   type OverlaySpeciesItem,
 } from '@/utils/fishingOverlayStats';
+import { apiGet } from '@/utils/hostClient';
 import { isTauri } from '@/utils/paths';
 
 interface OverlayBackendConfig {
@@ -130,7 +132,7 @@ export function FishingOverlayApp() {
   }, [config.language, i18n]);
   const lastConfigSeqRef = useRef(-1);
   const statsLoader = useMemo(() => createFishingOverlayLoader(
-    (accountKey) => withReadTimeout(invoke<FishingStatsResponse>('get_fishing_stats', { accountKey })),
+    (accountKey) => withReadTimeout(apiGet<FishingStatsResponse>(buildFishingStatsApiPath('/fishing-stats', accountKey))),
     (response, owner) => {
       if (!visibleRef.current) return;
       setSnapshot({ response, owner });
@@ -455,17 +457,7 @@ function ClassicFishingOverlay({ config, stats, nowTick, setConfig, toggleClickT
             <div>
               <div className="text-caption text-[var(--mp-hud-muted)]">
                 {t('fishingOverlay.kpiEfficiency', {
-                  mode: t(
-                    vm.primaryMode === 'coastal'
-                      ? 'fishingOverlay.modeCoastal'
-                      : vm.primaryMode === 'bazaar_bridge'
-                        ? 'fishingOverlay.modeBazaar'
-                        : vm.primaryMode === 'inland_lake'
-                          ? 'fishingOverlay.modeInland'
-                          : vm.primaryMode === 'spot'
-                            ? 'fishingOverlay.modeSpot'
-                            : 'fishingOverlay.modeAssist',
-                  ),
+                  mode: vm.primaryModeLabel,
                 })}
               </div>
               <div className="text-[18px] font-bold leading-none text-[var(--mp-hud-success)] tabular-nums mt-1">
@@ -473,17 +465,7 @@ function ClassicFishingOverlay({ config, stats, nowTick, setConfig, toggleClickT
                 <span className="text-caption font-normal text-[var(--mp-hud-success)]/80 ml-0.5">{t('fishingOverlay.unitPerHour')}</span>
               </div>
               <div className="text-caption text-[var(--mp-hud-muted)] mt-1 truncate tabular-nums">
-                {t(
-                  vm.primaryMode === 'coastal'
-                    ? 'fishingOverlay.modeCoastal'
-                    : vm.primaryMode === 'bazaar_bridge'
-                      ? 'fishingOverlay.modeBazaar'
-                      : vm.primaryMode === 'inland_lake'
-                        ? 'fishingOverlay.modeInland'
-                        : vm.primaryMode === 'spot'
-                          ? 'fishingOverlay.modeSpot'
-                          : 'fishingOverlay.modeAssist',
-                )}{' '}
+                {vm.primaryModeLabel}{' '}
                 {vm.primaryModeDurationLabel.replace(/分$/, t('fishingOverlay.minUnit', { n: '' })).replace(/秒$/, t('fishingOverlay.secUnit', { n: '' }))} · {vm.primaryModeCatches} {t('fishingOverlay.unitFish')}
               </div>
             </div>

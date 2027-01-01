@@ -1,30 +1,35 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { FlowerPlacementPanel } from '@/components/FlowerPlacementPanel';
-import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
-import { dispatchWorkbenchProgressReload } from '@/hooks/useSaveWorkbenchProgress';
+import { FlowerPlacementPanel } from '@/features/flowers/FlowerPlacementPanel';
+import { FlowerWorkbenchModal } from '@/features/flowers/FlowerWorkbenchModal';
 import i18n from '@/i18n';
-import { FLOWER_INVENTORY_KEY } from '@/utils/flowerBoard';
-import { getFlowerIconName, summarizeFlowerLayout, TRIAL_RECIPES } from '@/utils/flowerHybrid';
-import { JOURNAL_KEY, LEDGER_KEY, type GardenSnapshot, type Observation } from '@/utils/flowerJournal';
-import { getColorName, getFlowerDisplayName } from '@/utils/flowerLabels';
-import { defaultFlowerPlan, FLOWER_PLAN_KEY } from '@/utils/flowerPlan';
-import { inspectFlowerLayout } from '@/utils/flowerSolver';
-import type { FlowerReply, FlowerRequest } from '@/workers/flowerSolver.worker';
+import type { GardenSnapshot } from '@/catalog/flowerGarden';
+import { getFlowerIconName, TRIAL_RECIPES } from '@/catalog/flowerHybrid';
+import { summarizeFlowerLayout } from '@/catalog/flowerLayout/flowerRequest';
+import type { Observation } from '@/records/flowerJournal/flowerJournal';
+import { getColorName, getFlowerDisplayName } from '@/catalog/flowerLabels';
+import { inspectFlowerLayout } from '@/catalog/flowerLayout/flowerSolver';
+import type { FlowerReply, FlowerRequest } from '@/features/flowers/flowerSolver.worker';
+import {
+  defaultFlowerPlan, FLOWER_INVENTORY_KEY, FLOWER_JOURNAL_KEY, FLOWER_LEDGER_KEY as LEDGER_KEY, FLOWER_PLAN_KEY, readFlowers,
+} from './stubs/flowers';
+import { freshMarks } from './stubs/marks';
+import { marksHost } from './stubs/marksHost';
 import { makeWorkbenchDom, WorkbenchElement, WorkbenchEvent } from './stubs/workbenchDom';
 
 const host = vi.hoisted(() => ({
-  run: vi.fn<typeof import('@/services/workbenchTask').runWorkbenchTask>(),
+  run: vi.fn<typeof import('@/runs/workbenchTask').runWorkbenchTask>(),
   invoke: vi.fn(),
 }));
-vi.mock('@/services/workbenchTask', () => ({ runWorkbenchTask: host.run }));
+vi.mock('@/runs/workbenchTask', () => ({ runWorkbenchTask: host.run }));
 vi.mock(import('@tauri-apps/api/core'), async original => ({
   ...await original(),
   invoke: host.invoke,
   convertFileSrc: (path, scheme = 'asset') => scheme + '://localhost/' + path,
 }));
-vi.mock('@/components/FlowerBreedingChart', () => ({ FlowerBreedingChart: () => null }));
+vi.mock('@/features/flowers/FlowerBreedingChart', () => ({ FlowerBreedingChart: () => null }));
+vi.mock('@/utils/hostClient', async (original) => (await import('./stubs/marksHost')).withMarks(await original<object>()));
 
 let root: Root;
 let dom: ReturnType<typeof makeWorkbenchDom>;
@@ -32,6 +37,7 @@ let dom: ReturnType<typeof makeWorkbenchDom>;
 beforeEach(async () => {
   host.run.mockReset();
   host.invoke.mockReset();
+  freshMarks();
   dom = makeWorkbenchDom();
   Object.assign(dom.document.defaultView, { __TAURI__: {}, setTimeout, clearTimeout });
   vi.stubGlobal('navigator', { platform: 'Win32', userAgent: '' });
@@ -54,6 +60,7 @@ afterEach(async () => {
 const button = (key: string) => dom.document.body.elements('button')
   .find(el => el.textContent.trim() === i18n.t(`flowerWorkbench.${key}`));
 const flower = { family: 'winter_adonis', color: 'cream' } as const;
+const note = { planted: 0, reserve: 2, picked: 0, reminder: 0, zero: false };
 
 function panel(rows = 3, cols = 3, blocked = false) {
   const cells = Array(rows * cols).fill(null);
@@ -62,7 +69,7 @@ function panel(rows = 3, cols = 3, blocked = false) {
   obstacles[1] = true;
   obstacles[2] = blocked;
   act(() => root.render(createElement(FlowerPlacementPanel, {
-    rows, cols, cells, obstacles, computing: false, reserve: { 奶黄冰凌花: 2 },
+    rows, cols, cells, obstacles, computing: false,
   })));
 }
 
@@ -96,6 +103,7 @@ async function openSimulator(values: Map<string, string>, worker?: new () => unk
   vi.useFakeTimers();
   vi.stubGlobal('Worker', worker);
   vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: values.set.bind(values) });
+  readFlowers(values);
   await act(async () => root.render(createElement(FlowerWorkbenchModal, { open: true, onClose: vi.fn(), variant: 'page' })));
   solve();
 }
@@ -106,15 +114,15 @@ async function openCustomGarden(garden?: GardenSnapshot) {
   const plan = { ...defaultFlowerPlan(), simFamily: 'winter_adonis', activeTargets: ['cream'],
     spaceMode: 'custom', customRows: 3, customCols: 4, customObstacles: obstacles };
   const stock = { 'winter_adonis:orange': 5, 'winter_adonis:white': 2 };
-  const ledger = { 'winter_adonis:orange': { planted: 0, reserve: 2, picked: 0, reminder: 0, zero: false } };
+  const ledger = { 'winter_adonis:orange': note };
   const values = new Map([
     [FLOWER_PLAN_KEY, JSON.stringify({ plan, showSimulator: true })],
     [FLOWER_INVENTORY_KEY, JSON.stringify(stock)], [LEDGER_KEY, JSON.stringify(ledger)],
   ]);
   if (garden) {
-    const row: Observation = { garden, day: '2026-01-01', actual: [0, 0, 0, 0], predicted: 1, interference: false,
+    const row: Observation = { id: 'a', garden, day: '2026-01-01', actual: [0, 0, 0, 0], predicted: 1, interference: false,
       byproducts: 0, version: '', weather: '', stage: '', guest: 0, npc: 0, watered: false, rate: 0.08 };
-    values.set(JOURNAL_KEY, JSON.stringify([row]));
+    values.set(FLOWER_JOURNAL_KEY, JSON.stringify([row]));
   }
   await openSimulator(values);
   return { values, obstacles };
@@ -143,7 +151,7 @@ it('places the compact optimized garden after cancelling a continuation in the o
   const family = 'winter_adonis';
   const plan = { ...defaultFlowerPlan(), simFamily: family, activeTargets: ['cream'], objective: 'max_expected' };
   const stock = { 'winter_adonis:orange': 47, 'winter_adonis:white': 45 };
-  const ledger = { 'winter_adonis:orange': { planted: 0, reserve: 2, picked: 0, reminder: 0, zero: false } };
+  const ledger = { 'winter_adonis:orange': note };
   let job!: FlowerRequest;
   let send!: (reply: FlowerReply) => void;
   class Solver {
@@ -283,11 +291,13 @@ it('submits the visible grid with reserves and keeps a scan from starting during
   host.run.mockImplementationOnce(({ signal }) => new Promise<void>(done => {
     signal.addEventListener('abort', () => done());
   }));
+  readFlowers(new Map([[LEDGER_KEY, JSON.stringify({ 'winter_adonis:cream': note })]]));
   panel();
   const scan = button('placement.check')!;
-  act(() => { button('placement.start')!.click(); scan.click(); });
-  expect(host.run).toHaveBeenCalledOnce();
-  const { params, signal } = host.run.mock.calls[0][0];
+  await act(async () => { button('placement.start')!.click(); scan.click(); });
+  await vi.waitFor(() => expect(host.run).toHaveBeenCalledOnce());
+  const { params, signal, ...task } = host.run.mock.calls[0][0];
+  expect(task).toMatchObject({ instanceId: 'maapetit-flower', taskName: 'flower_placement', entry: 'MaaPetit_FlowerPlacement' });
   expect(params).toEqual({
     mode: 'place', rows: 3, cols: 3, track: true, resume: false, restart: false, reserve: { 奶黄冰凌花: 2 },
     cells: [null, null, '奶黄冰凌花', null, null, null, null, null, null],
@@ -296,83 +306,72 @@ it('submits the visible grid with reserves and keeps a scan from starting during
   expect(button('placement.check')).toBeUndefined();
   await act(async () => button('placement.stop')!.click());
   expect(signal.aborted).toBe(true);
-  expect(button('placement.check')!.matches(':disabled')).toBe(false);
+  await vi.waitFor(() => expect(button('placement.check')?.matches(':disabled')).toBe(false));
 });
 
-it.each(['dye', 'hidden', 'silent', 'notified'])('merges a delayed scan once into the latest inventory (%s)', async path => {
-  const values = new Map([[FLOWER_INVENTORY_KEY, JSON.stringify({ 'winter_adonis:orange': 3 })]]);
+/** The workbench as a page, with a scan that ends when it is told to */
+async function scanning(values: Map<string, string>, read: (id: unknown) => unknown) {
   const setItem = vi.fn((key: string, value: string) => { values.set(key, value); });
   vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null, setItem });
+  readFlowers(values);
   let finish!: () => void;
+  let ended!: Promise<void>;
   host.run.mockImplementationOnce(async ({ params, onSuccess }) => {
     await new Promise<void>(done => { finish = done; });
-    host.invoke.mockResolvedValueOnce(JSON.stringify({
-      id: params.scan_id, counts: { [getFlowerIconName('winter_adonis', 'orange')]: 8 },
-    }));
-    await onSuccess!();
+    host.invoke.mockResolvedValueOnce(JSON.stringify(read(params.scan_id)));
+    ended = onSuccess!();
+    await ended.catch(() => {});
   });
   const render = (open: boolean) => act(async () => {
     root.render(createElement(FlowerWorkbenchModal, { open, onClose: vi.fn(), variant: 'page' }));
   });
   await render(true);
-  act(() => button('placement.check')!.click());
+  await act(async () => button('placement.check')!.click());
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  return { setItem, render, finish: () => act(async () => { finish(); await vi.waitFor(() => expect(ended).toBeDefined()); }), ended: () => ended };
+}
+
+it.each(['on another tab', 'with the page closed'])('counts what a scan saw when it ends, on top of what is saved by then (%s)', async where => {
+  const orange = getFlowerIconName('winter_adonis', 'orange');
+  const values = new Map([[FLOWER_INVENTORY_KEY, JSON.stringify({ 'winter_adonis:orange': 3 })]]);
+  const { setItem, render, finish } = await scanning(values, id => ({ id, counts: { [orange]: 8 } }));
   const card = dom.document.body.elements('article').find(el => el.getAttribute('data-flower-card') === 'mauve')!;
   act(() => card.elements('button').find(el => el.getAttribute('data-flower-stock') !== null)!.click());
   const input = card.elements('input').find(el => el.getAttribute('data-flower-stock-input') !== null)!;
-  act(() => { input.input('7'); input.dispatchEvent(new WorkbenchEvent('keydown', 'Enter')); });
-  if (path === 'dye') act(() => button('dye.title')!.click());
+  await act(async () => { input.input('7'); input.dispatchEvent(new WorkbenchEvent('keydown', 'Enter')); });
+  expect(JSON.parse(values.get(FLOWER_INVENTORY_KEY)!)).toEqual({ 'winter_adonis:orange': 3, 'moon_rose:mauve': 7 });
+  expect(marksHost.marked('flower')).not.toContain('moon_rose:mauve');
+  await act(async () => card.elements('button').find(el => el.getAttribute('data-flower-collected') === 'no')!.click());
+  expect(marksHost.marked('flower')).toContain('moon_rose:mauve');
+  expect(JSON.parse(values.get(FLOWER_INVENTORY_KEY)!)['moon_rose:mauve']).toBe(7);
+  if (where === 'on another tab') act(() => button('dye.title')!.click());
   else await render(false);
   expect(button('placement.stop')).toBeUndefined();
-  const changed = path === 'silent' || path === 'notified';
-  const ownedKey = 'maapetit-flower-owned-v1';
-  const note = { reserve: 2, planted: 0, picked: 0, reminder: 0, zero: true };
-  if (changed) {
-    values.set(FLOWER_INVENTORY_KEY, JSON.stringify({ 'moon_rose:mauve': 9 }));
-    values.set(LEDGER_KEY, JSON.stringify({ 'winter_adonis:orange': note }));
-    values.set(ownedKey, JSON.stringify(['moon_rose:mauve', 'winter_adonis:cream']));
-    if (path === 'notified') act(() => {
-      for (const key of [FLOWER_INVENTORY_KEY, LEDGER_KEY, ownedKey]) dispatchWorkbenchProgressReload(key);
-    });
-  }
+  // Another window has changed all of it since
+  values.set(FLOWER_INVENTORY_KEY, JSON.stringify({ 'moon_rose:mauve': 9 }));
+  values.set(LEDGER_KEY, JSON.stringify({ 'winter_adonis:orange': { ...note, zero: true } }));
+  marksHost.mark('flower', ['moon_rose:mauve', 'winter_adonis:cream']);
   setItem.mockClear();
-  await act(async () => finish());
-  if (path !== 'dye') {
-    expect(setItem).not.toHaveBeenCalled();
-    await render(true);
-    await render(false);
-    await render(true);
-  }
-  expect(JSON.parse(values.get(FLOWER_INVENTORY_KEY)!)).toEqual({
-    'winter_adonis:orange': 8, 'moon_rose:mauve': changed ? 9 : 7,
-  });
-  if (changed) {
-    expect(JSON.parse(values.get(LEDGER_KEY)!)).toEqual({ 'winter_adonis:orange': { ...note, zero: false } });
-    expect(JSON.parse(values.get(ownedKey)!)).toEqual(expect.arrayContaining([
-      'moon_rose:mauve', 'winter_adonis:cream', 'winter_adonis:orange',
-    ]));
-  }
+  await finish();
+  await vi.waitFor(() => expect(JSON.parse(values.get(FLOWER_INVENTORY_KEY)!)).toEqual({ 'winter_adonis:orange': 8, 'moon_rose:mauve': 9 }));
+  expect(JSON.parse(values.get(LEDGER_KEY)!)).toEqual({ 'winter_adonis:orange': note });
+  expect(new Set(marksHost.marked('flower'))).toEqual(new Set(['moon_rose:mauve', 'winter_adonis:cream']));
+  // The page shows it, and does not count it once more
+  await render(true);
   act(() => button('tabRecipes')!.click());
-  expect(host.invoke).toHaveBeenCalledWith('read_local_file', { filename: 'config/flower_scan.json' });
+  expect(host.invoke).toHaveBeenCalledExactlyOnceWith('read_local_file', { filename: 'config/flower_scan.json' });
   expect(setItem.mock.calls.filter(([key]) => key === FLOWER_INVENTORY_KEY)).toHaveLength(1);
+  await vi.waitFor(() => expect(dom.document.body.textContent).toContain(i18n.t('flowerWorkbench.scanSummary', { count: 1, unknown: 0 })));
 });
 
 it.each(['stop', 'stale'])('ignores a scan that no longer belongs to the active task (%s)', async reason => {
-  const setItem = vi.fn();
-  vi.stubGlobal('localStorage', { getItem: () => null, setItem });
-  let finish!: () => void;
-  host.run.mockImplementationOnce(async ({ params, onSuccess }) => {
-    await new Promise<void>(done => { finish = done; });
-    host.invoke.mockResolvedValueOnce(JSON.stringify({
-      id: reason === 'stale' ? 'old-id' : params.scan_id,
-      counts: { [getFlowerIconName('winter_adonis', 'orange')]: 8 },
-    }));
-    if (reason === 'stale') await expect(onSuccess!()).rejects.toThrow(i18n.t('flowerWorkbench.placement.noResult'));
-    else await onSuccess!();
-  });
-  await act(async () => root.render(createElement(FlowerWorkbenchModal, { open: true, onClose: vi.fn(), variant: 'page' })));
-  act(() => button('placement.check')!.click());
+  const { setItem, finish, ended } = await scanning(new Map(), id => ({
+    id: reason === 'stale' ? 'old-id' : id, counts: { [getFlowerIconName('winter_adonis', 'orange')]: 8 },
+  }));
   if (reason === 'stop') act(() => button('placement.stop')!.click());
-  await act(async () => finish());
+  await finish();
+  if (reason === 'stale') await expect(ended()).rejects.toThrow(i18n.t('flowerWorkbench.placement.noResult'));
+  else await ended();
   expect(host.invoke).toHaveBeenCalledOnce();
   expect(setItem.mock.calls.some(([key]) => key === FLOWER_INVENTORY_KEY)).toBe(false);
 });

@@ -307,6 +307,8 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 
 /* Keep a draggable strip before the caption buttons even when every tab is occupied. */
 .mp-window-controls {
+  top: 0;
+  right: 0;
   height: var(--mp-header-height);
   padding-left: 48px;
 }
@@ -468,6 +470,15 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
     border: 1px solid var(--color-border);
     border-radius: var(--mp-pane-radius);
     box-shadow: var(--mp-shadow-island);
+  }
+  /* Align window caption buttons with the floating page-header island when no top banner sits above it. */
+  [data-window-platform] .mp-window-controls:has(+ .mp-shell-banners:empty) {
+    top: calc(var(--mp-shell-pad) + 1px);
+    right: calc(var(--mp-shell-pad) + 1px);
+    height: calc(var(--mp-header-height) - 2px);
+    border-top-right-radius: calc(var(--mp-pane-radius) - 1px);
+    border-bottom-right-radius: calc(var(--mp-pane-radius) - 1px);
+    overflow: hidden;
   }
   .mp-page-panes {
     gap: var(--mp-shell-gap);
@@ -1076,21 +1087,44 @@ table.mp-table.mp-table-compact td {
   background: var(--mp-accent-soft);
   color: var(--mp-tint-text);
 }
-.mp-cook-thumb-normal {
-  background: var(--color-bg-tertiary);
-  border-color: var(--color-border);
-}
 .mp-chip-blue {
   background: var(--mp-chip-blue-bg);
   border-color: var(--mp-chip-blue-border);
   color: var(--mp-chip-blue-text);
 }
-.mp-chip-gold, .mp-cook-thumb-gold, .mp-cook-tag.is-gold {
+.mp-chip-gold, .mp-cook-tag.is-gold {
   background: var(--mp-chip-gold-bg);
   border-color: var(--mp-chip-gold-border);
   color: var(--mp-chip-gold-text);
 }
-.mp-chip-purple, .mp-cook-thumb-purple, .mp-cook-tag.is-purple {
+.mp-chip-miracle {
+  background: linear-gradient(135deg, #ffe3ef, #ece4ff 34%, #dff1ff 62%, #fff3cf);
+  border-color: #e3bfe6;
+}
+html.dark .mp-chip-miracle {
+  background: linear-gradient(135deg, rgb(244 114 182 / 0.34), rgb(168 122 255 / 0.3) 34%, rgb(96 165 250 / 0.28) 62%, rgb(245 177 74 / 0.3));
+  border-color: rgb(240 171 252 / 0.5);
+}
+/* 图标右下角的件数，外面的框要是 relative */
+.mp-icon-count {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding-inline: 6px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.mp-chip-purple, .mp-cook-tag.is-purple {
   background: var(--mp-chip-purple-bg);
   border-color: var(--mp-chip-purple-border);
   color: var(--mp-chip-purple-text);
@@ -2170,6 +2204,25 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   );
 }
 
+/* 运行日志抽屉展开/收起：外层高度在「标题栏」与「标题栏 + 正文」之间插值，
+   正文保持完整高度、由外层 overflow 裁剪，动画中文字不重排、滚动位置不跳。
+   拖拽调整高度时手柄处于 :active，此时关掉过渡，拖动跟手。 */
+.mp-logs-drawer {
+  /* 加 2px 是 .mp-island-logs 的上下描边：border-box 下算进高度，收起时正好露出 40px 标题栏。 */
+  height: calc(2.5rem + var(--mp-logs-height, var(--mp-log-height)) + 2px);
+  transition: height 260ms var(--mp-ease);
+}
+.mp-logs-drawer[data-open='false'] {
+  height: calc(2.5rem + 2px);
+}
+.mp-logs-drawer:has(> .mp-resize-h:active) {
+  transition: none;
+}
+.mp-logs-drawer > .mp-flow-logs-body {
+  /* 正文保持自身高度、不被 flex 压缩，超出部分由抽屉 overflow 裁剪。 */
+  flex-shrink: 0;
+}
+
 /* 相邻按钮合并为一组的容器（小地图开关/编辑/窗口模式等紧凑工具组）：
    首尾保留 8px 圆角，中间无缝共享边框，悬停/聚焦项抬高层级避免边框被邻项遮挡。 */
 .mp-btn-group {
@@ -2236,6 +2289,20 @@ html.dark select:not([multiple]):not([size]) {
   padding-inline: 0.375rem;
   border-radius: var(--radius-xs);
   vertical-align: middle;
+}
+
+/* 文字入口用颜色反馈，整卡按钮沿用卡片外框的悬停样式。 */
+.mp-detail-link {
+  transition: color var(--mp-motion-press) var(--mp-ease), background-color var(--mp-motion-press) var(--mp-ease);
+}
+.mp-detail-link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .mp-detail-link:enabled:hover {
+    color: var(--color-accent);
+  }
 }
 
 [data-mp-origin] {
@@ -2529,10 +2596,6 @@ html.dark .mp-scale-rail[popover]::before {
   animation: mpHeartPop 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Recipe quality uses the same swatches as the handbook. */
-.mp-cook-thumb-normal, .mp-cook-thumb-purple, .mp-cook-thumb-gold {
-  border-width: 1px;
-}
 .mp-cook-tag {
   white-space: nowrap;
   flex-shrink: 0;
@@ -3009,7 +3072,9 @@ html.dark .mp-fish-empty {
   }
 
   html:not([data-mp-motion='off']) .mp-motion-scope
-    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close) {
+    /* data-mp-no-press 连同后代一起退出共享按压反馈：通栏标题栏这类整条元素
+       缩放/上浮会让整条看起来在抖，展开收起只交给高度过渡表达。 */
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):not([data-mp-no-press], [data-mp-no-press] *) {
     transition:
       color 120ms var(--mp-ease),
       background-color 120ms var(--mp-ease),
@@ -3023,14 +3088,14 @@ html.dark .mp-fish-empty {
 
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {
   html:not([data-mp-motion='off']) .mp-motion-scope
-    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):hover {
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):not([data-mp-no-press], [data-mp-no-press] *):hover {
     translate: 0 -1px;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-mp-motion='off']) .mp-motion-scope
-    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):active {
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):not([data-mp-no-press], [data-mp-no-press] *):active {
     translate: 0 0;
     scale: 0.98;
   }
@@ -3083,15 +3148,22 @@ html[data-system-backdrop] [data-window-platform]:not(.has-background-image) .mp
   }
 }
 
-/* Keep text legible when macOS vibrancy and the app use opposite appearances. */
+/* Fallback only for a failed appearance sync. The normal path keeps the real system
+   material: once `setTheme` succeeds the WebView reports the app's own appearance, so the
+   app and the system agree and no tint is applied. When the sync fails the vibrancy can stay
+   on the opposite appearance, and only then do we raise the tint to keep text legible.
+
+   `nativeAppearance.ts` puts `data-mp-appearance-fallback` on `<html>`, while
+   `data-window-platform` lives on the shell root `<div>` (DesktopAppShell), so the flag has
+   to be matched on an ancestor and the platform on a descendant. */
 @media (prefers-color-scheme: light) {
-  html.dark [data-window-platform="macos"] {
+  html.dark[data-mp-appearance-fallback] [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
     --mp-backdrop-tint: 84%;
   }
 }
 @media (prefers-color-scheme: dark) {
-  html:not(.dark) [data-window-platform="macos"] {
+  html:not(.dark)[data-mp-appearance-fallback] [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
     --mp-backdrop-tint: 84%;
   }

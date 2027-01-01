@@ -4,8 +4,8 @@ import {
   RHYTHM_MIN_EVENT_MS,
   buildRhythmTilePlan,
   detectRhythmAnalysis,
-} from '@/utils/music/rhythmAnalysis';
-import type { RhythmAnalysis } from '@/utils/music/types';
+} from '@/features/mini-games/music/core/rhythmAnalysis';
+import type { RhythmAnalysis } from '@/features/mini-games/music/core/types';
 
 const SR = 16000;
 

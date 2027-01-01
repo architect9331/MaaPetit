@@ -616,7 +616,7 @@ pub(crate) fn collect_privileged_nodes_from_bundle(bundle_dir: &Path, out: &mut 
     }
 }
 
-fn parse_lenient_pipeline_layers(raw: &str) -> Vec<Map<String, Value>> {
+pub(crate) fn parse_lenient_pipeline_layers(raw: &str) -> Vec<Map<String, Value>> {
     let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(raw).trim();
     if trimmed.is_empty() {
         return Vec::new();
