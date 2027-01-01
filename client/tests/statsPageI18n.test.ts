@@ -1,3 +1,4 @@
+import { useAccounts } from '@/records/account/shownAccount';
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -178,6 +179,7 @@ function allCopy(dom: Dom): string {
 }
 
 beforeEach(() => {
+  useAccounts.setState(useAccounts.getInitialState(), true);
   fixture.residentRun = undefined;
   fixture.revision = 104;
   trace.mark.mockClear();
@@ -347,7 +349,8 @@ describe('TaskStatsPage background reads', () => {
     const dom = await renderPage('zh-CN');
     expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats_readonly', { accountKey: 'default' });
     expect(invokeMock).toHaveBeenCalledWith('/harvest-stats', { accountKey: 'default' });
-    expect(allCopy(dom)).toContain('UID');
+    expect(allCopy(dom)).toContain('默认记录（5 天）');
+    expect(allCopy(dom)).not.toContain('UID 100');
   });
 
   it.each([0, 2])('rearms the service day timer if it fires %i ms early', async early => {
@@ -433,10 +436,11 @@ describe('TaskStatsPage navigation', () => {
     let reject!: (error: Error) => void;
     const pending = new Promise((_, fail) => { reject = fail; });
     invokeMock.mockClear().mockReturnValueOnce(pending).mockReturnValueOnce(pending);
-    await React.act(async () => buttonByText(dom, next)!.click());
+    await React.act(async () => { useAccounts.setState({ shown: 'CN:200000002' }); });
     expect(invokeMock).toHaveBeenCalledWith('/fishing-stats', { accountKey: 'CN:200000002' });
     expect(invokeMock).toHaveBeenCalledWith('/harvest-stats', { accountKey: 'CN:200000002' });
-    expect(buttonByText(dom, previous)).toBeDefined();
+    expect(allCopy(dom)).not.toContain(previous);
+    expect(allCopy(dom)).toContain(next);
     expect(exportButton().matches(':disabled')).toBe(true);
 
     await React.act(async () => reject(new Error('offline')));
@@ -449,7 +453,7 @@ describe('TaskStatsPage navigation', () => {
     await openStatsMore(dom);
 
     fixture.accounts = fixture.accounts.slice(0, 2);
-    await React.act(async () => buttonByText(dom, previous)!.click());
+    await React.act(async () => { useAccounts.setState({ shown: 'CN:100000001' }); });
     expect(invokeMock).toHaveBeenCalledWith('/fishing-stats', { accountKey: 'CN:100000001' });
     expect(allCopy(dom)).not.toContain('offline');
     expect(allCopy(dom)).not.toContain(next);
@@ -463,15 +467,16 @@ describe('TaskStatsPage navigation', () => {
     expect(allCopy(dom)).not.toContain(next);
   });
 
-  it('retains choices known only to the failed ledger until it responds again', async () => {
+  it('keeps the sidebar selection when only one ledger responds', async () => {
     const dom = await renderPage('zh-CN');
     const previous = 'UID 100***001（2 天）';
     invokeMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
       selected_key: 'default', accounts: [fixture.accounts[1]], stats: { kinds: {} },
     });
-    await React.act(async () => buttonByText(dom, '默认记录（5 天）')!.click());
+    await React.act(async () => { useAccounts.setState({ shown: 'default' }); });
     expect(allCopy(dom)).toContain('offline');
-    expect(buttonByText(dom, previous)).toBeDefined();
+    expect(allCopy(dom)).not.toContain(previous);
+    expect(allCopy(dom)).toContain('默认记录（5 天）');
     fixture.accounts = [];
     await React.act(async () => buttonByName(dom, '刷新')!.click());
     expect(allCopy(dom)).not.toContain('offline');
@@ -609,7 +614,8 @@ describe('TaskStatsPage localization', () => {
   ])('renders %s daily header and overview without Chinese copy', async (language, overview, ranking, defaultAccount) => {
     const dom = await renderPage(language);
     const daily = allCopy(dom);
-    expect(daily).toContain(defaultAccount);
+    expect(daily).not.toContain(defaultAccount);
+    expect(daily).toContain('100***001');
     expect(daily).not.toMatch(CJK);
 
     await React.act(async () => buttonByName(dom, overview)!.click());
@@ -754,7 +760,7 @@ describe('TaskStatsPage localization', () => {
   it('keeps the original Chinese copy in zh-CN', async () => {
     const dom = await renderPage('zh-CN');
     const daily = allCopy(dom);
-    for (const text of ['日报', '总览', '渔获报告', '赶海报告', '捕虫报告', '2026 年 12 月', '今天', 'UID 100***001（2 天）', '默认记录（5 天）']) {
+    for (const text of ['日报', '总览', '渔获报告', '赶海报告', '捕虫报告', '2026 年 12 月', '今天', 'UID 100***001（2 天）']) {
       expect(daily).toContain(text);
     }
     expect(daily).toContain('导出本地钓鱼统计 JSON');
@@ -787,6 +793,21 @@ describe('TaskStatsPage localization', () => {
     const copy = allCopy(dom);
     expect(copy).not.toContain('单账号模式');
     expect(invokeMock).toHaveBeenCalledWith('/fishing-stats', { accountKey: 'CN:100000001' });
+  });
+
+  it('keeps the same daily controls in the header through month changes without measuring the tab rail', async () => {
+    const dom = await renderPage('zh-CN');
+    const header = dom.document.body.elements('header').find(el => el.className.includes('mp-page-header'))!;
+    const previous = buttonByName(dom, '上个月')!;
+    const next = buttonByName(dom, '下个月')!;
+    const controls = [previous, next, buttonByName(dom, '今天'), buttonByName(dom, '导出'), buttonByName(dom, '刷新')];
+    for (const control of controls) expect(header.elements('button')).toContain(control);
+    await React.act(async () => next.click());
+    expect(header.textContent).toContain('2027 年 1 月');
+    await React.act(async () => previous.click());
+    expect(header.textContent).toContain('2026 年 12 月');
+    for (const control of controls) expect(header.elements('button')).toContain(control);
+    expect(dom.document.body.elements('button').filter(b => b.getAttribute('aria-label') === '上个月')).toHaveLength(1);
   });
 
   it('navigates between months on mobile when single-account badge is shown without historical UIDs', async () => {

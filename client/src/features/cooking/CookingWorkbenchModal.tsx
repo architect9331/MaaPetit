@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import {
@@ -15,14 +15,12 @@ import {
 import { AlbumControls } from '@/components/items/AlbumControls';
 import {
   HandbookBack,
-  HandbookProgressPill,
   HandbookTabLabel,
   WorkbenchBackPill,
   WorkbenchNavigationBack,
   handbookSelected,
 } from '@/components/ui/HandbookUI';
 import { PlanButton } from '@/components/items/PlanButton';
-import { AccountPicker } from '@/components/ui/AccountPicker';
 import { DialogFrame } from '@/components/ui/DialogFrame';
 import { useModalFocusTrap } from '@/components/ui/Modal';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
@@ -34,13 +32,13 @@ import { CookingHandbookDetail } from './CookingHandbookDetail';
 import { CookingInventoryPanel } from './CookingInventoryPanel';
 import { CookingHandbook } from './CookingHandbook';
 import { CookingRecipeCollection } from './CookingRecipeCollection';
-import { CookingAccountBar, RecipeStatusControl, SyncCookingStationButton } from './CookingRecipeStatus';
+import { RecipeStatusControl } from './CookingRecipeStatus';
 import { useRecipeFilters } from './useRecipeFilters';
 import { DishShopPanel } from './DishShopPanel';
 import { useRecipeNavigation, type CookingTab } from './useRecipeNavigation';
 import { RECIPES, getRecipeBuffLabel, getRecipeName, type Recipe } from '@/catalog/recipes';
-import { isReading, lastRead } from '@/records/account';
-import { together, useOtherAccount, useRecordNotice } from '@/records/account/store';
+import { lastRead } from '@/records/account';
+import { together, useRecordNotice } from '@/records/account/store';
 import { useAutoCookPlanStore, useExplorePlanStore } from '@/records/cookingPlan/store';
 import { markDishes, useCookingRecordStore } from '@/records/cooking/store';
 import { useIngredientGroupStore } from '@/records/ingredientGroups/store';
@@ -178,22 +176,22 @@ export function CookingWorkbenchModal({
   const body = useTabEntry(isPage ? tab : undefined);
 
   const dialog = useRef<HTMLDivElement>(null);
-  const [showCollection, setShowCollection] = useState(false);
 
   // 按账号的两份记录：料理的烹饪等级、每道菜的状态和图鉴收集，背包里的食材（切换账号时跟着换）
   const backpackState = useBackpack();
   const backpack = lastRead(backpackState);
   const noStock = useNoStock();
-  const otherAccount = useOtherAccount(useCookingRecordStore(lastRead)?.accounts ?? backpack?.accounts);
   const statuses = useRecipeStatuses();
-  const { inventory, owned, collected, statusById } = statuses;
+  const { inventory, collected, statusById } = statuses;
+  const known = useCookingRecordStore(state => state.record !== null);
+  const owned = known ? statuses.owned : null;
   const toggleOwned = (id: string) => void markDishes([id], !isMarked(owned, id));
   useEffect(() => {
     if (!open) return;
     void useCookingRecordStore.getState().load();
     void loadBackpack();
   }, [open]);
-  const filterState = useRecipeFilters(isReading(backpackState) ? null : inventory !== null);
+  const filterState = useRecipeFilters(noStock);
   const [cookingNotice, stockNotice, groupsNotice] = [useRecordNotice(useCookingRecordStore), useStockNotice(), useRecordNotice(useIngredientGroupStore)];
   const autoCookCount = useAutoCookPlanStore((state) => state.plan.entries.length);
   const exploreCount = useExplorePlanStore((state) => state.plan.entries.length);
@@ -219,19 +217,7 @@ export function CookingWorkbenchModal({
     { id: 'food', label: t('dishShop.tab'), icon: Coins },
   ];
 
-  // 食谱收集进度，点击展开收集明细（页面放在页头，弹窗放在菜谱页顶部）
-  const collectionPill = (
-    <HandbookProgressPill
-      label={t('handbook.recipeCollectionPill', '食谱收集')}
-      current={owned && owned.size}
-      total={RECIPES.length}
-      expanded={showCollection}
-      onClick={owned ? () => {
-        openTab('recipes');
-        setShowCollection((value) => !value);
-      } : undefined}
-    />
-  );
+  const collectionPill = <CookingRecipeCollection owned={owned} />;
 
   const detail = detailRecipe && (
     <CookingHandbookDetail
@@ -241,11 +227,11 @@ export function CookingWorkbenchModal({
       buff={<BuffBadge recipe={detailRecipe} />}
       onToggleOwned={() => toggleOwned(detailRecipe.id)}
       statusSlot={<RecipeStatusControl recipeId={detailRecipe.id} {...statuses.of(detailRecipe.id)} />}
-      actionSlot={<PlanButton recipe={detailRecipe} info={statusById.get(detailRecipe.id)} />}
+      actionSlot={known && <PlanButton recipe={detailRecipe} info={statusById.get(detailRecipe.id)} />}
       onRecipe={pushDetail}
       onNeighbor={onJumpToNeighbor}
       onIngredient={(id) => {
-        filterState.reset(id);
+        filterState.byIngredient(id);
         openTab('recipes');
       }}
     />
@@ -254,8 +240,6 @@ export function CookingWorkbenchModal({
   const backToPrevious = previousDetailRecipe && <WorkbenchBackPill label={getRecipeName(previousDetailRecipe)} onClick={popDetail} />;
 
   const active = !isPage && detail ? null : tab;
-  /** 不是当前账号的数量，写明是谁的；图鉴页签里总有选账号的框 */
-  const whose = tab !== 'recipes' && tab !== 'food' && otherAccount && <AccountPicker {...otherAccount} />;
   const planning = active === 'autoCook' || active === 'explore';
   const workbenchContent = (
     <>
@@ -272,7 +256,6 @@ export function CookingWorkbenchModal({
               onSelect={openTab}
             />
           }
-          account={whose}
           context={tab === 'food' ? null : collectionPill}
           actions={tab === 'food' ? null : <AlbumControls />}
         />
@@ -292,20 +275,15 @@ export function CookingWorkbenchModal({
             {detail}
           </div>
         )}
-        {!isPage && active !== null && whose && <div>{whose}</div>}
         {active === 'recipes' && (
           <div className="flex-1 flex flex-col gap-3">
-            {/* 账号与烹饪等级、同步烹饪台；弹窗里没有页头，食谱收集和同步万象收藏也放在这里 */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-cooking-recipes-toolbar>
-              <CookingAccountBar />
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                {!isPage && collectionPill}
-                <SyncCookingStationButton />
-                {!isPage && <AlbumControls />}
+            {!isPage && (
+              <div className="flex flex-wrap items-center gap-2">
+                {collectionPill}
+                <AlbumControls />
               </div>
-            </div>
-            {showCollection && owned && <CookingRecipeCollection owned={owned} onClose={() => setShowCollection(false)} />}
-            <CookingHandbook filterState={filterState} statuses={statuses} onOpen={openDetail} onToggleOwned={toggleOwned} />
+            )}
+            <CookingHandbook filterState={filterState} statuses={statuses} known={known} onOpen={openDetail} onToggleOwned={toggleOwned} />
           </div>
         )}
 
