@@ -376,6 +376,9 @@ impl AppConfigState {
             settings.remove("externalNotification");
             settings.remove("mirrorChyan");
             settings.remove("legalConsent");
+            settings.remove("helpImproveSoftware");
+            settings.remove("helpImproveUsageTelemetry");
+            settings.remove("helpImproveCoastalSamples");
         }
         for instance in view["instances"].as_array_mut().into_iter().flatten() {
             if let Some(fields) = instance.as_object_mut() {
@@ -1395,6 +1398,34 @@ mod tests {
             .to_string()
             .contains("private"));
         assert!(store.export_config(Some("../config/mxu.json")).is_err());
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn export_config_strips_legal_consent_and_telemetry_switches() {
+        let dir = temp_dir().join(format!("maapetit-export-privacy-{}", process_id()));
+        let store = AppConfigState::open(&dir, &dir);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "instances": [],
+                    "settings": {
+                        "legalConsent": crate::current_legal_consent_value(1767000000000),
+                        "helpImproveSoftware": true,
+                        "helpImproveUsageTelemetry": true,
+                        "helpImproveCoastalSamples": true
+                    }
+                }),
+            )
+            .unwrap();
+        let exported = store.export_config(None).unwrap();
+        let settings = exported["settings"].as_object().unwrap();
+        assert!(!settings.contains_key("legalConsent"));
+        assert!(!settings.contains_key("helpImproveSoftware"));
+        assert!(!settings.contains_key("helpImproveUsageTelemetry"));
+        assert!(!settings.contains_key("helpImproveCoastalSamples"));
         remove_dir_all(dir).unwrap();
     }
 
