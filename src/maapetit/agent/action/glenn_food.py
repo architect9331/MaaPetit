@@ -111,6 +111,15 @@ def shop_uid(rt: ShopView, first: Frame) -> str:
     raise Unreadable("未能确认当前游戏账号，请检查右下角 UID 是否可见")
 
 
+def add_material_names(names: dict[str, str | NonDish], materials: list[str], translations: dict[str, list[str]]) -> None:
+    # Some tree fruits only have a translation in the cooking catalog.
+    for material in materials:
+        if isinstance(material, str):
+            for alias in (material, *translations.get(material, [])):
+                if isinstance(alias, str) and (key := normalize(alias)):
+                    names.setdefault(key, NonDish.MATERIAL)
+
+
 def run_shop(runtime: Runtime, params: dict[str, Any], prepared: OCRWorker | None = None) -> None:
     root = app_root()
     path = data_directory(root) / "config" / "glenn-food.json"
@@ -125,9 +134,9 @@ def run_shop(runtime: Runtime, params: dict[str, Any], prepared: OCRWorker | Non
         if isinstance(label, str) and label
     }
     require(names, "未加载菜谱")
-    for material in params.get("materials", []):
-        if isinstance(material, str) and (key := normalize(material)):
-            names.setdefault(key, NonDish.MATERIAL)
+    if materials := params.get("materials"):
+        overlay = read_json(root / "resource/data/cooking_overlay.json", {})
+        add_material_names(names, materials, overlay.get("messages", {}))
     selecting = "sell" in params
     pool = ocr_worker(root / "resource") if prepared is None else nullcontext(prepared)
     with pool as (worker, ready), ExitStack() as stack:

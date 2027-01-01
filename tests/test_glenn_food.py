@@ -1281,3 +1281,12 @@ def test_inconclusive_titles_retry_and_abort_instead_of_skipping(titles):
     ):
         action._scan(view, {}, {}, {})
     assert attempt.call_count == 2
+
+
+def test_tree_fruit_aliases_do_not_shadow_recipe_names():
+    from maapetit.agent.action.glenn_food import add_material_names
+    from maapetit.agent.glenn_food import NonDish
+
+    names = {"applepie": "pie"}
+    add_material_names(names, ["苹果"], {"苹果": ["Apple", "蘋果", "Apple Pie"], "煮锅": ["Pot"]})
+    assert names == {"applepie": "pie", "苹果": NonDish.MATERIAL, "apple": NonDish.MATERIAL, "蘋果": NonDish.MATERIAL}
