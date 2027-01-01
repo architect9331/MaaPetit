@@ -552,6 +552,16 @@ class DyeingTask(unittest.TestCase):
         self.assertEqual((macros.done, game.collected), (1, 1))
         self.assertIn("染色", game.logs[-1])
 
+    def test_starting_on_the_dye_screen_asks_to_go_back_to_the_backpack(self):
+        for count in (1, 2):
+            with self.subTest(count=count):
+                ok, macros, game = play({"count": count}, start=("dye", 5, 0))
+                self.assertFalse(ok)
+                self.assertEqual((macros.done, game.clicks, game.attempts), (0, [], []))
+                self.assertIn("背包", game.logs[-1])
+                self.assertIn("染色", game.logs[-1])
+                self.assertEqual(len(game.diagnostics), 1)
+
     def test_starting_on_another_screen_fails_with_what_to_do(self):
         ok, macros, game = play({"count": 1}, start=("black",))
         self.assertFalse(ok)

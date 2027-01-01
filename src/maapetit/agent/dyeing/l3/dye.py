@@ -13,9 +13,10 @@ One dyeing round, on the dye screen:
    furniture and a lit 染色 button is reported before anything is clicked.
 
 The task starts on the backpack with a furniture chosen (its cell ringed and a lit 染色 button below
-it), or already on the dye screen. What the game shows decides the next step every time; nothing is
-assumed to have happened because a click was sent. When something cannot be confirmed the macro fails
-with what it saw, and ``diagnose`` keeps that picture.
+it), so that the cell to pick again after every 收下 is known. Starting on the dye screen is reported
+with what to do instead, since no furniture would be recorded for the second round. What the game
+shows decides the next step every time; nothing is assumed to have happened because a click was sent.
+When something cannot be confirmed the macro fails with what it saw, and ``diagnose`` keeps that picture.
 """
 
 from __future__ import annotations
@@ -155,32 +156,29 @@ class DyeMacros:
 
     # ── the dye screen ──────────────────────────────────────────────────
     def start(self) -> None:
-        """From the starting point (backpack with a furniture chosen, or the dye screen) to a settled dye screen."""
+        """From the backpack with a furniture chosen to a settled dye screen; anything else is reported."""
         observation, screen = self._look()
         if screen.kind == "unknown":
             end = self.task.now() + WAIT_DETAIL
             while screen.kind == "unknown" and self.task.now() < end:
                 self.task.wait(LOOK_PAUSE)
                 observation, screen = self._look()
-        if screen.kind == "backpack":
-            end = self.task.now() + WAIT_DETAIL
-            while screen.dye_button is not None and screen.chosen is None and screen.kind == "backpack" and self.task.now() < end:
-                self.task.wait(LOOK_PAUSE)
-                observation, screen = self._look()
-            if screen.kind != "backpack" and screen.kind != "dye":
-                raise MacroFailed(f"开始前背包界面变了：{_describe(screen)}。请回到家具背包后再试。")
-            if screen.kind == "backpack":
-                if screen.dye_button is None:
-                    raise MacroFailed("背包里还没有选中可染色的家具：请先在背包家具页签点选一件家具，看到下方亮起「染色」按钮后再开始。")
-                if screen.chosen is None:
-                    raise MacroFailed("没有看清背包里当前选中的是哪件家具（选中格应有亮圈）。请把鼠标移开选中格后再试。")
-                self._furniture = (screen.chosen.row, screen.chosen.column)
-                self._enter_dye(observation, screen)
-                return
         if screen.kind == "dye":
-            self._wait_dye_screen(WAIT_DYE)
-            return
-        raise MacroFailed("没有看到家具背包的染色入口或染色界面。请先打开背包的家具页签，选中一件家具（下方有亮起的「染色」按钮）后再开始。")
+            raise MacroFailed("任务需要从背包的家具页签选中家具后再启动：请先退回背包，点选要染色的家具，看到下方亮起「染色」按钮后再试。")
+        if screen.kind != "backpack":
+            raise MacroFailed("没有看到家具背包：请先打开背包的家具页签，选中一件家具（下方有亮起的「染色」按钮）后再开始。")
+        end = self.task.now() + WAIT_DETAIL
+        while screen.dye_button is not None and screen.chosen is None and screen.kind == "backpack" and self.task.now() < end:
+            self.task.wait(LOOK_PAUSE)
+            observation, screen = self._look()
+        if screen.kind != "backpack":
+            raise MacroFailed(f"开始前背包界面变了：{_describe(screen)}。请回到家具背包并选中一件家具后再试。")
+        if screen.dye_button is None:
+            raise MacroFailed("背包里还没有选中可染色的家具：请先在背包家具页签点选一件家具，看到下方亮起「染色」按钮后再开始。")
+        if screen.chosen is None:
+            raise MacroFailed("没有看清背包里当前选中的是哪件家具（选中格应有亮圈）。请把鼠标移开选中格后再试。")
+        self._furniture = (screen.chosen.row, screen.chosen.column)
+        self._enter_dye(observation, screen)
 
     def _next_colour(self, current: int | None, blocks: tuple[int, ...]) -> int:
         """The next colour block to click among those the furniture has, never the one chosen now."""
