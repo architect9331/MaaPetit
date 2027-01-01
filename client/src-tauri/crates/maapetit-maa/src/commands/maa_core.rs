@@ -1214,16 +1214,8 @@ fn stop_matching(
     instance.pending = None;
     instance.connection = None;
     instance.start_generation = instance.start_generation.wrapping_add(1);
-    // 将剩余 pending 任务标记为 failed，更新整体状态
-    {
-        let state = &mut instance.task_run_state;
-        for status in state.statuses.values_mut() {
-            if status == "pending" || status == "running" {
-                *status = "failed".to_string();
-            }
-        }
-        state.overall_status = Some("Failed".to_string());
-    }
+    // Keep native IDs until the callback has delivered the scan receipt.
+    instance.task_run_state.cancel_unfinished();
 
     // 遥测：用户取消，以 cancelled 结束当前运行的 Transaction（幂等，仅首次生效）
     on_run_cancelled(instance_id);
