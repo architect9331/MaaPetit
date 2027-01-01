@@ -48,7 +48,12 @@ import {
 } from '@/types/config';
 import { serverForSource } from '@/catalog/aggregatorSource';
 import type { AppBindings } from './useAppBindings';
-import { SETUP_VERSION } from './useAppBindings';
+import {
+  SETUP_VERSION,
+  hasAcceptedRequiredLegal,
+  hasValidTelemetryConsent,
+  normalizeLegalConsent,
+} from '@/constants/legalProtocols';
 
 import type { useStartupNotices } from './useStartupNotices';
 
@@ -158,7 +163,9 @@ export function useAppStartup(
         config.settings.exploration?.starOrderMuted === true ||
         !!config.settings.exploration?.starOrderOptions ||
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
-        Object.keys(config.globalOptionValues ?? {}).length > 0;
+        Object.keys(config.globalOptionValues ?? {}).length > 0 ||
+        config.settings.legalConsent !== undefined ||
+        (config.settings.setupVersion ?? 0) > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];
       // First-run profiles have a host-selected server but no workflows yet.
       if (!shouldImport) {
@@ -176,8 +183,10 @@ export function useAppStartup(
         const channel = config.settings.mirrorChyan?.channel ?? 'production';
         void initTelemetry({
           dsn: sentryCfg.dsn,
-          // 问文件，不问 store：没有自动流的文件不读进 store，玩家关掉了的在那里还是一开始的开着
-          enabled: config.settings.helpImproveSoftware ?? true,
+          // 问文件，不问 store：必须已确认当前版本协议且明确开启，未确认或默认状态一律关闭
+          enabled:
+            hasValidTelemetryConsent(normalizeLegalConsent(config.settings.legalConsent)) &&
+            config.settings.helpImproveSoftware === true,
           routeTelemetryEnabled: false,
           release: `MXU@${mxuVersion}+${appName}@${appVersion}`,
           environment: sentryCfg.environment ?? channel,
@@ -463,7 +472,10 @@ export function useAppStartup(
         .then((snapshot) => logClientDiagnosticContext(snapshot))
         .catch((err) => log.warn('采集排障环境快照失败:', err));
       if (isTauri()) {
-        initializeExploration(useAppStore.getState().explorationEnabled);
+        const latest = useAppStore.getState();
+        if (latest.setupVersion >= SETUP_VERSION && hasAcceptedRequiredLegal(latest.legalConsent)) {
+          initializeExploration(latest.explorationEnabled);
+        }
       }
 
       // 检查是否缺少 VC++ 运行库
@@ -581,11 +593,16 @@ export function useAppStartup(
           if (queue) {
             let started = false;
             try {
-              const outcome = await taskStartService.startDesktopStartup(
-                useAppStore.getState().instances, queue, setAutoTaskLaunchPending,
-              );
-              started = outcome.status === 'started';
-              if (outcome.status === 'failed') log.warn('桌面端自动执行失败:', outcome.reason);
+              const latest = useAppStore.getState();
+              if (latest.setupVersion >= SETUP_VERSION && hasAcceptedRequiredLegal(latest.legalConsent)) {
+                const outcome = await taskStartService.startDesktopStartup(
+                  latest.instances, queue, setAutoTaskLaunchPending,
+                );
+                started = outcome.status === 'started';
+                if (outcome.status === 'failed') log.warn('桌面端自动执行失败:', outcome.reason);
+              } else {
+                log.info('跳过桌面端自动执行：等待完成首次引导或法律协议重新确认');
+              }
             } finally {
               // The host ignores cancellation after maa_begin_manual takes ownership.
               if (!started) await invoke('cancel_desktop_startup', { instanceId: queue.instanceId });

@@ -655,6 +655,8 @@ export interface AppSettings {
   devMode?: boolean; // 开发模式：显示开发者任务并允许 F5 刷新 UI
   onboardingCompleted?: boolean; // 新用户引导是否已完成
   setupVersion?: number; // 已完成的首次设置和使用须知版本
+  /** 本机已确认的协议版本、修订日期、确认时间及遥测授权版本 */
+  legalConsent?: LegalConsentRecord;
   preflightAcks?: string[]; // 运行前检查中选择不再提示的项目
   externalNotification?: ExternalNotificationSettings; // 外部通知设置（多渠道 + 投递条件）
   hotkeys?: HotkeySettings; // 快捷键设置
@@ -674,9 +676,9 @@ export interface AppSettings {
   autoStartRemovedInstanceName?: string; // 被删除的自动执行配置名称（用于提示用户）
   /** 前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改） */
   preActionConnectDelaySec?: number;
-  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 false；需有效协议确认且调试 / 开发版本强制关闭 */
   helpImproveSoftware?: boolean;
-  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 false；需有效协议确认且调试 / 开发版本强制关闭 */
   helpImproveUsageTelemetry?: boolean;
   /** Windows HDR 画面兼容模式：自动识别 / 强制浮点采集 / 关闭（默认 auto） */
   hdrCaptureMode?: HdrCaptureMode;
@@ -688,7 +690,7 @@ export interface AppSettings {
   windowPinClickThrough?: boolean;
   /** 仅记录手动选择的不透明度，不保存自动值。 */
   windowPinOpacity?: number;
-  /** 是否开启视觉场景采样上报（钓鱼与白线路线，自动遮罩 UID），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启视觉场景采样上报（钓鱼与白线路线，自动遮罩 UID），默认 false；需有效协议确认且调试 / 开发版本强制关闭 */
   helpImproveCoastalSamples?: boolean;
   /** 独立调试信息悬浮窗配置（默认关闭） */
   debugOverlay?: DebugOverlaySettings;
@@ -697,6 +699,9 @@ export interface AppSettings {
   /** 玩的是哪个区服：游戏里的一天从什么时候开始，社区市场看哪边的数据，都跟着它 */
   gameServer?: GameServer;
 }
+
+import type { LegalConsentRecord, LegalDocConfirmation } from '@/constants/legalProtocols';
+export type { LegalConsentRecord, LegalDocConfirmation };
 
 // MXU 配置文件完整结构
 export interface MxuConfig {
