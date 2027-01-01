@@ -16,6 +16,7 @@
         "MapSource",
         "FlatMapDir",
         "GameCacheRoot",
+        "IslandMap_UseGameCache",
         "IslandMap_PreserveOverrides",
         "IslandMap_ExportDiagnostic"
       ]
@@ -33,6 +34,7 @@
         "petit_windows"
       ],
       "option": [
+        "IslandMap_UseGameCache",
         "IslandMap_ExportDiagnostic"
       ]
     }

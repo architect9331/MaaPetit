@@ -17,8 +17,10 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from maapetit.agent.client_config import mxu_config, mxu_global_option, node_action_params
 from maapetit.agent.img_types import F32Array, Frame, MaskBool
 from maapetit.agent.task_control import TaskStopped
+from maapetit.paths import app_root
 from .flat_map import (
     ChunkGrid, FlatMapBundle, _MAX_CHUNK_PERIOD_PX, _fit_axis_lattice,
     materialize_lattice_lines, rectify_to_square_chunks,
@@ -29,6 +31,8 @@ from .game_cache import (
 )
 from .models import GameWindowClosed
 
+GAME_CACHE_READ_NODE = "MaaPetit_GameCacheRead"
+GAME_CACHE_READ_OPTION = "AllowGameCacheRead"
 _WORLD_CHUNK_SIZE = 16
 _DEFAULT_SCENE = 2
 _SUBMERGED_WATERFALL_BED_M = -0.35
@@ -216,12 +220,80 @@ def _discover_distinct_cache_uids(
     return uids
 
 
+def parse_tri_bool(raw: object) -> bool | None:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        cleaned = raw.strip().lower()
+        if not cleaned or cleaned == "inherit":
+            return None
+        if cleaned in ("1", "true", "yes", "on"):
+            return True
+        if cleaned in ("0", "false", "no", "off"):
+            return False
+    return None
+
+
+def _extract_game_cache_read_from_mxu_config(cfg: dict[str, Any] | None) -> bool | None:
+    entry = mxu_global_option(cfg, GAME_CACHE_READ_OPTION)
+    if isinstance(entry, (bool, str)):
+        return parse_tri_bool(entry)
+    if isinstance(entry, dict):
+        for key in ("caseName", "value", "enabled"):
+            val = parse_tri_bool(entry.get(key))
+            if val is not None:
+                return val
+    return None
+
+
+def resolve_game_cache_read_enabled(
+    context_or_runtime: Any = None,
+    *,
+    explicit: bool | str | None = None,
+    root: Path | str | None = None,
+) -> bool:
+    """解析当前是否允许只读访问 LocalLow 游戏本地缓存（BTID / NVDB）。
+
+    全局开关 `AllowGameCacheRead`（默认关闭）作为硬上限：
+    - 全局关闭时，无论任务级 `explicit` 为何值均返回 `False`；
+    - 全局开启时，按 `explicit`（`None`/`"inherit"` 继承全局 `True`，显式关闭返回 `False`）生效。
+    """
+    ctx = (
+        context_or_runtime
+        if callable(getattr(context_or_runtime, "get_node_data", None))
+        else (
+            getattr(context_or_runtime, "context", None)
+            or getattr(context_or_runtime, "_context", None)
+        )
+    )
+    global_enabled: bool | None = None
+    if ctx is not None and callable(getattr(ctx, "get_node_data", None)):
+        try:
+            params = node_action_params(ctx, GAME_CACHE_READ_NODE)
+            global_enabled = parse_tri_bool(params.get("enabled"))
+        except (TaskStopped, GameWindowClosed):
+            raise
+        except Exception:
+            pass
+    if global_enabled is None:
+        try:
+            base_root = Path(root) if root is not None else app_root()
+            global_enabled = _extract_game_cache_read_from_mxu_config(mxu_config(base_root))
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+    if not global_enabled:
+        return False
+    task_flag = parse_tri_bool(explicit)
+    return True if task_flag is None else task_flag
+
+
 def check_existing_cache_account(
     meta: Mapping[str, Any] | None,
     *,
     island_id: str = "",
     active_uid: str = "",
     cache_root: Path | str | None = None,
+    allow_disk_probe: bool = True,
 ) -> Literal["ok", "account_cache_mismatch", "ambiguous_account_cache"]:
     """校验已有本地岛屿缓存与当前活跃账号 UID 的归属一致性，杜绝跨账号静默复用。"""
     cached_tag = extract_cache_account_tag(meta, island_id=island_id)
@@ -233,6 +305,8 @@ def check_existing_cache_account(
     if cached_tag:
         if active_tag:
             return "ok" if cached_tag == active_tag else "account_cache_mismatch"
+        if not allow_disk_probe:
+            return "ambiguous_account_cache"
         probe_root: Path | str | None = cache_root
         fallback_default = cache_root is None
         if probe_root is None and isinstance(gc, Mapping) and gc.get("root"):
@@ -251,6 +325,8 @@ def check_existing_cache_account(
             pass
         return "ok"
     if has_game_cache_ref and not active_tag:
+        if not allow_disk_probe:
+            return "ambiguous_account_cache"
         probe_root = cache_root
         fallback_default = cache_root is None
         if probe_root is None and isinstance(gc, Mapping) and gc.get("root"):
@@ -812,10 +888,11 @@ def _draw_grid(image: Frame, xs: tuple[float, ...], ys: tuple[float, ...]) -> No
 
 
 __all__ = [
-    "AmbiguousGameCacheAccountError", "CacheWaterMasks", "account_cache_tag",
+    "AmbiguousGameCacheAccountError", "CacheWaterMasks",
+    "GAME_CACHE_READ_NODE", "GAME_CACHE_READ_OPTION", "account_cache_tag",
     "align_chunk_grid_to_world", "attach_game_cache", "build_cache_bundle",
     "check_existing_cache_account", "compute_btid_inland_water_mask",
     "extract_cache_account_tag", "flat_cell_to_world", "is_synthetic_cache_pano",
-    "make_cache_island_id", "redact_sensitive_path_text", "resolve_active_cache_uid",
-    "select_cache_set", "world_grid_meta",
+    "make_cache_island_id", "parse_tri_bool", "redact_sensitive_path_text", "resolve_active_cache_uid",
+    "resolve_game_cache_read_enabled", "select_cache_set", "world_grid_meta",
 ]

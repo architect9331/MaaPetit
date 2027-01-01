@@ -177,7 +177,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `game_keys` | 游戏键位与对话辅助 | `true` | `GameKey_Skip`, `AssistDialogueChoice`, `AssistDialogueChoiceSkipNpc`, `AssistDialogueChoiceBlacklist` |
 | `pickup_assist` | 自动拾取过滤 | `false` | `AssistPickupMode`, `AssistPickupAllowPick`, `AssistPickupAllowHarvest`, `AssistPickupAllowSnowball`, `AssistPickupAllowOpen`, `AssistPickupWhitelist`, `AssistPickupBlacklist` |
 | `rhythm_assist` | 自动节奏挑战 | `false` | `AssistRhythmAudio`, `AssistRhythmFreePress` |
-| `game_engine` | 画面与识别引擎 | `true` | `GameDisplayProfile`, `DirectMLAcceleration`, `PlayerPositionCalibration` |
+| `game_engine` | 画面与识别引擎 | `true` | `GameDisplayProfile`, `DirectMLAcceleration`, `PlayerPositionCalibration`, `AllowGameCacheRead` |
 | `uid_cover` | UID 遮挡（显示在「悬浮窗」页） | `true` | `TaskUidMask` |
 | `task_behavior` | 任务运行策略 | `true` | `FocusLostBehavior`, `TaskKeepAwake`, `MouseMotionSpeed`, `NetworkReconnect` |
 | `macos_host` | macOS 宿主 | `false` | `MacOSHost` |
@@ -194,6 +194,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `TaskUidMaskStyle` | 遮挡样式（Windows） | `select` | `"black"` | `black`（纯色：黑）、`white`（纯色：白）、`custom`（纯色：自定义颜色，子选项 `TaskUidMaskColor`）、`mosaic`（马赛克，带 `description` 和 `caution: true`：选中时在下拉框下面用红字显示非纯色模式的风险提示） |
 | `TaskUidMaskColor` | 遮挡颜色（Windows） | `input` | `"#808080"` | 字段 `color`（`input_type: "color"`），`verify`：`#RRGGBB` 或 `#RGB`，`#` 可省 |
 | `GameDisplayProfile` | 游戏画面配置 | `select` | `"Windowed16x9"` | `Windowed16x9`（16:9 窗口模式）、`Fullscreen16x10`（16:10 全屏模式） |
+| `AllowGameCacheRead` | 允许读取游戏本地缓存（只读，高级） | `switch` | `"No"` | `No`（默认关闭，零磁盘访问）、`Yes`（带 `caution: true` 风险提示，覆盖 `MaaPetit_GameCacheRead.custom_action_param.enabled`）；关联任务级三态选项 `IslandMap_UseGameCache`（`options/Gathering.json`）与 `MinimapGoto_UseGameCache`（`tasks/Navigation.json`），取值 `inherit`（默认）/ `off` / `on`，受此全局开关硬上限约束 |
 | `MouseMotionSpeed` | 鼠标/镜头移动风格 | `select` | `"Instant"` | `Instant`（瞬时，默认，原始速度不做平滑）、`Brisk`（轻快）、`Natural`（自然）、`Relaxed`（舒缓） |
 | `GameKey_Skip` | 自动对话推进键 | `select` | `"f"` | `f`, `space`, `mouse_left`（对应 `MouseLeft`） |
 | `GameKey_Phone` | 手机键 | `select` | `"esc"` | `esc`, `tab`, `p`, `f1` |

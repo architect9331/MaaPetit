@@ -291,13 +291,15 @@ class ImageRecognitionCalibrator:
             from maapetit.agent.action.minimap_goto import _build_in_memory_pano_cache
             from ._pose_reprobe import locate_player_on_pano_detailed
 
+            from .game_cache_map import resolve_game_cache_read_enabled
+            allow_cache_probe = resolve_game_cache_read_enabled(runtime)
             active_uid = resolve_active_cache_uid(runtime)
             for cid in cids:
                 pano_bgr = store.load_pano(cid)
                 meta = store.load_meta(cid)
                 if pano_bgr is None or not meta or is_synthetic_cache_pano(meta):
                     continue
-                if check_existing_cache_account(meta, island_id=cid, active_uid=active_uid) != "ok":
+                if check_existing_cache_account(meta, island_id=cid, active_uid=active_uid, allow_disk_probe=allow_cache_probe) != "ok":
                     continue
                 pc, h_rect = _build_in_memory_pano_cache(pano_bgr, meta, store.island_dir(cid), runtime)
                 det_p = locate_player_on_pano_detailed(

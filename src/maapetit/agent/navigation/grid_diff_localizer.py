@@ -2676,12 +2676,19 @@ class GridDiffCalibrator:
             coord_mapper=coord_mapper,
             target_name=target_name,
         )
+        from .game_cache_map import resolve_game_cache_read_enabled
+        allow_cache_probe = resolve_game_cache_read_enabled(runtime)
         active_uid = resolve_active_cache_uid(runtime)
         if store is not None and cids:
             cids = [
                 cid
                 for cid in cids
-                if check_existing_cache_account(store.load_meta(cid), island_id=cid, active_uid=active_uid) == "ok"
+                if check_existing_cache_account(
+                    store.load_meta(cid),
+                    island_id=cid,
+                    active_uid=active_uid,
+                    allow_disk_probe=allow_cache_probe,
+                ) == "ok"
             ]
         if coord_mapper is not None and store is not None and coord_mapper.island_id:
             if (
@@ -2689,6 +2696,7 @@ class GridDiffCalibrator:
                     store.load_meta(coord_mapper.island_id),
                     island_id=coord_mapper.island_id,
                     active_uid=active_uid,
+                    allow_disk_probe=allow_cache_probe,
                 )
                 != "ok"
             ):

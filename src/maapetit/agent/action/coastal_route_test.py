@@ -464,7 +464,7 @@ def run_coastal_route_test(
     cache_root: Path | str | None = None,
     motion_driver: Any | None = None,
     map_session: MapViewSession | None = None,
-    use_game_cache: bool = False,
+    use_game_cache: bool | str | None = False,
     game_cache_root: Path | str | None = None,
     account_uid: str = "",
 ) -> CoastalRouteTestResult:
@@ -493,7 +493,10 @@ def run_coastal_route_test(
     cal = loaded.cal
     is_cache_only = loaded.is_cache_only
 
-    if grid.terrain is None or "coastal_dock_runs" not in (grid.meta or {}):
+    from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_enabled
+    if resolve_game_cache_read_enabled(runtime, explicit=use_game_cache) and (
+        grid.terrain is None or "coastal_dock_runs" not in (grid.meta or {})
+    ):
         attach_terrain_from_meta(runtime, grid, meta)
 
     planet_name = str(meta.get("planet_name") or cid)
@@ -867,8 +870,7 @@ class CoastalRouteTestAction(CustomAction):
         cw = bool(params.get("clockwise", True))
         laps = max(1, int(params.get("laps", 1) or 1))
         export_only = bool(params.get("export_only", False))
-        raw_cache = params.get("use_game_cache")
-        use_cache = False if raw_cache in (None, "") else str(raw_cache).strip().lower() in ("1", "true", "yes", "on")
+        use_cache = params.get("use_game_cache", False)
         runtime = Runtime(context)
         return run_coastal_route_test(
             runtime,

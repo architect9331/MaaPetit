@@ -272,7 +272,19 @@ class TestGameCacheMap(unittest.TestCase):
             root = Path(tmp)
             uid_old, uid_new, cs_old, cs_new, cid_old, cid_new = self._build_two_account_fixture(root)
             logs: list[str] = []
-            fake_rt = SimpleNamespace(stopped=False, log=lambda m, **_: logs.append(str(m)), sleep=lambda _s: None)
+            opt_in_ctx = SimpleNamespace(
+                get_node_data=lambda name: (
+                    {"action": "Custom", "custom_action_param": {"enabled": True}}
+                    if name == "MaaPetit_GameCacheRead"
+                    else {}
+                )
+            )
+            fake_rt = SimpleNamespace(
+                stopped=False,
+                context=opt_in_ctx,
+                log=lambda m, **_: logs.append(str(m)),
+                sleep=lambda _s: None,
+            )
 
             with patch("maapetit.agent.action.minimap_goto.resolve_active_cache_uid", return_value=""), patch(
                 "maapetit.agent.navigation.game_cache_map.discover_game_cache", return_value=[cs_old, cs_new]
@@ -363,7 +375,7 @@ class TestGameCacheMap(unittest.TestCase):
                     target_y=256.0,
                     cache_root=root / "islands",
                     game_cache_root=root,
-                    use_game_cache=False,
+                    use_game_cache=None,
                 )
                 coast_amb = run_coastal_route_test(
                     fake_rt,
@@ -420,7 +432,19 @@ class TestGameCacheMap(unittest.TestCase):
             root = Path(tmp)
             uid_old, uid_new, cs_old, cs_new, cid_old, cid_new = self._build_two_account_fixture(root)
             logs: list[str] = []
-            fake_rt = SimpleNamespace(stopped=False, log=lambda m, **_: logs.append(str(m)), sleep=lambda _s: None)
+            opt_in_ctx = SimpleNamespace(
+                get_node_data=lambda name: (
+                    {"action": "Custom", "custom_action_param": {"enabled": True}}
+                    if name == "MaaPetit_GameCacheRead"
+                    else {}
+                )
+            )
+            fake_rt = SimpleNamespace(
+                stopped=False,
+                context=opt_in_ctx,
+                log=lambda m, **_: logs.append(str(m)),
+                sleep=lambda _s: None,
+            )
             store = IslandCacheStore(root / "islands")
 
             with patch("maapetit.agent.navigation.game_cache_map.resolve_active_cache_uid", return_value=""), patch(

@@ -414,8 +414,10 @@ class IslandCoordinateMapper:
         grid = store.load_grid(island_id)
         if grid is not None and grid.terrain is None and runtime is not None and isinstance(meta.get("game_cache"), dict):
             try:
-                from maapetit.agent.action._island_flat import attach_terrain_from_meta
-                attach_terrain_from_meta(runtime, grid, meta)
+                from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_enabled
+                if resolve_game_cache_read_enabled(runtime):
+                    from maapetit.agent.action._island_flat import attach_terrain_from_meta
+                    attach_terrain_from_meta(runtime, grid, meta)
             except (TaskStopped, GameWindowClosed):
                 raise
             except Exception:

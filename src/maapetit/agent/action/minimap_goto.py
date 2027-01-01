@@ -1,8 +1,8 @@
 """小地图实时定点寻路动作（`maapetit.minimap_goto`）。
 
 支持在小地图上任意点击目标坐标（或通过任务参数写入 `cache/runtime/minimap_nav_target.json`）：
-1. 默认入口（`MaaPetit_MinimapGoto`）开启纯缓存直启（`use_game_cache=True`），按当前活跃账号 UID
-   直读本地只读 BTID+NVDB 缓存并以 8 位哈希隔离多账号，同时完整保留既有拼接底图与实时预览 UI；
+1. 默认入口（`MaaPetit_MinimapGoto`）按全局设置继承游戏缓存策略（`use_game_cache="inherit"`，默认关闭）；
+   仅在用户显式开启全局「允许读取游戏本地缓存」后按当前活跃账号 UID 只读访问本地 BTID+NVDB 缓存并以 8 位哈希隔离多账号；
 2. 自动打开 `M` 大地图通过 16×16 加载网格相位锁（热定位）/ 缓存地形轮廓（冷启动）闭环定位角色当前位置；
 3. 具备本地 `NVDB` 时优先使用原生 3D 连续多边形对偶图 + SSFA 漏斗拉直 + 动静态空气墙封边绕行（缺失时回退 2.5D 加权 A*）；
 4. 默认固定视角 ΔΣ 调制（0 次高频转镜），接入 `SparseLkMotionMonitor` 撞墙监督、动态空气墙早停与 `[␣]` 画面门控定时跨阶跳跃。
@@ -41,7 +41,9 @@ from maapetit.agent.navigation.game_cache_map import (
     compute_btid_inland_water_mask,
     is_synthetic_cache_pano,
     make_cache_island_id,
+    parse_tri_bool,
     resolve_active_cache_uid,
+    resolve_game_cache_read_enabled,
     select_cache_set,
 )
 from maapetit.agent.navigation.island_cache import IslandCacheStore, load_player_name
@@ -1130,17 +1132,21 @@ def _load_verified_island_cache(
     island_id: str,
     game_cache_root: Path | str | None,
     account_uid: str,
-    use_game_cache: bool,
+    use_game_cache: bool | str | None,
     prefer_navmesh: bool,
     task_label: str = "定点寻路",
 ) -> _LoadedIslandCache | _CacheLoadFailure:
     """统一加载纯缓存或既有岛屿缓存，并强制执行多账号 UID 归属校验与隔离。"""
     cid = str(island_id or "").strip()
+    eff_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
+    explicit_on = parse_tri_bool(use_game_cache) is True
     active_uid = resolve_active_cache_uid(runtime, explicit_uid=account_uid)
     explicit_store_hit = bool(cid) and cid != "game_cache" and store.load_grid(cid) is not None
-    want_cache_direct = (not explicit_store_hit) and (
-        use_game_cache or cid == "game_cache" or cid.startswith("cache_")
-    )
+    cache_cid_requested = cid == "game_cache" or cid.startswith("cache_")
+    if not eff_cache and (explicit_on or (not explicit_store_hit and cache_cid_requested)):
+        runtime.log(f"{task_label}中止：未开启「允许读取游戏本地缓存」，已拒绝读取本地游戏缓存（NVDB/BTID）。")
+        return _CacheLoadFailure(reason="game_cache_disabled", island_id=cid or "game_cache")
+    want_cache_direct = eff_cache and (not explicit_store_hit)
     nav_graph: NavMeshGraph | None = None
     obj = None
     overrides: dict[str, Any] = {}
@@ -1188,6 +1194,7 @@ def _load_verified_island_cache(
             island_id=cid,
             active_uid=active_uid,
             cache_root=game_cache_root,
+            allow_disk_probe=eff_cache,
         )
         if acct_status == "account_cache_mismatch":
             runtime.log(
@@ -1222,7 +1229,7 @@ def _load_verified_island_cache(
             runtime.log(f"[缓存地图模式] 岛屿「{cid}」底图为纯缓存合成预览图，已启用零全景相位锁。")
         else:
             pano = pano_opt
-        if prefer_navmesh:
+        if prefer_navmesh and eff_cache:
             nav_graph = _try_load_navmesh_graph(meta, active_uid=active_uid, island_id=cid)
 
     return _LoadedIslandCache(
@@ -1250,7 +1257,7 @@ def _resolve_target_and_map(
     target_cell: tuple[float, float] | None,
     game_cache_root: Path | str | None,
     account_uid: str,
-    use_game_cache: bool,
+    use_game_cache: bool | str | None,
     prefer_navmesh: bool,
 ) -> _PreparedMapArtifacts | MinimapGotoResult:
     """解析目标坐标来源（像素 / 世界米制 / 网格）并复用统一多账号校验逻辑加载地图。"""
@@ -1293,7 +1300,7 @@ def _resolve_target_and_map(
     cal = loaded.cal
     is_cache_only = loaded.is_cache_only
 
-    if grid.terrain is None:
+    if grid.terrain is None and resolve_game_cache_read_enabled(runtime, explicit=use_game_cache):
         attach_terrain_from_meta(runtime, grid, meta)
 
     wg = WorldGrid.from_meta(meta.get("world_grid"))
@@ -3007,7 +3014,7 @@ def run_minimap_goto(
     map_session: MapViewSession | None = None,
     checkpoint_density: str | None = None,
     fixed_camera: bool = True,
-    use_game_cache: bool = False,
+    use_game_cache: bool | str | None = None,
     prefer_navmesh: bool = True,
     precision_final_approach: bool = True,
     clock_fn: Callable[[], float] | None = None,
@@ -3441,8 +3448,7 @@ class MinimapGotoAction(CustomAction):
         density = str(raw_density).strip() if raw_density not in (None, "") else None
         raw_fixed = params.get("fixed_camera")
         fixed_cam = True if raw_fixed in (None, "") else str(raw_fixed).strip().lower() not in ("0", "false", "no", "off")
-        raw_cache = params.get("use_game_cache")
-        use_cache = True if raw_cache in (None, "") else str(raw_cache).strip().lower() not in ("0", "false", "no", "off")
+        use_cache = params.get("use_game_cache")
         runtime = Runtime(context)
         return run_minimap_goto(
             runtime,

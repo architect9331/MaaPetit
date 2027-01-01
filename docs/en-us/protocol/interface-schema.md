@@ -196,7 +196,7 @@ Cases on `select` and `switch` options can declare nested `option: ["ChildOption
 
 ### Global Settings Panels (`global_option` & `setting`)
 
-Runtime & Hotkeys contains the `game_keys`, `pickup_assist` and `rhythm_assist` groups, including `AssistPickupMode`, `AssistRhythmAudio` and `AssistRhythmFreePress`. They remain in `globalOptionValues`. The `game_engine` group also includes `DirectMLAcceleration` and `PlayerPositionCalibration`. The `task_behavior` group includes `NetworkReconnect` with its nested limits. The `petit_macos` controller adds the collapsed `macos_host` group for `MacOSHost`.
+Runtime & Hotkeys contains the `game_keys`, `pickup_assist` and `rhythm_assist` groups, including `AssistPickupMode`, `AssistRhythmAudio` and `AssistRhythmFreePress`. They remain in `globalOptionValues`. The `game_engine` group also includes `DirectMLAcceleration`, `PlayerPositionCalibration`, and `AllowGameCacheRead`. The `task_behavior` group includes `NetworkReconnect` with its nested limits. The `petit_macos` controller adds the collapsed `macos_host` group for `MacOSHost`.
 
 | Option Key | File & Setting Panel | Type | Allowed Values / Fields | Default | Target Override Node |
 | --- | --- | --- | --- | --- | --- |
@@ -210,6 +210,7 @@ Runtime & Hotkeys contains the `game_keys`, `pickup_assist` and `rhythm_assist` 
 | `TaskUidMaskStyle` | `options/Runtime.json` (sub-option of `TaskUidMask`, Windows only) | `select` | `black`, `white`, `custom` (sub-option `TaskUidMaskColor`), `mosaic` (its `description`, the risk of a mode other than a solid color, shows below the select in red while chosen, as `caution: true` asks) | `"black"` | — |
 | `TaskUidMaskColor` | `options/Runtime.json` (sub-option of `TaskUidMaskStyle`, Windows only) | `input` | `color` (`input_type: "color"`; `#RRGGBB` or `#RGB`, the `#` optional) | `"#808080"` | — |
 | `GameDisplayProfile` | `options/Runtime.json` (`game_engine`) | `select` | `Windowed16x9`, `Fullscreen16x10` | `"Windowed16x9"` | `MaaPetit_DisplayProfile` |
+| `AllowGameCacheRead` | `options/Runtime.json` (`game_engine`) | `switch` | `No` (default, zero disk access), `Yes` (with `caution: true` risk notice); hard-caps task-level tri-state options `IslandMap_UseGameCache` (`options/Gathering.json`) and `MinimapGoto_UseGameCache` (`tasks/Navigation.json`, values `inherit`/`off`/`on`, default `inherit`) | `"No"` | `MaaPetit_GameCacheRead` |
 | `MouseMotionSpeed` | `options/Runtime.json` (`task_behavior`) | `select` | `Instant`, `Brisk`, `Natural`, `Relaxed` | `"Instant"` | `MaaPetit_MouseMotion` |
 | `AssistPickupAllowPick` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"Yes"` | `MaaPetit_Assist_PickupFilter` |
 | `AssistPickupAllowHarvest` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"No"` | `MaaPetit_Assist_PickupFilter` |

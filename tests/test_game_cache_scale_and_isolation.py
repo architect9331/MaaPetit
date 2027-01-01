@@ -410,7 +410,14 @@ def test_attach_terrain_and_navmesh_reject_tag_mismatch_and_multi_account_unknow
         "world_grid": wg_meta,
     }
     logs: list[str] = []
-    rt_b = SimpleNamespace(stopped=False, log=logs.append)
+    opt_in_ctx = SimpleNamespace(
+        get_node_data=lambda name: (
+            {"action": "Custom", "custom_action_param": {"enabled": True}}
+            if name == "MaaPetit_GameCacheRead"
+            else {}
+        )
+    )
+    rt_b = SimpleNamespace(stopped=False, context=opt_in_ctx, log=logs.append)
     grid = WeightedTraversableGrid(
         cost=np.ones((32, 32), dtype=np.float32),
         jump_mask=np.zeros((32, 32), dtype=np.uint8),

@@ -56,6 +56,11 @@ if TYPE_CHECKING:
         solve_intersection_cell,
     )
     from .coordinates import IslandCoordinateMapper, IslandElevationProvider
+    from .game_cache_map import (
+        GAME_CACHE_READ_NODE,
+        GAME_CACHE_READ_OPTION,
+        resolve_game_cache_read_enabled,
+    )
     from .grid_diff_localizer import (
         extract_green_grid_perspective_fit,
         resolve_cold_start_phase_lock_without_atlas,
@@ -98,7 +103,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "BarrierKind": (".air_wall", "BarrierKind"),
     "DynamicAirWallTracker": (".air_wall", "DynamicAirWallTracker"),
     "DynamicBarrierSegment": (".air_wall", "DynamicBarrierSegment"),
+    "GAME_CACHE_READ_NODE": (".game_cache_map", "GAME_CACHE_READ_NODE"),
+    "GAME_CACHE_READ_OPTION": (".game_cache_map", "GAME_CACHE_READ_OPTION"),
     "IslandCoordinateMapper": (".coordinates", "IslandCoordinateMapper"),
+    "resolve_game_cache_read_enabled": (".game_cache_map", "resolve_game_cache_read_enabled"),
     "IslandElevationProvider": (".coordinates", "IslandElevationProvider"),
     "LkMotionSample": (".odometry", "LkMotionSample"),
     "MotionVerdict": (".odometry", "MotionVerdict"),
@@ -159,6 +167,8 @@ __all__ = [
     "DynamicAirWallTracker",
     "DynamicBarrierSegment",
     "ElevationProvider",
+    "GAME_CACHE_READ_NODE",
+    "GAME_CACHE_READ_OPTION",
     "GameWindowClosed",
     "GridDiffCalibrator",
     "ImageRecognitionCalibrator",
@@ -214,6 +224,7 @@ __all__ = [
     "query_player_position",
     "register_position_calibrator",
     "resolve_cold_start_phase_lock_without_atlas",
+    "resolve_game_cache_read_enabled",
     "resolve_map_checkpoint_density",
     "resolve_phase_lock_without_atlas",
     "resolve_position_calibration_mode",
