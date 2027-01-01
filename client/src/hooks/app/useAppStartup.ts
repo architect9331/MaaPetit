@@ -53,7 +53,7 @@ import {
   hasAcceptedRequiredLegal,
   hasValidTelemetryConsent,
   normalizeLegalConsent,
-} from '@/constants/legalProtocols';
+} from '@/utils/legalProtocols';
 
 import type { useStartupNotices } from './useStartupNotices';
 
@@ -167,7 +167,7 @@ export function useAppStartup(
         config.settings.legalConsent !== undefined ||
         (config.settings.setupVersion ?? 0) > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];
-      // First-run profiles have a host-selected server but no workflows yet.
+      // First-run profiles without persisted workflows, setupVersion, or legalConsent still inherit the host-selected server.
       if (!shouldImport) {
         const gameServer = parseGameServer(config.settings.gameServer) ?? serverForSource(config.settings.aggregatorSource);
         useAppStore.setState({ gameServer });
@@ -492,8 +492,9 @@ export function useAppStartup(
           storeState.setupVersion < SETUP_VERSION &&
           !storeState.onboardingCompleted &&
           currentInstances.length === 0;
+        const waitingForLegalConsent = !hasAcceptedRequiredLegal(storeState.legalConsent);
 
-        if (waitingForFirstRunWizard) {
+        if (waitingForFirstRunWizard || waitingForLegalConsent) {
           return;
         }
 

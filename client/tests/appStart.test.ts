@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAppBindings } from '@/hooks/app/useAppBindings';
 import { useAppStartup } from '@/hooks/app/useAppStartup';
-import { buildCurrentLegalConsent } from '@/constants/legalProtocols';
+import { buildCurrentLegalConsent } from '@/utils/legalProtocols';
 import { useAppStore } from '@/stores/appStore';
 import type { AppSettings, MxuConfig } from '@/types/config';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
