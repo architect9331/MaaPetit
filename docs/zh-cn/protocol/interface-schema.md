@@ -164,7 +164,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | 类型 `type` | 清单定义关键字段 | `pipeline_override` 生效方式 | MCP 调用传参示例 | `mxu-MaaPetit.json` 存储形态 |
 | --- | --- | --- | --- | --- |
 | `select` | `cases: [{name, label, description?, caution?, pipeline_override, option?}]`, `default_case: "<name>"` | 命中单个 `case.name` 后注入其 `pipeline_override`；若该 `case` 含嵌套 `option` 数组则激活子选项；选中的 `case` 有 `description` 时显示在下拉框下面，`caution: true` 时用红字，作为风险提示 | `"gold_priority"` | `{"type": "select", "caseName": "gold_priority"}` |
-| `switch` | `cases: [{name: "Yes", ...}, {name: "No", ...}]`, `default_case: "Yes" \| "No"` | 清单层面采用 `Yes` / `No` 二元 `cases` 声明各自的 `pipeline_override`；界面渲染为布尔开关 | `true` 或 `false` | `{"type": "switch", "value": true}`（运行时由客户端映射回 `"Yes"` / `"No"` 分支） |
+| `switch` | `cases: [{name: "Yes" \| "No", description?, caution?, pipeline_override, option?}]`, `default_case: "Yes" \| "No"` | 清单层面采用 `Yes` / `No` 二元 `cases` 声明各自的 `pipeline_override`；界面渲染为布尔开关；当前激活分支若含 `description` 则显示在开关下方，`caution: true` 时以红字风险提示呈现 | `true` 或 `false` | `{"type": "switch", "value": true}`（运行时由客户端映射回 `"Yes"` / `"No"` 分支） |
 | `checkbox` | `cases: [{name, label, pipeline_override}]`, `default_case: ["..."]` | 按勾选的多个 `case.name` 依次深度合并各自的 `pipeline_override`（常用于拼接 `modules` 布尔字典） | `["vip_card", "letter_box"]` | `{"type": "checkbox", "caseNames": ["vip_card", "letter_box"]}` |
 | `input` | `inputs: [{name, label?, default, input_type?, pipeline_type?, verify?, pattern_msg?}]`, `min_filled?`, `min_filled_msg?`, `pipeline_override` | 将 `pipeline_override` 中的 `"{field_name}"` 占位符替换为用户输入文本；若声明 `pipeline_type: "int"` 则转为整数（空值回退 `0`）；`verify` 校验非空值，`min_filled` 要求至少填写指定数量字段 | `{"seconds": "600"}` | `{"type": "input", "values": {"seconds": "600"}}` |
 

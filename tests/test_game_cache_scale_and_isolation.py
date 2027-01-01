@@ -427,7 +427,7 @@ def test_attach_terrain_and_navmesh_reject_tag_mismatch_and_multi_account_unknow
     )
 
     with patch("maapetit.agent.navigation.game_cache_map.resolve_active_cache_uid", return_value="200000002"):
-        assert attach_terrain_from_meta(rt_b, grid, meta_tag_only) is False
+        assert attach_terrain_from_meta(rt_b, grid, meta_tag_only, allow_game_cache=True) is False
         assert _probe_game_cache_world(rt_b, dict(meta_tag_only), game_root) == (None, None)
     assert _try_load_navmesh_graph(meta_tag_only, active_uid="200000002") is None
 
@@ -435,7 +435,7 @@ def test_attach_terrain_and_navmesh_reject_tag_mismatch_and_multi_account_unknow
     meta_with_uid = dict(meta_tag_only)
     meta_with_uid["game_cache"] = {**meta_tag_only["game_cache"], "uid": "100000001"}
     with patch("maapetit.agent.navigation.game_cache_map.resolve_active_cache_uid", return_value=""):
-        assert attach_terrain_from_meta(rt_b, grid, meta_with_uid) is False
+        assert attach_terrain_from_meta(rt_b, grid, meta_with_uid, allow_game_cache=True) is False
         assert _probe_game_cache_world(rt_b, dict(meta_with_uid), game_root) == (None, None)
     assert _try_load_navmesh_graph(meta_with_uid, active_uid="") is None
 
@@ -463,6 +463,7 @@ def test_attach_terrain_and_navmesh_reject_tag_mismatch_and_multi_account_unknow
             save_artifacts=lambda *a, **kw: "",
             result_cls=lambda succeeded=False, reason="": SimpleNamespace(succeeded=succeeded, reason=reason),
             game_cache_root=game_root,
+            allow_game_cache=True,
         )
     assert res is not None and res.succeeded is False and res.reason == "ambiguous_account_cache"
 
@@ -811,7 +812,7 @@ def test_synthetic_game_cache_pano_stays_cache_only_and_uses_cold_phase_lock(tmp
             island_id=cid,
             game_cache_root=None,
             account_uid="300000003",
-            use_game_cache=False,
+            allow_game_cache=False,
             prefer_navmesh=False,
         )
     assert hasattr(loaded, "is_cache_only") and loaded.is_cache_only is True

@@ -1136,36 +1136,29 @@ def _load_verified_island_cache(
     island_id: str,
     game_cache_root: Path | str | None,
     account_uid: str,
-    use_game_cache: bool | str | None = None,
-    allow_game_cache: bool | None = None,
-    explicit_cache_requested: bool | None = None,
+    allow_game_cache: bool = False,
+    explicit_cache_requested: bool = False,
+    explicit_cache_disabled: bool = False,
+    prefer_existing_store: bool = False,
     prefer_navmesh: bool = True,
     task_label: str = "定点寻路",
 ) -> _LoadedIslandCache | _CacheLoadFailure:
     """统一加载纯缓存或既有岛屿缓存，并强制执行多账号 UID 归属校验与隔离。"""
     cid = str(island_id or "").strip()
-    eff_cache = (
-        resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
-        if allow_game_cache is None
-        else bool(allow_game_cache)
-    )
-    explicit_on = (
-        parse_tri_bool(use_game_cache) is True
-        if explicit_cache_requested is None
-        else bool(explicit_cache_requested)
-    )
+    eff_cache = bool(allow_game_cache)
+    explicit_on = bool(explicit_cache_requested)
     active_uid = resolve_active_cache_uid(runtime, explicit_uid=account_uid)
     explicit_store_hit = bool(cid) and cid != "game_cache" and store.load_grid(cid) is not None
     cache_cid_requested = cid == "game_cache" or cid.startswith("cache_")
     if not eff_cache and (explicit_on or (not explicit_store_hit and cache_cid_requested)):
         reason_hint = (
             "本任务已关闭读取游戏本地缓存"
-            if parse_tri_bool(use_game_cache) is False
+            if explicit_cache_disabled
             else "未开启「允许读取游戏本地缓存」"
         )
         runtime.log(f"{task_label}中止：{reason_hint}，已拒绝读取本地游戏缓存（NVDB/BTID）。")
         return _CacheLoadFailure(reason="game_cache_disabled", island_id=cid or "game_cache")
-    has_existing_store_island = bool(store.list_island_ids())
+    has_existing_store_island = prefer_existing_store and bool(store.list_island_ids())
     want_cache_direct = eff_cache and (not explicit_store_hit) and (
         explicit_on
         or cache_cid_requested
@@ -1286,7 +1279,8 @@ def _resolve_target_and_map(
     account_uid: str,
     allow_game_cache: bool,
     explicit_cache_requested: bool,
-    prefer_navmesh: bool,
+    explicit_cache_disabled: bool = False,
+    prefer_navmesh: bool = True,
 ) -> _PreparedMapArtifacts | MinimapGotoResult:
     """解析目标坐标来源（像素 / 世界米制 / 网格）并复用统一多账号校验逻辑加载地图。"""
     nav_cmd = read_minimap_nav_target(runtime_base)
@@ -1313,6 +1307,7 @@ def _resolve_target_and_map(
         account_uid=account_uid,
         allow_game_cache=allow_game_cache,
         explicit_cache_requested=explicit_cache_requested,
+        explicit_cache_disabled=explicit_cache_disabled,
         prefer_navmesh=prefer_navmesh,
         task_label="定点寻路",
     )
@@ -3054,8 +3049,10 @@ def run_minimap_goto(
     clock_fn: Callable[[], float] | None = None,
 ) -> MinimapGotoResult:
     """读取小地图定点目标并执行实时闭环寻路与路线日志输出。"""
+    parsed_use_cache = parse_tri_bool(use_game_cache)
     allow_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
-    explicit_on = parse_tri_bool(use_game_cache) is True
+    explicit_on = parsed_use_cache is True
+    explicit_off = parsed_use_cache is False
     store = IslandCacheStore(cache_root)
     runtime_base = store.root.parent if store.root.name == "islands" else store.root
     prep = _resolve_target_and_map(
@@ -3071,6 +3068,7 @@ def run_minimap_goto(
         account_uid=account_uid,
         allow_game_cache=allow_cache,
         explicit_cache_requested=explicit_on,
+        explicit_cache_disabled=explicit_off,
         prefer_navmesh=prefer_navmesh,
     )
     if isinstance(prep, MinimapGotoResult):

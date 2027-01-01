@@ -438,6 +438,7 @@ def query_player_position(
     max_steps: int = 16,
     zoom_max: bool = True,
     root: Path | str | None = None,
+    allow_game_cache: bool | None = None,
     **kwargs: Any,
 ) -> PlayerPosition3D | None:
     """统一实时角色三维位置查询入口。
@@ -470,6 +471,13 @@ def query_player_position(
         if len(ids) == 1:
             eff_island = ids[0]
 
+    from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_enabled
+
+    eff_allow_cache = (
+        resolve_game_cache_read_enabled(context if context is not None else runtime, root=eff_root)
+        if allow_game_cache is None
+        else bool(allow_game_cache)
+    )
     return calibrator.calibrate(
         runtime,
         cache_root=eff_cache,
@@ -481,6 +489,7 @@ def query_player_position(
         edge_pair=edge_pair,
         max_steps=max_steps,
         zoom_max=zoom_max,
+        allow_game_cache=eff_allow_cache,
         **kwargs,
     )
 

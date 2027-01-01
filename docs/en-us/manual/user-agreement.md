@@ -37,7 +37,7 @@ In accordance with the [Permanent Non-Goals Statement](../develop/non-goals.md),
 3. Automatically discarding backpack items during fishing or similar automated inventory disposal;
 4. Disabling automatic updates or permanently locking to historical versions;
 5. Importing external images into the in-game photo album or replacing in-game image assets;
-6. Reading, modifying, injecting, or otherwise accessing game process memory, or modifying game client files (note: certain advanced navigation features offer an optional, default-off read-only local map cache setting that requires explicit user opt-in at the user's own risk);
+6. Reading, modifying, injecting, or otherwise accessing game process memory;
 7. Extracting, parsing, persisting, or reusing game account login sessions or credentials across processes.
 
 > [!NOTE]

@@ -462,6 +462,7 @@ class TestGameCacheMap(unittest.TestCase):
                     save_artifacts=lambda *_a, **_kw: "",
                     result_cls=_FlatRes,
                     game_cache_root=root,
+                    allow_game_cache=True,
                 )
             self.assertIsNotNone(flat_amb)
             assert flat_amb is not None
@@ -494,6 +495,7 @@ class TestGameCacheMap(unittest.TestCase):
                     save_artifacts=lambda *_a, **_kw: "",
                     result_cls=_FlatRes,
                     game_cache_root=root,
+                    allow_game_cache=True,
                 )
             self.assertIsNotNone(flat_ok)
             assert flat_ok is not None
@@ -912,22 +914,22 @@ def test_global_on_task_off_blocks_flat_and_deep_localization_probes(tmp_path: P
     flat_dir = tmp_path / "flat_only"
     flat_dir.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(flat_dir / "live_stitched_square.png"), pano)
-    (flat_dir / "registration.json").write_text(
+    (flat_dir / "live_registration.json").write_text(
         json.dumps({"island_id": "home_flat_saved", "planet_name": "home"}),
         encoding="utf-8",
     )
+    from maapetit.agent.navigation.flat_map import FlatMapBundle
 
-    def _boom(*_a, **_kw):
-        raise AssertionError("全局开启但任务级关闭时，不得探测 LocalLow")
+    assert FlatMapBundle.load(flat_dir).registration.get("island_id") == "home_flat_saved"
 
     class _NoopDetector:
         def detect(self, _img, meta=None):
             return SimpleNamespace(buildings=[], trees=[], meta=meta or {})
 
     with (
-        patch("maapetit.agent.navigation.game_cache_map._discover_distinct_cache_uids", side_effect=_boom),
-        patch("maapetit.agent.navigation.game_cache_map.select_cache_set", side_effect=_boom),
-        patch("maapetit.agent.navigation.game_cache_map.default_game_cache_root", side_effect=_boom),
+        patch("maapetit.agent.navigation.game_cache_map._discover_distinct_cache_uids") as mock_discover,
+        patch("maapetit.agent.navigation.game_cache_map.select_cache_set") as mock_select,
+        patch("maapetit.agent.navigation.game_cache_map.default_game_cache_root") as mock_default_root,
     ):
         # 1. map_source="flat" + allow_game_cache=False 不探测 LocalLow
         res = try_flat_map_source(
@@ -1016,6 +1018,10 @@ def test_global_on_task_off_blocks_flat_and_deep_localization_probes(tmp_path: P
                 )
             assert spy_axis.called
             assert spy_axis.call_args.kwargs.get("allow_game_cache") is False
+
+    mock_discover.assert_not_called()
+    mock_select.assert_not_called()
+    mock_default_root.assert_not_called()
 
 
 def test_island_map_init_and_update_pano_zero_touch_and_preserves_game_cache_meta(tmp_path: Path) -> None:
@@ -1204,3 +1210,185 @@ def test_interface_options_and_tasks_schema_for_game_cache_opt_in() -> None:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_parse_tri_bool_supports_int_zero_and_one() -> None:
+    """旧式 pipeline 数值 0/1 仍应被 parse_tri_bool 正确识别，不退化为继承。"""
+    from maapetit.agent.navigation.game_cache_map import parse_tri_bool
+
+    assert parse_tri_bool(0) is False
+    assert parse_tri_bool(1) is True
+    assert parse_tri_bool(2) is None
+    assert parse_tri_bool("off") is False
+    assert parse_tri_bool("on") is True
+    assert parse_tri_bool("inherit") is None
+
+
+def test_real_entry_global_on_task_off_blocks_minimap_goto_navmesh_and_island_map_init(tmp_path: Path) -> None:
+    """全局开启 + 任务级关闭时，真实 run_minimap_goto 与 run_island_map_init 均不得加载 NavMesh 或探测 LocalLow。"""
+    from maapetit.agent.action.island_map import run_island_map_init
+    from maapetit.agent.action.minimap_goto import run_minimap_goto
+    from maapetit.agent.navigation.island_cache import IslandCacheStore
+    from maapetit.agent.navigation.weighted_grid import WeightedTraversableGrid
+
+    rt_global_on = _OptInFakeRuntime(enabled=True)
+    rt_global_on.capture = lambda: np.zeros((720, 1280, 3), dtype=np.uint8)  # type: ignore[attr-defined]
+    rt_global_on.sleep = lambda _s: None  # type: ignore[attr-defined]
+    store = IslandCacheStore(tmp_path / "islands")
+    pano = np.full((128, 128, 3), 100, dtype=np.uint8)
+    grid = WeightedTraversableGrid(
+        cost=np.ones((16, 16), dtype=np.float32),
+        jump_mask=np.zeros((16, 16), dtype=np.uint8),
+        terrain_code=np.zeros((16, 16), dtype=np.uint8),
+        resolution_px=8,
+    )
+    meta = {
+        "island_id": "home_visual_real",
+        "planet_name": "home",
+        "game_cache": {"root": str(tmp_path / "locallow"), "uid": "100000001", "scene": 2, "map_id": 10000040},
+        "world_grid": {"gx_min": 0, "gz_min": 0, "width": 16, "height": 16, "meters_per_cell": 0.6},
+    }
+    store.save_pano("home_visual_real", pano)
+    store.save_grid("home_visual_real", grid)
+    store.save_meta("home_visual_real", meta)
+
+    with (
+        patch("maapetit.agent.navigation.game_cache_map._discover_distinct_cache_uids") as mock_discover,
+        patch("maapetit.agent.action.minimap_goto._try_load_navmesh_graph") as mock_navmesh,
+        patch("maapetit.agent.action.minimap_goto._locate_player_anchor", return_value=None) as mock_anchor,
+        patch("maapetit.agent.action.minimap_goto.pitch_to_top_down"),
+    ):
+        # 1. run_minimap_goto(use_game_cache="off") 走真实入口：不得加载 NavMesh，且向 _locate_player_anchor 传 allow_game_cache=False
+        res_visual = run_minimap_goto(
+            rt_global_on,
+            island_id="home_visual_real",
+            target_x=64.0,
+            target_y=64.0,
+            cache_root=tmp_path / "islands",
+            account_uid="100000001",
+            use_game_cache="off",
+            prefer_navmesh=True,
+            motion_driver=SimpleNamespace(release_all=lambda: None, adapter=None, move=lambda *_a, **_kw: None, stop=lambda: None),
+            map_session=SimpleNamespace(close=lambda *_a, **_kw: None, is_visible=lambda *_a, **_kw: False),
+        )
+        assert res_visual.succeeded is False
+        mock_navmesh.assert_not_called()
+        mock_discover.assert_not_called()
+        assert mock_anchor.called
+        assert mock_anchor.call_args.kwargs.get("allow_game_cache") is False
+
+        # 2. run_minimap_goto(island_id="game_cache", use_game_cache="off") 必须打出“本任务已关闭”日志
+        rt_global_on.logs.clear()
+        res_gc = run_minimap_goto(
+            rt_global_on,
+            island_id="game_cache",
+            target_x=64.0,
+            target_y=64.0,
+            cache_root=tmp_path / "islands",
+            use_game_cache="off",
+        )
+        assert res_gc.succeeded is False
+        assert res_gc.reason == "game_cache_disabled"
+        assert any("本任务已关闭读取游戏本地缓存" in msg for msg in rt_global_on.logs)
+
+        # 3. run_island_map_init(map_source="game_cache", use_game_cache="off") 真实入口拒绝读取 LocalLow
+        res_init = run_island_map_init(
+            rt_global_on,
+            cache_root=tmp_path / "islands",
+            map_source="game_cache",
+            use_game_cache="off",
+        )
+        assert res_init.succeeded is False
+        assert res_init.reason == "game_cache_disabled"
+        mock_discover.assert_not_called()
+
+
+def test_minimap_goto_inherit_keeps_cache_direct_when_store_has_visual_island(tmp_path: Path) -> None:
+    """全局开启 + MinimapGoto_UseGameCache=inherit + island_id='' 时，定点寻路仍应直启纯缓存（不因 store 已有视觉岛而被阻断）。"""
+    from maapetit.agent.action.minimap_goto import run_minimap_goto
+    from maapetit.agent.navigation.island_cache import IslandCacheStore
+    from maapetit.agent.navigation.weighted_grid import WeightedTraversableGrid
+
+    rt_global_on = _OptInFakeRuntime(enabled=True)
+    store = IslandCacheStore(tmp_path / "islands")
+    pano = np.full((128, 128, 3), 100, dtype=np.uint8)
+    grid = WeightedTraversableGrid(
+        cost=np.ones((16, 16), dtype=np.float32),
+        jump_mask=np.zeros((16, 16), dtype=np.uint8),
+        terrain_code=np.zeros((16, 16), dtype=np.uint8),
+        resolution_px=8,
+    )
+    store.save_pano("home_existing_a", pano)
+    store.save_grid("home_existing_a", grid)
+    store.save_meta("home_existing_a", {"island_id": "home_existing_a", "planet_name": "home"})
+
+    with patch("maapetit.agent.action.minimap_goto._build_grid_from_game_cache", return_value=None) as mock_build:
+        res = run_minimap_goto(
+            rt_global_on,
+            island_id="",
+            target_x=64.0,
+            target_y=64.0,
+            cache_root=tmp_path / "islands",
+            use_game_cache="inherit",
+        )
+    assert mock_build.called
+    assert res.succeeded is False
+    assert res.reason == "no_game_cache"
+
+
+def test_motion_calibration_and_query_player_position_propagate_global_opt_in(tmp_path: Path) -> None:
+    """CalibrateMotion 与 query_player_position 在全局开启时应把 allow_game_cache 透传给底层重定位/校准器。"""
+    from maapetit.agent.navigation.motion_calibration import run_multi_speed_calibration
+    from maapetit.agent.navigation.positioning import (
+        PositionCalibrationMode,
+        get_position_calibrator,
+        query_player_position,
+    )
+    from maapetit.agent.navigation.weighted_grid import WeightedTraversableGrid
+
+    rt_global_on = _OptInFakeRuntime(enabled=True)
+    rt_global_on.swipe = lambda *_a, **_kw: None  # type: ignore[attr-defined]
+    pano_cache = SimpleNamespace(meta={"grid_rows": 4, "grid_cols": 4})
+    grid = WeightedTraversableGrid(
+        cost=np.ones((16, 16), dtype=np.float32),
+        jump_mask=np.zeros((16, 16), dtype=np.uint8),
+        terrain_code=np.zeros((16, 16), dtype=np.uint8),
+        resolution_px=8,
+    )
+    h_rect = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    with patch("maapetit.agent.navigation.motion_calibration.reprobe_player_on_map", return_value=None) as mock_reprobe:
+        run_multi_speed_calibration(
+            rt_global_on,
+            pano_cache,  # type: ignore[arg-type]
+            grid,
+            h_rect,
+            map_session=SimpleNamespace(),  # type: ignore[arg-type]
+            motion_driver=SimpleNamespace(release_all=lambda: None),
+            allow_game_cache=True,
+        )
+    assert mock_reprobe.called
+    assert mock_reprobe.call_args.kwargs.get("allow_game_cache") is True
+
+    cal = get_position_calibrator(PositionCalibrationMode.IMAGE_RECOGNITION.value)
+    assert cal is not None
+    with patch.object(cal, "calibrate", return_value=None) as mock_cal:
+        query_player_position(
+            rt_global_on,
+            context=rt_global_on.context,
+            cache_root=tmp_path / "islands",
+            mode=PositionCalibrationMode.IMAGE_RECOGNITION.value,
+        )
+        assert mock_cal.called
+        assert mock_cal.call_args.kwargs.get("allow_game_cache") is True
+
+        mock_cal.reset_mock()
+        query_player_position(
+            rt_global_on,
+            context=rt_global_on.context,
+            cache_root=tmp_path / "islands",
+            mode=PositionCalibrationMode.IMAGE_RECOGNITION.value,
+            allow_game_cache=False,
+        )
+        assert mock_cal.called
+        assert mock_cal.call_args.kwargs.get("allow_game_cache") is False

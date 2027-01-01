@@ -223,6 +223,8 @@ def _discover_distinct_cache_uids(
 def parse_tri_bool(raw: object) -> bool | None:
     if isinstance(raw, bool):
         return raw
+    if isinstance(raw, int) and raw in (0, 1):
+        return bool(raw)
     if isinstance(raw, str):
         cleaned = raw.strip().lower()
         if not cleaned or cleaned == "inherit":

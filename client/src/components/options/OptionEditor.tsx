@@ -551,6 +551,25 @@ function InputField({
   );
 }
 
+function renderOptionCaseNote(note: string | undefined, caseName: string | undefined, caution: boolean | undefined) {
+  if (!note) return null
+  return (
+    <p
+      role="note"
+      data-option-case-note={caseName}
+      data-caution={caution ? 'yes' : undefined}
+      className={
+        caution
+          ? 'flex items-start gap-1.5 text-caption font-medium text-red-700 dark:text-error'
+          : 'text-caption text-text-muted'
+      }
+    >
+      {caution && <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+      <RichLabel text={note} />
+    </p>
+  )
+}
+
 export function OptionEditor({
   instanceId = '',
   taskId = '',
@@ -781,15 +800,7 @@ export function OptionEditor({
             />
           </div>
         </div>
-        {selectedCaseNote && (
-          <p role="note" data-option-case-note={selectedCase?.name} data-caution={selectedCase?.caution ? 'yes' : undefined}
-            className={selectedCase?.caution
-              ? 'flex items-start gap-1.5 text-caption font-medium text-red-700 dark:text-error'
-              : 'text-caption text-text-muted'}>
-            {selectedCase?.caution && <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-            <RichLabel text={selectedCaseNote} />
-          </p>
-        )}
+        {renderOptionCaseNote(selectedCaseNote, selectedCase?.name, selectedCase?.caution)}
         {/* 渲染嵌套选项（可折叠，复用任务标题的 grid 展开动画） */}
         {nestedOptionKeys.length > 0 && (
           <div
@@ -1144,15 +1155,7 @@ export function OptionEditor({
       {optionKey === 'TreeChopping_Route' && selectedCaseName === 'orchard_select' && (
         <GameLanguageNotice evidence="required" />
       )}
-      {selectedCaseNote && (
-        <p role="note" data-option-case-note={selectedCaseName} data-caution={selectedCase?.caution ? 'yes' : undefined}
-          className={selectedCase?.caution
-            ? 'flex items-start gap-1.5 text-caption font-medium text-red-700 dark:text-error'
-            : 'text-caption text-text-muted'}>
-          {selectedCase?.caution && <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-          <RichLabel text={selectedCaseNote} />
-        </p>
-      )}
+      {renderOptionCaseNote(selectedCaseNote, selectedCaseName, selectedCase?.caution)}
       {/* 渲染嵌套选项（可折叠，复用任务标题的 grid 展开动画） */}
       {nestedOptionKeys.length > 0 && (
         <div
