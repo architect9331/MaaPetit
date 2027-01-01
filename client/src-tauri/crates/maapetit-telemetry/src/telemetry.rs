@@ -49,11 +49,11 @@ static TELEMETRY_GUARD: Mutex<Option<sentry::ClientInitGuard>> = Mutex::new(None
 static TELEMETRY_CONFIG: Mutex<Option<TelemetryInitConfig>> = Mutex::new(None);
 static LIFECYCLE: LazyLock<Lifecycle> = LazyLock::new(Lifecycle::new);
 /// 错误与运行诊断开关（崩溃、任务 Span、失败事件与截图）。
-static DIAGNOSTICS_ENABLED: AtomicBool = AtomicBool::new(true);
+static DIAGNOSTICS_ENABLED: AtomicBool = AtomicBool::new(false);
 /// 每次用户切换错误诊断开关时递增，用于在途外部截图上传立即取消。
 static DIAGNOSTICS_CONSENT_EPOCH: AtomicU64 = AtomicU64::new(0);
 /// 路线与坐标调优遥测开关（航点偏移、脱困与采集交互统计）。
-static ROUTE_TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(true);
+static ROUTE_TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);
 /// 匿名机器 ID（计算一次后复用，同时作为 Sentry user.id）。
 static MACHINE_ID: OnceLock<String> = OnceLock::new();
 /// 最新完整性校验结果（status, reason），用于给遥测事件与日志打标签。
@@ -406,14 +406,11 @@ fn build_startup_config(app_config: &AppConfigState) -> Option<TelemetryInitConf
     let app_name = app_config.loaded_project_name().unwrap_or_default().to_string();
     let app_version = project_interface.version.unwrap_or("0.0.0").to_string();
 
-    // 用户开关缺省视为开启，与前端 `helpImproveSoftware ?? true` 一致
+    // 默认关闭；仅在存在有效协议确认记录且用户显式开启时启用
     let (enabled, route_telemetry_enabled, channel) = {
         let config = app_config.snapshot().value;
         let settings = config.get("settings");
-        let enabled = settings
-            .and_then(|s| s.get("helpImproveSoftware"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
+        let enabled = settings.is_some_and(maapetit_config::diagnostics_telemetry_enabled);
         let route_telemetry_enabled = false;
         let channel = settings
             .and_then(|s| s.get("mirrorChyan"))
@@ -511,6 +508,18 @@ pub async fn telemetry_init(config: TelemetryInitConfig) {
     if let Some(sequence) = publish_config(config) {
         reconcile_in_background(sequence).await;
     }
+}
+
+/// 从最新持久化设置同步遥测运行状态（用于 WebUI 保存与配置导入后立即生效）。
+pub async fn sync_from_settings(app_config: &AppConfigState) {
+    let enabled = {
+        let snapshot = app_config.snapshot();
+        snapshot
+            .value
+            .get("settings")
+            .is_some_and(maapetit_config::diagnostics_telemetry_enabled)
+    };
+    telemetry_set_enabled(enabled, Some(false)).await;
 }
 
 /// 运行时切换遥测子开关的核心实现（不依赖 Tauri）。
