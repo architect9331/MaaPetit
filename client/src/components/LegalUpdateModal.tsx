@@ -1,32 +1,45 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useAppStore } from '@/stores/appStore';
+import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
 import { DialogFrame } from '@/components/ui/DialogFrame';
+import { getPendingLegalUpdates } from '@/utils/legalProtocols';
 import { isTauri } from '@/utils/paths';
 import {
   DEFAULT_TELEMETRY_CHOICES,
-  LegalConsentPanel,
   commitLegalConsentAndSync,
   exitApplicationOnLegalReject,
-  useIsTelemetryBlocked,
   type TelemetryChoices,
-} from './LegalConsentPanel';
+} from '@/flows/legalConsentFlow';
+import { LegalConsentPanel } from './LegalConsentPanel';
 
 export function LegalUpdateModal() {
   const { t } = useTranslation();
   const language = useAppStore((state) => state.language);
   const legalConsent = useAppStore((state) => state.legalConsent);
-  const telemetryBlocked = useIsTelemetryBlocked();
+  const telemetryBlocked = useAppStore((state) => isTelemetryBlockedByBuild(state.projectInterface));
+  const pending = useMemo(() => getPendingLegalUpdates(legalConsent), [legalConsent]);
 
   const [acceptedAgreements, setAcceptedAgreements] = useState(false);
   const [readPrivacyPolicy, setReadPrivacyPolicy] = useState(false);
-  const [telemetryChoices, setTelemetryChoices] = useState<TelemetryChoices>(
-    DEFAULT_TELEMETRY_CHOICES,
-  );
+  const [telemetryChoices, setTelemetryChoices] = useState<TelemetryChoices>(() => {
+    if (pending.needsTelemetryReconfirm) {
+      return DEFAULT_TELEMETRY_CHOICES;
+    }
+    const state = useAppStore.getState();
+    return {
+      diagnostics: state.helpImproveSoftware,
+      usageTelemetry: state.helpImproveUsageTelemetry,
+      coastalSamples: state.helpImproveCoastalSamples,
+    };
+  });
   const [submitting, setSubmitting] = useState(false);
 
-  const canConfirm = acceptedAgreements && readPrivacyPolicy && !submitting;
+  const canConfirm =
+    (!pending.needsAgreementConsent || acceptedAgreements) &&
+    (!pending.needsPrivacyReadConfirm || readPrivacyPolicy) &&
+    !submitting;
 
   const handleConfirm = useCallback(async () => {
     if (!canConfirm) return;
@@ -34,12 +47,12 @@ export function LegalUpdateModal() {
     try {
       const saved = await commitLegalConsentAndSync(telemetryChoices);
       if (!saved) {
-        toast.error(t('common.saveFailed'));
+        toast.error(t('common.deviceSaveFailed'));
       }
     } finally {
       setSubmitting(false);
     }
-  }, [canConfirm, telemetryChoices]);
+  }, [canConfirm, t, telemetryChoices]);
 
   const handleReject = useCallback(async () => {
     if (isTauri()) {
@@ -86,8 +99,11 @@ export function LegalUpdateModal() {
       <LegalConsentPanel
         mode="update"
         currentConsent={legalConsent}
+        pendingUpdates={pending}
         language={language}
         telemetryBlocked={telemetryBlocked}
+        needsAgreementConsent={pending.needsAgreementConsent}
+        needsPrivacyReadConfirm={pending.needsPrivacyReadConfirm}
         acceptedAgreements={acceptedAgreements}
         onAcceptedAgreementsChange={setAcceptedAgreements}
         readPrivacyPolicy={readPrivacyPolicy}

@@ -3,13 +3,15 @@ import { useSettingMatch } from '@/features/settings/settingFilter';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, FileText, ShieldAlert, ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
-import { LEGAL_PROTOCOLS, hasAcceptedRequiredLegal } from '@/constants/legalProtocols';
-import { buildDocsUrl } from '@/utils/docsLinks';
-import { loggers } from '@/utils/logger';
+import {
+  LEGAL_PROTOCOLS,
+  hasAcceptedRequiredLegal,
+  type LegalDocsPagePath,
+} from '@/utils/legalProtocols';
+import { buildDocsUrl, openDocsPage } from '@/utils/docsLinks';
 import { isTauri, isWindowsOS } from '@/utils/paths';
 import { SwitchButton } from '@/components/ui/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
@@ -67,15 +69,13 @@ export function PrivacySection() {
   const userAgreementUrl = buildDocsUrl(LEGAL_PROTOCOLS.userAgreement.docsPath, language);
   const riskDisclaimerUrl = buildDocsUrl(LEGAL_PROTOCOLS.riskDisclaimer.docsPath, language);
 
-  const handleOpenExternal = useCallback(
-    (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+  const handleOpenDocs = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>, docsPath: LegalDocsPagePath) => {
       if (!isTauri()) return;
       e.preventDefault();
-      openUrl(url).catch((err) => {
-        loggers.ui.error('打开隐私政策与法律协议链接失败:', err);
-      });
+      void openDocsPage(docsPath, language);
     },
-    [],
+    [language],
   );
 
   const formattedConfirmedAt = (() => {
@@ -143,7 +143,7 @@ export function PrivacySection() {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="privacy-policy-docs-link"
-              onClick={(e) => handleOpenExternal(e, privacyPolicyUrl)}
+              onClick={(e) => handleOpenDocs(e, LEGAL_PROTOCOLS.privacyPolicy.docsPath)}
               className="mp-btn mp-btn-sm mp-btn-primary inline-flex items-center gap-1.5"
             >
               <span>{t('legal.docs.privacyPolicy')}</span>
@@ -157,7 +157,7 @@ export function PrivacySection() {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="user-agreement-docs-link"
-              onClick={(e) => handleOpenExternal(e, userAgreementUrl)}
+              onClick={(e) => handleOpenDocs(e, LEGAL_PROTOCOLS.userAgreement.docsPath)}
               className="mp-btn mp-btn-sm inline-flex items-center gap-1.5"
             >
               <span>{t('legal.docs.userAgreement')}</span>
@@ -168,7 +168,7 @@ export function PrivacySection() {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="risk-disclaimer-docs-link"
-              onClick={(e) => handleOpenExternal(e, riskDisclaimerUrl)}
+              onClick={(e) => handleOpenDocs(e, LEGAL_PROTOCOLS.riskDisclaimer.docsPath)}
               className="mp-btn mp-btn-sm inline-flex items-center gap-1.5"
             >
               <span>{t('legal.docs.riskDisclaimer')}</span>

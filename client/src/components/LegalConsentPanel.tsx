@@ -1,79 +1,27 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, FileText, ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
-import { openUrl } from '@tauri-apps/plugin-opener';
-import { exit } from '@tauri-apps/plugin-process';
-import { useAppStore, flushSaveConfigAsync } from '@/stores/appStore';
-import { isTelemetryBlockedByBuild, setTelemetryEnabled } from '@/stores/telemetrySwitch';
-import { initializeExploration } from '@/services/explorationService';
 import {
   LEGAL_PROTOCOL_LIST,
+  LEGAL_PROTOCOLS,
   getPendingLegalUpdates,
-} from '@/constants/legalProtocols';
+  type LegalDocsPagePath,
+  type PendingLegalUpdates,
+} from '@/utils/legalProtocols';
+import type { TelemetryChoices } from '@/flows/legalConsentFlow';
 import type { LegalConsentRecord } from '@/types/config';
-import { buildDocsUrl } from '@/utils/docsLinks';
-import { flushFileLogs, loggers } from '@/utils/logger';
+import { buildDocsUrl, openDocsPage } from '@/utils/docsLinks';
 import { isTauri } from '@/utils/paths';
-
-export interface TelemetryChoices {
-  diagnostics: boolean;
-  usageTelemetry: boolean;
-  coastalSamples: boolean;
-}
-
-export const DEFAULT_TELEMETRY_CHOICES: TelemetryChoices = {
-  diagnostics: false,
-  usageTelemetry: false,
-  coastalSamples: false,
-};
-
-/**
- * 持久化当前版本的法律协议确认结果，并在写入配置完成后同步 Rust 遥测与探索后台服务。
- * 必须先等待 flushSaveConfigAsync 完成，避免 Rust 侧 telemetry_set_enabled 读取到旧的未确认状态。
- */
-export async function commitLegalConsentAndSync(choices: TelemetryChoices): Promise<boolean> {
-  const store = useAppStore.getState();
-  const prev = {
-    legalConsent: store.legalConsent,
-    helpImproveSoftware: store.helpImproveSoftware,
-    helpImproveUsageTelemetry: store.helpImproveUsageTelemetry,
-    helpImproveCoastalSamples: store.helpImproveCoastalSamples,
-  };
-  store.confirmLegalConsent(choices);
-  if (isTauri()) {
-    try {
-      await flushSaveConfigAsync();
-    } catch (err) {
-      loggers.ui.warn('持久化法律协议确认状态失败:', err);
-      useAppStore.setState(prev);
-      return false;
-    }
-    const after = useAppStore.getState();
-    setTelemetryEnabled(after.helpImproveSoftware, false, { immediate: true });
-    if (after.explorationEnabled) {
-      initializeExploration(true);
-    }
-  }
-  return true;
-}
-
-/** 拒绝必选协议时，在桌面端刷盘日志并退出程序。 */
-export async function exitApplicationOnLegalReject(): Promise<void> {
-  if (!isTauri()) return;
-  try {
-    await flushFileLogs(1500);
-  } catch {
-    // 忽略退出前日志刷盘失败
-  }
-  await exit(0);
-}
 
 interface LegalConsentPanelProps {
   mode: 'initial' | 'update';
   currentConsent?: LegalConsentRecord;
+  pendingUpdates?: PendingLegalUpdates;
   language: string;
   telemetryBlocked: boolean;
+  needsAgreementConsent?: boolean;
+  needsPrivacyReadConfirm?: boolean;
   acceptedAgreements: boolean;
   onAcceptedAgreementsChange: (checked: boolean) => void;
   readPrivacyPolicy: boolean;
@@ -85,8 +33,11 @@ interface LegalConsentPanelProps {
 export function LegalConsentPanel({
   mode,
   currentConsent,
+  pendingUpdates,
   language,
   telemetryBlocked,
+  needsAgreementConsent = true,
+  needsPrivacyReadConfirm = true,
   acceptedAgreements,
   onAcceptedAgreementsChange,
   readPrivacyPolicy,
@@ -95,17 +46,21 @@ export function LegalConsentPanel({
   onTelemetryChoicesChange,
 }: LegalConsentPanelProps) {
   const { t } = useTranslation();
-  const pendingReleases = mode === 'update' ? getPendingLegalUpdates(currentConsent).releases : [];
+  const pending = useMemo(
+    () => (mode === 'update' ? (pendingUpdates ?? getPendingLegalUpdates(currentConsent)) : null),
+    [mode, pendingUpdates, currentConsent],
+  );
+  const pendingReleases = pending?.releases ?? [];
+  const fallbackChangedDocs =
+    mode === 'update' && pendingReleases.length === 0 ? (pending?.changedDocs ?? []) : [];
 
   const handleOpenDoc = useCallback(
-    (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    (e: React.MouseEvent<HTMLAnchorElement>, docsPath: LegalDocsPagePath) => {
       if (!isTauri()) return;
       e.preventDefault();
-      openUrl(url).catch((err) => {
-        loggers.ui.error('打开法律协议链接失败:', err);
-      });
+      void openDocsPage(docsPath, language);
     },
-    [],
+    [language],
   );
 
   const toggleTelemetry = (key: keyof TelemetryChoices, checked: boolean) => {
@@ -114,8 +69,8 @@ export function LegalConsentPanel({
 
   return (
     <div className="flex flex-col gap-3">
-      {/* 协议更新摘要（仅更新确认模式展示） */}
-      {mode === 'update' && pendingReleases.length > 0 && (
+      {/* 协议更新摘要（仅更新确认模式展示；若无对应更新摘要则按变更文档列表兜底） */}
+      {mode === 'update' && (pendingReleases.length > 0 || fallbackChangedDocs.length > 0) && (
         <div
           data-testid="legal-update-summary"
           className="rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 flex flex-col gap-1.5"
@@ -125,12 +80,24 @@ export function LegalConsentPanel({
             <span>{t('legal.changeSummaryTitle')}</span>
           </div>
           <ul className="list-disc pl-4 space-y-1 text-xs text-text-secondary leading-relaxed">
-            {pendingReleases.map((item) => (
-              <li key={`${item.docId}-${item.version}-${item.revisedAt}`}>
-                <span className="font-mono text-text-muted mr-1.5">[{item.revisedAt}]</span>
-                <span>{t(item.summaryKey)}</span>
-              </li>
-            ))}
+            {pendingReleases.length > 0
+              ? pendingReleases.map((item) => (
+                  <li key={`${item.docId}-${item.version}-${item.revisedAt}`}>
+                    <span className="font-mono text-text-muted mr-1.5">[{item.revisedAt}]</span>
+                    <span>{t(item.summaryKey)}</span>
+                  </li>
+                ))
+              : fallbackChangedDocs.map((docId) => {
+                  const spec = LEGAL_PROTOCOLS[docId];
+                  return (
+                    <li key={`${spec.id}-${spec.version}-${spec.revisedAt}`}>
+                      <span className="font-mono text-text-muted mr-1.5">[{spec.revisedAt}]</span>
+                      <span>
+                        {t(spec.titleKey)} v{spec.version}
+                      </span>
+                    </li>
+                  );
+                })}
           </ul>
         </div>
       )}
@@ -151,7 +118,7 @@ export function LegalConsentPanel({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid={`legal-doc-link-${spec.id}`}
-                onClick={(e) => handleOpenDoc(e, url)}
+                onClick={(e) => handleOpenDoc(e, spec.docsPath)}
                 className="mp-btn mp-btn-sm inline-flex items-center gap-1.5"
               >
                 <span>{t(spec.titleKey)}</span>
@@ -166,31 +133,37 @@ export function LegalConsentPanel({
       </div>
 
       {/* 必选确认项 */}
-      <div className="rounded-lg border border-border bg-bg-primary px-3.5 py-3 flex flex-col gap-2.5">
-        <div className="text-xs font-semibold text-text-primary">
-          {t('legal.requiredSectionTitle')}
+      {(needsAgreementConsent || needsPrivacyReadConfirm) && (
+        <div className="rounded-lg border border-border bg-bg-primary px-3.5 py-3 flex flex-col gap-2.5">
+          <div className="text-xs font-semibold text-text-primary">
+            {t('legal.requiredSectionTitle')}
+          </div>
+          {needsAgreementConsent && (
+            <label className="flex items-start gap-2.5 cursor-pointer text-xs text-text-primary select-none leading-relaxed">
+              <input
+                type="checkbox"
+                data-testid="legal-checkbox-agreements"
+                checked={acceptedAgreements}
+                onChange={(e) => onAcceptedAgreementsChange(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded cursor-pointer shrink-0"
+              />
+              <span>{t('legal.acceptAgreementsLabel')}</span>
+            </label>
+          )}
+          {needsPrivacyReadConfirm && (
+            <label className="flex items-start gap-2.5 cursor-pointer text-xs text-text-primary select-none leading-relaxed">
+              <input
+                type="checkbox"
+                data-testid="legal-checkbox-privacy"
+                checked={readPrivacyPolicy}
+                onChange={(e) => onReadPrivacyPolicyChange(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded cursor-pointer shrink-0"
+              />
+              <span>{t('legal.readPrivacyPolicyLabel')}</span>
+            </label>
+          )}
         </div>
-        <label className="flex items-start gap-2.5 cursor-pointer text-xs text-text-primary select-none leading-relaxed">
-          <input
-            type="checkbox"
-            data-testid="legal-checkbox-agreements"
-            checked={acceptedAgreements}
-            onChange={(e) => onAcceptedAgreementsChange(e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded cursor-pointer shrink-0"
-          />
-          <span>{t('legal.acceptAgreementsLabel')}</span>
-        </label>
-        <label className="flex items-start gap-2.5 cursor-pointer text-xs text-text-primary select-none leading-relaxed">
-          <input
-            type="checkbox"
-            data-testid="legal-checkbox-privacy"
-            checked={readPrivacyPolicy}
-            onChange={(e) => onReadPrivacyPolicyChange(e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded cursor-pointer shrink-0"
-          />
-          <span>{t('legal.readPrivacyPolicyLabel')}</span>
-        </label>
-      </div>
+      )}
 
       {/* 可选数据收集项（严格默认关闭，独立勾选） */}
       <div className="rounded-lg border border-border bg-bg-primary px-3.5 py-3 flex flex-col gap-2">
@@ -279,9 +252,4 @@ export function LegalConsentPanel({
       </div>
     </div>
   );
-}
-
-export function useIsTelemetryBlocked(): boolean {
-  const projectInterface = useAppStore((state) => state.projectInterface);
-  return isTelemetryBlockedByBuild(projectInterface);
 }

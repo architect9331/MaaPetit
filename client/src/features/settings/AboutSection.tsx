@@ -14,8 +14,8 @@ import { ManualWelcomeDialog } from '@/components/WelcomeDialog';
 import { getInterfaceLangKey } from '@/i18n';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
-import { buildDocsUrl } from '@/utils/docsLinks';
-import { LEGAL_PROTOCOLS } from '@/constants/legalProtocols';
+import { buildDocsUrl, openDocsPage, type DocsPagePath } from '@/utils/docsLinks';
+import { LEGAL_PROTOCOLS } from '@/utils/legalProtocols';
 import {
   resolveContent,
   loadIconAsDataUrl,
@@ -113,6 +113,15 @@ export function AboutSection() {
     [],
   );
 
+  const handleOpenDocsLink = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>, docsPath: DocsPagePath) => {
+      if (!isTauri()) return;
+      e.preventDefault();
+      void openDocsPage(docsPath, language);
+    },
+    [language],
+  );
+
   // 渲染 Markdown 内容
   const renderMarkdown = (content: string) => {
     if (!content) return null;
@@ -179,7 +188,7 @@ export function AboutSection() {
               rel="noopener noreferrer"
               data-testid="open-docs-from-about"
               data-mp-tooltip={t('docs.openCenterHint', '在浏览器中打开在线文档中心')}
-              onClick={(event) => handleOpenExternalLink(event, docsCenterUrl)}
+              onClick={(event) => handleOpenDocsLink(event, '')}
               className="mp-btn mp-btn-sm"
             >
               <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
@@ -191,7 +200,7 @@ export function AboutSection() {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="open-privacy-policy-from-about"
-              onClick={(event) => handleOpenExternalLink(event, privacyPolicyUrl)}
+              onClick={(event) => handleOpenDocsLink(event, LEGAL_PROTOCOLS.privacyPolicy.docsPath)}
               className="mp-btn mp-btn-sm"
             >
               <span>{t('legal.docs.privacyPolicy')}</span>
@@ -202,7 +211,7 @@ export function AboutSection() {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="open-user-agreement-from-about"
-              onClick={(event) => handleOpenExternalLink(event, userAgreementUrl)}
+              onClick={(event) => handleOpenDocsLink(event, LEGAL_PROTOCOLS.userAgreement.docsPath)}
               className="mp-btn mp-btn-sm"
             >
               <span>{t('legal.docs.userAgreement')}</span>
@@ -213,7 +222,7 @@ export function AboutSection() {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="open-risk-disclaimer-from-about"
-              onClick={(event) => handleOpenExternalLink(event, riskDisclaimerUrl)}
+              onClick={(event) => handleOpenDocsLink(event, LEGAL_PROTOCOLS.riskDisclaimer.docsPath)}
               className="mp-btn mp-btn-sm"
             >
               <span>{t('legal.docs.riskDisclaimer')}</span>

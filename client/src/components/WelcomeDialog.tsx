@@ -33,7 +33,6 @@ interface ManualWelcomeDialogProps {
   onClose: () => void;
 }
 
-// Hash helper shared via @/utils/welcomeHash so FirstRunSetup and AutoWelcomeDialog agree.
 
 /**
  * 解析当前语言下的 welcome 内容。
