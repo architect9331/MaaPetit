@@ -79,18 +79,21 @@ def main() -> None:
         _serve(sys.argv[-1], prepared)
 
 
-def _serve(socket_id: str, prepared: OCRWorker | None) -> None:
-    from maa.agent.agent_server import AgentServer
-    from maa.tasker import Tasker
-
+def register_actions(prepared: OCRWorker | None) -> None:
     import maapetit.agent.action.daily_config
     from maapetit.agent.action.glenn_food import register
-    from maapetit.agent.log_rotation import configure_agent_log_rotation
 
     register(prepared)
     if prepared is None:
         _register_other_actions()
 
+
+def _serve(socket_id: str, prepared: OCRWorker | None) -> None:
+    from maa.agent.agent_server import AgentServer
+    from maa.tasker import Tasker
+    from maapetit.agent.log_rotation import configure_agent_log_rotation
+
+    register_actions(prepared)
     agent_log_dir = data_dir / "debug" / "agent"
     agent_log_dir.mkdir(parents=True, exist_ok=True)
     Tasker.set_log_dir(str(agent_log_dir))
