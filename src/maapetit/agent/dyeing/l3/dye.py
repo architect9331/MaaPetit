@@ -2,24 +2,26 @@
 
 One dyeing round, on the dye screen:
 
-1. pick a colour block other than the one outlined in gold now (the colours simply rotate 0..7, so every
-   round really changes the colour);
+1. pick a colour block other than the one outlined in gold now, among the blocks the furniture has
+   (the colours simply rotate 0..7, so every round really changes the colour);
 2. click 确认; the 是否应用当前染色方案？ card comes up;
 3. click 应用; through the cutscene, press the skip key whenever the [Esc] 跳过 badge shows, until the
    all-gold success page with 收下 shows;
 4. click 收下; the backpack comes back (or the dye screen again, depending on the game), and the next
-   round picks the same furniture again: the top-left card of the grid, unless a lit 染色 button is
-   already there.
+   round picks the same furniture again: the grid cell that carried the bright ring when the task
+   started. What the task never does is click other cards by guess: a backpack without a chosen
+   furniture and a lit 染色 button is reported before anything is clicked.
 
-The task starts on the backpack with a furniture chosen (below it a lit 染色 button), or already on the
-dye screen. What the game shows decides the next step every time; nothing is assumed to have happened
-because a click was sent. When something cannot be confirmed the macro fails with what it saw.
+The task starts on the backpack with a furniture chosen (its cell ringed and a lit 染色 button below
+it), or already on the dye screen. What the game shows decides the next step every time; nothing is
+assumed to have happened because a click was sent. When something cannot be confirmed the macro fails
+with what it saw, and ``diagnose`` keeps that picture.
 """
 
 from __future__ import annotations
 
-from maapetit.agent.dyeing.l2.dye import DyeVision, Screen
-from maapetit.agent.dyeing.vision import BLOCK_COUNT, top_row
+from maapetit.agent.dyeing.l2.dye import Card, DyeVision, Screen, Target
+from maapetit.agent.dyeing.vision import BLOCK_COUNT
 from maapetit.agent.layers.l2 import Observation
 from maapetit.agent.layers.l2.closed_loop import DetectionFailed
 from maapetit.agent.layers.l3.failure import MacroFailed
@@ -33,7 +35,6 @@ WAIT_LEAVE = 8.0  # click 收下 -> backpack (or dye screen) again
 REAPPLY_AFTER = 1.6  # the confirmation card still there this long after 应用 was clicked: click it again
 SKIP_EVERY = 0.8  # at most one skip press this often
 MAX_CLICKS = 3  # tries at one click before giving up
-CARDS_TRIED = 4  # furniture cards of the top row tried in turn for a lit 染色 button
 
 
 def _describe(screen: Screen) -> str:
@@ -48,23 +49,30 @@ def _describe(screen: Screen) -> str:
     }[screen.kind]
 
 
+def _cell(card: Card | None) -> tuple[int, int] | None:
+    return None if card is None else (card.row, card.column)
+
+
 class DyeMacros:
     """L3 for furniture dyeing: one round on the dye screen, and getting back to it after 收下."""
 
     def __init__(self, vision: DyeVision):
         self._vision, self.task = vision, vision.task
         self._next_block = 0  # the colour block to try next
-        self._card = 0  # which card of the top row was chosen last time
+        self._furniture: tuple[int, int] | None = None  # row and column of the furniture chosen at the start
+        self._last: Observation | None = None  # the last picture looked at, kept for a failure diagnostic
         self.done = 0  # dyeing rounds seen through to 收下
 
     # ── looking and clicking ────────────────────────────────────────────
     def _look(self) -> tuple[Observation, Screen]:
         observation = self._vision.observe()
+        self._last = observation
         return observation, self._vision.screen(observation)
 
-    def _click(self, observation: Observation, place: tuple[float, float], what: str, *, delay: float = 0.45) -> None:
+    def _click(self, observation: Observation, target: Target, what: str, *, delay: float = 0.45) -> bool:
+        """Click ``target``; False when it was gone from the fresh picture, so the caller looks again."""
         try:
-            self._vision.click(observation, place, action=f"点击「{what}」", delay=delay)
+            return self._vision.click(observation, target, action=f"点击「{what}」", delay=delay)
         except DetectionFailed as error:
             raise MacroFailed(str(error)) from error
 
@@ -100,44 +108,46 @@ class DyeMacros:
 
         return self._wait_for("染色界面", timeout, settled)
 
+    def diagnose(self, reason: str) -> None:
+        """Keep the last picture seen with why the run stopped (UID-masked by L1)."""
+        if self._last is not None:
+            self._vision.diagnostic(reason, self._last, {"done": self.done, "furniture": self._furniture})
+
     # ── the backpack ────────────────────────────────────────────────────
-    def _pick_card(self, observation: Observation, card: tuple[int, int]) -> tuple[Observation, Screen] | None:
-        """Click a furniture card and wait for the lit 染色 button; None when it does not come up."""
-        self._click(observation, card, "家具", delay=0.5)
+    def _pick_card(self, observation: Observation, card: Card) -> tuple[Observation, Screen] | None:
+        """Click the chosen furniture's card and wait for its ring and lit 染色 button; None when they do not come up."""
+        if not self._click(observation, Target("card", place=card.centre), "家具", delay=0.5):
+            return None
         end = self.task.now() + WAIT_DETAIL
         while True:
             observation, screen = self._look()
-            if screen.kind == "backpack" and screen.dye_button is not None:
+            if screen.kind == "backpack" and screen.dye_button is not None and _cell(screen.chosen) == _cell(card):
                 return observation, screen
             if screen.kind != "backpack" or self.task.now() >= end:
                 return None
             self.task.wait(LOOK_PAUSE)
 
-    def _ensure_selected(self, observation: Observation, screen: Screen) -> tuple[Observation, Screen]:
-        """On the backpack, make sure a furniture with a lit 染色 button is chosen."""
-        if screen.dye_button is not None:
+    def _select_recorded(self, observation: Observation, screen: Screen) -> tuple[Observation, Screen]:
+        """On the backpack, make sure the furniture chosen when the task started is the one selected."""
+        if self._furniture is None:
+            raise MacroFailed("没有记住开始时选中的是哪件家具。请先在背包里选中家具，再重新开始任务。")
+        row, column = self._furniture
+        target = next((card for card in screen.cards if (card.row, card.column) == (row, column)), None)
+        if target is None:
+            raise MacroFailed("回到背包后没有看到开始时选中的那件家具（列表位置可能变了）。请保持家具列表在开始时的位置后再试。")
+        if screen.dye_button is not None and _cell(screen.chosen) == (row, column):
             return observation, screen
-        cards = top_row(screen.cards)[:CARDS_TRIED]
-        if not cards:
-            raise MacroFailed("背包里没有看到家具卡片。请打开家具背包的「全部」页签后再试。")
-        for step in range(len(cards)):
-            card = cards[(self._card + step) % len(cards)]
-            picked = self._pick_card(observation, card)
-            if picked is not None:
-                self._card = (self._card + step) % len(cards)
-                return picked
-            observation, screen = self._look()
-            if screen.kind == "backpack" and screen.cards:
-                cards_now = top_row(screen.cards)[:CARDS_TRIED]
-                if cards_now:
-                    cards = cards_now
-        raise MacroFailed("点了家具卡片，但下面没有出现亮起的「染色」按钮。请确认选中的家具可以染色（背包已打开「全部」，游戏为简体中文）。")
+        picked = self._pick_card(observation, target)
+        if picked is not None:
+            return picked
+        raise MacroFailed("点了开始时选中的家具卡片，但下面没有出现亮起的「染色」按钮。请确认选中的家具可以染色后再试。")
 
     def _enter_dye(self, observation: Observation, screen: Screen) -> tuple[Observation, Screen]:
         """Click the lit 染色 button of the backpack detail card and wait for the dye screen."""
         if screen.dye_button is None:
             raise MacroFailed("没有看到亮起的「染色」按钮。请先在背包里选中一件家具后再试。")
-        self._click(observation, screen.dye_button.center, "染色", delay=0.5)
+        if not self._click(observation, Target("dye_button"), "染色", delay=0.5):
+            raise MacroFailed("点「染色」时按钮消失了，请重新选中家具后再试。")
         try:
             return self._wait_dye_screen(WAIT_DYE)
         except MacroFailed as error:
@@ -147,24 +157,38 @@ class DyeMacros:
     def start(self) -> None:
         """From the starting point (backpack with a furniture chosen, or the dye screen) to a settled dye screen."""
         observation, screen = self._look()
-        if screen.kind in ("backpack", "unknown"):
+        if screen.kind == "unknown":
             end = self.task.now() + WAIT_DETAIL
             while screen.kind == "unknown" and self.task.now() < end:
                 self.task.wait(LOOK_PAUSE)
                 observation, screen = self._look()
         if screen.kind == "backpack":
-            observation, screen = self._ensure_selected(observation, screen)
-            self._enter_dye(observation, screen)
-        elif screen.kind == "dye":
+            end = self.task.now() + WAIT_DETAIL
+            while screen.dye_button is not None and screen.chosen is None and screen.kind == "backpack" and self.task.now() < end:
+                self.task.wait(LOOK_PAUSE)
+                observation, screen = self._look()
+            if screen.kind != "backpack" and screen.kind != "dye":
+                raise MacroFailed(f"开始前背包界面变了：{_describe(screen)}。请回到家具背包后再试。")
+            if screen.kind == "backpack":
+                if screen.dye_button is None:
+                    raise MacroFailed("背包里还没有选中可染色的家具：请先在背包家具页签点选一件家具，看到下方亮起「染色」按钮后再开始。")
+                if screen.chosen is None:
+                    raise MacroFailed("没有看清背包里当前选中的是哪件家具（选中格应有亮圈）。请把鼠标移开选中格后再试。")
+                self._furniture = (screen.chosen.row, screen.chosen.column)
+                self._enter_dye(observation, screen)
+                return
+        if screen.kind == "dye":
             self._wait_dye_screen(WAIT_DYE)
-        else:
-            raise MacroFailed("没有看到家具背包的染色入口或染色界面。请先打开背包的家具页签，选中一件家具（下方有亮起的「染色」按钮）后再开始。")
+            return
+        raise MacroFailed("没有看到家具背包的染色入口或染色界面。请先打开背包的家具页签，选中一件家具（下方有亮起的「染色」按钮）后再开始。")
 
-    def _next_colour(self, current: int | None) -> int:
-        target = self._next_block % BLOCK_COUNT
-        if target == current:
-            target = (target + 1) % BLOCK_COUNT
-        return target
+    def _next_colour(self, current: int | None, blocks: tuple[int, ...]) -> int:
+        """The next colour block to click among those the furniture has, never the one chosen now."""
+        choices = blocks or tuple(range(BLOCK_COUNT))
+        course = tuple(block for block in choices if block != current) or choices
+        if len(choices) == 1 and choices[0] == current:
+            raise MacroFailed("染色界面只有一个可用的颜色块，没法换成别的颜色。请换一件家具后再试。")
+        return min(course, key=lambda block: (block - self._next_block) % BLOCK_COUNT)
 
     def _choose_colour(self, observation: Observation, screen: Screen) -> tuple[Observation, Screen]:
         """Pick a block other than the one outlined in gold now, and see it outlined."""
@@ -174,8 +198,10 @@ class DyeMacros:
             panel = screen.panel
             if panel is None:
                 continue
-            target = self._next_colour(screen.selected)
-            self._click(observation, panel.block(target), "颜色", delay=0.35)
+            target = self._next_colour(screen.selected, screen.blocks)
+            if not self._click(observation, Target("block", index=target), "颜色", delay=0.35):
+                observation, screen = self._look()
+                continue
             observation, screen = self._look()
             if screen.kind == "dye" and screen.selected == target:
                 self._next_block = (target + 1) % BLOCK_COUNT
@@ -194,8 +220,12 @@ class DyeMacros:
         """Click 确认 and wait for the confirmation card; a toast instead of the card (coins ran out) stops at once."""
         for _ in range(MAX_CLICKS):
             if screen.kind != "dye" or screen.confirm is None:
-                raise MacroFailed(f"染色界面下方没有看到「确认」按钮：{_describe(screen)}。")
-            self._click(observation, screen.confirm.center, "确认", delay=0.4)
+                observation, screen = self._look()
+                if screen.kind != "dye" or screen.confirm is None:
+                    raise MacroFailed(f"染色界面下方没有看到「确认」按钮：{_describe(screen)}。")
+            if not self._click(observation, Target("confirm"), "确认", delay=0.4):
+                observation, screen = self._look()
+                continue
             end = self.task.now() + WAIT_MODAL
             while True:
                 observation, screen = self._look()
@@ -220,8 +250,8 @@ class DyeMacros:
                 return observation, screen
             if screen.kind == "modal" and screen.modal is not None:
                 if applied_at is None or (clicks < MAX_CLICKS and now - applied_at >= REAPPLY_AFTER):
-                    self._click(observation, screen.modal.apply, "应用", delay=0.4)
-                    applied_at, clicks = now, clicks + 1
+                    if self._click(observation, Target("apply"), "应用", delay=0.4):
+                        applied_at, clicks = now, clicks + 1
                 elif clicks >= MAX_CLICKS and now - applied_at >= REAPPLY_AFTER:
                     raise MacroFailed("点了「应用」后确认弹窗一直没有关闭，染色没有应用成功。请确认游戏窗口在前台后再试。")
             elif screen.kind == "cutscene":
@@ -237,8 +267,12 @@ class DyeMacros:
         """Click 收下 on the success page and wait until the backpack or the dye screen is back."""
         for _ in range(MAX_CLICKS):
             if screen.result is None:
-                break
-            self._click(observation, screen.result.center, "收下", delay=0.5)
+                observation, screen = self._look()
+                if screen.result is None:
+                    break
+            if not self._click(observation, Target("result"), "收下", delay=0.5):
+                observation, screen = self._look()
+                continue
             end = self.task.now() + WAIT_LEAVE
             while True:
                 observation, screen = self._look()
@@ -260,12 +294,12 @@ class DyeMacros:
         self._collect(observation, screen)
 
     def reopen(self) -> None:
-        """After 收下: pick the furniture again on the backpack and open the dye screen; already on it is fine."""
+        """After 收下: pick the same furniture again on the backpack and open the dye screen; already on it is fine."""
         end = self.task.now() + WAIT_LEAVE
         while True:
             observation, screen = self._look()
             if screen.kind == "backpack":
-                observation, screen = self._ensure_selected(observation, screen)
+                observation, screen = self._select_recorded(observation, screen)
                 self._enter_dye(observation, screen)
                 return
             if screen.kind == "dye":

@@ -12,15 +12,16 @@ blocks) is placed from the panel's own box, never from the edge of the screen.
 The screens:
 
 - The *dye screen* has a golden background and, on the right, a dark rounded panel with up to eight
-  paint-drop colour blocks in two rows of four. The block chosen now has a thick golden outline and a
-  check mark. Below the panel are a small round refresh button and the 确认 capsule. A short dark toast
-  pill may slide in at the top centre saying why a click did nothing, such as
-  当前色彩罐头数量不足 when the dye coins ran out.
+  paint-drop colour blocks in two rows of four; some furniture shows fewer (``present_blocks`` tells
+  which are there). The block chosen now has a thick golden outline and a check mark. Below the panel
+  are a small round refresh button and the 确认 capsule. A dark toast pill may slide in at the top
+  centre saying why a click did nothing, such as 当前色彩罐头数量不足 when the dye coins ran out.
 - The *confirmation modal* is a cream card in the middle with a dark title strip and two dark capsules
   at its foot: 取消 on the left, 应用 on the right.
 - The *result page* is all gold again, without the dark panel, with the 收下 capsule at the bottom right.
-- The *backpack* shows the furniture grid on the right (teal round cards, four columns); a chosen
-  furniture opens a cream detail card with the dark 染色 capsule lit by a golden rim.
+- The *backpack* shows the furniture grid on the right (round cards of any quality, four columns;
+  ``shared.backpack_grid`` finds them); a chosen furniture opens a cream detail card with the dark
+  染色 capsule lit by a golden rim.
 """
 
 from __future__ import annotations
@@ -49,7 +50,11 @@ GOLD_PIXELS = 400  # a chosen block has about 1400; every other block has none
 
 # The golden background of the dye screen and the result page.
 BACKDROP_HUE = (12, 32)
-BACKDROP_SHARE = 0.5  # the result page has 0.97, the dye screen 0.77, a cutscene at most 0.21
+BACKDROP_SHARE = 0.85  # the result page has 0.97, the dye screen 0.77, a cutscene at most 0.21
+# The result page has no dark panel on its right (a dye screen sliding out still has one for a while).
+RESULT_SIDE_LEFT = 0.66  # from the left edge, share of the width
+RESULT_SIDE_DOWN = 0.65  # from the top, share of the height
+RESULT_DARK_SHARE = 0.02  # of that right-hand area; the result page has 0, a half slid-out panel far more
 
 PAPER = 205  # the cream confirmation card is at least this bright in every channel...
 PAPER_SPREAD = 35  # ...and its channels differ by less than this
@@ -58,11 +63,20 @@ DARK = 80  # capsules and the panel's text are darker than this
 PANEL_DARK = 125
 
 # The toast pill at the top centre of the dye screen: dark brown, wider than tall, filling its box well
-# (the white words leave holes in the dark mask, about three quarters of the box stays dark).
+# (the white words leave holes in the dark mask, about three quarters of the box stays dark). Its width
+# follows the words, which in longer languages reach 462 pixels and more (stamina/vision.py).
+TOAST_LEFT, TOAST_RIGHT = 0.20, 0.80  # the part of the width it is looked for in
+TOAST_MIN_WIDTH, TOAST_MAX_WIDTH = 150, 640
+TOAST_MIN_HEIGHT, TOAST_MAX_HEIGHT = 28, 66
 TOAST_GRAY = 105  # every channel of the pill is below this on the golden backdrop
 TOAST_FILL = 0.55  # dark pixels / box area; the measured pill has 0.73
 TOAST_AREA = 3500  # dark pixels; the measured pill has about 7700
 TOAST_CENTER_SHARE = 0.12  # its centre lies within this share of the width from the middle
+
+# Colour blocks that are there: a paint drop differs from the plain panel around it; an empty slot
+# does not (measured: present blocks have 0.61..0.95 of the cell differing, empty panel 0.00..0.07).
+BLOCK_COLUMN_SHARE = 0.30
+BLOCK_SAMPLE = (25, 30)  # half width, half height of the cell part looked at
 
 
 @dataclass(frozen=True)
@@ -200,15 +214,41 @@ def find_confirm(frame: Frame, panel: Panel) -> Button | None:
     return Button(max(found, key=lambda item: item[0])[1]) if found else None
 
 
+def present_blocks(frame: Frame, panel: Panel) -> tuple[int, ...]:
+    """The colour blocks that are actually there (0..7, row by row from the top left); some furniture has fewer than eight."""
+    height, width = frame.shape[:2]
+    low_x, high_x = panel.box.x + 40, min(width, panel.box.right - 40)
+    low_y, high_y = panel.box.y + 220, min(height, panel.box.y + 460)
+    if high_x - low_x >= 20 and high_y - low_y >= 20:
+        plain = np.median(frame[low_y:high_y, low_x:high_x].reshape(-1, 3), axis=0)
+    else:
+        plain = np.array((60, 65, 64), np.float64)
+    half_w, half_h = BLOCK_SAMPLE
+    there = []
+    for index in range(BLOCK_COUNT):
+        cx, cy = panel.block(index)
+        x1, x2 = max(0, cx - half_w), min(width, cx + half_w)
+        y1, y2 = max(0, cy - half_h), min(height, cy + half_h)
+        if x2 <= x1 or y2 <= y1:
+            continue
+        cell = frame[y1:y2, x1:x2].astype(np.int16)
+        differs = np.abs(cell - plain).max(axis=2) > 12
+        if float(np.mean(differs)) >= BLOCK_COLUMN_SHARE:
+            there.append(index)
+    return tuple(there)
+
+
 def find_toast(frame: Frame) -> Box | None:
     """The dark toast pill at the top centre of the dye screen, or None when none shows."""
     height, width = frame.shape[:2]
-    left, right = round(width * 0.30), round(width * 0.70)
+    left, right = round(width * TOAST_LEFT), round(width * TOAST_RIGHT)
     top, bottom = 100, min(height, 300)
+    if right <= left or bottom <= top:
+        return None
     dark = (_gray(frame)[top:bottom, left:right] < TOAST_GRAY).astype(np.uint8)
     found = []
     for x, y, w, h, area in _boxes(dark, TOAST_AREA):
-        if not (150 <= w <= 320 and 28 <= h <= 66):
+        if not (TOAST_MIN_WIDTH <= w <= TOAST_MAX_WIDTH and TOAST_MIN_HEIGHT <= h <= TOAST_MAX_HEIGHT):
             continue
         if area < TOAST_FILL * w * h:
             continue
@@ -219,15 +259,17 @@ def find_toast(frame: Frame) -> Box | None:
 
 
 def find_modal(frame: Frame) -> Modal | None:
-    """The 是否应用当前染色方案？ card in the middle, once its buttons are on it."""
+    """The 是否应用当前染色方案？ card in the middle, once both of its capsules are on it."""
     height, width = frame.shape[:2]
+    if height <= 0 or width <= 0:
+        return None
     blue, green, red = (frame[:, :, i].astype(np.int16) for i in range(3))  # OpenCV pictures are BGR
     lowest = np.minimum(np.minimum(red, green), blue)
     highest = np.maximum(np.maximum(red, green), blue)
     paper = ((lowest >= PAPER) & (highest - lowest <= PAPER_SPREAD)).astype(np.uint8)
     found = []
     for x, y, w, h, area in _boxes(_closed(paper, 9), PAPER_MIN_AREA):
-        if not (280 <= w <= 680 and 140 <= h <= 360 and abs(x + w / 2 - width / 2) <= width * 0.15):
+        if not (360 <= w <= 640 and 140 <= h <= 360 and abs(x + w / 2 - width / 2) <= width * 0.04):
             continue
         found.append((area, Box(x, y, w, h)))
     if not found:
@@ -236,38 +278,20 @@ def find_modal(frame: Frame) -> Modal | None:
     dark = (_gray(frame) < DARK).astype(np.uint8)
     capsules = []
     for x, y, w, h, area in _boxes(dark, 3000):
-        if not (box.x - 12 <= x and x + w <= box.right + 12 and box.y + box.h // 2 <= y and y + h <= box.bottom + 12):
+        if not (box.x - 4 <= x and x + w <= box.right + 4 and box.y + box.h // 2 <= y and y + h <= box.bottom + 4):
             continue
         if 150 <= w <= 290 and 28 <= h <= 72:
             capsules.append(Box(x, y, w, h))
-    if not capsules:
+    # Both capsules (取消 on the left, 应用 on the right) have to show in one row: one alone is
+    # never taken for 应用, least of all the single 染色 capsule of the backpack's detail card.
+    pairs = [(left, right) for left in capsules for right in capsules
+             if right.x >= left.x + left.w + 10
+             and abs(right.center[1] - left.center[1]) <= 12
+             and abs(right.w - left.w) <= 40 and abs(right.h - left.h) <= 16]
+    if not pairs:
         return None
-    apply = max(capsules, key=lambda capsule: capsule.x + capsule.w)
+    _, apply = max(pairs, key=lambda pair: pair[0].w * pair[0].h + pair[1].w * pair[1].h)
     return Modal(box, apply.center)
-
-
-def find_cards(frame: Frame) -> tuple[tuple[int, int], ...]:
-    """Centres of the teal furniture cards of the backpack grid on the right, the top row first, left to right."""
-    height, width = frame.shape[:2]
-    blue, green, red = (frame[:, :, i].astype(np.int16) for i in range(3))  # OpenCV pictures are BGR
-    teal = ((red >= 90) & (red <= 185) & (green >= 140) & (green <= 225) & (blue >= 135) & (blue <= 225)
-            & (green - red >= 30) & (blue - red >= 25) & (np.abs(green - blue) <= 28)).astype(np.uint8)
-    teal[:, : int(width * 0.66)] = 0
-    teal[:40] = 0
-    centres = []
-    for x, y, w, h, area in _boxes(_closed(teal, 9), 800):
-        if 45 <= w <= 72 and 45 <= h <= 72:
-            centres.append((x + w // 2, y + h // 2))
-    centres.sort(key=lambda point: (point[1], point[0]))
-    return tuple(centres)
-
-
-def top_row(cards: tuple[tuple[int, int], ...]) -> tuple[tuple[int, int], ...]:
-    """The cards of the first row of the grid, left to right."""
-    if not cards:
-        return ()
-    first = min(y for _, y in cards)
-    return tuple(sorted((point for point in cards if point[1] - first <= 25), key=lambda point: point[0]))
 
 
 def find_dye_button(frame: Frame) -> Button | None:
@@ -288,11 +312,15 @@ def find_dye_button(frame: Frame) -> Button | None:
 
 
 def find_result_button(frame: Frame) -> Button | None:
-    """The 收下 capsule at the bottom right of the all-gold result page."""
+    """The 收下 capsule at the bottom right of the all-gold result page, once the dye screen's panel is gone."""
     if golden_share(frame) < BACKDROP_SHARE:
         return None
     height, width = frame.shape[:2]
-    dark = (_gray(frame) < 75).astype(np.uint8)
+    gray = _gray(frame)
+    side = gray[40:int(height * RESULT_SIDE_DOWN), int(width * RESULT_SIDE_LEFT):]
+    if side.size == 0 or float(np.count_nonzero(side < 90)) / side.size > RESULT_DARK_SHARE:
+        return None
+    dark = (gray < 75).astype(np.uint8)
     for x, y, w, h, area in _boxes(dark, 5000):
         cx, cy = x + w / 2, y + h / 2
         if 170 <= w <= 320 and 35 <= h <= 70 and cx > 0.55 * width and cy > 0.72 * height:

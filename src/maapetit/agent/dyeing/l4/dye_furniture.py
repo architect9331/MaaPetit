@@ -3,10 +3,10 @@
 The player opens the backpack's furniture tab, chooses a furniture (a lit 染色 button shows below it)
 and starts the task with the count wanted. The task clicks 染色, and on the dye screen each round picks a
 colour other than the one chosen now, clicks 确认 and then 应用 in the confirmation card, skips the
-cutscene, clicks 收下 on the success page, and chooses the same furniture again for the next round. Colour
-and furniture do not matter to the count, so the colour simply rotates through the eight blocks and the
-furniture is the first card of the grid (the one already chosen is kept when it still has a lit 染色
-button).
+cutscene, clicks 收下 on the success page, and chooses the same furniture again for the next round: the
+grid cell that carried the bright ring when the task started. Colour and furniture do not matter to the
+count, so the colour simply rotates through the colour blocks the furniture has. A backpack without a
+chosen furniture (no lit 染色 button) is reported before anything is clicked, never clicked by guess.
 
 What counts is what the success page confirmed: the count goes up by one only after 收下 was clicked on
 the success page. A screen that cannot be confirmed stops the run with what showed at that moment (a
@@ -70,6 +70,7 @@ def dye_furniture_task(macros: DyeMacros, params: Mapping[str, Any]) -> bool:
     try:
         said = dye_furniture(macros, plan)
     except MacroFailed as error:
+        macros.diagnose(str(error))
         macros.task.log(f"{LABEL}失败（已完成 {macros.done} 次）：{error}")
         return False
     macros.task.log(said)

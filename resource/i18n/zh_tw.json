@@ -909,7 +909,7 @@
   "option.Beachcombing_Debug.label": "儲存額外診斷截圖",
   "option.Beachcombing_Debug.description": "每次退出都會在 debug/beachcombing 儲存最後一幀，並遮住 UID。開啟後另存丟失目標的截圖和追蹤細節。若已開啟錯誤診斷，診斷截圖可能隨失敗報告上傳。",
   "task.dye_furniture.label": "家具染色（刷絡米足跡任務）",
-  "task.dye_furniture.description": "在背包的家具頁籤中選中一件家具（下方出現亮起的「染色」按鈕）後啟動，可反覆給同一件家具染色來累計染色次數。每輪自動換一種顏色並確認套用，跳過過場動畫後點「收下」，再重新選中背包第一格的家具繼續下一輪，直到達到設定次數；結束後停在背包家具頁。請保持遊戲在前台，並準備足夠的染色幣（每次消耗 2 個）。若染色幣不足，任務會立即停止並提示已完成次數。",
+  "task.dye_furniture.description": "在背包的家具頁籤中選中一件家具（下方出現亮起的「染色」按鈕）後啟動，可反覆給同一件家具染色來累計染色次數。每輪自動換一種顏色並確認套用，跳過過場動畫後點「收下」，再重新選中開始時選中的那件家具繼續下一輪，直到達到設定次數；結束後停在背包家具頁。請保持遊戲在前台，並準備足夠的染色幣（每次消耗 2 個）。若染色幣不足，任務會立即停止並提示已完成次數。",
   "option.DyeFurniture_Count.label": "染色次數",
   "option.DyeFurniture_Count.description": "連續染色的次數（1–999）。每完成一次染色計 1 次，達到次數後任務結束。",
   "option.DyeFurniture_Count.error": "請輸入 1 到 999 之間的整數。"
