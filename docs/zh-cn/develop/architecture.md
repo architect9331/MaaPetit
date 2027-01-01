@@ -235,7 +235,7 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码层面的硬边界分布在 `interface.json`、`client/src/stores/telemetrySwitch.ts`、`client/src/services/telemetryService.ts`、`client/src-tauri/crates/maapetit-config/src/telemetry.rs`、`client/src-tauri/crates/maapetit-telemetry/src/telemetry.rs` 与 `coastal_samples.py` 中：
 
-1. **开发构建强制熔断**：前端 `isTelemetryBlockedByBuild()` 在 `import.meta.env.DEV` 或非正式发行构建下直接禁用遥测通道，本地开发调试不会向线上端点发送杂音数据。
+1. **开发构建强制熔断**：前端 `isTelemetryBlockedByBuild()`（判定 `import.meta.env.DEV` 或非正式发行版本）与 Rust 端 `maapetit-config/src/telemetry.rs` 的 `is_telemetry_debug_version()`（判定调试或非正式发行版本）共同在非正式构建下禁用遥测通道，本地开发调试不会向线上端点发送杂音数据。
 2. **剔除系统身份信息**：Rust 端初始化 Sentry 时固定设置 `send_default_pii(false)`，仅使用由本机硬件标识单向哈希生成的匿名 `MACHINE_ID`，不采集操作系统登录名、计算机名、IP 或账号信息。
 3. **三项默认关闭、需在当前隐私政策下逐项明确同意的独立用户开关**：用户可在首次启动引导或设置中按需分别开启 `helpImproveSoftware`（错误与崩溃诊断，含失败日志与遮罩 UID 的失败现场截图包）、`helpImproveUsageTelemetry`（匿名功能与性能统计，每日最多 40 条结构化 JSON，不含 UID 与路径）和 `helpImproveCoastalSamples`（视觉场景采样，覆盖钓鱼与白线路线任务，每日最多 8 张，优先异常与暗光场景）。
 4. **自由文本折叠脱敏**：前端 `summarizeInputValue` 在上报任务配置摘要时，会将所有自由文本输入字段（如官方启动器本地路径、自定义兑换码、过滤关键词、Webhook 地址）统一脱敏为 `'filled'` 或 `'empty'` 两个枚举状态，原始字符串绝不出本机。
