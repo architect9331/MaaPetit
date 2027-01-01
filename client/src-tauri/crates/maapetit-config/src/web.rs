@@ -37,6 +37,9 @@ const SETTINGS: &[&str] = &[
     "setupVersion",
     "onboardingCompleted",
     "welcomeShownHash",
+    "helpImproveSoftware",
+    "helpImproveUsageTelemetry",
+    "helpImproveCoastalSamples",
     "confirmBeforeDelete",
     "autoStartInstanceId",
     "autoRunOnLaunch",
@@ -375,6 +378,7 @@ impl AppConfigState {
             settings.remove("backgroundImage");
             settings.remove("externalNotification");
             settings.remove("mirrorChyan");
+            settings.remove("legalConsent");
         }
         for instance in view["instances"].as_array_mut().into_iter().flatten() {
             if let Some(fields) = instance.as_object_mut() {
@@ -390,6 +394,9 @@ impl AppConfigState {
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
         view["settings"]["gameServer"] = json!(crate::game_server(data));
+        if let Some(consent) = data["settings"].get("legalConsent").filter(|v| !v.is_null()) {
+            view["settings"]["legalConsent"] = consent.clone();
+        }
         replace(&mut view["settings"], &data["settings"], DISPLAY);
         let notify = &data["settings"]["externalNotification"];
         if let Some(channels) = notify["configs"].as_array() {
@@ -521,9 +528,35 @@ impl ConfigChange {
         if !incoming["settings"].is_object() {
             return Err(Invalid("缺少设置"));
         }
+        for key in [
+            "helpImproveSoftware",
+            "helpImproveUsageTelemetry",
+            "helpImproveCoastalSamples",
+        ] {
+            if let Some(val) = incoming["settings"].get(key) {
+                if !val.is_null() && !val.is_boolean() {
+                    return Err(Invalid("遥测开关必须为布尔值"));
+                }
+            }
+        }
+        if let Some(consent) = incoming["settings"].get("legalConsent") {
+            if !consent.is_null() && !crate::is_valid_legal_consent(consent) {
+                return Err(Invalid("协议确认记录格式无效"));
+            }
+        }
         let mut config = previous_config.clone();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
+        // Older clients and exported configs omit legalConsent. Keep the host's existing confirmation in that case.
+        if let Some(consent) = incoming["settings"].get("legalConsent") {
+            if consent.is_null() {
+                if let Some(settings) = config["settings"].as_object_mut() {
+                    settings.remove("legalConsent");
+                }
+            } else {
+                config["settings"]["legalConsent"] = consent.clone();
+            }
+        }
         // Older clients omit the clock setting. Keep the host's selection in that case.
         if let Some(server) = incoming["settings"].get("gameServer") {
             match server.as_str() {
