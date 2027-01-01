@@ -13,7 +13,7 @@ import { patchWebUIAppearance } from '@/stores/appearanceStorage';
 import { isTauri } from '@/utils/paths';
 import { moveItem } from '@/utils/lists';
 import { changedSetting } from '../settings';
-import { buildCurrentLegalConsent, hasValidTelemetryConsent } from '@/constants/legalProtocols';
+import { buildCurrentLegalConsent, hasValidTelemetryConsent } from '@/utils/legalProtocols';
 import { isTelemetryBlockedByBuild, setTelemetryEnabled } from '../telemetrySwitch';
 import { persistRuntimeLogs } from '@/utils/runtimeLogPersistence';
 import { VALID_LOG_RETENTION_DAYS } from '@/utils/storagePolicy';

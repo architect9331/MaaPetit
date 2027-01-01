@@ -3,7 +3,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
-export { SETUP_VERSION } from '@/constants/legalProtocols';
+export { SETUP_VERSION } from '@/utils/legalProtocols';
 
 type LoadingState = 'loading' | 'success' | 'error';
 

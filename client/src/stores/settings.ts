@@ -27,7 +27,7 @@ import { loadExternalNotificationSettings, serializeExternalNotificationSettings
 import { DEFAULT_LOG_RETENTION_DAYS, resolveLogRetentionPolicy } from '@/utils/storagePolicy';
 import { clampBackgroundBlur } from '@/utils/wallpaper';
 import { patchWebUIAppearance, patchWebUILayout, type WebUIAppearance, type WebUILayout } from './appearanceStorage';
-import { hasValidTelemetryConsent, normalizeLegalConsent } from '@/constants/legalProtocols';
+import { hasValidTelemetryConsent, normalizeLegalConsent } from '@/utils/legalProtocols';
 import { isTelemetryBlockedByBuild } from './telemetrySwitch';
 
 /** Each browser keeps these itself (`appearanceStorage.ts`), as it need not look like the program on the desktop. What the host has of them stays as it is */

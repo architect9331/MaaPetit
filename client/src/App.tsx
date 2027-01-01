@@ -11,7 +11,7 @@ import { FishingOverlaySyncBridge } from '@/hooks/useFishingOverlaySync';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
 import { RadiantCatchAurora } from '@/components/RadiantCatchAurora';
 import { SETUP_VERSION, useAppBindings } from '@/hooks/app/useAppBindings';
-import { hasAcceptedRequiredLegal } from '@/constants/legalProtocols';
+import { hasAcceptedRequiredLegal } from '@/utils/legalProtocols';
 import { useRuntimeMonitors } from '@/hooks/app/useRuntimeMonitors';
 import { useMaaLogListeners } from '@/hooks/app/useMaaLogListeners';
 import { useQqCommands } from '@/hooks/app/useQqCommands';
