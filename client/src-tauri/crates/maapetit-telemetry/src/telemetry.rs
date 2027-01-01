@@ -302,7 +302,7 @@ const fn default_sample_rate() -> f32 {
     1.0
 }
 
-const fn sync_feature_flags(enabled: bool, route_enabled: bool) {
+fn sync_feature_flags(enabled: bool, route_enabled: bool) {
     let prev = DIAGNOSTICS_ENABLED.swap(enabled, Ordering::SeqCst);
     if prev != enabled {
         DIAGNOSTICS_CONSENT_EPOCH.fetch_add(1, Ordering::SeqCst);
