@@ -428,12 +428,14 @@ def _walk_leg_guarded(
 def _default_probe(
     map_session: MapViewSession, runtime: Any, pano_cache: IslandPanoramaCache, h_rect: Frame,
     self_name: str, planet_name: str | None, predicted_xy: tuple[float, float] | None, grid_rows: int, grid_cols: int,
+    *, allow_game_cache: bool = False,
 ) -> tuple[tuple[float, float], float, bool] | None:
     if callable(getattr(runtime, "swipe", None)):
         eff_r, eff_c = clamp_reprobe_grid(pano_cache.meta, grid_rows, grid_cols)
         anc = reprobe_player_on_map(
             runtime, pano_cache, h_rect, predicted_xy=predicted_xy, self_name=self_name or None,
             planet_name=planet_name, grid_rows=eff_r, grid_cols=eff_c, map_session=map_session,
+            allow_game_cache=allow_game_cache,
         )
         return None if anc is None else ((anc.x, anc.y), anc.yaw_deg, bool(anc.yaw_known))
     with map_session.open(runtime) as mframe:

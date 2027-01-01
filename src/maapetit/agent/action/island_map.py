@@ -256,12 +256,14 @@ def _probe_pano_pose(
     map_session: MapViewSession, runtime: Any, pano_cache: IslandPanoramaCache,
     h_rect: Frame, self_name: str, *, planet_name: str | None = None,
     predicted_xy: tuple[float, float] | None = None, grid_rows: int = 4, grid_cols: int = 4,
+    allow_game_cache: bool = False,
 ) -> tuple[tuple[float, float], float, bool] | None:
     if callable(getattr(runtime, "swipe", None)):
         eff_r, eff_c = clamp_reprobe_grid(pano_cache.meta, grid_rows, grid_cols)
         anc = reprobe_player_on_map(
             runtime, pano_cache, h_rect, predicted_xy=predicted_xy, self_name=self_name or None,
             planet_name=planet_name, grid_rows=eff_r, grid_cols=eff_c, map_session=map_session,
+            allow_game_cache=allow_game_cache,
         )
         return None if anc is None else ((anc.x, anc.y), anc.yaw_deg, bool(anc.yaw_known))
     with map_session.open(runtime) as mframe:
@@ -290,6 +292,7 @@ def run_safe_auto_calibration(
     grid_rows: int = 4, grid_cols: int = 4, walk_sec: float = 1.2, turn_mouse_dx: int = 360,
     turn_walk_sec: float = 0.40, stall_detector: StallDetector | None = None,
     base_calibration: dict[str, Any] | None = None, avoid_points: Any = (),
+    allow_game_cache: bool = False,
 ) -> dict[str, Any]:
     """两段式安全自动标定：先直行测 `v_walk` 并对齐角色/相机角 `mid_yaw`，再大角度转镜+短步测 `deg_per_mouse_px`。"""
     cal = default_calibration()
@@ -333,6 +336,7 @@ def run_safe_auto_calibration(
     mid_raw = _probe_pano_pose(
         map_session, runtime, pano_cache, h_rect, self_name,
         planet_name=planet_name, predicted_xy=start_xy, grid_rows=grid_rows, grid_cols=grid_cols,
+        allow_game_cache=allow_game_cache,
     )
     if mid_raw is None:
         return _fallback("end_pose_lost")
@@ -358,6 +362,7 @@ def run_safe_auto_calibration(
             end_raw = _probe_pano_pose(
                 map_session, runtime, pano_cache, h_rect, self_name,
                 planet_name=planet_name, predicted_xy=mid_xy, grid_rows=grid_rows, grid_cols=grid_cols,
+                allow_game_cache=allow_game_cache,
             )
             if end_raw is not None:
                 end_xy, end_yaw, end_yk = _unpack_probe_pose(end_raw)
@@ -915,7 +920,7 @@ def run_island_map_init(
             anc = reprobe_player_on_map(
                 runtime, pano_cache, h_rect, self_name=self_name or None, planet_name=planet_name,
                 grid_rows=eff_r, grid_cols=eff_c, map_session=session,
-                cache_root=store.root, island_id=island_id,
+                cache_root=store.root, island_id=island_id, allow_game_cache=allow_cache,
             )
             if anc is not None:
                 start_pose_pano = ((anc.x, anc.y), anc.yaw_deg, bool(anc.yaw_known))
@@ -925,7 +930,7 @@ def run_island_map_init(
         calibration = run_safe_auto_calibration(
             runtime, pano_cache, grid, start_pose_pano, h_rect, map_session=session, motion_driver=active_driver,
             self_name=self_name, planet_name=planet_name, grid_rows=eff_r, grid_cols=eff_c,
-            base_calibration=calibration, avoid_points=avoid_pts,
+            base_calibration=calibration, avoid_points=avoid_pts, allow_game_cache=allow_cache,
         )
     calibration = preserve_calibration_if_fallback(prev_cal, calibration, runtime.log)
     if self_name:

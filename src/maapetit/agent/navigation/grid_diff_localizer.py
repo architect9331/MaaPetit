@@ -2668,7 +2668,7 @@ class GridDiffCalibrator:
         nameplate_box: UvRect | None = None,
         projection: MaxZoomProjection | None = None,
         predicted_pano_xy: tuple[float, float] | None = None,
-        allow_game_cache: bool | None = None,
+        allow_game_cache: bool = False,
         **kwargs: Any,
     ) -> PlayerPosition3D | None:
         del kwargs
@@ -2678,11 +2678,7 @@ class GridDiffCalibrator:
             coord_mapper=coord_mapper,
             target_name=target_name,
         )
-        if allow_game_cache is None:
-            from .game_cache_map import resolve_game_cache_read_enabled
-            allow_cache_probe = resolve_game_cache_read_enabled(runtime)
-        else:
-            allow_cache_probe = bool(allow_game_cache)
+        allow_cache_probe = bool(allow_game_cache)
         active_uid = resolve_active_cache_uid(runtime)
         if store is not None and cids:
             cids = [

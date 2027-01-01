@@ -335,8 +335,8 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 | 键 | 标签 | 类型 | 默认分支 | 分支或输入字段 |
 | --- | --- | --- | --- | --- |
-| `IslandMap_UseGameCache` | 辅助读取游戏本地缓存 | select | inherit | `inherit`, `on`, `off` |
-| `MinimapGoto_UseGameCache` | 辅助读取游戏本地缓存 | select | inherit | `inherit`, `on`, `off` |
+| `IslandMap_UseGameCache` | 使用游戏本地缓存（只读） | select | inherit | `inherit`, `off`, `on` |
+| `MinimapGoto_UseGameCache` | 使用游戏本地缓存（只读） | select | inherit | `inherit`, `off`, `on` |
 | `IslandMap_PreserveOverrides` | 重建时保留排除与框选 | switch | Yes | `Yes`, `No` |
 | `IslandMap_ExportDiagnostic` | 导出标注诊断图 | switch | Yes | `Yes`, `No` |
 

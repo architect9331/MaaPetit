@@ -84,15 +84,8 @@ def _normalize_mode(raw: object) -> str | None:
 
 
 def _extract_mode_from_mxu_config(cfg: dict[str, Any] | None) -> str | None:
-    if not isinstance(cfg, dict):
-        return None
-    gov = cfg.get("globalOptionValues")
-    if not isinstance(gov, dict):
-        settings = cfg.get("settings")
-        gov = settings.get("globalOptionValues") if isinstance(settings, dict) else None
-    if not isinstance(gov, dict):
-        return None
-    entry = gov.get(POSITION_CALIBRATION_OPTION)
+    from maapetit.agent.client_config import mxu_global_option
+    entry = mxu_global_option(cfg, POSITION_CALIBRATION_OPTION)
     if isinstance(entry, str):
         return _normalize_mode(entry)
     if isinstance(entry, dict):
@@ -155,15 +148,8 @@ def _normalize_density(raw: object) -> MapCheckpointDensity | None:
 
 
 def _extract_density_from_mxu_config(cfg: dict[str, Any] | None) -> MapCheckpointDensity | None:
-    if not isinstance(cfg, dict):
-        return None
-    gov = cfg.get("globalOptionValues")
-    if not isinstance(gov, dict):
-        settings = cfg.get("settings")
-        gov = settings.get("globalOptionValues") if isinstance(settings, dict) else None
-    if not isinstance(gov, dict):
-        return None
-    entry = gov.get(MAP_CHECKPOINT_DENSITY_OPTION)
+    from maapetit.agent.client_config import mxu_global_option
+    entry = mxu_global_option(cfg, MAP_CHECKPOINT_DENSITY_OPTION)
     if isinstance(entry, str):
         return _normalize_density(entry)
     if isinstance(entry, dict):
@@ -236,7 +222,7 @@ class ImageRecognitionCalibrator:
         max_steps: int = 16,
         zoom_max: bool = True,
         enable_ocr: bool = False,
-        allow_game_cache: bool | None = None,
+        allow_game_cache: bool = False,
         **kwargs: Any,
     ) -> PlayerPosition3D | None:
         del kwargs
@@ -292,11 +278,7 @@ class ImageRecognitionCalibrator:
             from maapetit.agent.action.minimap_goto import _build_in_memory_pano_cache
             from ._pose_reprobe import locate_player_on_pano_detailed
 
-            if allow_game_cache is None:
-                from .game_cache_map import resolve_game_cache_read_enabled
-                allow_cache_probe = resolve_game_cache_read_enabled(runtime)
-            else:
-                allow_cache_probe = bool(allow_game_cache)
+            allow_cache_probe = bool(allow_game_cache)
             active_uid = resolve_active_cache_uid(runtime)
             for cid in cids:
                 pano_bgr = store.load_pano(cid)

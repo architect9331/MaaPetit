@@ -925,6 +925,7 @@ def _locate_player_anchor(
     cache_root: Path | str | None = None,
     island_id: str = "",
     calibration_mode: str | None = None,
+    allow_game_cache: bool = False,
 ) -> Any | None:
     meta = (pano_cache.meta or {}) if pano_cache is not None else {"map_source": "game_cache", "flat_rectified": True}
     eff_r, eff_c = clamp_reprobe_grid(meta, 4, 4) if pano_cache is not None else (4, 4)
@@ -959,6 +960,7 @@ def _locate_player_anchor(
             context=ctx,
             cache_root=eff_cache_root,
             island_id=island_id,
+            allow_game_cache=allow_game_cache,
         )
         if anc is not None:
             return anc
@@ -1003,6 +1005,7 @@ class _GotoSession:
     cal: dict[str, Any]
     anc0_yaw_known: bool
     clock_fn: Callable[[], float] = task_time.monotonic
+    allow_game_cache: bool = False
 
 
 @dataclass
@@ -1155,9 +1158,19 @@ def _load_verified_island_cache(
     explicit_store_hit = bool(cid) and cid != "game_cache" and store.load_grid(cid) is not None
     cache_cid_requested = cid == "game_cache" or cid.startswith("cache_")
     if not eff_cache and (explicit_on or (not explicit_store_hit and cache_cid_requested)):
-        runtime.log(f"{task_label}中止：未开启「允许读取游戏本地缓存」，已拒绝读取本地游戏缓存（NVDB/BTID）。")
+        reason_hint = (
+            "本任务已关闭读取游戏本地缓存"
+            if parse_tri_bool(use_game_cache) is False
+            else "未开启「允许读取游戏本地缓存」"
+        )
+        runtime.log(f"{task_label}中止：{reason_hint}，已拒绝读取本地游戏缓存（NVDB/BTID）。")
         return _CacheLoadFailure(reason="game_cache_disabled", island_id=cid or "game_cache")
-    want_cache_direct = eff_cache and (not explicit_store_hit)
+    has_existing_store_island = bool(store.list_island_ids())
+    want_cache_direct = eff_cache and (not explicit_store_hit) and (
+        explicit_on
+        or cache_cid_requested
+        or (not has_existing_store_island)
+    )
     nav_graph: NavMeshGraph | None = None
     obj = None
     overrides: dict[str, Any] = {}
@@ -1213,9 +1226,12 @@ def _load_verified_island_cache(
             )
             return _CacheLoadFailure(reason="account_cache_mismatch", island_id=cid)
         if acct_status == "ambiguous_account_cache":
-            runtime.log(
+            amb_msg = (
                 f"{task_label}中止：本地存在多个游戏账号缓存且无法确认岛屿缓存「{cid}」是否归属当前账号，请先完成账号识别。"
+                if eff_cache
+                else f"{task_label}中止：当前未开启本地游戏缓存探测且未能确定活跃账号，无法确认岛屿缓存「{cid}」归属，请先完成账号识别。"
             )
+            runtime.log(amb_msg)
             return _CacheLoadFailure(reason="ambiguous_account_cache", island_id=cid)
         grid_opt = store.load_grid(cid)
         obj = store.load_objects(cid)
@@ -1843,6 +1859,7 @@ def _finalize_air_wall_probe_result(
             ctx.runtime, ctx.pano_cache, ctx.h_rect, session=ctx.session, self_name=ctx.self_name,
             planet_name=ctx.planet_name, predicted_xy=(ctx.pose.x, ctx.pose.y),
             coord_mapper=ctx.coord_mapper, cache_root=ctx.store.root, island_id=ctx.cid,
+            allow_game_cache=ctx.allow_game_cache,
         )
         if ctx.runtime.stopped:
             return (True, effective_probe_moved, None)
@@ -1909,6 +1926,7 @@ def _reprobe_and_update_anchor(
         predicted_xy=(None if stalled else (ctx.pose.x, ctx.pose.y)),
         coord_mapper=ctx.coord_mapper,
         cache_root=ctx.store.root, island_id=ctx.cid,
+        allow_game_cache=ctx.allow_game_cache,
     )
     if anc is not None:
         actual_m = math.hypot(anc.x - st.anchor_ref_xy[0], anc.y - st.anchor_ref_xy[1]) / max(1.0, ctx.px_per_m)
@@ -2103,6 +2121,7 @@ def _run_precision_final_approach(
             ctx.runtime, ctx.pano_cache, ctx.h_rect, session=ctx.session, self_name=ctx.self_name,
             planet_name=ctx.planet_name, predicted_xy=(ctx.pose.x, ctx.pose.y),
             coord_mapper=ctx.coord_mapper, cache_root=ctx.store.root, island_id=ctx.cid,
+            allow_game_cache=ctx.allow_game_cache,
         )
         if ctx.runtime.stopped:
             return (_FinalApproachOutcome(status="stopped"), None)
@@ -2332,6 +2351,7 @@ def _run_precision_final_approach(
                     ctx.runtime, ctx.pano_cache, ctx.h_rect, session=ctx.session, self_name=ctx.self_name,
                     planet_name=ctx.planet_name, predicted_xy=(ctx.pose.x, ctx.pose.y),
                     coord_mapper=ctx.coord_mapper, cache_root=ctx.store.root, island_id=ctx.cid,
+                    allow_game_cache=ctx.allow_game_cache,
                 )
                 if ctx.runtime.stopped:
                     return (_FinalApproachOutcome(status="stopped"), None)
@@ -2521,6 +2541,7 @@ def _execute_planned_step_jump_phase(
             planet_name=ctx.planet_name,
             predicted_xy=((ctx.pose.x, ctx.pose.y) if st.open_loop_dist_m < 4.0 else None),
             coord_mapper=ctx.coord_mapper, cache_root=ctx.store.root, island_id=ctx.cid,
+            allow_game_cache=ctx.allow_game_cache,
         )
         if ctx.runtime.stopped:
             return None
@@ -3117,6 +3138,7 @@ def run_minimap_goto(
             runtime, pano_cache, h_rect, session=session, self_name=self_name,
             planet_name=prep.planet_name, coord_mapper=coord_mapper,
             cache_root=store.root, island_id=prep.cid,
+            allow_game_cache=allow_cache,
         )
         if anc0 is None or runtime.stopped:
             runtime.log("定点寻路中止：未能在 M 大地图上定位角色起点。")
@@ -3149,6 +3171,7 @@ def run_minimap_goto(
             clearance_map=_build_clearance_map_cells(prep.grid),
             resolved_density=resolved_density, fixed_camera=fixed_camera,
             prefer_navmesh=prefer_navmesh, precision_final_approach=precision_final_approach,
+            allow_game_cache=allow_cache,
             standby_sec=float(standby_sec), max_leg_sec=float(max_leg_sec),
             cal=prep.cal, anc0_yaw_known=bool(anc0.yaw_known), clock_fn=eff_clock,
         )

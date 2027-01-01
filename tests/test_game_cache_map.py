@@ -627,7 +627,7 @@ class TestGameCacheMap(unittest.TestCase):
             with patch(
                 "maapetit.agent.navigation.game_cache_map.build_cache_bundle",
                 side_effect=OSError(leaked_err),
-            ):
+            ) as mock_build:
                 flat_err = try_flat_map_source(
                     fake_rt,
                     store=store,
@@ -640,10 +640,13 @@ class TestGameCacheMap(unittest.TestCase):
                     save_artifacts=lambda *_a, **_kw: "",
                     result_cls=_FlatRes,
                     game_cache_root=f"C:\\Users\\alice\\LocalLow\\Uid_{uid_old}",
+                    allow_game_cache=True,
                 )
+            self.assertTrue(mock_build.called)
             self.assertIsNotNone(flat_err)
             assert flat_err is not None
             self.assertFalse(flat_err.succeeded)
+            self.assertEqual(flat_err.reason, "game_cache_read_failed")
             self.assertTrue(all(uid_old not in m and "alice" not in m for m in logs))
 
 
@@ -668,7 +671,7 @@ class _OptInFakeRuntime:
         self.logs: list[str] = []
         self.stopped = False
 
-    def log(self, msg: str) -> None:
+    def log(self, msg: str, **_kw: object) -> None:
         self.logs.append(str(msg))
 
 
@@ -705,6 +708,19 @@ def test_resolve_game_cache_read_enabled_matrix(tmp_path: Path) -> None:
     )
     assert resolve_game_cache_read_enabled(rt_default, root=tmp_path) is True
     assert resolve_game_cache_read_enabled(rt_default, explicit="off", root=tmp_path) is False
+
+    # caseName 形式（"Yes" / "No"）与缺少 get_node_data 的 .context 对象不得抛 AttributeError
+    (cfg_dir / "mxu-MaaPetit.json").write_text(
+        json.dumps({"globalOptionValues": {"AllowGameCacheRead": {"caseName": "Yes"}}}),
+        encoding="utf-8",
+    )
+    bad_rt = SimpleNamespace(context=object())
+    assert resolve_game_cache_read_enabled(bad_rt, root=tmp_path) is True
+    (cfg_dir / "mxu-MaaPetit.json").write_text(
+        json.dumps({"globalOptionValues": {"AllowGameCacheRead": {"caseName": "No"}}}),
+        encoding="utf-8",
+    )
+    assert resolve_game_cache_read_enabled(bad_rt, root=tmp_path) is False
 
 
 def test_default_opt_in_blocks_all_locallow_readers(tmp_path: Path) -> None:
@@ -791,7 +807,7 @@ def test_default_opt_in_blocks_all_locallow_readers(tmp_path: Path) -> None:
         )
         assert res_fc is not None and res_fc.succeeded is False and res_fc.reason == "game_cache_disabled"
 
-        # 3. run_minimap_goto 显式或隐式走纯缓存时拒绝访问 LocalLow
+        # 3. run_minimap_goto 显式或隐式（含 cache_ 前缀 + inherit）走纯缓存时均拒绝访问 LocalLow
         goto_res = run_minimap_goto(
             rt,
             island_id="game_cache",
@@ -801,6 +817,15 @@ def test_default_opt_in_blocks_all_locallow_readers(tmp_path: Path) -> None:
             use_game_cache=True,
         )
         assert goto_res.succeeded is False and goto_res.reason == "game_cache_disabled"
+        goto_cache_prefix = run_minimap_goto(
+            rt,
+            island_id="cache_2_10000040",
+            target_cell=(4.0, 4.0),
+            cache_root=tmp_path / "islands",
+            game_cache_root=tmp_path / "locallow",
+            use_game_cache="inherit",
+        )
+        assert goto_cache_prefix.succeeded is False and goto_cache_prefix.reason == "game_cache_disabled"
 
         # 4. run_coastal_route_test 默认关闭时零触达 LocalLow
         coastal_res = run_coastal_route_test(
@@ -812,9 +837,9 @@ def test_default_opt_in_blocks_all_locallow_readers(tmp_path: Path) -> None:
         )
         assert coastal_res.succeeded is False and coastal_res.reason == "game_cache_disabled"
 
-        # 5. IslandCoordinateMapper.from_island_cache 不触发 LocalLow 读取
+        # 5. IslandCoordinateMapper.from_island_cache 不触发 LocalLow 读取且正确解析 world_grid
         mapper = IslandCoordinateMapper.from_island_cache(store, "home_visual_saved", runtime=rt)
-        assert mapper is not None
+        assert mapper.world_grid.width == 8 and mapper.world_grid.height == 8
 
         # 6. check_existing_cache_account 默认 fail-closed（allow_disk_probe=False）零磁盘探测
         assert (
@@ -967,6 +992,31 @@ def test_global_on_task_off_blocks_flat_and_deep_localization_probes(tmp_path: P
                 is None
             )
 
+        # 5. 经由真实入口 _locate_player_anchor -> reprobe_player_on_map -> AxisIntersectionCalibrator / GridDiffCalibrator
+        from maapetit.agent.action.minimap_goto import MapViewSession, _locate_player_anchor
+        from maapetit.agent.navigation.axis_intersection_calibrator import AxisIntersectionCalibrator
+
+        rt_global_on.capture = lambda: np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt_global_on.sleep = lambda _s: None
+        rt_global_on.click = lambda *_a, **_kw: None
+        rt_global_on.swipe = lambda *_a, **_kw: None
+        with patch.object(AxisIntersectionCalibrator, "calibrate", wraps=AxisIntersectionCalibrator().calibrate) as spy_axis:
+            with patch("maapetit.agent.navigation.axis_intersection_calibrator.horizontal_scale_of", return_value=1.0):
+                _locate_player_anchor(
+                    rt_global_on,
+                    None,
+                    None,
+                    session=MapViewSession(),
+                    self_name="",
+                    planet_name="home",
+                    cache_root=tmp_path / "islands",
+                    island_id="home_flat_saved",
+                    calibration_mode="axis_intersection",
+                    allow_game_cache=False,
+                )
+            assert spy_axis.called
+            assert spy_axis.call_args.kwargs.get("allow_game_cache") is False
+
 
 def test_island_map_init_and_update_pano_zero_touch_and_preserves_game_cache_meta(tmp_path: Path) -> None:
     """默认 pano 建图与增量更新零触达 LocalLow，且关闭开关时增量更新保留既有 meta 中的 game_cache 字段。"""
@@ -1060,9 +1110,12 @@ def test_island_map_init_and_update_pano_zero_touch_and_preserves_game_cache_met
         assert saved_meta.get("game_cache") == old_gc
 
 
-def test_coastal_route_test_follows_global_switch(tmp_path: Path) -> None:
-    """coastal_route_test 默认继承全局开关：全局关闭时禁用，全局开启时允许进入纯缓存路径。"""
+def test_coastal_route_test_follows_global_switch_and_prefers_saved_visual_store(tmp_path: Path) -> None:
+    """coastal_route_test 默认继承全局开关；全局开启且 island_id 为空时，优先复用已有视觉岛屿缓存而非绕过直启纯缓存。"""
     from maapetit.agent.action.coastal_route_test import run_coastal_route_test
+    from maapetit.agent.navigation.island_cache import IslandCacheStore
+    from maapetit.agent.navigation.terrain_cost import TERRAIN_FLAT
+    from maapetit.agent.navigation.weighted_grid import WeightedTraversableGrid
 
     rt_on = _OptInFakeRuntime(True)
     with patch(
@@ -1073,17 +1126,48 @@ def test_coastal_route_test_follows_global_switch(tmp_path: Path) -> None:
             rt_on,
             island_id="game_cache",
             export_only=True,
-            cache_root=tmp_path / "islands",
+            cache_root=tmp_path / "islands_empty",
             game_cache_root=tmp_path / "locallow",
         )
     assert mock_build.called
-    assert res.succeeded is False
+    assert res.succeeded is False and res.reason == "no_game_cache"
+
+    # store 中已有视觉岛屿缓存且 island_id=""：全局开启时优先加载既有缓存，不调用 _build_grid_from_game_cache
+    store = IslandCacheStore(tmp_path / "islands_saved")
+    pano = np.full((128, 128, 3), 120, dtype=np.uint8)
+    grid = WeightedTraversableGrid(
+        cost=np.ones((8, 8), dtype=np.float32),
+        jump_mask=np.zeros((8, 8), dtype=np.uint8),
+        terrain_code=np.full((8, 8), TERRAIN_FLAT, dtype=np.uint8),
+        resolution_px=16,
+        pano_w=128,
+        pano_h=128,
+    )
+    store.save_pano("home_visual_only", pano)
+    store.save_grid("home_visual_only", grid)
+    store.save_meta("home_visual_only", {"island_id": "home_visual_only", "planet_name": "home"})
+    with patch(
+        "maapetit.agent.action.minimap_goto._build_grid_from_game_cache",
+        side_effect=AssertionError("已有视觉岛屿缓存时不得绕过直启纯缓存"),
+    ):
+        res_saved = run_coastal_route_test(
+            rt_on,
+            island_id="",
+            export_only=True,
+            cache_root=tmp_path / "islands_saved",
+            game_cache_root=tmp_path / "locallow",
+        )
+    assert res_saved.island_id == "home_visual_only"
 
 
 def test_interface_options_and_tasks_schema_for_game_cache_opt_in() -> None:
     """校验全局开关与两个任务级三态选项的默认分支、caution 标记与任务挂接完整一致。"""
     import json
-    runtime_opts = json.loads((ROOT / "options" / "Runtime.json").read_text(encoding="utf-8"))["option"]
+    runtime_doc = json.loads((ROOT / "options" / "Runtime.json").read_text(encoding="utf-8"))
+    assert "AllowGameCacheRead" in runtime_doc["global_option"]
+    engine_section = next(s for s in runtime_doc["setting"] if s["name"] == "game_engine")
+    assert "AllowGameCacheRead" in engine_section["option"]
+    runtime_opts = runtime_doc["option"]
     allow_opt = runtime_opts["AllowGameCacheRead"]
     assert allow_opt["type"] == "switch"
     assert allow_opt["default_case"] == "No"
@@ -1111,6 +1195,12 @@ def test_interface_options_and_tasks_schema_for_game_cache_opt_in() -> None:
     no_case = next(c for c in allow_opt["cases"] if c["name"] == "No")
     assert no_case["pipeline_override"]["MaaPetit_GameCacheRead"]["custom_action_param"]["enabled"] is False
     assert yes_case["pipeline_override"]["MaaPetit_GameCacheRead"]["custom_action_param"]["enabled"] is True
+
+    rt_pipe = json.loads((ROOT / "resource" / "pipeline" / "runtime_options.json").read_text(encoding="utf-8"))
+    assert rt_pipe["MaaPetit_GameCacheRead"]["custom_action_param"]["enabled"] is False
+    gath_pipe = json.loads((ROOT / "resource" / "pipeline" / "gathering.json").read_text(encoding="utf-8"))
+    assert gath_pipe["MaaPetit_IslandMapInit"]["custom_action_param"]["use_game_cache"] == "inherit"
+    assert gath_pipe["MaaPetit_IslandMapUpdate"]["custom_action_param"]["use_game_cache"] == "inherit"
 
 if __name__ == "__main__":
     unittest.main()

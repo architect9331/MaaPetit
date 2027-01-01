@@ -362,8 +362,8 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 
 | Key | Label | Type | Default case | Cases or inputs |
 | --- | --- | --- | --- | --- |
-| `IslandMap_UseGameCache` | Read local game cache | select | inherit | `inherit`, `on`, `off` |
-| `MinimapGoto_UseGameCache` | Read local game cache | select | inherit | `inherit`, `on`, `off` |
+| `IslandMap_UseGameCache` | Use Local Game Cache (Read-Only) | select | inherit | `inherit`, `off`, `on` |
+| `MinimapGoto_UseGameCache` | Use Local Game Cache (Read-Only) | select | inherit | `inherit`, `off`, `on` |
 | `IslandMap_PreserveOverrides` | Preserve Overrides on Rebuild | switch | Yes | `Yes`, `No` |
 | `IslandMap_ExportDiagnostic` | Export Diagnostic Map | switch | Yes | `Yes`, `No` |
 

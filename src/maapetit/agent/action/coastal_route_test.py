@@ -584,6 +584,7 @@ def run_coastal_route_test(
         anc0 = _locate_player_anchor(
             runtime, pano_cache, h_rect, session=session, self_name=self_name, planet_name=planet_name,
             coord_mapper=coord_mapper, cache_root=store.root, island_id=cid,
+            allow_game_cache=allow_cache,
         )
         if anc0 is None or runtime.stopped:
             runtime.log("巡海测试中止：未能在 M 大地图上定位角色起点。")
@@ -794,6 +795,7 @@ def run_coastal_route_test(
                     runtime, pano_cache, h_rect, session=session, self_name=self_name,
                     planet_name=planet_name, predicted_xy=(pose.x, pose.y),
                     coord_mapper=coord_mapper, cache_root=store.root, island_id=cid,
+                    allow_game_cache=allow_cache,
                 )
                 if anc is not None:
                     # 关键物理补偿：M 图橙箭头显示的是角色身体朝向（cam_yaw + last_body_offset_deg），

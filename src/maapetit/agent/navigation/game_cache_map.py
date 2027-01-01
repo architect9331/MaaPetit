@@ -247,13 +247,14 @@ def _extract_game_cache_read_from_mxu_config(cfg: dict[str, Any] | None) -> bool
 
 
 def _extract_context_for_node_read(context_or_runtime: Any) -> Any:
-    """在边界统一解包 Runtime 或 Context，供读取全局节点开关使用。"""
+    """在边界统一解包 Runtime 或 Context，仅返回具备可调用 `get_node_data` 的对象。"""
     if context_or_runtime is None:
         return None
-    if hasattr(context_or_runtime, "get_node_data"):
+    if callable(getattr(context_or_runtime, "get_node_data", None)):
         return context_or_runtime
-    if hasattr(context_or_runtime, "context"):
-        return context_or_runtime.context
+    inner = getattr(context_or_runtime, "context", None)
+    if callable(getattr(inner, "get_node_data", None)):
+        return inner
     return None
 
 
@@ -271,7 +272,7 @@ def resolve_game_cache_read_enabled(
     """
     ctx = _extract_context_for_node_read(context_or_runtime)
     global_enabled: bool | None = None
-    if ctx is not None and callable(ctx.get_node_data):
+    if ctx is not None:
         try:
             params = node_action_params(ctx, GAME_CACHE_READ_NODE)
             global_enabled = parse_tri_bool(params.get("enabled"))
