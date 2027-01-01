@@ -19,16 +19,16 @@ import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { markdownToHtml, resolveContent } from '@/services/contentResolver';
 import { toast } from 'sonner';
-import { SETUP_VERSION } from '@/constants/legalProtocols';
+import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
+import { SETUP_VERSION } from '@/utils/legalProtocols';
 import { computeWelcomeHash } from '@/utils/welcomeHash';
 import {
   DEFAULT_TELEMETRY_CHOICES,
-  LegalConsentPanel,
   commitLegalConsentAndSync,
   exitApplicationOnLegalReject,
-  useIsTelemetryBlocked,
   type TelemetryChoices,
-} from './LegalConsentPanel';
+} from '@/flows/legalConsentFlow';
+import { LegalConsentPanel } from './LegalConsentPanel';
 import { lookupInterfaceI18n } from '@/stores/app/interfaceI18n';
 import { loggers } from '@/utils/logger';
 import './WelcomeDialog.css';
@@ -99,7 +99,7 @@ export function FirstRunSetup() {
   const projectInterface = useAppStore((state) => state.projectInterface);
   const interfaceTranslations = useAppStore((state) => state.interfaceTranslations);
   const language = useAppStore((state) => state.language);
-  const telemetryBlocked = useIsTelemetryBlocked();
+  const telemetryBlocked = useAppStore((state) => isTelemetryBlockedByBuild(state.projectInterface));
   const resolveI18nText = useAppStore((state) => state.resolveI18nText);
   const cachedWin32Windows = useAppStore((state) => state.cachedWin32Windows) ?? EMPTY_WINDOWS;
   const setCachedWin32Windows = useAppStore((state) => state.setCachedWin32Windows);
@@ -311,7 +311,7 @@ export function FirstRunSetup() {
         }
         const saved = await commitLegalConsentAndSync(telemetryChoices);
         if (!saved) {
-          toast.error(t('common.saveFailed'));
+          toast.error(t('common.deviceSaveFailed'));
           return;
         }
         setSetupVersion(SETUP_VERSION);
