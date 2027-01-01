@@ -674,7 +674,7 @@ export function recommendFertilizerCombos(
 }
 
 export interface FertilizerDeadlineStatus {
-  /** 距离截止时间还有多少分钟（截止时刻取当前时间之后最近的一次） */
+  /** 距离截止时间还有多少分钟（已过期则为 0） */
   availableMinutes: number;
   /** 预计完成时刻（当天分钟数 0-1439） */
   finishMinuteOfDay: number;
@@ -702,8 +702,14 @@ export function formatClockMinutes(minutes: number): string {
   return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`;
 }
 
-/** 从 now 到下一次 deadline（HH:MM）还有多少分钟；deadline 不晚于当前时刻时按次日计算 */
-export function minutesUntilDeadline(now: Date, deadline: string): number | null {
+/** 仅传时分时取下一次；明确选择日期后，截止时刻不再随当前时间向后滚动。 */
+export function minutesUntilDeadline(now: Date, deadline: string | Date): number | null {
+  if (deadline instanceof Date) {
+    if (!Number.isFinite(deadline.getTime())) return null;
+    const start = new Date(now);
+    start.setSeconds(0, 0);
+    return Math.max(0, Math.floor((deadline.getTime() - start.getTime()) / 60000));
+  }
   const deadlineMinutes = parseClockMinutes(deadline);
   if (deadlineMinutes === null) return null;
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
@@ -714,7 +720,7 @@ export function minutesUntilDeadline(now: Date, deadline: string): number | null
 /** 评估从 now 开始发酵 fermentMinutes 分钟能否在 deadline 前完成 */
 export function evaluateFertilizerDeadline(
   now: Date,
-  deadline: string,
+  deadline: string | Date,
   fermentMinutes: number,
 ): FertilizerDeadlineStatus | null {
   const availableMinutes = minutesUntilDeadline(now, deadline);
@@ -738,7 +744,7 @@ export interface FertilizerTierDeadline extends FertilizerTier {
 export function getFertilizerTiersWithDeadline(
   plantingLevel: number,
   now: Date,
-  deadline: string,
+  deadline: string | Date,
 ): FertilizerTierDeadline[] {
   return getFertilizerTiersForLevel(plantingLevel)
     .map((tier) => {
@@ -752,7 +758,7 @@ export function getFertilizerTiersWithDeadline(
 export function pickTierForDeadline(
   plantingLevel: number,
   now: Date,
-  deadline: string,
+  deadline: string | Date,
 ): FertilizerTierDeadline | null {
   const fitting = getFertilizerTiersWithDeadline(plantingLevel, now, deadline).filter((tier) => tier.status.fits);
   return fitting.length ? fitting[fitting.length - 1] : null;

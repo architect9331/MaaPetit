@@ -638,6 +638,40 @@ describe('crop workbench navigation', () => {
     expect(button('湖青果王小麦').getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('keeps the fertilizer clock when switching days and drops an unavailable wizard tier', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 7, 0));
+      const { openMenu, options } = setupCropDropdowns();
+      await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'fertilizer' }));
+      await click(button(i18n.t('cropWorkbench.deadlineDayTomorrow')));
+      expect(dom.document.body.textContent).toContain(i18n.t('cropWorkbench.deadlineBadgeTomorrow', { time: '23:30' }));
+      await click(button(i18n.t('cropWorkbench.deadlineDayToday')));
+      await click(button('+30m'));
+      expect(dom.document.body.textContent).toContain(i18n.t('cropWorkbench.deadlineBadgeTomorrow', { time: '00:00' }));
+      await click(button(/08:00.*次日清晨/));
+      expect(dom.document.body.textContent).toContain(i18n.t('cropWorkbench.deadlineBadgeTomorrow', { time: '08:00' }));
+      await click(button(i18n.t('cropWorkbench.viewWizard')));
+      await click(button(i18n.t('cropWorkbench.wizardNext')));
+      const level = async (n: number) => {
+        await openMenu();
+        await click(options().find(entry => text(entry).startsWith(`Lv.${n} `))!);
+      };
+      await level(12);
+      await click(button(/^75 袋/));
+      await click(button(i18n.t('cropWorkbench.wizardNext')));
+      await click(button(i18n.t('cropWorkbench.wizardPrev')));
+      await level(2);
+      expect(button(/^20 袋/).className).toContain('border-accent');
+      expect(buttons().some(entry => text(entry).startsWith('75 袋'))).toBe(false);
+      await click(button(i18n.t('cropWorkbench.wizardNext')));
+      await click(button(/这套我材料够/));
+      expect(dom.document.body.textContent).toContain('产出 20 袋');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   function setupCropDropdowns() {
     vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '0px' }));
     Object.assign(dom.document.defaultView, { innerWidth: 390, innerHeight: 850 });

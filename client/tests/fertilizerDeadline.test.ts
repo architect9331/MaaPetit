@@ -28,6 +28,19 @@ describe('fertilizer deadline helpers', () => {
     expect(minutesUntilDeadline(at(21, 0), 'invalid')).toBeNull();
   });
 
+  it('respects an explicit day before and after midnight instead of rolling expired times forward', () => {
+    const tomorrow = at(8, 0);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    expect(minutesUntilDeadline(at(7, 0), tomorrow)).toBe(1500);
+    expect(minutesUntilDeadline(at(20, 0), at(8, 0))).toBe(0);
+    expect(pickTierForDeadline(8, at(20, 0), at(8, 0))).toBeNull();
+    const midnight = new Date(tomorrow);
+    midnight.setHours(0);
+    expect(minutesUntilDeadline(midnight, tomorrow)).toBe(480);
+    expect(evaluateFertilizerDeadline(midnight, tomorrow, 480)?.fits).toBe(true);
+    expect(minutesUntilDeadline(tomorrow, tomorrow)).toBe(0);
+  });
+
   it('marks fermentation that finishes before or after the deadline', () => {
     const fits = evaluateFertilizerDeadline(at(20, 0), '23:30', 160)!;
     expect(fits.fits).toBe(true);
