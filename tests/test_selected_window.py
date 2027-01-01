@@ -34,6 +34,26 @@ def test_moonlight_window_is_accepted_by_identity(monkeypatch):
     assert not sw.accepts_window(99, "SDL_app", "Something Else")
 
 
+def test_saved_handle_alone_is_not_trusted_for_a_reused_hwnd(monkeypatch):
+    _select(monkeypatch, handle=1, windowName="PetitPlanet - Moonlight", className="SDL_app")
+    # The selected window closed and its HWND was reused by a parent/menu window
+    # of the same application: same process, different title.
+    assert not sw.accepts_window(1, "SDL_app", "Moonlight V+")
+    assert not sw.accepts_window(1, "SDL_app", "")
+
+
+def test_title_and_class_are_both_required_when_saved(monkeypatch):
+    _select(monkeypatch, handle=1, windowName="PetitPlanet - Moonlight", className="SDL_app")
+    assert not sw.accepts_window(1, "Qt6121QWindowIcon", "PetitPlanet - Moonlight")
+    assert not sw.accepts_window(1, "SDL_app", "elcamx - Moonlight")
+
+
+def test_handle_only_selection_still_matches_its_handle(monkeypatch):
+    _select(monkeypatch, handle=1)
+    assert sw.accepts_window(1, "SDL_app", "elcamx - Moonlight")
+    assert not sw.accepts_window(2, "SDL_app", "elcamx - Moonlight")
+
+
 def test_handle_is_preferred_and_rematched_after_restart(monkeypatch):
     _select(monkeypatch, handle=7, windowName="PetitPlanet - Moonlight", className="SDL_app")
     rows = [
@@ -47,6 +67,16 @@ def test_handle_is_preferred_and_rematched_after_restart(monkeypatch):
     assert sw.best_window_match([(8, "SDL_app", "PetitPlanet - Moonlight")]) == (8, "SDL_app")
     # Two identical titles cannot be told apart without a saved handle.
     assert sw.best_window_match(rows) is None
+
+
+def test_parent_window_of_the_same_app_is_not_a_match(monkeypatch):
+    _select(monkeypatch, handle=7, windowName="elcamx - Moonlight", className="SDL_app")
+    rows = [
+        (7, "Qt6121QWindowIcon", "Moonlight V+ for PC"),
+        (8, "Qt51519QWindowIcon", "网易UU远程"),
+        (9, "SDL_app", "elcamx - Moonlight"),
+    ]
+    assert sw.best_window_match(rows) == (9, "SDL_app")
 
 
 def test_ambiguous_identity_without_saved_handle_is_rejected(monkeypatch):

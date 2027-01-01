@@ -44,6 +44,38 @@ describe('selectedWindow', () => {
     expect(findSelectedWindow([window(5, 'Notepad', 'Notepad')], selected)).toBeUndefined();
   });
 
+  it('does not fall back to a parent window of the same class/process', () => {
+    const selected = {
+      handle: 5,
+      windowName: 'PetitPlanet - Moonlight',
+      className: 'SDL_app',
+    };
+    // The selected window is gone; a same-class menu window of the streaming
+    // application exists. A class-only match must not be accepted.
+    expect(
+      findSelectedWindow([window(9, 'Moonlight V+ for PC', 'SDL_app')], selected),
+    ).toBeUndefined();
+  });
+
+  it('requires both saved title and class to match', () => {
+    const selected = {
+      handle: 5,
+      windowName: 'PetitPlanet - Moonlight',
+      className: 'SDL_app',
+    };
+    const windows = [
+      window(5, 'PetitPlanet - Moonlight', 'Qt6121QWindowIcon'),
+      window(6, 'elcamx - Moonlight', 'SDL_app'),
+    ];
+    expect(findSelectedWindow(windows, selected)).toBeUndefined();
+  });
+
+  it('keeps a handle-only selection tied to that handle', () => {
+    const selected = { handle: 5 };
+    expect(findSelectedWindow([window(5, 'PetitPlanet - Moonlight', 'SDL_app')], selected)?.handle).toBe(5);
+    expect(findSelectedWindow([window(6, 'PetitPlanet - Moonlight', 'SDL_app')], selected)).toBeUndefined();
+  });
+
   it('means automatic detection when nothing is selected', () => {
     expect(findSelectedWindow([window(1, '星布谷地', 'UnityWndClass')], undefined)).toBeUndefined();
     expect(selectedWindowEnvVars(undefined)).toEqual({});

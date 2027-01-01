@@ -33,7 +33,10 @@ interface DiscoveryOptions {
   isActiveInstance: (id: string) => boolean;
   handleConnect: () => void;
   handleSelectAdbDevice: (device: AdbDevice) => void;
-  handleSelectWindow: (window: Win32Window) => void;
+  handleSelectWindow: (
+    window: Win32Window,
+    options?: { manual?: boolean },
+  ) => void | Promise<void>;
   handleSelectWlrootsSocket: (socket: string) => void;
   connectLinuxDevice: (instance: GamescopeInstance | null, socket: string | null) => void;
 }
@@ -153,6 +156,19 @@ export function useDeviceDiscovery({
     }
   }, [instanceId, activeInstance, currentController, isConnected, isConnecting, isSearching]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 设置里点「恢复自动识别」时重新走一次自动发现，让窗口/连接状态回到自动模式，
+  // 不用再手动点一次窗口或重启 MAA。自动重连只尝试一次，这里必须主动触发。
+  const manualSelection = useAppStore((state) => state.selectedWindow);
+  const prevManualSelectionRef = useRef(manualSelection);
+  useEffect(() => {
+    const previous = prevManualSelectionRef.current;
+    prevManualSelectionRef.current = manualSelection;
+    if (!isDesktopWindowController) return;
+    if (previous && !manualSelection) {
+      void handleSearch();
+    }
+  }, [manualSelection, isDesktopWindowController]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // 搜索设备
   const handleSearch = async () => {
     if (!currentController) return;
@@ -245,7 +261,7 @@ export function useDeviceDiscovery({
         }
 
         if (autoSelected) {
-          handleSelectWindow(autoSelected);
+          handleSelectWindow(autoSelected, { manual: Boolean(selectedWindow) });
         } else if (windows.length > 0) {
           // 有保存窗口但匹配失败，显示下拉框让用户选择
           setShowDeviceDropdown(true);
@@ -412,7 +428,7 @@ export function useDeviceDiscovery({
           if (matched) {
             // 找到匹配的，自动连接
             setIsSearching(false);
-            handleSelectWindow(matched);
+            handleSelectWindow(matched, { manual: false });
             return;
           }
           if (windows.length > 0) setDeviceError(t('controller.savedWindowNotFound'));

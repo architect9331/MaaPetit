@@ -119,9 +119,11 @@ fn same_path(a: &str, b: &str) -> bool {
         .eq_ignore_ascii_case(b.replace('/', "\\").trim())
 }
 
-/// Score how well a live window matches the saved identity. `handle` itself is
-/// intentionally not part of the score: a reused HWND must not win over a
-/// different, correctly titled window.
+/// The saved identity that a live window must match. Every identity field that
+/// was saved (title and/or class name) must match; the process path only
+/// refines the score. This prevents a parent/menu window of the same streaming
+/// application (often the same class and process) from being accepted when the
+/// selected window is closed.
 fn identity_score(window: &Win32Window, selected: &SelectedWindow) -> u8 {
     let title = selected
         .window_name
@@ -139,22 +141,37 @@ fn identity_score(window: &Win32Window, selected: &SelectedWindow) -> u8 {
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let title_match = title.is_some_and(|t| same_text(t, &window.window_name));
-    let class_match = class.is_some_and(|c| c.eq_ignore_ascii_case(window.class_name.trim()));
+    if title.is_none() && class.is_none() {
+        return 0;
+    }
+    if title.is_some_and(|t| !same_text(t, &window.window_name)) {
+        return 0;
+    }
+    if class.is_some_and(|c| !c.eq_ignore_ascii_case(window.class_name.trim())) {
+        return 0;
+    }
     let process_match = process.is_some_and(|p| {
         process_path_for_handle(window.handle).is_some_and(|live| same_path(&live, p))
     });
+    (if title.is_some() { 4 } else { 0 })
+        + (if class.is_some() { 2 } else { 0 })
+        + u8::from(process_match)
+}
 
-    match (title_match, class_match, process_match) {
-        (true, true, true) => 7,
-        (true, true, false) => 6,
-        (true, false, true) => 5,
-        (true, false, false) => 4,
-        (false, true, true) => 3,
-        (false, true, false) => 2,
-        (false, false, true) => 1,
-        (false, false, false) => 0,
-    }
+/// Whether the selection carries no title/class identity, only a handle. Such
+/// a selection can only be satisfied by that exact handle.
+fn handle_only(selected: &SelectedWindow) -> bool {
+    let title = selected
+        .window_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let class = selected
+        .class_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    title.is_none() && class.is_none()
 }
 
 /// Pick the best match from an already enumerated window list. Returns `None`
@@ -199,10 +216,13 @@ pub fn resolve_selected_window_from(
 ) -> Result<Option<Win32Window>, String> {
     if let Some(handle) = selected.handle.filter(|h| *h != 0) {
         if let Some(window) = windows.iter().find(|window| window.handle == handle) {
-            if identity_score(window, selected) > 0 {
+            if handle_only(selected) || identity_score(window, selected) > 0 {
                 return Ok(Some(window.clone()));
             }
         }
+    }
+    if handle_only(selected) {
+        return Ok(None);
     }
     Ok(best_match(windows, selected))
 }
@@ -302,5 +322,63 @@ mod tests {
         };
         let windows = vec![candidate(5, "SDL_app", "PetitPlanet - Moonlight")];
         assert_eq!(best_match(&windows, &selected).unwrap().handle, 5);
+    }
+
+    #[test]
+    fn closed_window_does_not_fall_back_to_same_class_parent() {
+        let selected = SelectedWindow {
+            handle: Some(7),
+            window_name: Some("elcamx - Moonlight".into()),
+            class_name: Some("SDL_app".into()),
+            ..Default::default()
+        };
+        // The selected window is gone. A menu/parent window of the streaming
+        // app has the same class (and possibly process), but another title.
+        let windows = vec![
+            candidate(7, "Qt6121QWindowIcon", "Moonlight V+ for PC"),
+            candidate(8, "SDL_app", "Moonlight V+ for PC"),
+        ];
+        assert!(best_match(&windows, &selected).is_none());
+        assert!(resolve_selected_window_from(&windows, &selected).unwrap().is_none());
+    }
+
+    #[test]
+    fn reused_handle_with_changed_identity_is_rejected() {
+        let selected = SelectedWindow {
+            handle: Some(7),
+            window_name: Some("elcamx - Moonlight".into()),
+            class_name: Some("SDL_app".into()),
+            ..Default::default()
+        };
+        let windows = vec![candidate(7, "SDL_app", "Some other window")];
+        assert!(resolve_selected_window_from(&windows, &selected).unwrap().is_none());
+    }
+
+    #[test]
+    fn title_and_class_must_both_match_when_saved() {
+        let selected = SelectedWindow {
+            handle: Some(7),
+            window_name: Some("elcamx - Moonlight".into()),
+            class_name: Some("SDL_app".into()),
+            ..Default::default()
+        };
+        let windows = vec![candidate(7, "Qt6121QWindowIcon", "elcamx - Moonlight")];
+        assert!(best_match(&windows, &selected).is_none());
+    }
+
+    #[test]
+    fn handle_only_selection_matches_that_handle() {
+        let selected = SelectedWindow {
+            handle: Some(7),
+            ..Default::default()
+        };
+        let windows = vec![candidate(7, "SDL_app", "elcamx - Moonlight")];
+        assert_eq!(
+            resolve_selected_window_from(&windows, &selected).unwrap().unwrap().handle,
+            7
+        );
+        assert!(resolve_selected_window_from(&[candidate(8, "SDL_app", "elcamx - Moonlight")], &selected)
+            .unwrap()
+            .is_none());
     }
 }

@@ -146,6 +146,21 @@ export function DesktopSidebar() {
       label: t('controller.disconnected'),
     },
   }[connectionState];
+  // 在设置里选了窗口但尚未连接时，侧栏直接显示所选窗口，避免看起来像
+  // 什么都没选（「未连接」）。点开仍是连接面板，可正常连接。
+  const manualWindowLabel =
+    manualWindow && isWin32Instance(
+      projectInterface,
+      activeInstanceId ? selectedController[activeInstanceId] : undefined,
+    )
+      ? manualWindow.windowName || manualWindow.className || undefined
+      : undefined;
+  if (connectionState === 'disconnected' && manualWindowLabel) {
+    connectionPill.label = manualWindowLabel;
+    // 已选窗口尚未连接是正常状态，不用「未连接」的告警样式。
+    connectionPill.className = 'mp-conn-pill-idle';
+    connectionPill.dotClassName = 'bg-text-muted';
+  }
   const connectionLabel = t('connection.title') + ' · ' + connectionPill.label;
   const settingsLabel = t('settings.title', '设置');
 

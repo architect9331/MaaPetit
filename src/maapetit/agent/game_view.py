@@ -575,9 +575,16 @@ def parse_game_frame(
     # client's own chrome bar and often black padding around the 16:9 game
     # picture. Crop that frame before judging the aspect ratio; a native 16:9
     # or 16:10 game frame has no such hard edge below a flat bar.
-    stream_viewport = _stream_client_viewport(frame, left, right)
-    if stream_viewport is not None:
-        return (stream_viewport, frame)
+    #
+    # Only a manually selected window can be a streaming client. In automatic
+    # mode the frame is the game's own window, where a bright band over a black
+    # bar is a letterbox covered by another window, not client chrome.
+    from maapetit.agent.selected_window import selected_window
+
+    if selected_window() is not None:
+        stream_viewport = _stream_client_viewport(frame, left, right)
+        if stream_viewport is not None:
+            return (stream_viewport, frame)
 
     aspect = content_width / height
     ratio_dev = aspect / REFERENCE_ASPECT

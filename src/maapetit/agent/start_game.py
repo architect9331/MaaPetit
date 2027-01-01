@@ -154,19 +154,9 @@ def game_window():
     except Exception:
         prev_dpi = None
     found = []
-    selected_rows = []
 
     @callback_type
     def visit(hwnd, _):
-        if selected_mode:
-            # 手动选择时按窗口身份匹配，不要求游戏类名/标题（Moonlight 等串流窗口也适用）
-            title = ctypes.create_unicode_buffer(257)
-            class_name = ctypes.create_unicode_buffer(257)
-            if (user32.IsWindowVisible(hwnd)
-                    and user32.GetClassNameW(hwnd, class_name, len(class_name))):
-                user32.GetWindowTextW(hwnd, title, len(title))
-                selected_rows.append((int(hwnd), class_name.value, title.value))
-            return True
         title = ctypes.create_unicode_buffer(257)
         class_name = ctypes.create_unicode_buffer(257)
         if (user32.IsWindowVisible(hwnd)
@@ -184,9 +174,6 @@ def game_window():
                     found.append((int(hwnd), class_name.value))
         return True
 
-    from maapetit.agent.selected_window import best_window_match, selected_window
-    selected = selected_window()
-    selected_mode = bool(selected)
     try:
         if not user32.EnumWindows(visit, 0):
             raise OSError("无法枚举游戏窗口。")
@@ -196,9 +183,6 @@ def game_window():
                 user32.SetThreadDpiAwarenessContext(prev_dpi)
             except Exception:
                 pass
-    if selected_mode:
-        matched = best_window_match(selected_rows, selected)
-        return matched
     return found[0] if found else None
 
 

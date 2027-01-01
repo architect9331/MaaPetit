@@ -406,29 +406,48 @@ class TestDisplayProfiles(unittest.TestCase):
 
     def test_stream_client_chrome_bar_is_cropped_before_aspect_check(self):
         # UU Remote / Moonlight capture their own client window: a flat tab bar
-        # (with tabs and window buttons) above a 16:9 game picture.
-        for width, bar, pad in ((1221, 33, 0), (1202, 37, 5)):
-            height = 720
-            game_h = height - bar - pad
-            capture = np.zeros((height, width, 3), dtype=np.uint8)
-            # game picture: textured scene so only the chrome bar is flat
-            rng = np.random.default_rng(11)
-            capture[bar:bar + game_h] = rng.integers(40, 200, size=(game_h, width, 3), dtype=np.uint8)
-            # chrome bar: light flat theme with a few darker tab/title pixels
-            capture[:bar] = 222
-            capture[6:20, 80:180] = 120
-            capture[6:20, 300:420] = 245
-            capture[8:18, width - 90:width - 20] = 90
-            viewport, content = parse_game_frame(capture, DisplayProfile.WINDOWED)
-            self.assertEqual(viewport.frame_size, (width, height))
-            self.assertEqual(viewport.top, bar)
-            self.assertEqual(viewport.height, game_h)
-            self.assertEqual(viewport.left, 0)
-            self.assertEqual(viewport.width, width)
-            # The cropped game picture is 16:9 and clicks map into the raw frame.
-            self.assertEqual(viewport.normalize(content).shape[:2], (720, 1280))
-            self.assertEqual(viewport.to_capture(0, 0), (0, bar))
-            self.assertEqual(viewport.to_capture(1279, 719), (width - 1, bar + game_h - 1))
+        # (with tabs and window buttons) above a 16:9 game picture. The crop
+        # only applies to a manually selected streaming window.
+        selected = {"handle": 42, "windowName": "PetitPlanet - Moonlight", "className": "SDL_app"}
+        with patch("maapetit.agent.selected_window.selected_window", return_value=selected):
+            for width, bar, pad in ((1221, 33, 0), (1202, 37, 5)):
+                height = 720
+                game_h = height - bar - pad
+                capture = np.zeros((height, width, 3), dtype=np.uint8)
+                # game picture: textured scene so only the chrome bar is flat
+                rng = np.random.default_rng(11)
+                capture[bar:bar + game_h] = rng.integers(40, 200, size=(game_h, width, 3), dtype=np.uint8)
+                # chrome bar: light flat theme with a few darker tab/title pixels
+                capture[:bar] = 222
+                capture[6:20, 80:180] = 120
+                capture[6:20, 300:420] = 245
+                capture[8:18, width - 90:width - 20] = 90
+                viewport, content = parse_game_frame(capture, DisplayProfile.WINDOWED)
+                self.assertEqual(viewport.frame_size, (width, height))
+                self.assertEqual(viewport.top, bar)
+                self.assertEqual(viewport.height, game_h)
+                self.assertEqual(viewport.left, 0)
+                self.assertEqual(viewport.width, width)
+                # The cropped game picture is 16:9 and clicks map into the raw frame.
+                self.assertEqual(viewport.normalize(content).shape[:2], (720, 1280))
+                self.assertEqual(viewport.to_capture(0, 0), (0, bar))
+                self.assertEqual(viewport.to_capture(1279, 719), (width - 1, bar + game_h - 1))
+
+    def test_stream_chrome_is_not_cropped_in_automatic_mode(self):
+        # Without a manual selection, the same bright top bar on a 1202x720
+        # capture is not client chrome: it must keep the raw frame geometry.
+        # Only a manually selected streaming window can carry that chrome.
+        width, height, bar, pad = 1202, 720, 37, 5
+        capture = np.zeros((height, width, 3), dtype=np.uint8)
+        rng = np.random.default_rng(11)
+        capture[bar:bar + height - bar - pad] = rng.integers(40, 200, size=(height - bar - pad, width, 3), dtype=np.uint8)
+        capture[:bar] = 222
+        capture[6:20, 80:180] = 120
+        with patch("maapetit.agent.selected_window.selected_window", return_value=None):
+            viewport, _ = parse_game_frame(capture, DisplayProfile.WINDOWED)
+        self.assertEqual(viewport.top, 0)
+        self.assertEqual(viewport.height, height)
+        self.assertEqual(viewport.content_size, (width, height))
 
     def test_reference_16x9_frame_with_flat_top_is_not_cropped(self):
         # A normal 16:9 game frame whose top is a flat bright band must keep its

@@ -75,7 +75,12 @@ def _normalize_title(title: object) -> str:
 
 
 def matches_selected_class_title(class_name: object, title: object) -> bool:
-    """Whether a live window's class/title match the saved manual selection."""
+    """Whether a live window's class/title match the saved manual selection.
+
+    Every identity field that was saved (title and/or class name) must match.
+    A saved title/class pair must both still be equal, so a parent/menu window
+    of the same streaming application does not count as the selected window.
+    """
     value = selected_window()
     if not value:
         return False
@@ -98,16 +103,17 @@ def matches_selected_class_title(class_name: object, title: object) -> bool:
 def accepts_window(hwnd: object, class_name: object, title: object) -> bool:
     """True when the connected window is the manual selection.
 
-    When the saved HWND is still alive and matches, accept it even if the class
-    has changed. Otherwise accept a window whose class/title match the saved
-    identity (HWND may have changed after a restart).
+    A saved HWND is not accepted on its own because a closed window's HWND can
+    be reused by a different window (such as a parent/menu window). Without any
+    saved title/class identity, only the saved HWND is used, which keeps an
+    older handle-only selection valid.
     """
     value = selected_window()
     if not value:
         return False
-    saved_handle = value.get("handle")
-    if type(hwnd) is int and type(saved_handle) is int and hwnd == saved_handle:
-        return True
+    if not _has_identity(value):
+        saved_handle = value.get("handle")
+        return type(hwnd) is int and type(saved_handle) is int and hwnd == saved_handle
     return matches_selected_class_title(class_name, title)
 
 
@@ -121,17 +127,18 @@ def _has_identity(value: dict[str, Any]) -> bool:
 
 
 def identity_score(class_name: object, title: object, value: dict[str, Any]) -> int:
-    """Mirror of the Rust client's scoring: title (4) beats class (2)."""
-    score = 0
+    """Mirror of the Rust client's scoring: every saved field must match."""
     saved_title = value.get("windowName")
     saved_class = value.get("className")
-    if isinstance(saved_title, str) and saved_title.strip():
-        if _normalize_title(saved_title) == _normalize_title(title):
-            score += 4
-    if isinstance(saved_class, str) and saved_class.strip():
-        if saved_class.strip().casefold() == str(class_name or "").strip().casefold():
-            score += 2
-    return score
+    has_title = isinstance(saved_title, str) and bool(saved_title.strip())
+    has_class = isinstance(saved_class, str) and bool(saved_class.strip())
+    if not has_title and not has_class:
+        return 0
+    if has_title and _normalize_title(saved_title) != _normalize_title(title):
+        return 0
+    if has_class and saved_class.strip().casefold() != str(class_name or "").strip().casefold():
+        return 0
+    return (4 if has_title else 0) + (2 if has_class else 0)
 
 
 def best_window_match(
@@ -140,14 +147,23 @@ def best_window_match(
 ) -> tuple[int, str] | None:
     """Pick the manually selected window from ``(hwnd, class_name, title)`` rows.
 
-    The saved HWND is preferred while it still exists and its identity matches
-    (or no identity was saved). Otherwise the best title/class match is used,
-    which is how the window is found again after Moonlight/game restarts.
+    The saved HWND is preferred while it still exists and its identity matches.
+    Otherwise the best title/class match is used, which is how the window is
+    found again after Moonlight/game restarts.
     """
     selected = value if value is not None else selected_window()
     if not selected:
         return None
-    has_identity = _has_identity(selected)
+    has_identity = bool(
+        (
+            isinstance(selected.get("windowName"), str)
+            and selected["windowName"].strip()
+        )
+        or (
+            isinstance(selected.get("className"), str)
+            and selected["className"].strip()
+        )
+    )
     saved_handle = selected.get("handle")
 
     def score(row: tuple[int, str, str]) -> int:

@@ -112,7 +112,28 @@ export function SelectedWindowSetting() {
 
   const choose = async (next: string) => {
     if (next === AUTO_VALUE) {
+      const previous = selectedWindow;
       setSelectedWindow(undefined);
+      // 自动模式下实例的 savedDevice.windowName 会成为后端自动发现的过滤
+      // 条件；如果它还是刚才手动选过的串流窗口标题（例如 Moonlight），
+      // 「未发现匹配的游戏窗口或设备」会持续失败。恢复自动识别时清掉这
+      // 个残留提示，下一次自动连接会重新记录；别的窗口提示不受影响。
+      const state = useAppStore.getState();
+      const clearedName = previous?.windowName?.trim().toLowerCase();
+      for (const instance of state.instances) {
+        const saved = instance.savedDevice;
+        if (!saved) continue;
+        const staleWindow = Boolean(
+          clearedName && saved.windowName?.trim().toLowerCase() === clearedName,
+        );
+        if (!staleWindow && !saved.connectedProgramPath) continue;
+        const nextSaved = { ...saved };
+        if (staleWindow) delete nextSaved.windowName;
+        if (staleWindow || previous?.processPath === saved.connectedProgramPath) {
+          delete nextSaved.connectedProgramPath;
+        }
+        state.setInstanceSavedDevice(instance.id, nextSaved);
+      }
       await flushSaveConfigAsync();
       return;
     }

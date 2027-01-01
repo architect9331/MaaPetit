@@ -144,14 +144,7 @@ class CloseGameAction(CustomAction):
         if title_len > 0:
             user32.GetWindowTextW(hwnd, title_buf, len(title_buf))
 
-        from maapetit.agent.selected_window import accepts_window
-        if (
-            not accepts_window(hwnd, cls_buf.value, title_buf.value)
-            and (
-                cls_buf.value not in ALLOWED_CLASSES
-                or not TITLE_PATTERN.fullmatch(title_buf.value)
-            )
-        ):
+        if cls_buf.value not in ALLOWED_CLASSES or not TITLE_PATTERN.fullmatch(title_buf.value):
             runtime.log("当前连接窗口不是《星布谷地》，为安全起见未执行关闭。")
             return False
 

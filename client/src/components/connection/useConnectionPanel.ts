@@ -426,6 +426,23 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
     }
   }, [activeInstanceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 在设置页切换手动窗口时，同步连接面板的当前窗口 / 设备状态。
+  // 设置页只会写全局 selectedWindow（和自动发现的过滤条件），不负责连接；
+  // 这里按最新的全局选择刷新本地选中窗口，避免面板继续显示旧窗口。
+  const manualWindowRef = useRef(manualWindow);
+  useEffect(() => {
+    const previous = manualWindowRef.current;
+    manualWindowRef.current = manualWindow;
+    if (!isDesktopWindowController) return;
+    if (previous === manualWindow) return;
+    if (!manualWindow) {
+      setSelectedWindow(null);
+      return;
+    }
+    const cached = useAppStore.getState().cachedWin32Windows;
+    setSelectedWindow(findSelectedWindow(cached, manualWindow) ?? null);
+  }, [manualWindow, isDesktopWindowController, instanceId]);
+
   // 监听 store 中连接状态变化（当 Toolbar 自动连接时同步状态）
   useEffect(() => {
     const isInstanceConnected = storedConnectionStatus === 'Connected';
@@ -564,7 +581,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
   const connectOnTaskStartOnly =
     controllerType === 'Win32' && releaseWindowWhenIdle && !manualWindow;
 
-  const rememberWindow = async (win: Win32Window) => {
+  const rememberWindow = async (win: Win32Window, manual = true) => {
     setShowDeviceDropdown(false);
     setDeviceError(null);
     // 已连接其他窗口时先断开，避免任务使用旧窗口
@@ -582,7 +599,9 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
       setSelectedWindow(win);
     }
     // 连接面板选中的窗口也是手动选择，统一写入设置，自动流与各任务共享。
-    if (controllerType === 'Win32') {
+    // 自动发现/自动重连得到的窗口不是用户的手动选择，不能写进全局设置，
+    // 否则「恢复自动识别」后仍会被当成手动选窗。
+    if (manual && controllerType === 'Win32') {
       useAppStore.getState().setSelectedWindow(toSelectedWindowInfo(win));
     }
     const prevSaved = useAppStore.getState().instances.find((i) => i.id === instanceId)
@@ -910,9 +929,10 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
   };
 
   // 选择 Win32 窗口并自动连接（如已连接会先断开旧连接，销毁失败时不改写原窗口与进程路径）
-  const handleSelectWindow = async (win: Win32Window) => {
+  const handleSelectWindow = async (win: Win32Window, options?: { manual?: boolean }) => {
+    const manual = options?.manual !== false;
     if (connectOnTaskStartOnly) {
-      await rememberWindow(win);
+      await rememberWindow(win, manual);
       return;
     }
     setShowDeviceDropdown(false);
@@ -927,7 +947,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
       if (isActiveInstance(instanceId)) {
         setSelectedWindow(win);
       }
-      if (controllerType === 'Win32') {
+      if (manual && controllerType === 'Win32') {
         useAppStore.getState().setSelectedWindow(toSelectedWindowInfo(win));
       }
       const prevSaved = useAppStore.getState().instances.find((i) => i.id === instanceId)
@@ -1444,6 +1464,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
       activeInstance,
       controllerType,
       linuxNeeds,
+      manualWindow,
     },
   };
 }
