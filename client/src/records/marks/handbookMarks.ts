@@ -20,6 +20,8 @@ export interface Handbook<Id extends MarkId = string> extends Things<Id> {
   readonly id: string;
   /** What counts as collected as long as nobody marked anything */
   readonly assumed?: readonly Id[];
+  /** Where to keep explicit removals when another record also implies a mark. Both lists are saved in one change. */
+  readonly unmarked?: Handbook<Id>;
 }
 
 /** All the marks of an account, as the host tells them */
@@ -72,6 +74,11 @@ export const isMarked = <Id extends MarkId>(marked: Marked<Id>, id: Id): boolean
 
 /** How many of these are marked; null when nobody knows */
 export const countMarked = <Id extends MarkId>(marked: Marked<Id>, ids: readonly Id[]): number | null => marked && ids.filter((id) => marked.has(id)).length;
+
+/** Only these IDs need a write, and only these can be reversed by undo. */
+export function changedMarkIds<Id extends MarkId>(marked: ReadonlySet<Id>, ids: Iterable<Id>, on: boolean): Id[] {
+  return [...new Set(ids)].filter((id) => marked.has(id) !== on);
+}
 
 /** Whether a thing is in a list that shows all, only the missing, or only the collected ones. When nobody knows, the list shows all: it leaves nothing out for it */
 export function matchesProgress(mode: 'all' | 'missing' | 'owned', marked: boolean | null): boolean {

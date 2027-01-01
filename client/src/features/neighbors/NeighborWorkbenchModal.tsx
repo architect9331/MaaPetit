@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { CollectIconHint } from '@/components/items/CollectIcon';
 import { HandbookBatchMarkButton } from '@/components/items/HandbookBatchMarkButton';
+import { NeighborPreferenceProgress } from './NeighborPreferenceProgress';
 import { useOldMarksNotice } from '@/components/items/oldMarksNotice';
 import { NeighborScanControls } from './NeighborScanControls';
 import { BackpackControls } from '@/components/items/BackpackControls';
@@ -12,14 +13,14 @@ import { NeighborDetail } from './NeighborDetail';
 import { NeighborGiftPlan } from './NeighborGiftPlan';
 import { useNeighborBrowser } from './useNeighborBrowser';
 import {
-  HandbookChoice, HandbookLayoutToggle, HandbookModal, HandbookProgressPill, HandbookSearch, HandbookTabLabel,
+  HandbookChoice, HandbookLayoutToggle, HandbookModal, HandbookSearch, HandbookTabLabel,
   type HandbookLayout,
 } from '@/components/ui/HandbookUI';
-import { AccountPicker } from '@/components/ui/AccountPicker';
 import { PageHeaderTabs } from '@/components/ui/PageFrame';
-import { together, useAccountChoice, useRecordNotice } from '@/records/account/store';
+import { together, useRecordNotice } from '@/records/account/store';
 import { useCookingRecordStore } from '@/records/cooking/store';
 import { useBackpack } from '@/records/inventory/store';
+import { preferenceSummary } from '@/records/neighbors';
 import { useNeighborRecord } from '@/records/neighbors/store';
 import { countText } from '@/utils/uiText';
 import { BACKPACK_SECTIONS } from '@/catalog/backpackTabs';
@@ -56,15 +57,17 @@ export function NeighborWorkbenchModal({
   const [tab, setTab] = useState<(typeof TABS)[number]>('browse');
   const choosing = isPage && tab === 'gifts';
   const [layout, setLayout] = useState<HandbookLayout>('grid');
-  const { neighbor, select, query, setQuery, mode, setMode, visible, known, record, notice, mark, toggleNeighbor } =
+  const { neighbor, select, query, setQuery, mode, setMode, visible, known, record, notice, mark, accountKey, toggleNeighbor } =
     useNeighborBrowser(open, isPage, language, initialNeighborId, jumpSeq);
-  const { met: owned, certain, count: metCount } = known;
+  const { met: owned, count: metCount } = known;
+  // 卡片可以保留上次读到的内容，进度和筛选统计只用与结识标记同账号的当前记录。
+  const current = useNeighborRecord(({ record }) => record?.accountKey === accountKey ? record : null);
+  const summary = owned && current && visible.length
+    ? preferenceSummary(visible, owned, current) : null;
   const recordNotice = useRecordNotice(useNeighborRecord);
   // 礼物推荐照这两份挑
   const [backpackNotice, cookingNotice] = [useRecordNotice(useBackpack), useRecordNotice(useCookingRecordStore)];
   const oldMarks = useOldMarksNotice();
-  const accountChoice = useAccountChoice(record?.accounts);
-  const accountPicker = accountChoice && accountChoice.accounts.length > 1 && <AccountPicker {...accountChoice} />;
   const Collection = layout === 'list' ? NeighborListView : NeighborGridView;
 
   return (
@@ -87,11 +90,13 @@ export function NeighborWorkbenchModal({
           onSelect={setTab}
         />
       ) : undefined}
-      account={accountPicker}
-      context={isPage && !choosing ? <HandbookProgressPill label={t('handbook.met')} current={metCount} total={neighbors.length} tone="ok" /> : undefined}
+
+      context={isPage && !choosing ? (
+        <NeighborPreferenceProgress met={owned} accountKey={accountKey} record={current} language={language} />
+      ) : undefined}
       actions={isPage ? <>{choosing && <BackpackControls section={BACKPACK_SECTIONS} />}<NeighborScanControls /></> : undefined}
     >
-      {!isPage && accountPicker && <div className="mb-3">{accountPicker}</div>}
+
       {choosing ? (
         <NeighborGiftPlan
           open={open}
@@ -122,15 +127,20 @@ export function NeighborWorkbenchModal({
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <HandbookBatchMarkButton
-                ids={visible.map((item) => item.id).filter((id) => !certain.has(id))}
+                ids={visible.map((item) => item.id)}
                 owned={owned}
                 onApply={mark}
+                clearMessage={(count) => t('handbook.unmarkMetMessage', { count })}
               />
               <HandbookLayoutToggle value={layout} onChange={setLayout} />
             </div>
           </div>
 
-          <CollectIconHint known={owned !== null}>{t('handbook.collectIconHint', { state: t('handbook.met') })}</CollectIconHint>
+          <CollectIconHint known={owned !== null} count={visible.length} kind="met" spacing="stack" hint={t('handbook.neighborIconHint')}>
+            {summary && <span aria-live="polite">{summary.met
+              ? t('handbook.preferenceSummary', summary)
+              : t('handbook.noMetSummary', { count: visible.length })}</span>}
+          </CollectIconHint>
 
           {visible.length ? (
             <Collection

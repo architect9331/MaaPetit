@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+import { ProgressBar, progressState } from '@/components/ui/Progress';
 import { DisclosureSummary } from '@/components/ui/Disclosure';
 import { useTranslation } from 'react-i18next';
 import { albumKindLabel } from '@/catalog/creatureAlbum';
@@ -5,21 +7,40 @@ import { filterCreatureAlbum } from '@/records/creaturePlan';
 import { isMarked, type Marked } from '@/records/marks';
 import { handbookName } from '@/catalog/gameNames';
 import { countText } from '@/utils/uiText';
-import type { Creature } from '@/catalog/handbookCreatures';
-import { CreatureCard } from './CreatureCard';
+import type { Creature, CreatureSeason } from '@/catalog/handbookCreatures';
+import { CreatureCard, type Radiance } from './CreatureCard';
 
 interface Props {
   detailed: boolean;
+  radiance: Radiance;
+  reactions?: (creature: Creature) => ReactNode;
   visible: readonly Creature[];
+  season: CreatureSeason;
   owned: Marked;
   onOpen: (id: string) => void;
   onToggle: (id: string) => void;
 }
 
-export function CreatureAlbum({ detailed, visible, owned, onOpen, onToggle }: Props) {
+function AlbumProgress({ collected, total }: { collected: number | null; total: number }) {
+  const { t } = useTranslation();
+  const { complete } = progressState(collected, total);
+  return (
+    <span className="ml-auto flex flex-wrap items-center gap-2 text-xs font-semibold tabular-nums text-text-secondary">
+      {collected !== null && (
+        <span className={complete ? 'text-success' : 'text-accent'}>
+          {complete ? t('handbook.albumComplete') : t('handbook.albumRemaining', { remaining: total - collected })}
+        </span>
+      )}
+      <ProgressBar current={collected} total={total} className="mp-dex-prog-bar" />
+      {countText(collected)} / {total}
+    </span>
+  );
+}
+
+export function CreatureAlbum({ detailed, reactions, radiance, visible, season, owned, onOpen, onToggle }: Props) {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
-  const groups = filterCreatureAlbum(visible, owned);
+  const groups = filterCreatureAlbum(visible, owned, season);
   return (
     <div className="@container flex flex-col gap-4">
       {groups.map(({ id, kind, names, collected, total, slots }) => (
@@ -35,20 +56,7 @@ export function CreatureAlbum({ detailed, visible, owned, onOpen, onToggle }: Pr
             <span className="min-w-0 font-semibold text-text-primary [overflow-wrap:anywhere]">
               {names ? handbookName(names, language) : (id ?? t('handbook.otherCreatures'))}
             </span>
-            <span className="ml-auto flex flex-wrap items-center gap-2 text-xs font-semibold tabular-nums text-text-secondary">
-              {collected !== null && (
-                <span className={collected === total ? 'text-emerald-700 dark:text-emerald-400' : 'text-accent'}>
-                  {collected === total ? t('handbook.albumComplete') : t('handbook.albumRemaining', { remaining: total - collected })}
-                </span>
-              )}
-              <span aria-hidden="true" className="mp-dex-prog-bar">
-                <span
-                  className={collected === total ? 'mp-dex-prog-fill ok' : 'mp-dex-prog-fill'}
-                  style={{ width: `${((collected ?? 0) / total) * 100}%` }}
-                />
-              </span>
-              {countText(collected)} / {total}
-            </span>
+            <AlbumProgress collected={collected} total={total} />
           </DisclosureSummary>
           <div className="grid grid-cols-2 @[420px]:grid-cols-3 @[780px]:grid-cols-6 gap-2 px-2 pb-2 @[520px]:px-3 @[520px]:pb-3">
             {slots.map(({ item, number }) => (
@@ -57,6 +65,8 @@ export function CreatureAlbum({ detailed, visible, owned, onOpen, onToggle }: Pr
                 item={item}
                 slot={number}
                 compact={!detailed}
+                reactions={reactions?.(item)}
+                radiance={radiance}
                 checked={isMarked(owned, item.id)}
                 onOpen={onOpen}
                 onToggle={onToggle}
