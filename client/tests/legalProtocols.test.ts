@@ -139,6 +139,13 @@ describe('legalProtocols consent model', () => {
         confirmedAt: Number.MAX_SAFE_INTEGER + 1,
       }),
     ).toBe(false);
+    // Malformed non-string doc fields return false instead of throwing TypeError
+    expect(
+      hasAcceptedRequiredLegal({
+        ...buildCurrentLegalConsent(1766900000000),
+        userAgreement: { version: 1 as unknown as string, revisedAt: '2026-12-22' },
+      }),
+    ).toBe(false);
   });
 
   it('flags legacy users without legalConsent for full migration and telemetry re-confirmation', () => {
@@ -251,6 +258,7 @@ describe('legal i18n keys', () => {
     const keys = [
       ...LEGAL_PROTOCOL_LIST.map((p) => p.titleKey),
       ...LEGAL_CHANGE_RELEASES.map((r) => r.summaryKey),
+      'legal.reconfirmTelemetryButton',
       'common.deviceSaveFailed',
     ];
     for (const lang of getSupportedLanguages()) {

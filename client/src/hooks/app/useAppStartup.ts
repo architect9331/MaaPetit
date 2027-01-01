@@ -290,7 +290,12 @@ export function useAppStartup(
         }
       }
 
-      if (!isAutoStart) {
+      const currentState = useAppStore.getState();
+      const needsLegalAttention =
+        currentState.setupVersion < SETUP_VERSION ||
+        !hasAcceptedRequiredLegal(currentState.legalConsent);
+
+      if (!isAutoStart || needsLegalAttention) {
         showWindow();
       } else if (isTauri()) {
         try {

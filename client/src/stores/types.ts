@@ -619,7 +619,7 @@ export interface AppState extends Settings {
   ctrlIdToName: Record<number, string>;
   ctrlIdToType: Record<number, 'device' | 'window'>;
   instanceCtrlIds: Record<string, number[]>;
-  resIdToName: Record<string, string>;
+  resIdToName: Record<number, string>;
   resBatchInfo: Record<number, { isFirst: boolean; isLast: boolean }>;
   taskIdToName: Record<number, string>;
   entryToTaskName: Record<string, string>;

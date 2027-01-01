@@ -14,7 +14,13 @@ import {
 } from '@/flows/legalConsentFlow';
 import { LegalConsentPanel } from './LegalConsentPanel';
 
-export function LegalUpdateModal() {
+export interface LegalUpdateModalProps {
+  /** 从「隐私与保护」手动发起的可选遥测重确认模式：允许取消关闭，不阻断核心功能。 */
+  dismissible?: boolean;
+  onClose?: () => void;
+}
+
+export function LegalUpdateModal({ dismissible = false, onClose }: LegalUpdateModalProps = {}) {
   const { t } = useTranslation();
   const language = useAppStore((state) => state.language);
   const legalConsent = useAppStore((state) => state.legalConsent);
@@ -49,27 +55,33 @@ export function LegalUpdateModal() {
       const saved = await commitLegalConsentAndSync(telemetryChoices);
       if (!saved) {
         toast.error(t('common.deviceSaveFailed'));
+      } else {
+        onClose?.();
       }
     } finally {
       setSubmitting(false);
     }
-  }, [canConfirm, t, telemetryChoices]);
+  }, [canConfirm, onClose, t, telemetryChoices]);
 
   const handleReject = useCallback(async () => {
+    if (dismissible && onClose) {
+      onClose();
+      return;
+    }
     if (isTauri()) {
       await exitApplicationOnLegalReject();
       return;
     }
     toast.warning(t('legal.rejectWebHint'));
-  }, [t]);
+  }, [dismissible, onClose, t]);
 
   return (
     <DialogFrame
       open
-      onClose={() => {}}
+      onClose={dismissible && onClose ? onClose : () => {}}
       busy={submitting}
-      closeOnBackdrop={false}
-      hideCloseButton
+      closeOnBackdrop={dismissible}
+      hideCloseButton={!dismissible}
       width={620}
       testId="legal-update-modal"
       title={t('legal.updateModalTitle')}
@@ -83,7 +95,11 @@ export function LegalUpdateModal() {
             onClick={() => void handleReject()}
             className="mp-btn mp-btn-sm mp-btn-ghost text-text-secondary hover:text-error"
           >
-            {isTauri() ? t('legal.rejectAndExit') : t('legal.rejectButton')}
+            {dismissible
+              ? t('common.cancel')
+              : isTauri()
+                ? t('legal.rejectAndExit')
+                : t('legal.rejectButton')}
           </button>
           <button
             type="button"

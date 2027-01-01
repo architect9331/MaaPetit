@@ -49,6 +49,7 @@ export function useAppBindings() {
       onboardingCompleted: state.onboardingCompleted,
       setupVersion: state.setupVersion,
       legalConsent: state.legalConsent,
+      legalConsentSaving: state.legalConsentSaving,
       backgroundImage: state.backgroundImage,
     })),
   );

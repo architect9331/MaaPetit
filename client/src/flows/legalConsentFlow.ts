@@ -1,6 +1,6 @@
 import { exit } from '@tauri-apps/plugin-process';
 import i18n, { getInterfaceLangKey } from '@/i18n';
-import { useAppStore, flushSaveConfigAsync } from '@/stores/appStore';
+import { useAppStore, canPersistConfig, flushSaveConfigAsync } from '@/stores/appStore';
 import { setTelemetryEnabled } from '@/stores/telemetrySwitch';
 import { initializeExploration } from '@/services/explorationService';
 import { SETUP_VERSION, hasAcceptedRequiredLegal } from '@/utils/legalProtocols';
@@ -19,24 +19,15 @@ export const DEFAULT_TELEMETRY_CHOICES: TelemetryChoices = {
   coastalSamples: false,
 };
 
-function isConfigPersistenceAvailable(
-  state: ReturnType<typeof useAppStore.getState>,
-): boolean {
-  return Boolean(
-    state.configPersistenceReady &&
-      state.projectInterface?.name &&
-      (!isTauri() || (state.dataPath && state.dataPath !== '.')),
-  );
-}
-
 /**
  * 持久化当前版本的法律协议确认结果，并在写入配置完成后同步 Rust 遥测与探索后台服务。
  * 桌面端与 Web 端均先等待 flushSaveConfigAsync 完成，失败时回滚状态；
+ * 写盘期间置位 legalConsentSaving 防止弹窗短暂卸载丢失用户勾选；
  * 桌面端随后同步 Rust 遥测开关与探索后台服务，避免读取到旧的未确认状态。
  */
 export async function commitLegalConsentAndSync(choices: TelemetryChoices): Promise<boolean> {
   const store = useAppStore.getState();
-  if (!isConfigPersistenceAvailable(store)) {
+  if (!canPersistConfig(store)) {
     loggers.ui.warn('配置持久化尚未就绪，跳过法律协议确认落盘');
     return false;
   }
@@ -46,14 +37,16 @@ export async function commitLegalConsentAndSync(choices: TelemetryChoices): Prom
     helpImproveUsageTelemetry: store.helpImproveUsageTelemetry,
     helpImproveCoastalSamples: store.helpImproveCoastalSamples,
   };
+  useAppStore.setState({ legalConsentSaving: true });
   store.confirmLegalConsent(choices);
   try {
     await flushSaveConfigAsync();
   } catch (err) {
     loggers.ui.warn('持久化法律协议确认状态失败:', err);
-    useAppStore.setState(prev);
+    useAppStore.setState({ ...prev, legalConsentSaving: false });
     return false;
   }
+  useAppStore.setState({ legalConsentSaving: false });
   if (isTauri()) {
     const after = useAppStore.getState();
     setTelemetryEnabled(after.helpImproveSoftware, false, { immediate: true });

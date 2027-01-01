@@ -70,8 +70,12 @@ describe('legalConsentFlow', () => {
     expect(useAppStore.getState().helpImproveSoftware).toBe(false);
   });
 
-  it('rolls back legalConsent and telemetry flags when flushSaveConfigAsync fails', async () => {
-    flushSaveConfigAsyncMock.mockRejectedValueOnce(new Error('disk full'));
+  it('rolls back legalConsent and telemetry flags when flushSaveConfigAsync fails and keeps legalConsentSaving true while saving', async () => {
+    let savingDuringFlush = false;
+    flushSaveConfigAsyncMock.mockImplementationOnce(async () => {
+      savingDuringFlush = useAppStore.getState().legalConsentSaving;
+      throw new Error('disk full');
+    });
 
     const ok = await commitLegalConsentAndSync({
       diagnostics: true,
@@ -80,6 +84,8 @@ describe('legalConsentFlow', () => {
     });
 
     expect(ok).toBe(false);
+    expect(savingDuringFlush).toBe(true);
+    expect(useAppStore.getState().legalConsentSaving).toBe(false);
     expect(useAppStore.getState().legalConsent).toBeUndefined();
     expect(useAppStore.getState().helpImproveSoftware).toBe(false);
     expect(useAppStore.getState().helpImproveCoastalSamples).toBe(false);

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useSettingMatch } from '@/features/settings/settingFilter';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, FileText, ShieldAlert, ShieldCheck } from 'lucide-react';
@@ -17,6 +17,7 @@ import { isTauri, isWindowsOS } from '@/utils/paths';
 import { SwitchButton } from '@/components/ui/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { TaskSettingsSection } from '@/features/settings/game/TaskSettingsSection';
+import { LegalUpdateModal } from '@/components/LegalUpdateModal';
 
 export function PrivacySection() {
   const show = useSettingMatch();
@@ -62,7 +63,9 @@ export function PrivacySection() {
   const telemetryBlocked = isTelemetryBlockedByBuild(projectInterface);
   const consentValid = hasAcceptedRequiredLegal(legalConsent);
   const telemetryConsentValid = hasValidTelemetryConsent(legalConsent);
+  const needsTelemetryReconfirmOnly = consentValid && !telemetryConsentValid && !telemetryBlocked;
   const telemetryDisabled = telemetryBlocked || !telemetryConsentValid;
+  const [showTelemetryReconfirm, setShowTelemetryReconfirm] = useState(false);
   const anyTelemetryEnabled =
     !telemetryDisabled &&
     (helpImproveSoftware || helpImproveUsageTelemetry || helpImproveCoastalSamples);
@@ -274,6 +277,16 @@ export function PrivacySection() {
               }
             />
           </div>
+          {needsTelemetryReconfirmOnly && (
+            <button
+              type="button"
+              data-testid="telemetry-reconfirm-button"
+              onClick={() => setShowTelemetryReconfirm(true)}
+              className="mp-btn mp-btn-sm mp-btn-primary shrink-0"
+            >
+              {t('legal.reconfirmTelemetryButton')}
+            </button>
+          )}
           {!telemetryDisabled && (
             <button
               type="button"
@@ -358,6 +371,9 @@ export function PrivacySection() {
           </div>
         </div>
       </div>
+      {showTelemetryReconfirm && (
+        <LegalUpdateModal dismissible onClose={() => setShowTelemetryReconfirm(false)} />
+      )}
     </section>
   );
 }

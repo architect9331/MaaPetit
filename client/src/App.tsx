@@ -82,6 +82,7 @@ function App() {
     onboardingCompleted,
     setupVersion,
     legalConsent,
+    legalConsentSaving,
     loadingState,
   } = bindings;
   useRuntimeMonitors(bindings);
@@ -165,7 +166,9 @@ function App() {
   // 队列宽度与页边距），因此跨断点缩放时展开态宽度不会跳变，导航名称也不会被截断。
   const needsFirstRunSetup = Boolean(projectInterface && setupVersion < SETUP_VERSION);
   const needsLegalReconfirm = Boolean(
-    projectInterface && !needsFirstRunSetup && !hasAcceptedRequiredLegal(legalConsent),
+    projectInterface &&
+      !needsFirstRunSetup &&
+      (!hasAcceptedRequiredLegal(legalConsent) || legalConsentSaving),
   );
   const legalGateBlocking = needsFirstRunSetup || needsLegalReconfirm;
 

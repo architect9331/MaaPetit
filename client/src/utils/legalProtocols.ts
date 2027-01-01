@@ -165,8 +165,10 @@ function docMatchesCurrent(
   spec: LegalProtocolSpec,
 ): boolean {
   return (
-    confirmed?.version.trim() === spec.version &&
-    confirmed?.revisedAt.trim() === spec.revisedAt
+    typeof confirmed?.version === 'string' &&
+    typeof confirmed?.revisedAt === 'string' &&
+    confirmed.version.trim() === spec.version &&
+    confirmed.revisedAt.trim() === spec.revisedAt
   );
 }
 
