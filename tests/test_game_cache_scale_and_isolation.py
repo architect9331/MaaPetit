@@ -77,6 +77,7 @@ def test_existing_cache_of_account_a_rejected_when_only_account_b_exists_and_uid
         island_id=meta_a["island_id"],
         active_uid="",
         cache_root=game_root,
+        allow_disk_probe=True,
     )
     assert verdict == "account_cache_mismatch"
 
@@ -385,7 +386,7 @@ def test_check_existing_cache_account_falls_back_to_default_root_when_recorded_r
         "maapetit.agent.navigation.game_cache_map.default_game_cache_root",
         return_value=default_root,
     ):
-        assert check_existing_cache_account(meta_a, island_id=meta_a["island_id"], active_uid="") == "account_cache_mismatch"
+        assert check_existing_cache_account(meta_a, island_id=meta_a["island_id"], active_uid="", allow_disk_probe=True) == "account_cache_mismatch"
 
 
 def test_attach_terrain_and_navmesh_reject_tag_mismatch_and_multi_account_unknown_uid(

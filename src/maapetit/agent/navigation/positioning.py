@@ -236,6 +236,7 @@ class ImageRecognitionCalibrator:
         max_steps: int = 16,
         zoom_max: bool = True,
         enable_ocr: bool = False,
+        allow_game_cache: bool | None = None,
         **kwargs: Any,
     ) -> PlayerPosition3D | None:
         del kwargs
@@ -291,8 +292,11 @@ class ImageRecognitionCalibrator:
             from maapetit.agent.action.minimap_goto import _build_in_memory_pano_cache
             from ._pose_reprobe import locate_player_on_pano_detailed
 
-            from .game_cache_map import resolve_game_cache_read_enabled
-            allow_cache_probe = resolve_game_cache_read_enabled(runtime)
+            if allow_game_cache is None:
+                from .game_cache_map import resolve_game_cache_read_enabled
+                allow_cache_probe = resolve_game_cache_read_enabled(runtime)
+            else:
+                allow_cache_probe = bool(allow_game_cache)
             active_uid = resolve_active_cache_uid(runtime)
             for cid in cids:
                 pano_bgr = store.load_pano(cid)
@@ -318,7 +322,7 @@ class ImageRecognitionCalibrator:
                 mapper = (
                     coord_mapper
                     if (coord_mapper is not None and (not coord_mapper.island_id or coord_mapper.island_id == cid))
-                    else IslandCoordinateMapper.from_island_cache(store, cid, runtime=runtime)
+                    else IslandCoordinateMapper.from_island_cache(store, cid, runtime=runtime, allow_game_cache=allow_cache_probe)
                 )
                 eff_yaw = float(det_p.yaw_deg) if det_p.yaw_known else yaw_deg
                 eff_yaw_known = bool(det_p.yaw_known or yaw_deg is not None)

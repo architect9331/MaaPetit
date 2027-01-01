@@ -717,7 +717,7 @@
   "option.FlatMapDir.description": "Thư mục đầu ra của BPP chứa live_stitched_square.png và live_registration.json; để trống sẽ đọc cache/flat_map.",
   "option.FlatMapDir.input.path.label": "Thư mục",
   "option.GameCacheRoot.label": "Thư mục gốc bộ nhớ đệm game",
-  "option.GameCacheRoot.description": "Thư mục gốc bộ nhớ đệm đảo trong LocalLow (chứa Navmesh và BlockTerrainInfo); để trống sẽ tự tìm %USERPROFILE%\\AppData\\LocalLow\\miHoYo\\<game>.",
+  "option.GameCacheRoot.description": "Thư mục gốc bộ nhớ đệm đảo trong LocalLow (chứa Navmesh và BlockTerrainInfo); chỉ áp dụng khi bật cài đặt chung 'Cho phép đọc bộ nhớ đệm cục bộ của game'. Để trống để tự tìm %USERPROFILE%\\AppData\\LocalLow\\miHoYo\\<game>.",
   "option.GameCacheRoot.input.path.label": "Thư mục gốc bộ nhớ đệm",
   "option.IslandMap_PreserveOverrides.label": "Giữ chỉnh sửa khi dựng lại",
   "option.IslandMap_PreserveOverrides.description": "Khi dựng lại bộ nhớ đệm đảo hiện có, căn chỉnh ảnh toàn cảnh cũ và mới để giữ các điểm loại trừ thủ công, điểm ép buộc, hình chữ nhật bao gồm/loại trừ và loài cây ăn quả đã biết.",

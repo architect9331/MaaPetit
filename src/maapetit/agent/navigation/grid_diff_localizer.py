@@ -2540,6 +2540,7 @@ class GridDiffCalibrator:
         eff_hs: float,
         eff_vs: float = 1.0,
         zoom_reading: MapZoomReading,
+        allow_game_cache: bool = False,
     ) -> PlayerPosition3D | None:
         for cid in cids:
             if is_synthetic_cache_pano(store.load_meta(cid)):
@@ -2550,7 +2551,7 @@ class GridDiffCalibrator:
             mapper = (
                 coord_mapper
                 if (coord_mapper is not None and (not coord_mapper.island_id or coord_mapper.island_id == cid))
-                else IslandCoordinateMapper.from_island_cache(store, cid, runtime=runtime)
+                else IslandCoordinateMapper.from_island_cache(store, cid, runtime=runtime, allow_game_cache=allow_game_cache)
             )
             cid_prior_gp = prior_gp
             if cid_prior_gp is None and predicted_pano_xy is not None:
@@ -2667,6 +2668,7 @@ class GridDiffCalibrator:
         nameplate_box: UvRect | None = None,
         projection: MaxZoomProjection | None = None,
         predicted_pano_xy: tuple[float, float] | None = None,
+        allow_game_cache: bool | None = None,
         **kwargs: Any,
     ) -> PlayerPosition3D | None:
         del kwargs
@@ -2676,8 +2678,11 @@ class GridDiffCalibrator:
             coord_mapper=coord_mapper,
             target_name=target_name,
         )
-        from .game_cache_map import resolve_game_cache_read_enabled
-        allow_cache_probe = resolve_game_cache_read_enabled(runtime)
+        if allow_game_cache is None:
+            from .game_cache_map import resolve_game_cache_read_enabled
+            allow_cache_probe = resolve_game_cache_read_enabled(runtime)
+        else:
+            allow_cache_probe = bool(allow_game_cache)
         active_uid = resolve_active_cache_uid(runtime)
         if store is not None and cids:
             cids = [
@@ -2736,7 +2741,7 @@ class GridDiffCalibrator:
             if phase_mapper is None and store is not None and cids:
                 for cand_cid in cids:
                     if store.load_meta(cand_cid) is not None or store.load_grid(cand_cid) is not None:
-                        phase_mapper = IslandCoordinateMapper.from_island_cache(store, cand_cid, runtime=runtime)
+                        phase_mapper = IslandCoordinateMapper.from_island_cache(store, cand_cid, runtime=runtime, allow_game_cache=allow_cache_probe)
                         break
 
             if eff_grid_frame is not None and phase_mapper is not None:
@@ -2801,6 +2806,7 @@ class GridDiffCalibrator:
                 eff_hs=eff_hs,
                 eff_vs=eff_vs,
                 zoom_reading=zoom_reading,
+                allow_game_cache=allow_cache_probe,
             )
         finally:
             if close_on_finish and plain_frame is None and not getattr(runtime, "stopped", False):

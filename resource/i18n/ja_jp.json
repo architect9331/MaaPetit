@@ -678,7 +678,7 @@
   "option.FlatMapDir.description": "live_stitched_square.png と live_registration.json を含む BPP 出力フォルダ。空欄で cache/flat_map を使用。",
   "option.FlatMapDir.input.path.label": "ディレクトリ",
   "option.GameCacheRoot.label": "ゲームキャッシュルート",
-  "option.GameCacheRoot.description": "LocalLow 配下のゲームキャッシュルート（Navmesh と BlockTerrainInfo を含む）。空欄で自動検出。",
+  "option.GameCacheRoot.description": "LocalLow 配下のゲームキャッシュルート（Navmesh と BlockTerrainInfo を含む）。グローバルの「ゲームのローカルキャッシュ読み取りを許可」が有効な場合のみ使用され、空欄で自動検出されます。",
   "option.GameCacheRoot.input.path.label": "キャッシュルート",
   "option.IslandMap_PreserveOverrides.label": "再構築時に手動設定を保持",
   "option.IslandMap_PreserveOverrides.description": "既存島キャッシュの再構築時、手動除外・強制選択・矩形範囲・既知の果樹種別を位置合わせして引き継ぎます。",

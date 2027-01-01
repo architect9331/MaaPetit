@@ -698,6 +698,12 @@ export function OptionEditor({
 
   const selectedCase = getSelectedCase();
   const nestedOptionKeys = selectedCase?.option || [];
+  // 选中项自带的说明（cases[].description）显示在控件下面；标了 caution 的是风险提醒，用红字
+  const selectedCaseNote = selectedCase?.description
+    ? isMxuOption
+      ? t(selectedCase.description)
+      : resolveI18nText(selectedCase.description, langKey)
+    : '';
 
   // 当前选项的子选项是否处于折叠状态（缺省展开）
   const isCollapsed = globalScope ? localCollapsed : !!collapsedOptions?.[optionKey];
@@ -775,6 +781,15 @@ export function OptionEditor({
             />
           </div>
         </div>
+        {selectedCaseNote && (
+          <p role="note" data-option-case-note={selectedCase?.name} data-caution={selectedCase?.caution ? 'yes' : undefined}
+            className={selectedCase?.caution
+              ? 'flex items-start gap-1.5 text-caption font-medium text-red-700 dark:text-error'
+              : 'text-caption text-text-muted'}>
+            {selectedCase?.caution && <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+            <RichLabel text={selectedCaseNote} />
+          </p>
+        )}
         {/* 渲染嵌套选项（可折叠，复用任务标题的 grid 展开动画） */}
         {nestedOptionKeys.length > 0 && (
           <div
@@ -1068,13 +1083,6 @@ export function OptionEditor({
   const beside = CHOICE_CONTROLS.find(({ fits }) => fits({ key: optionKey, selected: selectedCaseName }));
   const SelectComponent = giftMenu ? NeighborGiftSelect : OptionSelectDropdown;
   const annotateRoute = i18n.language !== 'zh-CN' && optionKey === 'TreeChopping_Route';
-  // 选中项自带的说明（cases[].description）显示在下拉框下面；标了 caution 的是风险提醒，用红字
-  const selectedCaseNote = selectedCase?.description
-    ? isMxuOption
-      ? t(selectedCase.description)
-      : resolveI18nText(selectedCase.description, langKey)
-    : '';
-
   return (
     <div
       className={clsx(

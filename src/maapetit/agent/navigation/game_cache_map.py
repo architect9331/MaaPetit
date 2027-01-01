@@ -246,28 +246,32 @@ def _extract_game_cache_read_from_mxu_config(cfg: dict[str, Any] | None) -> bool
     return None
 
 
+def _extract_context_for_node_read(context_or_runtime: Any) -> Any:
+    """在边界统一解包 Runtime 或 Context，供读取全局节点开关使用。"""
+    if context_or_runtime is None:
+        return None
+    if hasattr(context_or_runtime, "get_node_data"):
+        return context_or_runtime
+    if hasattr(context_or_runtime, "context"):
+        return context_or_runtime.context
+    return None
+
+
 def resolve_game_cache_read_enabled(
     context_or_runtime: Any = None,
     *,
     explicit: bool | str | None = None,
     root: Path | str | None = None,
 ) -> bool:
-    """解析当前是否允许只读访问 LocalLow 游戏本地缓存（BTID / NVDB）。
+    """在入口边界解析是否允许只读访问 LocalLow 游戏本地缓存（BTID / NVDB）。
 
     全局开关 `AllowGameCacheRead`（默认关闭）作为硬上限：
     - 全局关闭时，无论任务级 `explicit` 为何值均返回 `False`；
-    - 全局开启时，按 `explicit`（`None`/`"inherit"` 继承全局 `True`，显式关闭返回 `False`）生效。
+    - 全局开启时，按 `explicit`（`None`/`""`/`"inherit"` 继承全局 `True`，显式关闭返回 `False`）生效。
     """
-    ctx = (
-        context_or_runtime
-        if callable(getattr(context_or_runtime, "get_node_data", None))
-        else (
-            getattr(context_or_runtime, "context", None)
-            or getattr(context_or_runtime, "_context", None)
-        )
-    )
+    ctx = _extract_context_for_node_read(context_or_runtime)
     global_enabled: bool | None = None
-    if ctx is not None and callable(getattr(ctx, "get_node_data", None)):
+    if ctx is not None and callable(ctx.get_node_data):
         try:
             params = node_action_params(ctx, GAME_CACHE_READ_NODE)
             global_enabled = parse_tri_bool(params.get("enabled"))
@@ -293,7 +297,7 @@ def check_existing_cache_account(
     island_id: str = "",
     active_uid: str = "",
     cache_root: Path | str | None = None,
-    allow_disk_probe: bool = True,
+    allow_disk_probe: bool = False,
 ) -> Literal["ok", "account_cache_mismatch", "ambiguous_account_cache"]:
     """校验已有本地岛屿缓存与当前活跃账号 UID 的归属一致性，杜绝跨账号静默复用。"""
     cached_tag = extract_cache_account_tag(meta, island_id=island_id)

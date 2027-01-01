@@ -764,6 +764,7 @@ def _try_load_navmesh_graph(
             island_id=eff_island_id,
             active_uid=active_uid,
             cache_root=Path(raw_root) if raw_root else None,
+            allow_disk_probe=True,
         )
         != "ok"
     ):
@@ -1132,14 +1133,24 @@ def _load_verified_island_cache(
     island_id: str,
     game_cache_root: Path | str | None,
     account_uid: str,
-    use_game_cache: bool | str | None,
-    prefer_navmesh: bool,
+    use_game_cache: bool | str | None = None,
+    allow_game_cache: bool | None = None,
+    explicit_cache_requested: bool | None = None,
+    prefer_navmesh: bool = True,
     task_label: str = "定点寻路",
 ) -> _LoadedIslandCache | _CacheLoadFailure:
     """统一加载纯缓存或既有岛屿缓存，并强制执行多账号 UID 归属校验与隔离。"""
     cid = str(island_id or "").strip()
-    eff_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
-    explicit_on = parse_tri_bool(use_game_cache) is True
+    eff_cache = (
+        resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
+        if allow_game_cache is None
+        else bool(allow_game_cache)
+    )
+    explicit_on = (
+        parse_tri_bool(use_game_cache) is True
+        if explicit_cache_requested is None
+        else bool(explicit_cache_requested)
+    )
     active_uid = resolve_active_cache_uid(runtime, explicit_uid=account_uid)
     explicit_store_hit = bool(cid) and cid != "game_cache" and store.load_grid(cid) is not None
     cache_cid_requested = cid == "game_cache" or cid.startswith("cache_")
@@ -1257,7 +1268,8 @@ def _resolve_target_and_map(
     target_cell: tuple[float, float] | None,
     game_cache_root: Path | str | None,
     account_uid: str,
-    use_game_cache: bool | str | None,
+    allow_game_cache: bool,
+    explicit_cache_requested: bool,
     prefer_navmesh: bool,
 ) -> _PreparedMapArtifacts | MinimapGotoResult:
     """解析目标坐标来源（像素 / 世界米制 / 网格）并复用统一多账号校验逻辑加载地图。"""
@@ -1283,7 +1295,8 @@ def _resolve_target_and_map(
         island_id=cid,
         game_cache_root=game_cache_root,
         account_uid=account_uid,
-        use_game_cache=use_game_cache,
+        allow_game_cache=allow_game_cache,
+        explicit_cache_requested=explicit_cache_requested,
         prefer_navmesh=prefer_navmesh,
         task_label="定点寻路",
     )
@@ -1300,8 +1313,8 @@ def _resolve_target_and_map(
     cal = loaded.cal
     is_cache_only = loaded.is_cache_only
 
-    if grid.terrain is None and resolve_game_cache_read_enabled(runtime, explicit=use_game_cache):
-        attach_terrain_from_meta(runtime, grid, meta)
+    if grid.terrain is None and allow_game_cache:
+        attach_terrain_from_meta(runtime, grid, meta, allow_game_cache=True)
 
     wg = WorldGrid.from_meta(meta.get("world_grid"))
     eff_wg = wg if wg is not None else WorldGrid(width=max(1, int(grid.shape[1])), height=max(1, int(grid.shape[0])))
@@ -3020,6 +3033,8 @@ def run_minimap_goto(
     clock_fn: Callable[[], float] | None = None,
 ) -> MinimapGotoResult:
     """读取小地图定点目标并执行实时闭环寻路与路线日志输出。"""
+    allow_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
+    explicit_on = parse_tri_bool(use_game_cache) is True
     store = IslandCacheStore(cache_root)
     runtime_base = store.root.parent if store.root.name == "islands" else store.root
     prep = _resolve_target_and_map(
@@ -3033,7 +3048,8 @@ def run_minimap_goto(
         target_cell=target_cell,
         game_cache_root=game_cache_root,
         account_uid=account_uid,
-        use_game_cache=use_game_cache,
+        allow_game_cache=allow_cache,
+        explicit_cache_requested=explicit_on,
         prefer_navmesh=prefer_navmesh,
     )
     if isinstance(prep, MinimapGotoResult):

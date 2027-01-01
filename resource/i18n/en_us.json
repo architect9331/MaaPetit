@@ -722,7 +722,7 @@
   "option.FlatMapDir.description": "BPP output directory containing live_stitched_square.png and live_registration.json; empty reads cache/flat_map.",
   "option.FlatMapDir.input.path.label": "Directory",
   "option.GameCacheRoot.label": "Game cache root",
-  "option.GameCacheRoot.description": "Star Isle cache root under LocalLow (contains Navmesh and BlockTerrainInfo); empty auto-detects %USERPROFILE%\\AppData\\LocalLow\\miHoYo\\<game>.",
+  "option.GameCacheRoot.description": "Star Isle cache root under LocalLow (contains Navmesh and BlockTerrainInfo); only used when global 'Allow reading local game cache' is enabled. Leave empty to auto-detect %USERPROFILE%\\AppData\\LocalLow\\miHoYo\\<game>.",
   "option.GameCacheRoot.input.path.label": "Cache root",
   "option.IslandMap_PreserveOverrides.label": "Preserve Overrides on Rebuild",
   "option.IslandMap_PreserveOverrides.description": "When rebuilding an existing island cache, aligns old and new panoramas to keep manual exclusions, forced points, include/exclude rectangles, and known fruit species.",

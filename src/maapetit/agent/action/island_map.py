@@ -602,6 +602,7 @@ def _probe_game_cache_world(
             island_id=str(meta.get("island_id") or ""),
             active_uid=active_uid,
             cache_root=eff_root,
+            allow_disk_probe=True,
         )
         if acct_status != "ok":
             runtime.log(f"[警告] 既有岛屿缓存归属校验未通过（{acct_status}），已跳过跨账号游戏缓存高程加载。")
@@ -723,8 +724,10 @@ def run_island_map_init(
     """执行岛屿地图初始化/重建：开图 → 3-DOF 刚性 2D 蛇形拼接 → 识别 → 建栅格 → 可选标定 → 落盘。"""
     # 判据是「M 图能不能打开」，不是「有没有回家按钮」——禾夏等主星球也带暖色按钮，
     # 用按钮分类会把正常星球误杀。开图失败后再用按钮解释原因。
+    from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_enabled
+    allow_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
     store, det = IslandCacheStore(cache_root), detector if detector is not None else ClassicalVoxelObjectDetector()
-    flat_result = try_flat_map_source(runtime, store=store, detector=det, map_source=map_source, flat_map_dir=flat_map_dir, resolution_px=resolution_px, export_diagnostic=export_diagnostic, refresh_approach=_refresh_approach_points, save_artifacts=_save_island_artifacts, result_cls=IslandMapTaskResult, game_cache_root=game_cache_root, use_game_cache=use_game_cache)
+    flat_result = try_flat_map_source(runtime, store=store, detector=det, map_source=map_source, flat_map_dir=flat_map_dir, resolution_px=resolution_px, export_diagnostic=export_diagnostic, refresh_approach=_refresh_approach_points, save_artifacts=_save_island_artifacts, result_cls=IslandMapTaskResult, game_cache_root=game_cache_root, allow_game_cache=allow_cache)
     if flat_result is not None: return flat_result
     session = map_session if map_session is not None else MapViewSession()
     tmp_dir = store.root / "_tmp_stitch"
@@ -803,8 +806,6 @@ def run_island_map_init(
     assert center_rect is not None and h_rect is not None and pano_cache.pano_bgr is not None
     _m0 = pano_cache.meta or {}
     runtime.log(f"全景拼接完成（{int(_m0.get('tile_count', 0) or 0)}/{int(_m0.get('raw_tile_count', 0) or 0)} 块，{pano_cache.pano_bgr.shape[1]}×{pano_cache.pano_bgr.shape[0]}），正在识别树木/建筑与构建导航栅格…")
-    from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_enabled
-    allow_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
     clean_pano = _clean_residual_player(pano_cache.pano_bgr)
     chosen_cache, cache_world = (
         _probe_game_cache_world(runtime, pano_cache.meta, game_cache_root) if allow_cache else (None, None)
@@ -905,7 +906,7 @@ def run_island_map_init(
             )
         else:
             _inject_game_cache_meta(runtime, pano_cache.meta, game_cache_root)
-            attach_terrain_from_meta(runtime, grid, pano_cache.meta)
+            attach_terrain_from_meta(runtime, grid, pano_cache.meta, allow_game_cache=allow_cache)
     obj_result = _refresh_approach_points(obj_result, grid)
     if run_calibration and not runtime.stopped:
         eff_r, eff_c = clamp_reprobe_grid(pano_cache.meta, grid_rows, grid_cols)
@@ -987,6 +988,8 @@ def run_island_map_update(
     use_game_cache: bool | str | None = None,
 ) -> IslandMapTaskResult:
     """增量更新既有岛屿底图与树点：保留 overrides、calibration 与摇果后 `fruit` 树种。"""
+    from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_enabled
+    allow_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
     store = IslandCacheStore(cache_root)
     det = detector if detector is not None else ClassicalVoxelObjectDetector()
     session = map_session if map_session is not None else MapViewSession()
@@ -1022,9 +1025,7 @@ def run_island_map_update(
             from maapetit.agent.navigation.game_cache_map import (
                 check_existing_cache_account,
                 resolve_active_cache_uid,
-                resolve_game_cache_read_enabled,
             )
-            allow_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
             upd_active_uid = resolve_active_cache_uid(runtime)
             upd_existing_meta = store.load_meta(island_id) or {}
             upd_acct_status = check_existing_cache_account(
@@ -1058,8 +1059,7 @@ def run_island_map_update(
     assert island_id is not None and center_rect is not None and h_rect is not None and pano_cache.pano_bgr is not None
     clean_pano = _clean_residual_player(pano_cache.pano_bgr)
     existing = store.load_meta(island_id) or {}
-    inherit_keys = ("account_tag", "game_cache", "world_grid") if allow_cache else ("account_tag", "world_grid")
-    for key in inherit_keys:
+    for key in ("account_tag", "game_cache", "world_grid"):
         if key in existing and key not in pano_cache.meta:
             pano_cache.meta[key] = existing[key]
     pano_cache.meta.setdefault("island_id", island_id)
@@ -1123,7 +1123,7 @@ def run_island_map_update(
             )
         else:
             _inject_game_cache_meta(runtime, pano_cache.meta, game_cache_root)
-            attach_terrain_from_meta(runtime, grid, pano_cache.meta)
+            attach_terrain_from_meta(runtime, grid, pano_cache.meta, allow_game_cache=allow_cache)
     merged = _refresh_approach_points(merged, grid)
 
     ph, pw = clean_pano.shape[:2]

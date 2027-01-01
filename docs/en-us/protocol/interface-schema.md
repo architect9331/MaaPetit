@@ -338,16 +338,16 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `recipe_explore` | Recipe discovery and hints | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | Auto Tree Chopping | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
 | `tree_chopping_pickup` | Pick Up Tree Drops | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChoppingPickup` | — |
-| `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
-| `island_map_update` | Island Map Update (Automated Incremental Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_ExportDiagnostic` |
+| `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_UseGameCache`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
+| `island_map_update` | Island Map Update (Automated Incremental Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_UseGameCache`, `IslandMap_ExportDiagnostic` |
 | `map_player_locate` | Map Player Locator Test | `tasks/Navigation.json` | task | `MaaPetit_MapPlayerLocate` | `MapLocate_TargetName`, `MapLocate_CloseOnFinish` |
-| `minimap_goto` | Minimap Point-to-Point Navigation Test | `tasks/Navigation.json` | task | `MaaPetit_MinimapGoto` | — |
+| `minimap_goto` | Minimap Point-to-Point Navigation Test | `tasks/Navigation.json` | task | `MaaPetit_MinimapGoto` | `MinimapGoto_UseGameCache` |
 | `coastal_route_test` | Auto Coastal Patrol Route & Sea-Facing Walk Test | `tasks/Navigation.json` | task | `MaaPetit_CoastalRouteTest` | — |
 
 | Section | Label | Options |
 | --- | --- | --- |
 | `game_keys` | Game Keybinds & Dialogue Assist | `GameKey_Skip`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact`, `AssistDialogueChoice`, `AssistDialogueChoiceSkipNpc`, `AssistDialogueChoiceBlacklist` |
-| `game_engine` | Display & Vision Engine | `GameDisplayProfile`, `DirectMLAcceleration`, `PlayerPositionCalibration` |
+| `game_engine` | Display & Vision Engine | `GameDisplayProfile`, `DirectMLAcceleration`, `PlayerPositionCalibration`, `AllowGameCacheRead` |
 | `uid_cover` | UID cover (shown on the Overlays page) | `TaskUidMask` |
 | `task_behavior` | Task Execution Policy | `FocusLostBehavior`, `TaskKeepAwake`, `MouseMotionSpeed`, `NetworkReconnect` |
 | `macos_host` | macOS Game Host | `MacOSHost` |
@@ -362,6 +362,8 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 
 | Key | Label | Type | Default case | Cases or inputs |
 | --- | --- | --- | --- | --- |
+| `IslandMap_UseGameCache` | Read local game cache | select | inherit | `inherit`, `on`, `off` |
+| `MinimapGoto_UseGameCache` | Read local game cache | select | inherit | `inherit`, `on`, `off` |
 | `IslandMap_PreserveOverrides` | Preserve Overrides on Rebuild | switch | Yes | `Yes`, `No` |
 | `IslandMap_ExportDiagnostic` | Export Diagnostic Map | switch | Yes | `Yes`, `No` |
 

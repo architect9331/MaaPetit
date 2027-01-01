@@ -678,7 +678,7 @@
   "option.FlatMapDir.description": "live_stitched_square.png와 live_registration.json이 있는 BPP 출력 폴더. 비워 두면 cache/flat_map 사용.",
   "option.FlatMapDir.input.path.label": "폴더",
   "option.GameCacheRoot.label": "게임 캐시 루트",
-  "option.GameCacheRoot.description": "LocalLow 아래 게임 캐시 루트(Navmesh 및 BlockTerrainInfo 포함). 비워 두면 자동 감지합니다.",
+  "option.GameCacheRoot.description": "LocalLow 아래 게임 캐시 루트(Navmesh 및 BlockTerrainInfo 포함). 전역 '로컬 게임 캐시 읽기 허용'이 켜진 경우에만 적용되며, 비워 두면 자동 감지합니다.",
   "option.GameCacheRoot.input.path.label": "캐시 루트",
   "option.IslandMap_PreserveOverrides.label": "재구축 시 수동 설정 유지",
   "option.IslandMap_PreserveOverrides.description": "기존 섬 캐시를 재구축할 때 수동 제외·강제 지정·사각 영역·기존 과일나무 종류를 정합해 유지합니다.",

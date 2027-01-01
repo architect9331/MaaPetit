@@ -464,11 +464,14 @@ def run_coastal_route_test(
     cache_root: Path | str | None = None,
     motion_driver: Any | None = None,
     map_session: MapViewSession | None = None,
-    use_game_cache: bool | str | None = False,
+    use_game_cache: bool | str | None = None,
     game_cache_root: Path | str | None = None,
     account_uid: str = "",
 ) -> CoastalRouteTestResult:
     """自动生成环岛巡海路线标注图，并以「贴海走线 + 镜头朝海」模式闭环执行巡海测试（支持零全景缓存地图直启）。"""
+    from maapetit.agent.navigation.game_cache_map import parse_tri_bool, resolve_game_cache_read_enabled
+    allow_cache = resolve_game_cache_read_enabled(runtime, explicit=use_game_cache)
+    explicit_on = parse_tri_bool(use_game_cache) is True
     store = IslandCacheStore(cache_root)
     runtime_base = store.root.parent if store.root.name == "islands" else store.root
     loaded = _load_verified_island_cache(
@@ -477,7 +480,8 @@ def run_coastal_route_test(
         island_id=island_id,
         game_cache_root=game_cache_root,
         account_uid=account_uid,
-        use_game_cache=use_game_cache,
+        allow_game_cache=allow_cache,
+        explicit_cache_requested=explicit_on,
         prefer_navmesh=False,
         task_label="巡海测试",
     )
@@ -493,11 +497,10 @@ def run_coastal_route_test(
     cal = loaded.cal
     is_cache_only = loaded.is_cache_only
 
-    from maapetit.agent.navigation.game_cache_map import resolve_game_cache_read_enabled
-    if resolve_game_cache_read_enabled(runtime, explicit=use_game_cache) and (
+    if allow_cache and (
         grid.terrain is None or "coastal_dock_runs" not in (grid.meta or {})
     ):
-        attach_terrain_from_meta(runtime, grid, meta)
+        attach_terrain_from_meta(runtime, grid, meta, allow_game_cache=True)
 
     planet_name = str(meta.get("planet_name") or cid)
     ph, pw = pano.shape[:2]
@@ -870,7 +873,7 @@ class CoastalRouteTestAction(CustomAction):
         cw = bool(params.get("clockwise", True))
         laps = max(1, int(params.get("laps", 1) or 1))
         export_only = bool(params.get("export_only", False))
-        use_cache = params.get("use_game_cache", False)
+        use_cache = params.get("use_game_cache")
         runtime = Runtime(context)
         return run_coastal_route_test(
             runtime,

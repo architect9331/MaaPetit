@@ -704,7 +704,7 @@
   "option.FlatMapDir.description": "BPP 掃描產物目錄，須含 live_stitched_square.png 與 live_registration.json；留空則讀取 cache/flat_map。",
   "option.FlatMapDir.input.path.label": "目錄",
   "option.GameCacheRoot.label": "遊戲快取目錄",
-  "option.GameCacheRoot.description": "LocalLow 下的星布谷地快取根目錄（含 Navmesh 與 BlockTerrainInfo）；留空自動偵測 %USERPROFILE%\\AppData\\LocalLow\\miHoYo\\星布谷地。",
+  "option.GameCacheRoot.description": "LocalLow 下的星布谷地快取根目錄（含 Navmesh 與 BlockTerrainInfo），僅在開啟全域「允許讀取遊戲本機快取」後生效；留空自動偵測 %USERPROFILE%\\AppData\\LocalLow\\miHoYo\\星布谷地。",
   "option.GameCacheRoot.input.path.label": "快取根目錄",
   "option.IslandMap_PreserveOverrides.label": "重建時保留排除與框選",
   "option.IslandMap_PreserveOverrides.description": "對已有快取的島嶼執行重建時，嘗試配準對齊並保留手動黑名單／強選樹點、矩形框選與已知果樹樹種。",
