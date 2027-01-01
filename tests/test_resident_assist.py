@@ -12,7 +12,6 @@ import cv2
 import numpy as np
 import pytest
 
-from maapetit.agent.game_view import GameViewport, anchor_roi, hud_x, panel_x
 from maapetit.agent.claim_assist import (
     _get_badge_matcher,
     CollectionAssistVision,
@@ -40,7 +39,6 @@ from maapetit.agent.claim_assist import (
     FOOTPRINTS_SCROLL_WHEEL_DELTA,
     FOOTPRINTS_SCROLL_WHEEL_STEPS,
     FOOTPRINTS_SIDEBAR_ROI,
-    REWARD_POPUP_PROMPT_ROI,
     claim_encyclopedia_category_page,
     claim_encyclopedia_collection_value_page,
     claim_encyclopedia_main_page,
@@ -52,11 +50,21 @@ from maapetit.agent.claim_assist import (
     is_encyclopedia_main_header,
     is_encyclopedia_value_header,
 )
+from maapetit.agent.game_view import GameViewport, anchor_roi, hud_x, panel_x
 from maapetit.agent.navigation.controller import scroll_controller, swipe_controller
 from maapetit.agent.scheduling import PeriodicSchedule
+from maapetit.agent.shared.reward_page import PROMPTS_ROI
+from maapetit.agent.shared.world_hud import NAMES_ROI
 from maapetit.agent.tongs_vision import BugNetVision, TongsVision, extract_yellow_catch_candidates
 
+from tests._reads import read_in_place
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _stand_ins_read_in_place(monkeypatch):
+    read_in_place(monkeypatch)
 
 
 def _paste_rgba(canvas: np.ndarray, rgba: np.ndarray, x: int, y: int) -> None:
@@ -411,7 +419,6 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         from maapetit.agent.claim_assist import (
             ENCYCLOPEDIA_SETTLE_CONFIRM_ROI,
             ENCYCLOPEDIA_SETTLE_TEXT_ROI,
-            REWARD_POPUP_PROMPT_ROI,
         )
 
         # Build localized progress-bar animation frames (bar at y=155..180 filling across screen)
@@ -497,7 +504,7 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
                         if kw in "有64条新的万象记录":
                             return SimpleNamespace(text="有64条新的万象记录", box=(433, 256, 411, 42))
                     return None
-                if roi == REWARD_POPUP_PROMPT_ROI and st == "reward_popup":
+                if roi == PROMPTS_ROI and st == "reward_popup":
                     for kw in kws:
                         if kw in "点击屏幕继续":
                             return SimpleNamespace(text="点击屏幕继续", box=(588, 647, 102, 22))
@@ -615,7 +622,6 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             ENCYCLOPEDIA_SETTLE_CARD_ROI,
             ENCYCLOPEDIA_SETTLE_SKIP_ROI,
             ENCYCLOPEDIA_SETTLE_TEXT_ROI,
-            REWARD_POPUP_PROMPT_ROI,
         )
 
         # Simulate p1 with continuously glowing bottom particles (>300 changed pixels every poll),
@@ -684,7 +690,7 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
                         if kw in "总计收藏值":
                             return SimpleNamespace(text="总计收藏值", box=(637, 401, 133, 31))
                     return None
-                if roi == REWARD_POPUP_PROMPT_ROI and st in ("reward_1", "reward_2"):
+                if roi == PROMPTS_ROI and st in ("reward_1", "reward_2"):
                     for kw in kws:
                         if kw in "点击屏幕继续":
                             return SimpleNamespace(text="点击屏幕继续", box=(588, 647, 102, 22))
@@ -805,7 +811,6 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
     def test_collection_value_page_waits_for_milestone_cards_after_header_appears(self) -> None:
         from maapetit.agent.claim_assist import (
             ENCYCLOPEDIA_SETTLE_SKIP_ROI,
-            REWARD_POPUP_PROMPT_ROI,
         )
 
         # Reproduce real log where 万象收藏值 header & subtitle appear immediately after Esc skips
@@ -862,7 +867,7 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
                     if "跳过" in kws:
                         return SimpleNamespace(text="跳过", box=(1167, 25, 84, 27))
                     return None
-                if roi == REWARD_POPUP_PROMPT_ROI and st == "reward_popup":
+                if roi == PROMPTS_ROI and st == "reward_popup":
                     for kw in kws:
                         if kw in "点击屏幕继续":
                             return SimpleNamespace(text="点击屏幕继续", box=(588, 647, 102, 22))
@@ -1009,7 +1014,7 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         exp_pipe = json.loads((ROOT / "resource" / "pipeline" / "exploration.json").read_text(encoding="utf-8"))
         self.assertIn("AssistRhythmAudio", exp_opts["global_option"])
         rhythm_setting = next(s for s in exp_opts["setting"] if s["name"] == "rhythm_assist")
-        self.assertEqual(rhythm_setting["option"], ["AssistRhythmAudio"])
+        self.assertEqual(rhythm_setting["option"], ["AssistRhythmAudio", "AssistRhythmFreePress"])
         option = exp_opts["option"]["AssistRhythmAudio"]
         self.assertEqual(option["default_case"], "Yes")
         values = {
@@ -1018,6 +1023,20 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         }
         self.assertEqual(values, {"Yes": True, "No": False})
         self.assertEqual(exp_pipe["MaaPetit_Assist_Rhythm_Audio"]["custom_action_param"], {"value": True})
+
+    def test_rhythm_free_press_option_wired_and_off_by_default(self) -> None:
+        exp_opts = json.loads((ROOT / "tasks" / "Exploration.json").read_text(encoding="utf-8"))
+        exp_pipe = json.loads((ROOT / "resource" / "pipeline" / "exploration.json").read_text(encoding="utf-8"))
+        self.assertIn("AssistRhythmFreePress", exp_opts["global_option"])
+        option = exp_opts["option"]["AssistRhythmFreePress"]
+        self.assertEqual(option["type"], "switch")
+        self.assertEqual(option["default_case"], "No")
+        values = {
+            case["name"]: case["pipeline_override"]["MaaPetit_Assist_Rhythm_FreePress"]["custom_action_param"]["value"]
+            for case in option["cases"]
+        }
+        self.assertEqual(values, {"Yes": True, "No": False})
+        self.assertEqual(exp_pipe["MaaPetit_Assist_Rhythm_FreePress"]["custom_action_param"], {"value": False})
 
     def test_swipe_controller_fast_ease_out_and_end_hold_suppresses_scrollrect_inertia(self) -> None:
         import math
@@ -1604,7 +1623,7 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             def find_text(self, keywords, *, roi=None, frame=None, exact=False):
                 del frame, exact
                 kws = (keywords,) if isinstance(keywords, str) else tuple(keywords)
-                if stage[0] == "popup" and roi == REWARD_POPUP_PROMPT_ROI and "点击屏幕继续" in kws:
+                if stage[0] == "popup" and roi == PROMPTS_ROI and "点击屏幕继续" in kws:
                     return SimpleNamespace(text="点击屏幕继续", box=(560, 640, 160, 30))
                 if stage[0] == "jump" and roi == ENCYCLOPEDIA_CAPSULE_ROI and "收集度" in kws:
                     return SimpleNamespace(text="海岸生物收集度", box=(100, 635, 160, 35))
@@ -1924,171 +1943,9 @@ def _scale_bounce(frame: np.ndarray, scale: float) -> np.ndarray:
     return cv2.warpAffine(frame, mat, (1280, 720), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
-def _make_dialogue_text_frame(seed: int) -> np.ndarray:
-    """Create a 1280x720 frame with a distinct dark-ink bar inside the dialogue bubble interior."""
-    frame = np.full((720, 1280, 3), (212, 234, 236), dtype=np.uint8)
-    y0 = 560 + (seed % 4) * 20
-    x0 = 400 + (seed % 5) * 60
-    frame[y0 : y0 + 18, x0 : x0 + 180] = (55, 60, 72)
-    return frame
-
-
-class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
-    def _run_dialogue_timeline(
-        self,
-        *,
-        timeline_fn,
-        stop_at: float,
-        foreground: bool = True,
-        capture_requires_foreground: bool = False,
-        choice_mode: str = "first",
-        ocr_texts_by_t=None,
-    ):
-        from maapetit.agent.daily import exploration as exp_mod
-        from maapetit.agent.daily.exploration import DialogueHit, Exploration
-        from maapetit.agent.game_keys import Binding
-
-        clock = [0.0]
-        captures: list[float] = []
-        advances: list[tuple[float, bool]] = []
-        choice_clicks: list[float] = []
-        bg_keys: list[float] = []
-        bg_clicks: list[float] = []
-
-        class _FakeJob:
-            succeeded = True
-
-            def wait(self):
-                return self
-
-        class _FakeController:
-            def post_click_key(self, code: int):
-                del code
-                advances.append((round(clock[0], 4), False))
-                return _FakeJob()
-
-            def post_click(self, x: int, y: int):
-                del x, y
-                choice_clicks.append(round(clock[0], 4))
-                return _FakeJob()
-
-        class _FakeAdapter:
-            def __init__(self) -> None:
-                self.capture_requires_foreground = capture_requires_foreground
-
-            def window_alive(self) -> bool:
-                return True
-
-            def minimized(self) -> bool:
-                return False
-
-            def foreground(self) -> bool:
-                return foreground
-
-            def capturable(self) -> bool:
-                return not capture_requires_foreground
-
-            def click_window_key(self, code: int, pause_fn, *, seconds: float = 0.06) -> bool:
-                del code
-                pause_fn(seconds)
-                bg_keys.append(round(clock[0], 4))
-                advances.append((round(clock[0], 4), False))
-                return True
-
-            def click_window_pos(self, x: int, y: int, pause_fn, *, seconds: float = 0.06, ref_size=None) -> bool:
-                del x, y, ref_size
-                pause_fn(seconds)
-                bg_clicks.append(round(clock[0], 4))
-                advances.append((round(clock[0], 4), True))
-                return True
-
-            def release(self) -> None:
-                return None
-
-        class _FakeClock:
-            @staticmethod
-            def monotonic() -> float:
-                return clock[0]
-
-            # The rhythm session clock (frame times for the rhythm assist).
-            perf_counter = monotonic
-
-            @staticmethod
-            def sleep(sec: float) -> None:
-                clock[0] += max(0.0, float(sec))
-
-        class _FakeDetector:
-            ready = True
-
-            def detect(self, frame, *, include_waiting: bool = False):
-                hit = getattr(frame, "hit", None)
-                if hit is not None and hit.kind == "waiting" and not include_waiting:
-                    return None
-                return hit
-
-        class _TaggedFrame(np.ndarray):
-            hit: DialogueHit | None = None
-
-        def _tag(arr: np.ndarray, hit: DialogueHit | None):
-            view = arr.view(_TaggedFrame)
-            view.hit = hit
-            return view
-
-        exp = object.__new__(Exploration)
-        exp.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
-        exp.controller = _FakeController()
-        exp.game_keys = SimpleNamespace(get=lambda name: Binding("key", ord("F") if name == "skip" else 32))
-        exp._input = _FakeAdapter()
-        exp._detector = _FakeDetector()
-        exp._pickup = SimpleNamespace(ready=False)
-        exp._fishing_vision = None
-        exp._food_vision = None
-        exp._tongs_vision = None
-        exp._bug_vision = None
-        exp._rhythm_vision = None
-        exp._cooking_vision = None
-        exp._collection_vision = None
-        exp._tool_tab_tpl = None
-        exp._last_frame_size_error = None
-        exp.frame_viewport = None
-        exp._viewport_generation = None
-        exp.log = lambda *_a, **_kw: None
-        exp._foreground_input = lambda: exp._input
-        exp._feature_enabled = lambda node, default=True: node == "MaaPetit_Assist_Dialogue"
-        exp._choice_mode = lambda: choice_mode
-        exp._choice_blacklist_config = lambda: (True, (), exp_mod.DEFAULT_DIALOGUE_CHOICE_BLACKLIST)
-        exp._input_viewport = lambda: SimpleNamespace(to_capture=lambda x, y: (x, y), frame_size=(1280, 720))
-
-        def _fake_ocr(*, roi=None, frame=None):
-            del roi, frame
-            texts = ocr_texts_by_t(clock[0]) if ocr_texts_by_t is not None else []
-            return [SimpleNamespace(text=t, box=(900, 300, 120, 40)) for t in texts]
-
-        exp.ocr = _fake_ocr
-
-        def _capture_assist():
-            t = round(clock[0], 4)
-            captures.append(t)
-            arr, hit = timeline_fn(t)
-            if clock[0] >= stop_at:
-                exp.context.tasker.stopping = True
-            return _tag(arr, hit)
-
-        exp._capture_assist = _capture_assist
-
-        with patch.object(exp_mod, "wall_time", _FakeClock), patch.object(exp_mod, "active_session", lambda: None):
-            exp.run_assist()
-
-        return {
-            "captures": captures,
-            "advances": advances,
-            "choice_clicks": choice_clicks,
-            "bg_keys": bg_keys,
-            "bg_clicks": bg_clicks,
-        }
-
+class TestDialogueOnPictures(unittest.TestCase):
     def test_dialogue_detector_include_waiting_preserves_default_and_reports_dots(self) -> None:
-        from maapetit.agent.daily.exploration import DialogueDetector, QUOTE_ROI
+        from maapetit.agent.shared.dialogue import DialogueDetector, QUOTE_ROI
 
         detector = DialogueDetector()
         if not detector.ready or detector._quote_template is None:
@@ -2113,184 +1970,10 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         assert hit is not None
         self.assertEqual(hit.kind, "waiting")
 
-    def test_auto_dialogue_boosts_to_high_frequency_until_bubble_disappears(self) -> None:
-        from maapetit.agent.daily.exploration import DialogueHit, Exploration
-
-        blank = np.full((720, 1280, 3), (80, 110, 90), dtype=np.uint8)
-        line1_typing = _make_dialogue_text_frame(0)
-        line1_full = _make_dialogue_text_frame(1)
-        line2_full = _make_dialogue_text_frame(2)
-
-        # Timeline:
-        # [0.00, 0.55): idle (no bubble) -> should poll at 0.20s
-        # [0.55, 0.72): Line 1 typing -> triggers F at t=0.60, enters burst mode
-        # [0.72, 0.90): Line 1 teardrop -> advances at t=0.72; stays visible until 0.90 (same-teardrop guard prevents double F)
-        # [0.90, 1.05): Line 2 teardrop -> different text breaks guard immediately! advances right after 0.90
-        # [1.05, 1.20): Line 2 closing (typing, same text) -> closing-line guard blocks stray F
-        # [1.20, 2.30]: Bubble gone -> exits burst after DIALOGUE_BURST_GRACE (0.35s) and returns to 0.20s idle!
-        def _timeline(t: float):
-            if t < 0.55:
-                return blank, None
-            if t < 0.72:
-                return line1_typing, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            if t < 0.90:
-                return line1_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
-            if t < 1.05:
-                return line2_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
-            if t < 1.20:
-                return line2_full, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            return blank, None
-
-        res = self._run_dialogue_timeline(timeline_fn=_timeline, stop_at=2.25)
-        captures = res["captures"]
-        adv_times = [t for t, _ in res["advances"]]
-
-        # 1. Idle polling before dialogue stayed at 0.20s (t=0.0, 0.2, 0.4, 0.6).
-        idle_before = [t for t in captures if t <= 0.61]
-        self.assertEqual([round(t, 2) for t in idle_before], [0.0, 0.2, 0.4, 0.6])
-
-        # 2. Exactly 3 clean advances: Line 1 typing (0.60), Line 1 teardrop (0.72), Line 2 teardrop (~0.90).
-        #    Zero double-F on same teardrop (0.72..0.90) and zero stray F on closing bubble (1.05..1.20)!
-        self.assertEqual(len(adv_times), 3, f"unexpected advance times: {adv_times}")
-        self.assertAlmostEqual(adv_times[0], 0.60, places=2)
-        self.assertAlmostEqual(adv_times[1], 0.72, places=2)
-        self.assertLessEqual(adv_times[2], 0.95)
-
-        # 3. During active dialogue (0.72..1.55), polling ran at high frequency (0.05s steps).
-        active_gaps = [
-            round(b - a, 3)
-            for a, b in zip(captures, captures[1:])
-            if 0.85 <= a <= 1.50
-        ]
-        self.assertTrue(
-            any(gap <= Exploration.DIALOGUE_ACTIVE_INTERVAL + 0.01 for gap in active_gaps),
-            f"expected high-frequency burst gaps <= 0.06s, got {active_gaps}",
-        )
-
-        # 4. After bubble disappeared (1.20) + grace (0.35 -> ~1.55), polling dropped back to 0.20s!
-        idle_after_gaps = [
-            round(b - a, 3)
-            for a, b in zip(captures, captures[1:])
-            if a >= 1.65
-        ]
-        self.assertTrue(len(idle_after_gaps) >= 2, f"expected idle ticks after burst exit: {captures}")
-        for gap in idle_after_gaps:
-            self.assertAlmostEqual(gap, Exploration.FOREGROUND_INTERVAL, delta=0.02)
-
-    def test_waiting_dots_hold_high_frequency_and_blacklisted_choice_drops_burst(self) -> None:
-        from maapetit.agent.daily.exploration import DialogueHit, Exploration
-
-        line1 = _make_dialogue_text_frame(0)
-        line2 = _make_dialogue_text_frame(3)
-        choice_box = (860, 280, 180, 44)
-
-        # Timeline:
-        # [0.00, 0.10): Line 1 typing -> triggers burst at t=0.00
-        # [0.10, 0.40): Waiting dots (`○ ○ ○`) -> no F pressed, stays in high-freq burst!
-        # [0.40, 0.55): Line 2 teardrop -> caught quickly (within 0.05s of 0.40)!
-        # [0.55, 1.50]: Blacklisted choice menu ("聊一聊") -> pauses and drops burst back to 0.20s!
-        def _timeline(t: float):
-            if t < 0.10:
-                return line1, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            if t < 0.40:
-                return line1, DialogueHit("waiting", "continue_dots.png", 1.0, 1.0)
-            if t < 0.55:
-                return line2, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
-            return line2, DialogueHit("choice", "choice_1", 1.0, 1.0, box=choice_box, choice_count=1, choice_boxes=(choice_box,))
-
-        res = self._run_dialogue_timeline(
-            timeline_fn=_timeline,
-            stop_at=1.45,
-            ocr_texts_by_t=lambda _t: ["聊一聊"],
-        )
-        captures = res["captures"]
-        adv_times = [t for t, _ in res["advances"]]
-
-        # Must advance Line 1 typing at 0.00 and Line 2 teardrop right at ~0.40 (never during waiting dots 0.10..0.40).
-        self.assertEqual(len(adv_times), 2, f"unexpected advance times: {adv_times}")
-        self.assertAlmostEqual(adv_times[0], 0.00, places=2)
-        self.assertTrue(0.40 <= adv_times[1] <= 0.46, f"line 2 after waiting dots was slow: {adv_times}")
-        self.assertEqual(res["choice_clicks"], [])
-
-        # While paused on blacklisted choice menu (t >= 0.70), polling must have relaxed back to 0.20s.
-        paused_gaps = [round(b - a, 3) for a, b in zip(captures, captures[1:]) if a >= 0.70]
-        self.assertTrue(len(paused_gaps) >= 2, f"expected relaxed ticks on paused choice: {captures}")
-        for gap in paused_gaps:
-            self.assertAlmostEqual(gap, Exploration.FOREGROUND_INTERVAL, delta=0.02)
-
-    def test_background_burst_boosts_to_10hz_without_false_stall_fallback(self) -> None:
-        from maapetit.agent.daily.exploration import DialogueHit, Exploration
-
-        blank = np.full((720, 1280, 3), (80, 110, 90), dtype=np.uint8)
-        line1 = _make_dialogue_text_frame(0)
-        line2 = _make_dialogue_text_frame(2)
-
-        # Background capture supported:
-        # [0.00, 0.90): idle -> polls at 0.50s (t=0.0, 0.5)
-        # [0.90, 1.35): Line 1 teardrop -> advances at t=1.00; stays visible briefly until 1.35 (no stall fallback!)
-        # [1.35, 1.55): Line 2 teardrop -> advances quickly in background burst (0.10s cadence)!
-        # [1.55, 3.20]: Bubble gone -> exits burst and returns to 0.50s background idle!
-        def _timeline(t: float):
-            if t < 0.90:
-                return blank, None
-            if t < 1.35:
-                return line1, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
-            if t < 1.55:
-                return line2, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
-            return blank, None
-
-        res = self._run_dialogue_timeline(
-            timeline_fn=_timeline,
-            stop_at=3.10,
-            foreground=False,
-            capture_requires_foreground=False,
-        )
-        captures = res["captures"]
-        self.assertEqual(len(res["bg_keys"]), 2, f"expected 2 bg key advances, got {res['bg_keys']}")
-        self.assertEqual(res["bg_clicks"], [], "high-freq bg polling must not falsely trigger click fallback")
-        # Idle before dialogue stayed at 0.50s; after burst exit (>= 2.00) returned to 0.50s.
-        idle_after_gaps = [round(b - a, 3) for a, b in zip(captures, captures[1:]) if a >= 2.05]
-        self.assertTrue(len(idle_after_gaps) >= 1, f"expected bg idle ticks: {captures}")
-        for gap in idle_after_gaps:
-            self.assertAlmostEqual(gap, Exploration.BACKGROUND_INTERVAL, delta=0.03)
-
-    def test_choice_click_guards_fading_pill_and_old_question_then_advances_reply_fast(self) -> None:
-        from maapetit.agent.daily.exploration import DialogueHit
-
-        question_frame = _make_dialogue_text_frame(0)
-        question_frame[280:324, 860:1040] = (42, 46, 53)
-        question_frame[295:312, 885:985] = (235, 235, 235)
-        reply_frame = _make_dialogue_text_frame(3)
-        choice_box = (860, 280, 180, 44)
-
-        # Timeline:
-        # [0.00, 0.28): Choice pill visible (safe text "好的") -> clicked at t=0.00; stays fading until 0.28 (must not double-click!)
-        # [0.28, 0.38): Choice pill gone, old question bubble lingers without teardrop -> closing guard blocks stray F!
-        # [0.38, 0.60]: NPC reply typing appears -> immediately speeds up within burst cadence!
-        def _timeline(t: float):
-            if t < 0.28:
-                return question_frame, DialogueHit("choice", "choice_1", 1.0, 1.0, box=choice_box, choice_count=1, choice_boxes=(choice_box,))
-            if t < 0.38:
-                return question_frame, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            return reply_frame, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-
-        res = self._run_dialogue_timeline(
-            timeline_fn=_timeline,
-            stop_at=0.55,
-            ocr_texts_by_t=lambda _t: ["好的"],
-        )
-        self.assertEqual(len(res["choice_clicks"]), 1, f"should click fading choice once: {res['choice_clicks']}")
-        adv_times = [t for t, _ in res["advances"]]
-        self.assertEqual(len(adv_times), 1, f"should advance reply once without stray F on old question: {adv_times}")
-        self.assertTrue(0.38 <= adv_times[0] <= 0.45, f"reply advance should happen rapidly after 0.38: {adv_times}")
-
     def test_choice_pills_separate_from_dark_shaded_wall_and_protect_shop_menu(self) -> None:
-        from maapetit.agent.daily.exploration import (
-            DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
-            DialogueDetector,
-            QUOTE_ROI,
-            match_dialogue_choice_blacklist,
-        )
+        from maapetit.agent.action.assist.kinds.dialogue import match_dialogue_choice_blacklist
+        from maapetit.agent.daily.catalog import DEFAULT_DIALOGUE_CHOICE_BLACKLIST
+        from maapetit.agent.shared.dialogue import DialogueDetector, QUOTE_ROI
 
         detector = DialogueDetector()
         if not detector.ready or detector._quote_template is None:
@@ -2336,12 +2019,8 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             )
 
     def test_dialogue_detector_suppresses_overworld_f_interact_prompt_during_closing_bubble(self) -> None:
-        from maapetit.agent.daily.exploration import (
-            DialogueDetector,
-            INTERACT_F_ROI,
-            PICKUP_PILL_X,
-            QUOTE_ROI,
-        )
+        from maapetit.agent.action.assist.pickup_prompt import INTERACT_F_ROI, PICKUP_PILL_X
+        from maapetit.agent.shared.dialogue import DialogueDetector, QUOTE_ROI
 
         detector = DialogueDetector()
         if not detector.ready or detector._quote_template is None or detector._interact_f_template is None:
@@ -2389,44 +2068,9 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
                 f"expected overworld [F] prompt to suppress dialogue detection at v_scale={v_scale}",
             )
 
-    def test_choice_menu_waits_for_slide_in_animation_to_settle_before_ocr_or_click(self) -> None:
-        from maapetit.agent.daily.exploration import DialogueHit
-
-        frame = _make_dialogue_text_frame(0)
-        ocr_calls: list[float] = []
-
-        # Simulate a 2-option neighbor menu sliding in from the right:
-        # [0.00, 0.04): only bottom pill visible mid-slide at x=917 (OCR would read a partial/non-blocked item)
-        # [0.04, 0.09): 2 pills still sliding left at x=900
-        # [0.09, 0.45]: 2 pills settled at x=882 (both options readable -> blocked by blacklist!)
-        pill_partial = ((917, 449, 100, 42),)
-        pills_sliding = ((900, 398, 130, 42), (900, 449, 100, 42))
-        pills_settled = ((882, 398, 130, 42), (882, 449, 100, 42))
-
-        def _timeline(t: float):
-            if t < 0.04:
-                return frame, DialogueHit("choice", "choice_1", 1.0, 1.0, box=pill_partial[0], choice_count=1, choice_boxes=pill_partial)
-            if t < 0.09:
-                return frame, DialogueHit("choice", "choice_2", 1.0, 1.0, box=pills_sliding[0], choice_count=2, choice_boxes=pills_sliding)
-            return frame, DialogueHit("choice", "choice_2", 1.0, 1.0, box=pills_settled[0], choice_count=2, choice_boxes=pills_settled)
-
-        def _ocr(t: float) -> list[str]:
-            ocr_calls.append(round(t, 3))
-            if t < 0.09:
-                return ["某未命中项"]
-            return ["我有事找你。", "下次聊。"]
-
-        res = self._run_dialogue_timeline(
-            timeline_fn=_timeline,
-            stop_at=0.40,
-            ocr_texts_by_t=_ocr,
-        )
-        self.assertEqual(res["choice_clicks"], [], "must never click while choice menu is sliding in")
-        self.assertTrue(ocr_calls, "should OCR once menu settles")
-        self.assertGreaterEqual(min(ocr_calls), 0.14, f"OCR ran too early before slide-in settled: {ocr_calls}")
-
     def test_unpacked_neighbor_and_functional_dialogue_blacklist_coverage(self) -> None:
-        from maapetit.agent.daily.exploration import DEFAULT_DIALOGUE_CHOICE_BLACKLIST, match_dialogue_choice_blacklist
+        from maapetit.agent.action.assist.kinds.dialogue import match_dialogue_choice_blacklist
+        from maapetit.agent.daily.catalog import DEFAULT_DIALOGUE_CHOICE_BLACKLIST
 
         # Every neighbor/functional menu variant observed in Issue #139 and unpacked game tables must be blocked.
         protected_menus = (
@@ -2465,116 +2109,9 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
                 f"normal story choice should not be blocked: {menu}",
             )
 
-    def test_closing_farewell_line_beyond_one_second_and_alpha_fade_never_fires_stray_f(self) -> None:
-        from maapetit.agent.daily.exploration import DialogueHit
-
-        bg = np.full((720, 1280, 3), (75, 110, 95), dtype=np.float32)
-
-        def _bubble(x1: int, y0: int = 570, alpha: float = 1.0) -> np.ndarray:
-            frame = bg.copy()
-            frame[520:685, 350:938] = (212, 234, 236)
-            frame[y0 : y0 + 18, 410:x1] = (55, 65, 80)
-            return np.clip(frame * alpha + bg * (1.0 - alpha), 0, 255).astype(np.uint8)
-
-        blank = bg.astype(np.uint8)
-        question_frame = _bubble(590, y0=560)
-        farewell_partial = _bubble(530, y0=580)
-        farewell_full = _bubble(710, y0=580)
-        farewell_fading_94 = _bubble(710, y0=580, alpha=0.94)
-        farewell_fading_90 = _bubble(710, y0=580, alpha=0.90)
-        menu_boxes = ((856, 232, 220, 42), (856, 440, 220, 42))
-
-        # Reproduces Issue #139 v0.2.4 log (08:03:41-08:03:46):
-        # [0.00, 0.35): Blacklisted neighbor menu ("出发，去星海旅行！" / "没什么事，再见！") -> paused.
-        # [0.35, 0.48): User clicks "没什么事，再见！"; pills vanish while old question bubble lingers -> no stray F!
-        # [0.48, 0.65): Farewell line typing -> speeds up once (F #1).
-        # [0.65, 0.85): Farewell line teardrop -> advances once (F #2).
-        # [0.85, 2.30): Closing animation lasts 1.45s (> old 1.0s CLOSING_LINE_GUARD), then alpha-fades
-        #               (0.94 -> 0.90) and briefly flickers None for 1 tick -> must NEVER fire a stray F!
-        # [2.30, 3.00]: Overworld restored (None).
-        def _timeline(t: float):
-            if t < 0.35:
-                return question_frame, DialogueHit(
-                    "choice", "choice_2", 1.0, 1.0, box=menu_boxes[0], choice_count=2, choice_boxes=menu_boxes
-                )
-            if t < 0.48:
-                return question_frame, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            if t < 0.65:
-                return farewell_partial, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            if t < 0.85:
-                return farewell_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
-            if t < 2.00:
-                return farewell_full, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            if t < 2.10:
-                return farewell_fading_94, DialogueHit("typing", "bubble_quote.png", 0.98, 0.98)
-            if t < 2.20:
-                return farewell_fading_90, DialogueHit("typing", "bubble_quote.png", 0.96, 0.97)
-            if t < 2.25:
-                return blank, None  # transient 1-frame fade flicker
-            if t < 2.30:
-                return farewell_fading_90, DialogueHit("typing", "bubble_quote.png", 0.96, 0.97)
-            return blank, None
-
-        res = self._run_dialogue_timeline(
-            timeline_fn=_timeline,
-            stop_at=2.95,
-            ocr_texts_by_t=lambda _t: ["出发，去星海旅行！", "没什么事，再见！"],
-        )
-        adv_times = [t for t, _ in res["advances"]]
-        self.assertEqual(res["choice_clicks"], [], "neighbor menu must stay paused")
-        self.assertEqual(
-            len(adv_times),
-            2,
-            f"expected exactly 2 advances (farewell typing + teardrop) and zero stray closing F, got {adv_times}",
-        )
-        self.assertTrue(0.48 <= adv_times[0] < 0.65, f"expected farewell typing speedup in [0.48, 0.65): {adv_times}")
-        self.assertTrue(0.65 <= adv_times[1] < 0.85, f"expected farewell teardrop advance in [0.65, 0.85): {adv_times}")
-
-    def test_auto_closing_typing_only_farewell_never_retries_unchanged_static_text(self) -> None:
-        from maapetit.agent.daily.exploration import DialogueHit
-
-        bg = np.full((720, 1280, 3), (50, 60, 55), dtype=np.float32)
-
-        def _bubble(x1: int, alpha: float = 1.0) -> np.ndarray:
-            frame = bg.copy()
-            frame[520:685, 350:938] = (212, 234, 236)
-            frame[570:588, 410:x1] = (55, 65, 80)
-            return np.clip(frame * alpha + bg * (1.0 - alpha), 0, 255).astype(np.uint8)
-
-        blank = bg.astype(np.uint8)
-        static_farewell = _bubble(680, alpha=1.0)
-        fading_farewell = _bubble(680, alpha=0.92)
-
-        # Auto-closing farewell with no teardrop stays static for 1.8s (> old 1.2s TYPING_RETRY_GUARD):
-        # must press F at most once, never re-firing on unchanged or fading text.
-        def _closing_timeline(t: float):
-            if t < 1.50:
-                return static_farewell, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            if t < 1.80:
-                return fading_farewell, DialogueHit("typing", "bubble_quote.png", 0.97, 0.98)
-            return blank, None
-
-        res = self._run_dialogue_timeline(timeline_fn=_closing_timeline, stop_at=2.20)
-        adv_times = [t for t, _ in res["advances"]]
-        self.assertEqual(len(adv_times), 1, f"must not retry F on unchanged static/fading typing bubble: {adv_times}")
-
-        # Conversely, when a real typing line continues revealing new characters after the first F,
-        # the text signature changes and allows follow-up speedup cleanly.
-        typing_early = _bubble(500)
-        typing_more = _bubble(660)
-
-        def _growing_timeline(t: float):
-            if t < 0.20:
-                return typing_early, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            if t < 0.50:
-                return typing_more, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-            return blank, None
-
-        res_grow = self._run_dialogue_timeline(timeline_fn=_growing_timeline, stop_at=0.60)
-        self.assertEqual(len(res_grow["advances"]), 2, f"growing typing text should advance again: {res_grow['advances']}")
-
     def test_dialogue_detector_suppresses_fading_stacked_and_unscaled_16x10_interact_f(self) -> None:
-        from maapetit.agent.daily.exploration import DialogueDetector, PICKUP_PILL_X, QUOTE_ROI
+        from maapetit.agent.action.assist.pickup_prompt import PICKUP_PILL_X
+        from maapetit.agent.shared.dialogue import DialogueDetector, QUOTE_ROI
         from maapetit.agent.game_view import scale_bottom_anchored_roi
 
         detector = DialogueDetector()
@@ -2622,7 +2159,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertIsNone(detector.detect(unscaled_16x10, include_waiting=True, vertical_scale=0.9))
 
     def test_bubble_text_sig_is_fade_invariant_yet_detects_typing_and_colored_text(self) -> None:
-        from maapetit.agent.daily.exploration import Exploration
+        from maapetit.agent.action.assist.bubble_text import is_other_text, read_bubble
 
         split_bg = np.full((720, 1280, 3), (40, 50, 45), dtype=np.float32)
         split_bg[:, 640:] = (200, 215, 220)
@@ -2638,23 +2175,23 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
                 bubble[570:588, x0 + 12 : x0 + 14] = color
             return np.clip(bubble * alpha + split_bg * (1.0 - alpha), 0, 255).astype(np.uint8)
 
-        sig_10 = Exploration._bubble_text_sig(_thin_text_frame(10, alpha=1.0))
+        sig_10 = read_bubble(_thin_text_frame(10, alpha=1.0))
         for fade_alpha in (0.97, 0.94, 0.90, 0.85):
-            sig_fade = Exploration._bubble_text_sig(_thin_text_frame(10, alpha=fade_alpha))
+            sig_fade = read_bubble(_thin_text_frame(10, alpha=fade_alpha))
             self.assertFalse(
-                Exploration._bubble_text_changed(sig_10, sig_fade),
+                is_other_text(sig_10, sig_fade),
                 f"alpha fade {fade_alpha} must not look like changed dialogue text",
             )
 
         for color in ((55, 65, 80), (80, 175, 95), (60, 175, 225), (145, 165, 180)):
-            sig_partial = Exploration._bubble_text_sig(_thin_text_frame(6, color=color, alpha=1.0))
-            sig_partial_fade = Exploration._bubble_text_sig(_thin_text_frame(6, color=color, alpha=0.90))
-            sig_full = Exploration._bubble_text_sig(_thin_text_frame(10, color=color, alpha=1.0))
-            self.assertFalse(Exploration._bubble_text_changed(sig_partial, sig_partial_fade))
-            self.assertTrue(Exploration._bubble_text_changed(sig_partial, sig_full))
+            sig_partial = read_bubble(_thin_text_frame(6, color=color, alpha=1.0))
+            sig_partial_fade = read_bubble(_thin_text_frame(6, color=color, alpha=0.90))
+            sig_full = read_bubble(_thin_text_frame(10, color=color, alpha=1.0))
+            self.assertFalse(is_other_text(sig_partial, sig_partial_fade))
+            self.assertTrue(is_other_text(sig_partial, sig_full))
 
     def test_bubble_text_sig_tolerates_closing_bounce_scale_yet_detects_new_text(self) -> None:
-        from maapetit.agent.daily.exploration import Exploration
+        from maapetit.agent.action.assist.bubble_text import is_other_text, read_bubble
 
         def _render_multiline(line_counts: tuple[int, ...], *, glyph_offset: int = 0) -> np.ndarray:
             frame = np.full((720, 1280, 3), (60, 85, 72), dtype=np.uint8)
@@ -2678,232 +2215,25 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             return frame
 
         base_3line = _render_multiline((16, 16, 12))
-        sig_base = Exploration._bubble_text_sig(base_3line)
+        sig_base = read_bubble(base_3line)
         for bounce_scale in (1.012, 1.024, 1.032):
             bounced = _scale_bounce(base_3line, bounce_scale)
-            sig_bounced = Exploration._bubble_text_sig(bounced)
+            sig_bounced = read_bubble(bounced)
             self.assertFalse(
-                Exploration._bubble_text_changed(sig_base, sig_bounced),
+                is_other_text(sig_base, sig_bounced),
                 f"closing bounce scale {bounce_scale} must still match the same dialogue line",
             )
 
         # Typing more characters on line 3 or replacing the line with different text must still count as changed.
-        sig_line3_typed = Exploration._bubble_text_sig(_render_multiline((16, 16, 15)))
-        sig_diff_page = Exploration._bubble_text_sig(_render_multiline((16, 16, 12), glyph_offset=1))
-        self.assertTrue(Exploration._bubble_text_changed(sig_base, sig_line3_typed))
-        self.assertTrue(Exploration._bubble_text_changed(sig_base, sig_diff_page))
+        sig_line3_typed = read_bubble(_render_multiline((16, 16, 15)))
+        sig_diff_page = read_bubble(_render_multiline((16, 16, 12), glyph_offset=1))
+        self.assertTrue(is_other_text(sig_base, sig_line3_typed))
+        self.assertTrue(is_other_text(sig_base, sig_diff_page))
 
         # Single-line typing (+1 char) must also be detected immediately.
-        sig_1l_10 = Exploration._bubble_text_sig(_render_multiline((10,)))
-        sig_1l_11 = Exploration._bubble_text_sig(_render_multiline((11,)))
-        self.assertTrue(Exploration._bubble_text_changed(sig_1l_10, sig_1l_11))
-
-    def test_closing_bounce_waiting_gap_and_overworld_exit_latch(self) -> None:
-        from maapetit.agent.daily import exploration as exp_mod
-        from maapetit.agent.daily.exploration import DialogueHit, Exploration
-        from maapetit.agent.game_keys import Binding
-
-        bg = np.full((720, 1280, 3), (65, 90, 75), dtype=np.uint8)
-
-        def _make_bubble(line_counts: tuple[int, ...], *, glyph_offset: int = 0) -> np.ndarray:
-            f = bg.copy()
-            f[520:685, 350:938] = (212, 234, 236)
-            for row, count in enumerate(line_counts):
-                y = 555 + row * 32
-                for i in range(count):
-                    x = 390 + i * 20
-                    if (i + row + glyph_offset) % 2 == 0:
-                        f[y : y + 18, x : x + 3] = (55, 65, 80)
-                        f[y : y + 3, x : x + 14] = (55, 65, 80)
-                    else:
-                        f[y : y + 18, x + 5 : x + 8] = (55, 65, 80)
-                        f[y + 14 : y + 17, x : x + 14] = (55, 65, 80)
-            return f
-
-        d1_partial = _make_bubble((6,))
-        d1_full = _make_bubble((16, 16, 12))
-        d1_bounced = _scale_bounce(d1_full, 1.028)
-        d2_partial = _make_bubble((7,), glyph_offset=1)
-        d2_full = _make_bubble((14, 10), glyph_offset=1)
-
-        clock = [0.0]
-        advances: list[float] = []
-
-        class _FakeJob:
-            succeeded = True
-
-            def wait(self):
-                return self
-
-        class _FakeController:
-            def post_click_key(self, code: int):
-                del code
-                advances.append(round(clock[0], 4))
-                return _FakeJob()
-
-        class _FakeAdapter:
-            capture_requires_foreground = False
-
-            def window_alive(self) -> bool:
-                return True
-
-            def minimized(self) -> bool:
-                return False
-
-            def foreground(self) -> bool:
-                return True
-
-            def capturable(self) -> bool:
-                return True
-
-            def release(self) -> None:
-                return None
-
-        class _FakeClock:
-            @staticmethod
-            def monotonic() -> float:
-                return clock[0]
-
-            # The rhythm session clock (frame times for the rhythm assist).
-            perf_counter = monotonic
-
-            @staticmethod
-            def sleep(sec: float) -> None:
-                clock[0] += max(0.0, float(sec))
-
-        class _StateFrame(np.ndarray):
-            hit: DialogueHit | None = None
-            has_bubble: bool = False
-            overworld_f: bool = False
-            tab_hud: bool = False
-
-        def _tag(
-            arr: np.ndarray,
-            hit: DialogueHit | None,
-            *,
-            has_bubble: bool,
-            overworld_f: bool = False,
-            tab_hud: bool = False,
-        ):
-            v = arr.view(_StateFrame)
-            v.hit = hit
-            v.has_bubble = has_bubble
-            v.overworld_f = overworld_f
-            v.tab_hud = tab_hud
-            return v
-
-        class _AwareDetector:
-            ready = True
-
-            def has_bubble_body(self, frame) -> bool:
-                return bool(getattr(frame, "has_bubble", False))
-
-            def has_overworld_interact_f(self, frame) -> bool:
-                return bool(getattr(frame, "overworld_f", False))
-
-            def detect(self, frame, *, include_waiting: bool = False):
-                if getattr(frame, "overworld_f", False):
-                    return None
-                hit = getattr(frame, "hit", None)
-                if hit is not None and hit.kind == "waiting" and not include_waiting:
-                    return None
-                return hit
-
-        # Timeline reproduces the exact real-world neighbor exit sequence:
-        # [0.00, 0.12): Dialogue 1 typing partial -> F #1
-        # [0.12, 0.45): Waiting dots (`○ ○ ○`) with full text
-        # [0.45, 0.52): 1-frame gap after dots vanish before teardrop -> must NOT press F
-        # [0.52, 0.65): Teardrop -> F #2
-        # [0.65, 0.80): Closing static bubble
-        # [0.80, 0.86): Overworld `[F]` flashes on while bubble starts bouncing -> latches exit
-        # [0.86, 1.02): `[F]` blinks off during HUD slide-in while bubble bounces 1.028x -> must NOT press F
-        # [1.02, 1.12): `Tab` HUD slides in while bubble lingers -> suppressed & latched
-        # [1.12, 1.35): Overworld clean (bubble gone -> exit latch clears)
-        # [1.35, 1.50): Brand-new Dialogue 2 typing -> F #3
-        # [1.50, 1.65): Dialogue 2 teardrop -> F #4
-        def _timeline(t: float):
-            if t < 0.12:
-                return _tag(d1_partial, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
-            if t < 0.45:
-                return _tag(d1_full, DialogueHit("waiting", "continue_dots.png", 1.0, 1.0), has_bubble=True)
-            if t < 0.52:
-                return _tag(d1_full, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
-            if t < 0.65:
-                return _tag(d1_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99), has_bubble=True)
-            if t < 0.80:
-                return _tag(d1_full, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
-            if t < 0.86:
-                return _tag(
-                    d1_bounced,
-                    DialogueHit("typing", "bubble_quote.png", 0.99, 0.99),
-                    has_bubble=True,
-                    overworld_f=True,
-                )
-            if t < 1.02:
-                return _tag(d1_bounced, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
-            if t < 1.12:
-                return _tag(
-                    d1_full,
-                    DialogueHit("typing", "bubble_quote.png", 0.99, 0.99),
-                    has_bubble=True,
-                    tab_hud=True,
-                )
-            if t < 1.35:
-                return _tag(bg, None, has_bubble=False, overworld_f=True, tab_hud=True)
-            if t < 1.50:
-                return _tag(d2_partial, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
-            if t < 1.65:
-                return _tag(d2_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99), has_bubble=True)
-            return _tag(bg, None, has_bubble=False, tab_hud=True)
-
-        exp = object.__new__(Exploration)
-        exp.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
-        exp.controller = _FakeController()
-        exp.game_keys = SimpleNamespace(get=lambda name: Binding("key", ord("F") if name == "skip" else 32))
-        exp._input = _FakeAdapter()
-        exp._detector = _AwareDetector()
-        exp._pickup = SimpleNamespace(ready=False)
-        exp._fishing_vision = None
-        exp._food_vision = None
-        exp._tongs_vision = None
-        exp._bug_vision = None
-        exp._rhythm_vision = None
-        exp._cooking_vision = None
-        exp._crafting_vision = None
-        exp._collection_vision = None
-        exp._tool_tab_tpl = None
-        exp._last_frame_size_error = None
-        exp.frame_viewport = None
-        exp._viewport_generation = None
-        exp.log = lambda *_a, **_kw: None
-        exp._foreground_input = lambda: exp._input
-        exp._feature_enabled = lambda node, default=True: node == "MaaPetit_Assist_Dialogue"
-        exp._choice_mode = lambda: "single"
-        exp._choice_blacklist_config = lambda: (True, (), exp_mod.DEFAULT_DIALOGUE_CHOICE_BLACKLIST)
-        exp._input_viewport = lambda: SimpleNamespace(to_capture=lambda x, y: (x, y), frame_size=(1280, 720))
-        exp._is_tab_hud_visible = lambda frame: bool(getattr(frame, "tab_hud", False))
-
-        def _capture():
-            t = round(clock[0], 4)
-            if t >= 1.85:
-                exp.context.tasker.stopping = True
-            return _timeline(t)
-
-        exp._capture_assist = _capture
-
-        with patch.object(exp_mod, "wall_time", _FakeClock), patch.object(exp_mod, "active_session", lambda: None):
-            exp.run_assist()
-
-        self.assertEqual(
-            len(advances),
-            4,
-            f"expected exactly 4 advances (D1 typing+teardrop, D2 typing+teardrop), got {advances}",
-        )
-        self.assertTrue(0.00 <= advances[0] < 0.12, f"unexpected D1 typing advance: {advances}")
-        self.assertTrue(0.52 <= advances[1] < 0.65, f"expected D1 teardrop without waiting-gap F: {advances}")
-        self.assertTrue(1.35 <= advances[2] < 1.50, f"expected D2 typing after latch cleared: {advances}")
-        self.assertTrue(1.50 <= advances[3] < 1.65, f"expected D2 teardrop: {advances}")
-
+        sig_1l_10 = read_bubble(_render_multiline((10,)))
+        sig_1l_11 = read_bubble(_render_multiline((11,)))
+        self.assertTrue(is_other_text(sig_1l_10, sig_1l_11))
 
 class _HudFootprintsCase(unittest.TestCase):
     @classmethod
@@ -2968,7 +2298,7 @@ class _HudFootprintsCase(unittest.TestCase):
                     if any("足迹手册" in k for k in kws):
                         return SimpleNamespace(text="足迹手册", box=(40, 25, 120, 35))
                     return None
-                if any("络米足迹" in k or "足迹" in k for k in kws) and roi and roi[0] >= 880:
+                if any("络米足迹" in k or "足迹" in k for k in kws) and roi and roi[0] >= 800:
                     return SimpleNamespace(text="络米足迹", box=(1060, 46, 68, 22))
                 return None
 
@@ -3090,7 +2420,7 @@ class TestHudFootprintsAutoClaim(_HudFootprintsCase):
                     if any("足迹手册" in k for k in kws):
                         return SimpleNamespace(text="足迹手册", box=(40, 25, 120, 35))
                     return None
-                if any("络米足迹" in k or "足迹" in k for k in kws) and roi and roi[0] >= 880:
+                if any("络米足迹" in k or "足迹" in k for k in kws) and roi and roi[0] >= 800:
                     return SimpleNamespace(text="络米足迹", box=(roi[0], roi[1], 60, 20))
                 return None
 
@@ -3141,8 +2471,6 @@ class TestHudFootprintsAutoClaim(_HudFootprintsCase):
         from maapetit.agent.claim_assist import (
             FOOTPRINTS_HEADER_ROI,
             FOOTPRINTS_HUD_CLOSE_X_FALLBACK,
-            FOOTPRINTS_HUD_ENTRY_ROI,
-            REWARD_POPUP_PROMPT_ROI,
             _close_footprints_to_main_hud,
         )
 
@@ -3165,13 +2493,12 @@ class TestHudFootprintsAutoClaim(_HudFootprintsCase):
                     return np.zeros((720, 1280, 3), dtype=np.uint8)
 
                 def find_text(_keywords, *, roi, frame):
-                    if (state, roi) in (
-                        ("page", FOOTPRINTS_HEADER_ROI),
-                        ("hud", FOOTPRINTS_HUD_ENTRY_ROI),
-                        ("reward", REWARD_POPUP_PROMPT_ROI),
-                    ):
-                        return SimpleNamespace(text=state)
-                    return None
+                    text = {
+                        ("page", FOOTPRINTS_HEADER_ROI): "足迹手册",
+                        ("hud", NAMES_ROI): "背包",
+                        ("reward", PROMPTS_ROI): "点击屏幕继续",
+                    }.get((state, roi))
+                    return SimpleNamespace(text=text) if text else None
 
                 runtime = SimpleNamespace(
                     stopped=False,
@@ -4268,794 +3595,6 @@ class TestHudFootprintsPeriodicClaim(_HudFootprintsCase):
             )
             with self.assertRaises(mcp_server.ToolError):
                 mcp_server.checked_value(f"{prefix}_AutoClaimFootprintsInterval", interval_def, "15m")
-
-
-class AssistFishingNewCatchTests(unittest.TestCase):
-    def _run_one_bite(self, outcome: str, catch_info: object) -> dict[str, object]:
-        import maapetit.agent.daily.exploration as exp_mod
-        import maapetit.agent.fishing_vision as fv_mod
-        import maapetit.agent.resident_harvest as rh_mod
-        from maapetit.agent.game_keys import Binding
-
-        clock = [0.0]
-
-        class _FakeClock:
-            @staticmethod
-            def monotonic() -> float:
-                return clock[0]
-
-            perf_counter = monotonic
-
-            @staticmethod
-            def sleep(sec: float) -> None:
-                clock[0] += max(0.0, float(sec))
-
-        exp = object.__new__(exp_mod.Exploration)
-        exp.context = SimpleNamespace(
-            tasker=SimpleNamespace(stopping=False),
-            get_node_data=lambda _name: None,
-        )
-        exp.controller = SimpleNamespace()
-        exp.game_keys = SimpleNamespace(get=lambda name: Binding("key", ord("F") if name == "skip" else 32))
-        exp._input = SimpleNamespace(
-            capture_requires_foreground=False,
-            window_alive=lambda: True,
-            minimized=lambda: False,
-            foreground=lambda: True,
-            capturable=lambda: True,
-            release=lambda: None,
-        )
-        exp._detector = SimpleNamespace(ready=False, detect=lambda *_a, **_kw: None)
-        exp._pickup = SimpleNamespace(ready=False)
-        fake_fishing_vision = SimpleNamespace(
-            ready=True,
-            bite_ready=True,
-            tool_tab_ready=False,
-            is_tool_visible=lambda _frame: False,
-            detect_assist_bite=lambda _frame, tab_visible=None: SimpleNamespace(kind="bite"),
-        )
-        exp._fishing_vision = fake_fishing_vision
-        exp._food_vision = None
-        exp._tongs_vision = None
-        exp._bug_vision = None
-        exp._rhythm_vision = None
-        exp._cooking_vision = None
-        exp._collection_vision = None
-        exp._tool_tab_tpl = None
-        exp._last_frame_size_error = None
-        exp.frame_viewport = None
-        exp._viewport_generation = None
-        exp.log = lambda *_a, **_kw: None
-        exp._foreground_input = lambda: exp._input
-        exp._feature_enabled = lambda node, default=True: node == "MaaPetit_Assist_Fishing"
-        exp._input_viewport = lambda: SimpleNamespace(to_capture=lambda x, y: (x, y), frame_size=(1280, 720))
-
-        dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-
-        def _capture_assist():
-            clock[0] += 0.1
-            return dummy_frame
-
-        exp._capture_assist = _capture_assist
-
-        def _fake_auto_reel(_adapter, _vision):
-            exp.context.tasker.stopping = True
-            return SimpleNamespace(
-                outcome=outcome,
-                used_background=False,
-                catch_toast_frames=(),
-                dialogue_frame=dummy_frame,
-                red_events=0,
-            )
-
-        exp._run_auto_reel = _fake_auto_reel
-
-        recorded: dict[str, object] = {}
-
-        def _fake_record(self, _rt, **kwargs):
-            recorded.update(kwargs)
-
-        with (
-            patch.object(exp_mod, "wall_time", _FakeClock),
-            patch.object(exp_mod, "active_session", lambda: None),
-            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fishing_vision),
-            patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("purple", None)),
-            patch.object(fv_mod, "recognize_catch_info", return_value=catch_info),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch", _fake_record),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
-        ):
-            exp.run_assist()
-        return recorded
-
-    def test_radiant_existing_species_is_not_counted_as_new_catch(self) -> None:
-        from maapetit.agent.fishing_vision import CatchOcrResult
-
-        recorded_radiant = self._run_one_bite(
-            "new_catch",
-            CatchOcrResult(name="红鲑", is_radiant=True, has_new_cue=False),
-        )
-        self.assertEqual(recorded_radiant["caught_name"], "红鲑")
-        self.assertTrue(recorded_radiant["is_radiant"])
-        self.assertFalse(recorded_radiant["is_new"])
-
-        recorded_non_radiant = self._run_one_bite(
-            "new_catch",
-            CatchOcrResult(name="红鲑", is_radiant=False, has_new_cue=False),
-        )
-        self.assertFalse(recorded_non_radiant["is_radiant"])
-        self.assertTrue(recorded_non_radiant["is_new"])
-
-        recorded_first_radiant = self._run_one_bite(
-            "new_catch",
-            CatchOcrResult(name="红鲑", is_radiant=True, has_new_cue=True),
-        )
-        self.assertTrue(recorded_first_radiant["is_radiant"])
-        self.assertTrue(recorded_first_radiant["is_new"])
-
-
-class AssistFishingFrameInvalidationTests(unittest.TestCase):
-    """Regression coverage for stale-frame invalidation after blocking fishing reels."""
-
-    def _make_assist_env(
-        self,
-        *,
-        enabled_nodes: set[str],
-        start_time: float = 10.0,
-    ):
-        import maapetit.agent.daily.exploration as exp_mod
-        from maapetit.agent.game_keys import Binding
-        from maapetit.agent.game_view import DisplayProfile
-
-        clock = [start_time]
-        key_clicks: list[tuple[int, float]] = []
-        mouse_clicks: list[tuple[int, float]] = []
-
-        class _FakeClock:
-            @staticmethod
-            def monotonic() -> float:
-                return clock[0]
-
-            perf_counter = monotonic
-
-            @staticmethod
-            def sleep(sec: float) -> None:
-                clock[0] += max(0.0, float(sec))
-
-        class _FakeJob:
-            succeeded = True
-
-            def wait(self):
-                return self
-
-        class _FakeController:
-            def post_click_key(self, code: int):
-                key_clicks.append((code, round(clock[0], 4)))
-                return _FakeJob()
-
-            def post_click(self, _x: int, _y: int):
-                return _FakeJob()
-
-        exp = object.__new__(exp_mod.Exploration)
-        exp.context = SimpleNamespace(
-            tasker=SimpleNamespace(stopping=False),
-            get_node_data=lambda _name: None,
-        )
-        exp.controller = _FakeController()
-        exp.display_profile = DisplayProfile.WINDOWED
-        exp.game_keys = SimpleNamespace(
-            get=lambda name: Binding(
-                "key",
-                {"interact": ord("F"), "skip": ord("F"), "jump": 32, "forward": ord("W")}.get(name, 32),
-            )
-        )
-        exp._input = SimpleNamespace(
-            capture_requires_foreground=False,
-            window_alive=lambda: True,
-            minimized=lambda: False,
-            foreground=lambda: True,
-            capturable=lambda: True,
-            click_mouse=lambda code, seconds=0.05: (
-                mouse_clicks.append((code, round(clock[0], 4))) or True
-            ),
-            release=lambda: None,
-        )
-        exp._detector = SimpleNamespace(
-            ready=False,
-            detect=lambda *_a, **_kw: None,
-            has_overworld_interact_f=lambda _f: False,
-            has_bubble_body=lambda _f: False,
-        )
-        exp._pickup = SimpleNamespace(
-            ready=True,
-            exact_labels=("拾取",),
-            blacklist=(),
-            extra_whitelist=(),
-            configure_filter=lambda **_kw: None,
-            detect=lambda _frame, runtime=None: None,
-        )
-        exp._fishing_vision = None
-        exp._food_vision = None
-        exp._tongs_vision = None
-        exp._bug_vision = None
-        exp._rhythm_vision = None
-        exp._cooking_vision = None
-        exp._crafting_vision = None
-        exp._collection_vision = None
-        exp._tool_tab_tpl = None
-        exp._scaled_tool_tab_tpl = {}
-        exp._last_frame_size_error = None
-        exp.frame_viewport = None
-        exp._viewport_generation = None
-        exp._coastal_reticle_checked = False
-        exp._coastal_reticle_vision = None
-        exp.log = lambda *_a, **_kw: None
-        exp._foreground_input = lambda: exp._input
-        exp._feature_enabled = lambda node, default=True: node in enabled_nodes
-        exp._pickup_mode = lambda: "tap"
-        exp._pickup_filter_config = lambda: (("拾取",), (), ())
-        exp._choice_mode = lambda: "first"
-        exp._choice_blacklist_config = lambda: (True, (), exp_mod.DEFAULT_DIALOGUE_CHOICE_BLACKLIST)
-        exp._input_viewport = lambda: SimpleNamespace(to_capture=lambda x, y: (x, y), frame_size=(1280, 720))
-        return exp, clock, _FakeClock, key_clicks, mouse_clicks
-
-    def test_fishing_acted_invalidates_stale_frame_and_runs_downstream_on_next_fresh_frame(self) -> None:
-        import maapetit.agent.crafting_vision as cv_mod
-        import maapetit.agent.daily.exploration as exp_mod
-        import maapetit.agent.fishing_vision as fv_mod
-        import maapetit.agent.jump_vision as jv_mod
-        import maapetit.agent.resident_harvest as rh_mod
-        import maapetit.agent.tongs_vision as tv_mod
-
-        for reel_outcome in ("caught", "timeout"):
-            with self.subTest(outcome=reel_outcome):
-                enabled = {
-                    "MaaPetit_Assist_Fishing",
-                    "MaaPetit_Assist_HarvestStats",
-                    "MaaPetit_Assist_Pickup",
-                    "MaaPetit_Assist_AutoJump",
-                    "MaaPetit_Assist_AutoCatch",
-                    "MaaPetit_Assist_AutoBug",
-                    "MaaPetit_Assist_Crafting",
-                }
-                exp, clock, fake_clock, key_clicks, mouse_clicks = self._make_assist_env(
-                    enabled_nodes=enabled,
-                    start_time=10.0,
-                )
-
-                stale_frame = np.full((720, 1280, 3), 11, dtype=np.uint8)
-                fresh_frame = np.full((720, 1280, 3), 22, dtype=np.uint8)
-                capture_times: list[float] = []
-                downstream_frames: dict[str, list[tuple[np.ndarray, float]]] = {
-                    "harvest_toast": [],
-                    "pickup": [],
-                    "auto_jump": [],
-                    "auto_catch": [],
-                    "auto_bug": [],
-                    "crafting": [],
-                }
-                reset_dialogue_sig_calls = [0]
-                reels_run = [0]
-
-                def _capture_assist():
-                    capture_times.append(round(clock[0], 4))
-                    if len(capture_times) == 1:
-                        return stale_frame
-                    if clock[0] >= 28.4:
-                        exp.context.tasker.stopping = True
-                    return fresh_frame
-
-                exp._capture_assist = _capture_assist
-
-                def _fake_auto_reel(_adapter, _vision):
-                    reels_run[0] += 1
-                    clock[0] += 18.0  # Simulate an 18-second reel blocking the tick.
-                    return SimpleNamespace(
-                        outcome=reel_outcome,
-                        used_background=False,
-                        catch_toast_frames=(),
-                        dialogue_frame=None,
-                        red_events=1,
-                    )
-
-                exp._run_auto_reel = _fake_auto_reel
-                exp._pickup.detect = lambda frame, runtime=None: (
-                    downstream_frames["pickup"].append((frame, round(clock[0], 4)))
-                    or SimpleNamespace(label="拾取", kind="template")
-                )
-
-                fake_fishing_vision = SimpleNamespace(
-                    ready=True,
-                    bite_ready=True,
-                    tool_tab_ready=True,
-                    is_tool_visible=lambda _frame: False,
-                    detect_assist_bite=lambda frame, tab_visible=None: (
-                        SimpleNamespace(kind="bite") if frame is stale_frame else None
-                    ),
-                )
-                fake_tongs_vision = SimpleNamespace(
-                    ready=True,
-                    detect=lambda frame, candidates=None: (
-                        downstream_frames["auto_catch"].append((frame, round(clock[0], 4))) or None
-                    ),
-                )
-                fake_bug_vision = SimpleNamespace(
-                    ready=True,
-                    detect=lambda frame, candidates=None: (
-                        downstream_frames["auto_bug"].append((frame, round(clock[0], 4)))
-                        or SimpleNamespace(icon_score=0.95)
-                    ),
-                )
-                fake_crafting_vision = SimpleNamespace(ready=True)
-                fake_craft_ctrl = SimpleNamespace(
-                    active=False,
-                    is_menu_armed=lambda _now: False,
-                    step=lambda frame, now, **_kw: (
-                        downstream_frames["crafting"].append((frame, round(now, 4)))
-                        or SimpleNamespace(action="none", kind="idle", click_point=None, cooldown=0.4, primary_score=0.0, secondary_score=0.0)
-                    ),
-                    on_acted=lambda *_a, **_kw: None,
-                    reset=lambda: None,
-                )
-
-                def _fake_observe_toast(self_coord, _rt, frame, now):
-                    downstream_frames["harvest_toast"].append((frame, round(now, 4)))
-                    return False
-
-                def _fake_reset_dialogue_sig(self_coord):
-                    reset_dialogue_sig_calls[0] += 1
-
-                def _fake_has_jump_prompt(frame, **_kw):
-                    downstream_frames["auto_jump"].append((frame, round(clock[0], 4)))
-                    return True
-
-                with (
-                    patch.object(exp_mod, "wall_time", fake_clock),
-                    patch.object(exp_mod, "active_session", lambda: None),
-                    patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fishing_vision),
-                    patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("normal", None)),
-                    patch.object(
-                        fv_mod,
-                        "recognize_catch_info",
-                        return_value=SimpleNamespace(name="红鲑", is_radiant=False, has_new_cue=False),
-                    ),
-                    patch.object(tv_mod, "TongsVision", lambda **_kw: fake_tongs_vision),
-                    patch.object(tv_mod, "BugNetVision", lambda **_kw: fake_bug_vision),
-                    patch.object(tv_mod, "extract_yellow_catch_candidates", lambda _f: [(100, 100, 20, 20)]),
-                    patch.object(jv_mod, "has_jump_prompt", side_effect=_fake_has_jump_prompt),
-                    patch.object(cv_mod, "CraftingVision", lambda **_kw: fake_crafting_vision),
-                    patch.object(cv_mod, "CraftingSkipController", lambda *_a, **_kw: fake_craft_ctrl),
-                    patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
-                    patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch"),
-                    patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_uncaught_reel"),
-                    patch.object(rh_mod.ResidentHarvestCoordinator, "observe_toast", _fake_observe_toast),
-                    patch.object(rh_mod.ResidentHarvestCoordinator, "reset_dialogue_sig", _fake_reset_dialogue_sig),
-                    patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
-                ):
-                    exp.run_assist()
-
-                self.assertEqual(reels_run[0], 1)
-                self.assertGreaterEqual(len(capture_times), 2)
-                self.assertGreaterEqual(reset_dialogue_sig_calls[0], 1)
-                # Zero downstream modules may ever see the pre-fishing stale_frame.
-                for mod_name, seen in downstream_frames.items():
-                    self.assertTrue(seen, f"{mod_name} should run on subsequent fresh frames")
-                    self.assertFalse(
-                        any(f is stale_frame for f, _ts in seen),
-                        f"{mod_name} ran on stale pre-fishing frame: {seen}",
-                    )
-                    self.assertTrue(
-                        all(f is fresh_frame and ts > 28.0 for f, ts in seen),
-                        f"{mod_name} must only run on post-fishing fresh frame: {seen}",
-                    )
-                # Input actions (F pickup, Space jump, LMB bug catch) only fire after fresh post-fishing capture.
-                self.assertTrue(any(code == ord("F") and ts > 28.0 for code, ts in key_clicks), key_clicks)
-                self.assertTrue(any(code == 32 and ts > 28.0 for code, ts in key_clicks), key_clicks)
-                self.assertTrue(any(code == 0 and ts > 28.0 for code, ts in mouse_clicks), mouse_clicks)
-                self.assertFalse(any(ts <= 28.0 for _code, ts in key_clicks), key_clicks)
-                self.assertFalse(any(ts <= 28.0 for _code, ts in mouse_clicks), mouse_clicks)
-
-    def test_fishing_not_acted_allows_same_tick_downstream_modules_on_current_frame(self) -> None:
-        import maapetit.agent.crafting_vision as cv_mod
-        import maapetit.agent.daily.exploration as exp_mod
-        import maapetit.agent.fishing_vision as fv_mod
-        import maapetit.agent.jump_vision as jv_mod
-        import maapetit.agent.resident_harvest as rh_mod
-        import maapetit.agent.tongs_vision as tv_mod
-
-        enabled = {
-            "MaaPetit_Assist_Fishing",
-            "MaaPetit_Assist_HarvestStats",
-            "MaaPetit_Assist_Pickup",
-            "MaaPetit_Assist_AutoJump",
-            "MaaPetit_Assist_AutoBug",
-            "MaaPetit_Assist_Crafting",
-        }
-        exp, clock, fake_clock, key_clicks, mouse_clicks = self._make_assist_env(
-            enabled_nodes=enabled,
-            start_time=10.0,
-        )
-
-        current_frame = np.full((720, 1280, 3), 33, dtype=np.uint8)
-        captures = [0]
-        bite_checks = [0]
-        reel_calls = [0]
-        seen_by_module: dict[str, list[np.ndarray]] = {
-            "harvest_toast": [],
-            "pickup": [],
-            "auto_jump": [],
-            "auto_bug": [],
-            "crafting": [],
-        }
-
-        def _capture_assist():
-            captures[0] += 1
-            return current_frame
-
-        exp._capture_assist = _capture_assist
-        exp._assist_pause = lambda _sec: False  # Exit cleanly right after the single tick.
-        exp._run_auto_reel = lambda *_a, **_kw: reel_calls.__setitem__(0, reel_calls[0] + 1)
-        exp._pickup.detect = lambda frame, runtime=None: (
-            seen_by_module["pickup"].append(frame) or SimpleNamespace(label="拾取", kind="template")
-        )
-
-        fake_fishing_vision = SimpleNamespace(
-            ready=True,
-            bite_ready=True,
-            tool_tab_ready=True,
-            is_tool_visible=lambda _frame: True,
-            detect_assist_bite=lambda _frame, tab_visible=None: (
-                bite_checks.__setitem__(0, bite_checks[0] + 1) or None
-            ),
-        )
-        fake_bug_vision = SimpleNamespace(
-            ready=True,
-            detect=lambda frame, candidates=None: (
-                seen_by_module["auto_bug"].append(frame) or SimpleNamespace(icon_score=0.92)
-            ),
-        )
-        fake_craft_ctrl = SimpleNamespace(
-            active=False,
-            is_menu_armed=lambda _now: False,
-            step=lambda frame, _now, **_kw: (
-                seen_by_module["crafting"].append(frame)
-                or SimpleNamespace(action="none", kind="idle", click_point=None, cooldown=0.4, primary_score=0.0, secondary_score=0.0)
-            ),
-            on_acted=lambda *_a, **_kw: None,
-            reset=lambda: None,
-        )
-
-        with (
-            patch.object(exp_mod, "wall_time", fake_clock),
-            patch.object(exp_mod, "active_session", lambda: None),
-            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fishing_vision),
-            patch.object(tv_mod, "BugNetVision", lambda **_kw: fake_bug_vision),
-            patch.object(tv_mod, "extract_yellow_catch_candidates", lambda _f: [(100, 100, 20, 20)]),
-            patch.object(
-                jv_mod,
-                "has_jump_prompt",
-                side_effect=lambda frame, **_kw: seen_by_module["auto_jump"].append(frame) or True,
-            ),
-            patch.object(cv_mod, "CraftingVision", lambda **_kw: SimpleNamespace(ready=True)),
-            patch.object(cv_mod, "CraftingSkipController", lambda *_a, **_kw: fake_craft_ctrl),
-            patch.object(
-                rh_mod.ResidentHarvestCoordinator,
-                "observe_toast",
-                lambda _self, _rt, frame, _now: seen_by_module["harvest_toast"].append(frame) or False,
-            ),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
-        ):
-            exp.run_assist()
-
-        self.assertEqual(captures[0], 1)
-        self.assertEqual(bite_checks[0], 1)
-        self.assertEqual(reel_calls[0], 0)
-        for mod_name, frames in seen_by_module.items():
-            self.assertEqual(len(frames), 1, f"{mod_name} should run once in the same tick")
-            self.assertIs(frames[0], current_frame)
-        self.assertEqual([code for code, _ts in key_clicks], [ord("F"), 32])
-        self.assertEqual([code for code, _ts in mouse_clicks], [0])
-
-    def test_fishing_acted_advances_overdue_schedules_and_clears_jump_missing_streak(self) -> None:
-        import maapetit.agent.daily.exploration as exp_mod
-        import maapetit.agent.fishing_vision as fv_mod
-        import maapetit.agent.jump_vision as jv_mod
-        import maapetit.agent.resident_harvest as rh_mod
-
-        enabled = {
-            "MaaPetit_Assist_Fishing",
-            "MaaPetit_Assist_AutoJump",
-            "MaaPetit_Assist_Pickup",
-            "MaaPetit_Assist_HarvestStats",
-            "MaaPetit_Assist_Dialogue",
-        }
-        exp, clock, fake_clock, key_clicks, _mouse_clicks = self._make_assist_env(
-            enabled_nodes=enabled,
-            start_time=10.0,
-        )
-        exp._detector = SimpleNamespace(
-            ready=True,
-            detect=lambda *_a, **_kw: None,
-            has_overworld_interact_f=lambda _f: False,
-            has_bubble_body=lambda _f: False,
-        )
-
-        # Track the exact PeriodicSchedule instance so we can inspect deadlines right after fishing.
-        schedules: list[PeriodicSchedule] = []
-        real_schedule_cls = exp_mod.PeriodicSchedule
-
-        def _capture_schedule(*args, **kwargs):
-            sched = real_schedule_cls(*args, **kwargs)
-            schedules.append(sched)
-            return sched
-
-        frame = np.full((720, 1280, 3), 40, dtype=np.uint8)
-        capture_times: list[float] = []
-        prompt_calls = [0]
-        reels_run = [0]
-
-        def _capture_assist():
-            t = round(clock[0], 4)
-            capture_times.append(t)
-            if clock[0] >= 32.0:
-                exp.context.tasker.stopping = True
-            return frame
-
-        exp._capture_assist = _capture_assist
-
-        def _fake_auto_reel(_adapter, _vision):
-            reels_run[0] += 1
-            # Block for 20s so pickup (0.20s), dialogue (0.20s), harvest_stats (0.25s)
-            # — even though not all of them were due on this tick — all become overdue.
-            clock[0] += 20.0
-            return SimpleNamespace(
-                outcome="caught",
-                used_background=False,
-                catch_toast_frames=(),
-                dialogue_frame=None,
-                red_events=0,
-            )
-
-        exp._run_auto_reel = _fake_auto_reel
-
-        # Auto-jump sequence:
-        # 1 (t=10.0): True -> press #1 (latches; next_check=10.55)
-        # 2 (t=10.55): False -> miss #1 (pre-fishing)
-        # [at t=10.60 fishing acts & blocks 20.0s -> t=30.60, resets miss streak & advances schedules]
-        # 3 (t=30.70): False -> miss #1 (post-fishing; MUST NOT combine with #2)
-        # 4 (t=30.80): True -> must stay latched (still 1 press!)
-        # 5, 6 (t=30.90, 31.00): False, False -> 2 consecutive misses -> unlock
-        # 7+ (t>=31.10): True -> press #2!
-        def _has_jump_prompt(_frame, **_kw) -> bool:
-            prompt_calls[0] += 1
-            return prompt_calls[0] not in (2, 3, 5, 6)
-
-        fake_fishing_vision = SimpleNamespace(
-            ready=True,
-            bite_ready=True,
-            tool_tab_ready=True,
-            is_tool_visible=lambda _frame: False,
-            detect_assist_bite=lambda _frame, tab_visible=None: (
-                SimpleNamespace(kind="bite")
-                if reels_run[0] == 0 and clock[0] >= 10.60 - 1e-6
-                else None
-            ),
-        )
-
-        # Also snapshot next_check immediately inside the first _assist_pause after fishing finishes.
-        real_pause = exp._assist_pause
-        paused_after_fishing: list[tuple[float, dict[str, float]]] = []
-
-        def _tracking_pause(seconds: float) -> bool:
-            if reels_run[0] == 1 and not paused_after_fishing:
-                paused_after_fishing.append((round(clock[0], 4), dict(schedules[0].next_check)))
-            return real_pause(seconds)
-
-        exp._assist_pause = _tracking_pause
-
-        with (
-            patch.object(exp_mod, "wall_time", fake_clock),
-            patch.object(exp_mod, "active_session", lambda: None),
-            patch.object(exp_mod, "PeriodicSchedule", side_effect=_capture_schedule),
-            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fishing_vision),
-            patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("normal", None)),
-            patch.object(
-                fv_mod,
-                "recognize_catch_info",
-                return_value=SimpleNamespace(name="红鲑", is_radiant=False, has_new_cue=False),
-            ),
-            patch.object(jv_mod, "has_jump_prompt", side_effect=_has_jump_prompt),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch"),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "observe_toast", return_value=False),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
-        ):
-            exp.run_assist()
-
-        self.assertEqual(reels_run[0], 1)
-        # Immediately after fishing ended at t=30.60, EVERY scheduled deadline must be > 30.60
-        # so the loop pauses to the next harmonic tick instead of firing overdue modules immediately.
-        self.assertTrue(paused_after_fishing, "loop should pause cleanly to next harmonic tick after fishing")
-        finish_t, snap = paused_after_fishing[0]
-        self.assertAlmostEqual(finish_t, 30.6, places=3)
-        self.assertAlmostEqual(snap["fishing"], 31.4, places=3)
-        for name, deadline in snap.items():
-            self.assertGreater(deadline, finish_t, f"overdue deadline left for {name}: {snap}")
-        # Next capture after fishing occurs at the next harmonic grid tick (30.70), never at 30.60.
-        post_captures = [t for t in capture_times if t >= finish_t]
-        self.assertTrue(post_captures)
-        self.assertAlmostEqual(post_captures[0], 30.7, places=3)
-        # Auto-jump missing streak was cleared by fishing: press #1 + press #2 only after 2 post-fishing misses.
-        jump_presses = [ts for code, ts in key_clicks if code == 32]
-        self.assertGreaterEqual(prompt_calls[0], 7)
-        self.assertEqual(len(jump_presses), 2, f"expected exactly 2 jump presses, got {jump_presses}")
-        self.assertGreaterEqual(jump_presses[1], 31.1 - 1e-3)
-
-    def test_fishing_acted_clears_dialogue_exit_latch_and_passive_harvest_sig(self) -> None:
-        import maapetit.agent.daily.exploration as exp_mod
-        from maapetit.agent.daily.exploration import DialogueHit
-        import maapetit.agent.fishing_vision as fv_mod
-        import maapetit.agent.resident_harvest as rh_mod
-
-        # Case 1: dialogue_on=True -> pre-fishing dialogue_exit_latched must be cleared by fishing
-        # so a post-fishing catch dialogue in typing state advances immediately on the next fresh frame.
-        exp, clock, fake_clock, key_clicks, _mouse_clicks = self._make_assist_env(
-            enabled_nodes={"MaaPetit_Assist_Fishing", "MaaPetit_Assist_Dialogue"},
-            start_time=10.0,
-        )
-        d1_frame = _make_dialogue_text_frame(1)
-        d2_frame = _make_dialogue_text_frame(2)
-        reels_run = [0]
-        phase = ["pre_latch"]
-
-        exp._detector = SimpleNamespace(
-            ready=True,
-            detect=lambda frame, include_waiting=True: (
-                DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
-                if phase[0] == "post_typing"
-                else None
-            ),
-            has_overworld_interact_f=lambda _f: phase[0] == "pre_latch",
-            has_bubble_body=lambda _f: phase[0] == "pre_latch",
-        )
-
-        def _capture_case1():
-            if phase[0] == "pre_latch":
-                return d1_frame
-            if clock[0] >= 25.5:
-                exp.context.tasker.stopping = True
-            return d2_frame
-
-        exp._capture_assist = _capture_case1
-
-        def _reel_case1(_adapter, _vision):
-            reels_run[0] += 1
-            clock[0] += 15.0
-            phase[0] = "post_typing"
-            return SimpleNamespace(
-                outcome="new_catch",
-                used_background=False,
-                catch_toast_frames=(),
-                dialogue_frame=None,
-                red_events=0,
-            )
-
-        exp._run_auto_reel = _reel_case1
-        fake_fv_1 = SimpleNamespace(
-            ready=True,
-            bite_ready=True,
-            tool_tab_ready=True,
-            is_tool_visible=lambda _f: False,
-            detect_assist_bite=lambda _f, tab_visible=None: (
-                SimpleNamespace(kind="bite") if reels_run[0] == 0 else None
-            ),
-        )
-
-        with (
-            patch.object(exp_mod, "wall_time", fake_clock),
-            patch.object(exp_mod, "active_session", lambda: None),
-            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fv_1),
-            patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("purple", None)),
-            patch.object(
-                fv_mod,
-                "recognize_catch_info",
-                return_value=SimpleNamespace(name="红鲑", is_radiant=False, has_new_cue=True),
-            ),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch"),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
-        ):
-            exp.run_assist()
-
-        self.assertEqual(reels_run[0], 1)
-        dialogue_advances = [ts for code, ts in key_clicks if code == ord("F")]
-        self.assertTrue(
-            any(ts > 25.0 for ts in dialogue_advances),
-            f"post-fishing typing dialogue should advance after exit latch is cleared: {dialogue_advances}",
-        )
-
-        # Case 2: dialogue_on=False + harvest_stats_on=True -> pre-fishing passive teardrop signature
-        # must be cleared by fishing so the post-fishing fresh teardrop frame is observed cleanly.
-        exp2, clock2, fake_clock2, _keys2, _mouse2 = self._make_assist_env(
-            enabled_nodes={"MaaPetit_Assist_Fishing", "MaaPetit_Assist_HarvestStats"},
-            start_time=10.0,
-        )
-        same_text_frame = _make_dialogue_text_frame(3)
-        reels_run2 = [0]
-        observed_dialogue_times: list[float] = []
-        reset_sig_calls = [0]
-
-        exp2._detector = SimpleNamespace(
-            ready=True,
-            detect=lambda _f, include_waiting=False: DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99),
-        )
-
-        def _capture_case2():
-            if clock2[0] >= 25.6:
-                exp2.context.tasker.stopping = True
-            return same_text_frame
-
-        exp2._capture_assist = _capture_case2
-
-        def _reel_case2(_adapter, _vision):
-            reels_run2[0] += 1
-            clock2[0] += 15.0
-            return SimpleNamespace(
-                outcome="caught",
-                used_background=False,
-                catch_toast_frames=(),
-                dialogue_frame=None,
-                red_events=0,
-            )
-
-        exp2._run_auto_reel = _reel_case2
-        fake_fv_2 = SimpleNamespace(
-            ready=True,
-            bite_ready=True,
-            tool_tab_ready=True,
-            is_tool_visible=lambda _f: False,
-            # Tick 1 (t=10.0): no bite -> harvest_stats records harvest_last_passive_sig for same_text_frame.
-            # Tick 2 (t=10.1): bite -> fishing acts & clears harvest_last_passive_sig + reset_dialogue_sig().
-            # Post-fishing tick: harvest_stats observes same_text_frame again as a fresh dialogue!
-            detect_assist_bite=lambda _f, tab_visible=None: (
-                SimpleNamespace(kind="bite")
-                if reels_run2[0] == 0 and clock2[0] >= 10.1 - 1e-6
-                else None
-            ),
-        )
-
-        with (
-            patch.object(exp_mod, "wall_time", fake_clock2),
-            patch.object(exp_mod, "active_session", lambda: None),
-            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fv_2),
-            patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("normal", None)),
-            patch.object(
-                fv_mod,
-                "recognize_catch_info",
-                return_value=SimpleNamespace(name="红鲑", is_radiant=False, has_new_cue=False),
-            ),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch"),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "observe_toast", return_value=False),
-            patch.object(
-                rh_mod.ResidentHarvestCoordinator,
-                "observe_dialogue",
-                lambda _self, _rt, _frame, now, **_kw: observed_dialogue_times.append(round(now, 4)),
-            ),
-            patch.object(
-                rh_mod.ResidentHarvestCoordinator,
-                "reset_dialogue_sig",
-                lambda _self: reset_sig_calls.__setitem__(0, reset_sig_calls[0] + 1),
-            ),
-            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
-        ):
-            exp2.run_assist()
-
-        self.assertEqual(reels_run2[0], 1)
-        self.assertGreaterEqual(reset_sig_calls[0], 1)
-        self.assertEqual(len(observed_dialogue_times), 2, observed_dialogue_times)
-        self.assertAlmostEqual(observed_dialogue_times[0], 10.0, places=3)
-        self.assertGreater(observed_dialogue_times[1], 25.1)
 
 
 if __name__ == "__main__":

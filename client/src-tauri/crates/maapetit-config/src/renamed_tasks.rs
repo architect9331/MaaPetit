@@ -21,7 +21,7 @@ pub(crate) fn migrate(config: &mut Value) {
 /// limit. Left out, blank or 0 it meant no limit. Anything else is kept as it was: a count goes
 /// on as that limit, and what is not one is refused before a run until it is corrected, for no
 /// limit would use up the ingredients. Shared flows are read by the client, which does the same
-/// (`client/src/utils/autoCookMigration.ts`).
+/// (`client/src/tasks/autoCookMigration.ts`).
 fn merge_auto_cook(task: &mut Map<String, Value>) {
     if task.get("taskName").and_then(Value::as_str) != Some(OLD_AUTO_COOK) {
         return;

@@ -2,8 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import i18n from '@/i18n';
-import { ClawbotLab } from '@/components/settings/notification/weixin/ClawbotLab';
-import { advance, blocked, initial, replies, type Event } from '@/components/settings/notification/weixin/labState';
+import { ClawbotLab } from '@/features/settings/notification/weixin/ClawbotLab';
+import { advance, blocked, initial, replies, type Event } from '@/features/settings/notification/weixin/labState';
 import cases from '../../tests/fixtures/clawbot/delivery.json';
 
 const scan = advance(initial, 'start');

@@ -78,7 +78,8 @@ class CatchDialogueTests(unittest.TestCase):
                 detect_dialogue = lambda frame: SimpleNamespace(kind="teardrop") if frame in text_by_frame else None
                 directory = Path("test-screenshots")
 
-                def save(rt, frame, destination, *, mask_uid):
+                def save(rt, frame, destination, *, mask_uid, mask_phone_uid):
+                    self.assertFalse(mask_phone_uid)
                     self.assertTrue(mask_uid)
                     self.assertEqual(destination, directory)
                     self.assertIs(rt, runtime)
@@ -91,7 +92,7 @@ class CatchDialogueTests(unittest.TestCase):
                         dialogue_frame=first, recognize_name=record_names,
                         screenshot_dir=directory,
                     )
-                screenshot.assert_called_once_with(runtime, second, directory, mask_uid=True)
+                screenshot.assert_called_once_with(runtime, second, directory, mask_uid=True, mask_phone_uid=False)
                 self.assertTrue(info.is_radiant)
                 self.assertEqual(info.name, "蓝唐王鱼" if record_names else None)
                 self.assertEqual(reads, [first, second, third])
@@ -632,6 +633,19 @@ class CatchOcrFilteringTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             info = fv_mod.recognize_catch_info(rt, toast_frames=(evidence,), screenshot_dir=Path(tmp))
             self.assertTrue(info.is_radiant)
+            path, = Path(tmp).glob("*.png")
+            saved = fv_mod.cv2.imdecode(np.fromfile(path, np.uint8), fv_mod.cv2.IMREAD_COLOR)
+        expected = content.copy()
+        expected[-40:, -280:] = 0
+        np.testing.assert_array_equal(saved, expected)
+
+    def test_pillarboxed_radiant_dialogue_keeps_only_the_game_and_masks_its_uid(self) -> None:
+        raw = np.zeros((1440, 3440, 3), np.uint8)
+        content = raw[:, 440:-440]
+        content[:] = 45
+        content[-40:, -280:] = 240
+        with tempfile.TemporaryDirectory() as tmp:
+            _recognize_radiant_dialogue(_CaptureController((3440, 1440), raw), np.zeros((720, 1280, 3), np.uint8), Path(tmp))
             path, = Path(tmp).glob("*.png")
             saved = fv_mod.cv2.imdecode(np.fromfile(path, np.uint8), fv_mod.cv2.IMREAD_COLOR)
         expected = content.copy()

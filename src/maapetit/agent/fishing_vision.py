@@ -1,7 +1,7 @@
 """Shared OpenCV fishing vision helpers for 《星布谷地》(Petit Planet).
 
 Kept in a registration-free module so both `action/fishing.py` and
-`daily/exploration.py` can share it without re-importing `@agent_action`.
+`action/assist/kinds/fishing.py` can share it without re-importing `@agent_action`.
 """
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ from maapetit.paths import app_root
 
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
-    from maapetit.agent.daily.exploration import DialogueHit
+    from maapetit.agent.shared.dialogue import DialogueHit
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.stamina.vision import OCRHitLike
     from maapetit.agent.navigation.controller import ForegroundInput
@@ -653,7 +653,7 @@ def classify_catch_toast_rarity(
     max_c = np.maximum(np.maximum(b, g), red)
     min_c = np.minimum(np.minimum(b, g), red)
 
-    # Consistent with Petit Planet's circular item rarity palette (see `cooking_vision.py`):
+    # Consistent with Petit Planet's circular item rarity palette (see `cooking/vision/slots.py`):
     # gold (warm amber/yellow), purple (violet/magenta), blue (sky/azure), green (emerald), normal (neutral grey).
     is_gold = (red - b >= 70.0) & (g - b >= 45.0) & (red >= 150.0) & (g >= 115.0) & (b <= 125.0)
     is_purple = (b - g >= 16.0) & (red - g >= 14.0) & (max_c >= 95.0) & (max_c <= 235.0)
@@ -1015,7 +1015,8 @@ def radiant_screenshot_dir(value: object) -> Path:
 
 
 def _save_radiant_screenshot(
-    runtime: _CatchOcrRuntime, frame: Frame | None, directory: Path, *, mask_uid: bool = True, toast: bool = False,
+    runtime: _CatchOcrRuntime, frame: Frame | None, directory: Path, *,
+    mask_uid: bool = True, mask_phone_uid: bool = False, toast: bool = False,
 ) -> None:
     """Prefer the original game resolution while preserving the matching OCR frame as a fallback."""
     if not isinstance(frame, np.ndarray) or not frame.size:
@@ -1034,7 +1035,7 @@ def _save_radiant_screenshot(
     try:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = directory / f"{stamp}-{uuid4().hex[:8]}.png"
-        save_image(path, frame, full_frame=mask_uid)
+        save_image(path, frame, full_frame=mask_uid, phone_closed=not mask_phone_uid)
     except Exception as exc:
         runtime.log(f"焕彩截图保存失败，继续钓鱼（{type(exc).__name__}）。")
     else:
@@ -1049,6 +1050,7 @@ def recognize_catch_info(
     live_fallback: bool = True,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
+    mask_phone_uid: bool = False,
 ) -> CatchOcrResult:
     """Recognize catch text, optionally saving the first frame with a radiant marker."""
     is_radiant = False
@@ -1061,7 +1063,10 @@ def recognize_catch_info(
         if info.is_radiant and not is_radiant:
             is_radiant = True
             if screenshot_dir is not None:
-                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid, toast=toast)
+                _save_radiant_screenshot(
+                    runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid,
+                    mask_phone_uid=mask_phone_uid, toast=toast,
+                )
 
     dialogue_info = _read_catch_dialogue(runtime, dialogue_frame) if dialogue_frame is not None else CatchOcrResult()
     best_name = dialogue_info.name
@@ -1228,6 +1233,7 @@ def finish_catch_dialogue(
     detect_radiant: bool = False,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
+    mask_phone_uid: bool = False,
 ) -> CatchOcrResult:
     """Read every catch page before dismissing it and return a single catch result without mutating external counters."""
     frame = dialogue_frame if dialogue_frame is not None else runtime.capture()
@@ -1248,7 +1254,9 @@ def finish_catch_dialogue(
         if info.is_radiant and not radiant:
             radiant = True
             if screenshot_dir is not None:
-                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid)
+                _save_radiant_screenshot(
+                    runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid, mask_phone_uid=mask_phone_uid,
+                )
 
         runtime.press_key("skip", post_delay=0.45)
         if runtime.stopped:
@@ -1273,6 +1281,7 @@ def finish_catch_dialogue(
             live_fallback=(needs_name and name is None),
             screenshot_dir=None if radiant else screenshot_dir,
             mask_screenshot_uid=mask_screenshot_uid,
+            mask_phone_uid=mask_phone_uid,
         )
         name = _pick_better_catch_name(name, fallback.name)
         radiant |= fallback.is_radiant
@@ -2628,6 +2637,30 @@ class _ReelToastBuffer:
         return ()
 
 
+def _check_reel_network_prompt(
+    frame: Frame,
+    check: Callable[[Frame], ReelNetworkStatus | None],
+    *,
+    horizontal_scale: float,
+    hold: Callable[[bool], bool] | None = None,
+) -> tuple[bool, str | None]:
+    """A possible modal hides the idle HUD even when OCR cannot confirm a disconnect."""
+    from maapetit.agent.network_recovery import detect_center_prompt_modal
+
+    if not detect_center_prompt_modal(frame, horizontal_scale=horizontal_scale):
+        return False, None
+    if hold is not None:
+        hold(False)
+    status = check(frame)
+    if status == "recovered":
+        return True, "network_recovered"
+    if status == "failed":
+        return True, "network_failed"
+    if status == "stopped":
+        return True, "stopped"
+    return True, None
+
+
 def run_reel_loop(
     adapter: ForegroundInputProtocol,
     vision: FishingVisionProtocol,
@@ -2825,19 +2858,12 @@ def run_reel_loop(
         chk = capture_frame()
         if chk is not None:
             if check_network_disconnect is not None:
-                from maapetit.agent.network_recovery import detect_center_prompt_modal
-
-                if detect_center_prompt_modal(chk, horizontal_scale=horizontal_scale):
-                    net_status = check_network_disconnect(chk)
-                    if net_status == "recovered":
-                        outcome = "network_recovered"
-                        return False
-                    if net_status == "failed":
-                        outcome = "network_failed"
-                        return False
-                    if net_status == "stopped":
-                        outcome = "stopped"
-                        return False
+                _, result = _check_reel_network_prompt(
+                    chk, check_network_disconnect, horizontal_scale=horizontal_scale
+                )
+                if result is not None:
+                    outcome = result
+                    return False
             _observe_toast(chk, now_fn())
             if detect_dialogue is not None and detect_dialogue(chk) is not None:
                 outcome = "new_catch"
@@ -2888,21 +2914,12 @@ def run_reel_loop(
             center_modal_hint = False
             if check_network_disconnect is not None and (now - last_net_check_at) >= 1.0:
                 last_net_check_at = now
-                from maapetit.agent.network_recovery import detect_center_prompt_modal
-
-                center_modal_hint = detect_center_prompt_modal(frame, horizontal_scale=horizontal_scale)
-                if center_modal_hint:
-                    _hold(False)
-                    net_status = check_network_disconnect(frame)
-                    if net_status == "recovered":
-                        outcome = "network_recovered"
-                        break
-                    if net_status == "failed":
-                        outcome = "network_failed"
-                        break
-                    if net_status == "stopped":
-                        outcome = "stopped"
-                        break
+                center_modal_hint, result = _check_reel_network_prompt(
+                    frame, check_network_disconnect, horizontal_scale=horizontal_scale, hold=_hold
+                )
+                if result is not None:
+                    outcome = result
+                    break
 
             # Priority 2: Bottom-right idle HUD (Tab or idle rod icon) returned -> catch/retract completed.
             if hud_checkable and elapsed >= 0.80 and not center_modal_hint:
@@ -2910,20 +2927,13 @@ def run_reel_loop(
                     # Guard against a freshly opened network disconnect modal whose blurred
                     # background Tab icon still satisfies `_is_idle_hud` between 1.0s throttles.
                     if check_network_disconnect is not None:
-                        from maapetit.agent.network_recovery import detect_center_prompt_modal
-
-                        if detect_center_prompt_modal(frame, horizontal_scale=horizontal_scale):
-                            _hold(False)
+                        center_modal_hint, result = _check_reel_network_prompt(
+                            frame, check_network_disconnect, horizontal_scale=horizontal_scale, hold=_hold
+                        )
+                        if center_modal_hint:
                             last_net_check_at = now
-                            net_status = check_network_disconnect(frame)
-                            if net_status == "recovered":
-                                outcome = "network_recovered"
-                                break
-                            if net_status == "failed":
-                                outcome = "network_failed"
-                                break
-                            if net_status == "stopped":
-                                outcome = "stopped"
+                            if result is not None:
+                                outcome = result
                                 break
                             tab_visible_streak = 0
                             continue
@@ -2934,6 +2944,15 @@ def run_reel_loop(
                         break
                 else:
                     tab_visible_streak = 0
+
+            # Confirm idle before any path that can release and re-press LMB.
+            # A scenery cue on the first idle frame could otherwise start a new cast.
+            if tab_visible_streak > 0:
+                _emit_reel_hud("tab_confirm", f"检测到空闲界面 · 复核收竿 ({tab_visible_streak}/2)")
+                if sleep_fn(0.05) is False:
+                    outcome = "stopped"
+                    break
+                continue
 
             # Priority 2.5: Blocking social/guide modal occluding the water during reeling.
             # Note: the game hides both the idle Tab badge and active cast-rod icon during
@@ -2955,11 +2974,10 @@ def run_reel_loop(
                             bg_model.reset()
                         next_popup_check_at = now_fn() + 1.0
                         continue
-                    # Visual cue did not match a dismissible popup: back off and resume reeling immediately.
+                    # OCR may outlast the landing animation. Recheck a fresh frame
+                    # (including stop, focus, network and idle) before pressing again.
                     next_popup_check_at = now_fn() + 5.0
-                    if not _can_drive() or not _hold(True):
-                        outcome = "focus_lost"
-                        break
+                    continue
 
             # Priority 3: Initial hookset lift protection (unconditional hold, ignore early splash).
             # Across all 23 fish configs, minimum time to first danger state is 1.30s; any red-line
@@ -2985,15 +3003,6 @@ def run_reel_loop(
                     f"初提竿保护 ({elapsed:.1f}/{initial_lift_s:.1f}s) · 屏蔽背景红段 {len(bg_ignore_segments)}",
                     lmb_down=True,
                 )
-                if sleep_fn(0.05) is False:
-                    outcome = "stopped"
-                    break
-                continue
-
-            # If idle HUD was just spotted on this frame, never release & re-press LMB (which would
-            # start a brand-new aim/cast from idle); hold steady one more frame to confirm exit.
-            if tab_visible_streak > 0:
-                _emit_reel_hud("tab_confirm", f"检测到空闲界面 · 复核收竿 ({tab_visible_streak}/2)")
                 if sleep_fn(0.05) is False:
                     outcome = "stopped"
                     break

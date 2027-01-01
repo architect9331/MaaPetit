@@ -15,7 +15,7 @@ from maapetit.agent.coastal_vision import (
     RouteRecast,
     capture_view_scale,
 )
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_audio import KnockGate
 from maapetit.agent.fishing_stats import FishingSessionTracker

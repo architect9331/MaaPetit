@@ -21,10 +21,10 @@ Bot 指令 → 回复发起私聊的会话
 | 入口 | 触发条件 | 历史中的 `source` |
 | --- | --- | --- |
 | 整轮报告 | `sendWhenComplete` 和 `sendWhenError` 默认开启，`sendWhenStopped` 默认关闭。定时或启动时执行被拒绝时使用错误开关 | `completed`、`failed`、`startFailed`、`stopped` |
-| 钓鱼进度 | `fishing_coastal`、`fishing_inland_lake`、`fishing_bazaar_bridge` 分别配置，默认关闭。开启后缺省为 30 分钟，范围为 1 至 9999 分钟 | `fishingProgress` |
+| 钓鱼进度 | `fishing_coastal`、`fishing_inland_lake`、`fishing_bazaar_bridge`、`six_fishing` 分别配置，默认关闭。开启后缺省为 30 分钟，范围为 1 至 9999 分钟 | `fishingProgress` |
 | 自动砍树进度 | `tree_chopping` 的 `TreeChopping_IntervalNotify` 默认关闭。`TreeChopping_IntervalMinutes` 默认 30 分钟，可设 1 至 9999 分钟 | `treeChoppingProgress` |
 | 渔获特殊通知 | `sendOnRadiantCatch` 默认开启。接收 `coastal` 和 `inland_lake` 的 `fishing.radiant_catch` 事件 | `radiantCatch` |
-| 连续无渔获提醒 | 三种钓鱼任务分别读取 `SharedFishing_NoCatchNotify`，默认关闭。连续 5 分钟没有渔获时检查，暂停时间不计，自动恢复期间暂缓 | `fishingNoCatch` |
+| 连续无渔获提醒 | 海岸巡逻、鱼塘、双排六池和星空街市绕桥各自读取 `SharedFishing_NoCatchNotify`，默认关闭。仅寻路和校准不提醒。连续 5 分钟没有渔获时检查，暂停时间不计，自动恢复期间暂缓 | `fishingNoCatch` |
 | 购物和菜价 | 运行中的桌面客户端检查订阅，向宿主提交本次提醒 | `shopping`、`vegetablePrice` |
 | 星订单 | Windows 桌面端开启常驻辅助和 `AssistStarOrder` 后按整点检查。外发还要求自动通知开启且存在可用目标 | `starOrder` |
 | 配肥完成 | 常驻辅助确认鼠标点击及关页后上报 `fertilizer.started`。宿主按截止时间检查 `AssistFertilizerReminder` 和自动通知授权 | `fertilizerReady` |
@@ -57,7 +57,7 @@ Bot 指令 → 回复发起私聊的会话
 1. **确定任务。** `maapetit-app/src/runner.rs` 中的 `Runner::progress_due` 读取当前实例的运行状态和任务选项。`ProgressTimer` 用单调时钟比较截止时间。任务键、原生任务 ID、模式或周期改变时重新计时。跨过多个周期只处理一次。已有进度请求在途时跳过本次发送。
 2. **固定接收方。** `automatic_targets.rs` 的 `Plan::capture` 记录总开关、适用的事件偏好及其修订号，保存合格渠道的身份和版本。没有接收方时不创建计划。进度使用任务自己的间隔选项，不受整轮完成开关控制。
 3. **读取本场数据。** `maapetit-app/src/delivery.rs` 的 `Summary::send_using` 在 `delivery_history::track` 内异步读取统计。`maapetit_account::fishing_report_stats` 按运行 ID、原生任务和模式核对场次。街市绕桥进度必须先取得原生任务 ID。`includeFishingStats` 关闭或统计证据不足时仍保留主报告，不把未知数量填成零。
-4. **复核后发送。** 统计返回后及每次消息提交前，`ProgressInterval` 都会复核实例、任务键、模式、间隔与修订号。`maapetit-maa/src/commands/run.rs` 中的 `TaskGroup::progress_guard` 核对本轮、停止信号、唯一运行项和当前队列映射。读取原生详情时一次核对状态和入口，读取前后都检查归属。已知映射冲突或缺失时跳过。只有海岸和鱼塘可在原生队列与映射均为空、仍有唯一运行项时沿用无统计的提醒。街市必须有原生任务 ID。
+4. **复核后发送。** 统计返回后及每次消息提交前，`ProgressInterval` 都会复核实例、任务键、模式、间隔与修订号。`maapetit-maa/src/commands/run.rs` 中的 `TaskGroup::progress_guard` 核对本轮、停止信号、唯一运行项和当前队列映射。读取原生详情时一次核对状态和入口，读取前后都检查归属。已知映射冲突或缺失时跳过。只有海岸和鱼塘可在原生队列与映射均为空、仍有唯一运行项时沿用无统计的提醒。街市和双排六池必须有原生任务 ID。六池在计时前和发送前还会用该 ID 查询当前分段的 `SegmentTasks`。只有已生效的 `route_only` 明确为假时才允许通知。参数覆盖失败时保留上一次已生效的值，仅寻路或状态不明时连「统计暂不可用」提示也不发送。
 5. **生成正文并收集回执。** `report.rs` 的 `RunReport::render_delivery` 根据当前语言、详略和统计偏好生成标题、正文及可选 QQ Markdown。`delivery::dispatch` 调用 `maapetit-notification` 并发投递。`track` 将结果写回原请求。
 
 混合投递用同一组业务事实，分别记录每个目标的结果。以一个有五个接收方的计划为例，统计读取期间若更换 QQ 密钥并关闭桌面通知，两个旧目标都不得提交。未变更的自定义 Webhook、微信和 Server酱 Max 仍可分别受理。用原请求 ID 查询历史，逐个核对渠道、阶段和已受理段数。测试通知写入独立记录。
@@ -68,13 +68,17 @@ Bot 指令 → 回复发起私聊的会话
 
 `notifications/taskInterval.ts` 供任务编辑器和通知设置页读取同一份间隔选项。宿主的 `Runner::progress_due` 按实际运行状态计时。运行中取消队列勾选不会重置计时。对 `tree_chopping`，还须确认只有一个任务在运行，且原生 ID 对应本轮提交的砍树任务。
 
-- **计时。** `ProgressInterval` 为砍树和三类钓鱼分别保存间隔修订号。修改周期或关闭再开启提醒后从头计时，任务累计数量保留。发送前再次核对修订号、当前间隔及 `TaskGroup::tree_progress_guard`。若本轮已结束、映射已变或任务已停止，丢弃待发进度。
+- **计时。** `ProgressInterval` 为砍树和各类钓鱼分别保存间隔修订号。修改周期或关闭再开启提醒后从头计时，任务累计数量保留。发送前再次核对修订号、当前间隔及 `TaskGroup::tree_progress_guard`。若本轮已结束、映射已变或任务已停止，丢弃待发进度。
 - **计数。** Agent 的 `report_tree_count` 上报带原生任务 ID 的累计快照。`maapetit-maa/src/tree_count.rs` 只保留本次启动的最新快照，读取时按 ID 匹配。重复收到同一快照时不能累加。
 - **展示。** `Summary::tree_progress` 报告连续计时，含任务运行中的等待时间。白线和低俯角倒走用 `points` 表示完成点位，盲砍用 `actions` 表示已执行动作的点位，地图选树用 `confirmed` 表示已确认的树木棵数。没有匹配的快照时省略数量。这些数值不能换算为木材收益。
 
 ### 整轮报告如何确定任务名称
 
-整轮结束时，`history::Run::finish` 固定执行结果。`Summary::final_run` 通过 `maapetit-maa/src/submitted.rs` 的 `SubmittedJobs` 查找提交时的任务顺序和内置名称。两档报告最多列出 5 项失败和 10 项成功，失败在前，余项显示数量。无法确认名称时只显示序号，不能从当前队列猜测。`final_fishing` 按本轮提交的钓鱼任务收集统计依据。
+整轮结束时，`history::Run::finish` 固定执行结果。`Summary::final_run` 通过 `maapetit-maa/src/submitted.rs` 的 `SubmittedJobs` 查找提交时的任务顺序和内置名称。两档报告最多列出 5 项失败和 10 项成功，失败在前，余项显示数量。无法确认名称时只显示序号，不能从当前队列猜测。
+
+整轮渔获先按原生任务入口筛选。双排六池与仅测试寻路共用入口，宿主按原生任务 ID 保存提交时的 `route_only` 标志，并在框架接受新的覆盖参数后更新。仅寻路与校准不要求渔获记录。
+
+手动停止时，已提交但仍为 `Pending` 的任务不要求渔获记录。预约检查或提交前的锁内复查确认取消时，宿主会跳过尚未提交的后续区段，保留之前已完成的渔获。若原生提交失败或状态不明确，即使清理时收到停止信号，也会省略合计。整轮统计通过运行 ID 和任务 ID 关联实际执行的钓鱼任务，跨游戏日按场次去重合计。提交信息不完整或已执行的钓鱼任务缺少可核实的结算记录时，报告省略渔获合计。
 
 `Runner::report` 先保存运行记录，再决定是否发送整轮报告。`Skipped` 不生成报告。任务要求退出程序或运行入口已经关闭时，保存了运行记录也可能没有投递记录。
 
@@ -99,11 +103,11 @@ Bot 指令 → 回复发起私聊的会话
 
 - **渔获特殊通知。** `src/maapetit/agent/client_events.py` 发送事件。`maapetit-app/src/delivery.rs` 的 `Catches` 按实例 ID 和事件 ID 保存最近 128 个组合。同名鱼可以来自不同收竿，鱼名不能作为去重键。特殊通知、间隔计时和本地动效彼此独立。 `components/RadiantCatchAurora.tsx` 读取 `delivery.radiantWhale` 选择本地样式。自动投递读取 `delivery.sendOnRadiantCatch`，不能用动效是否播放来判断送达。
 - **连续无渔获。** `maapetit-app/src/no_catch.rs` 的 `Episodes` 按原生任务和周期去重。确认收鱼后才开始新周期。外发前再次检查实例、任务选项和当前状态，停止条件优先。
-- **购物和菜价。** `components/app/subscriptionNotifications/` 在查询前申请一次性计划。星订单也通过 `services/subscriptionNotification.ts` 申请和提交计划。`notifications/receipts.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
+- **购物和菜价。** `flows/subscriptionChecks.ts` 替 `flows/shoppingReminders.ts` 和 `flows/priceAlerts.ts` 在查询前申请一次性计划。要发的内容先在本机记下已发，再发出去，结果回来以后再改。星订单也通过 `services/subscriptionNotification.ts` 申请和提交计划。`notifications/receipts.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
 - **Telegram。** `maapetit-notification/src/telegram.rs` 只向固定的官方 API 发送纯文本。每段最多 4096 个 UTF-16 码元，每次提交前复核授权，沿用请求和批次截止时间。每段回执上限 64 KiB。全部受理后才报告成功。换令牌、聊天或话题会使旧计划失效。禁止重定向和自动重试。
 - **Bark。** `maapetit-notification/src/bark.rs` 只向固定官方地址 `https://api.day.app/push` 以 JSON POST 推送纯文本，将 `device_key` 放在请求体内。按 JSON 转义后的字节预算拆分长消息以避开 APNs 4096 字节上限，每段提交前复核授权并沿用请求和批次截止时间，每段回执上限 16 KiB。修改设备密钥、分组或级别会使旧计划失效。禁止重定向和自动重试。
 - **Server酱 Max。** `maapetit-notification/src/serverchan_max.rs` 按 UTF-8 预算拆分正文，每段提交前复核授权。每段须有 HTTP 200 和相同的十进制字符串 `pushid`、`message_id` 才能继续。后续拒绝或撤权保留先前受理的段数。丢失响应时保留未知状态，具体规则见[投递 IPC](notification-delivery-ipc.md)。
-- **星订单。** `client/src-tauri/src/commands/overlay/star_order/mod.rs` 记录已处理的小时，跨整点后只在首分钟发出 `star-order-hour`。`utils/useStarOrderReminder.ts` 在申请计划前后检查时间与开关。超过窗口不补发。该事件复用订阅投递接口，无需读取游戏画面。
+- **星订单。** `client/src-tauri/src/commands/overlay/star_order/mod.rs` 记录已处理的小时，跨整点后只在首分钟发出 `star-order-hour`。`hooks/app/useStarOrderReminder.ts` 在申请计划前后检查时间与开关。超过窗口不补发。该事件复用订阅投递接口，无需读取游戏画面。
 
 ## 新增事件或渠道
 
@@ -118,7 +122,7 @@ Bot 指令 → 回复发起私聊的会话
 1. 先确定接收方身份和撤销条件。普通配置核对 `notifications/channel.ts`、`NotificationConfig` 与 `valid_automatic_destination`。活动会话还需要在准备请求时验证授权版本。不要让未知类型落入 Webhook 分支。
 2. 凭据字段同时覆盖 `maapetit-config/src/config_secrets.rs`、`redact.rs` 和 `web.rs`。验证锁定时保留原密文，分享、备份、Web 查询、日志和历史不泄露密钥。界面展示配置状态，不依赖协议实现。
 3. 在 `maapetit-notification/src/executor.rs` 注册目标并共享批次截止时间。通过 `submission.rs` 逐段复核许可，协议模块负责编码、分段和平台受理判断，参见 `webhook.rs`、`maapetit-notification/src/qq.rs`、`weixin/delivery.rs`。同步更新 `ChannelKind`、`HistoryChannel`、错误码和单渠道测试权限。新渠道的受理结果会影响购物与菜价的整批判断。
-4. 在 `components/settings/NotificationSection.tsx` 核对自动接收列表、测试和历史。预览使用 `notifications/reportExamples.json` 和 `notifications/reportPreview.ts`。将可复用的格式和配置判断放在不依赖界面或全局状态的模块，避免 `notifications` 和 `utils` 互相导入。
+4. 在 `features/settings/NotificationSection.tsx` 核对自动接收列表、测试和历史。预览使用 `notifications/reportExamples.json` 和 `notifications/reportPreview.ts`。将可复用的格式和配置判断放在不依赖界面或全局状态的模块，避免 `notifications` 和 `utils` 互相导入。
 
 ## 冲突与回归验证
 

@@ -80,10 +80,12 @@ def test_recovery_can_wait_for_idle_without_transit_checks(tmp_path, monkeypatch
     patrol = six.SixPatrol(rt, tmp_path, {})
     patrol.recovery = Mock(seeking=False)
     patrol.recovery.watch.side_effect = route.Lost("blocked")
+    patrol.recovery.clear_view.side_effect = [False] * 7 + [True, True]
+    patrol.recovery.water_on_right.return_value = False
+    rt.capture.side_effect = object
     patrol.fishing_vision = Mock()
     patrol.hold_generation = patrol.adapter.generation
     monkeypatch.setattr(patrol, "keep_running", Mock())
-    monkeypatch.setattr(six.fv, "is_idle_hud", Mock(side_effect=[False] * 7 + [True, True]))
     monkeypatch.setattr(six, "pair_grid", lambda frame: 0)
     assert patrol.recover_crossing(rt.capture(), six.ROUTE[1])
     patrol.recovery.watch.assert_not_called()
@@ -96,3 +98,24 @@ def test_stop_during_motion_is_not_lost(tmp_path):
     patrol = six.SixPatrol(Mock(stopped=True), tmp_path, {})
     with pytest.raises(TaskStopped):
         patrol.check_motion()
+
+
+def test_route_log_omits_whitelist_and_screenshot_dir(tmp_path, monkeypatch):
+    params = {
+        "route_only": True,
+        "fast_bite": True,
+        "visit_whitelist": "private-player",
+        "radiant_screenshot_dir": "C:/Users/private-folder/screenshots",
+    }
+    argv = NS(node_name="MaaPetit_SixFishing", custom_action_param=params)
+    monkeypatch.setattr(route, "data_directory", lambda _: tmp_path)
+    monkeypatch.setattr(six, "SixRuntime", Mock())
+    monkeypatch.setattr(six.SixPatrol, "focus_on_start", lambda self: None)
+    monkeypatch.setattr(six.SixPatrol, "check_viewport", lambda self: None)
+    monkeypatch.setattr(six.SixPatrol, "run", lambda self: self.params == params)
+    assert route.PondRouteAction.run.__wrapped__(route.PondRouteAction(), Mock(), argv)
+    log = next(tmp_path.rglob("route.log")).read_text(encoding="utf8")
+    assert "fast_bite" in log
+    assert "private-player" not in log and "private-folder" not in log
+    assert params["visit_whitelist"] == "private-player"
+    assert params["radiant_screenshot_dir"].endswith("private-folder/screenshots")

@@ -227,6 +227,9 @@ pub struct InstanceState {
     pub is_running: bool,
     /// 任务运行状态（后端管理，包含逐任务状态、映射、队列）
     pub task_run_state: TaskRunState,
+    /// The session under which the task of the run reports, if it does. None while the host still
+    /// looks for the game: until the task has started, the last report there is belongs to a run before.
+    pub session: Option<String>,
 }
 
 /// 所有实例状态的快照
@@ -237,6 +240,82 @@ pub struct AllInstanceStates {
     pub cached_win32_windows: Vec<Win32Window>,
     pub cached_wlroots_sockets: Vec<String>,
     pub cached_gamescope_instances: Vec<GamescopeInstance>,
+}
+
+/// Keep the native IDs and the six-pond route-test flag together across
+/// initial submission, late appends and segment resets. Never retain raw overrides.
+#[derive(Clone, Default)]
+pub(super) struct SegmentTasks {
+    pub(super) ids: Vec<i64>,
+    /// None means an explicit override could not be interpreted.
+    six_route_only: HashMap<i64, Option<bool>>,
+}
+
+impl SegmentTasks {
+    const SIX_POND_ENTRY: &'static str = "MaaPetit_SixFishing";
+
+    fn record(&mut self, id: i64, entry: &str, pipeline: &str) {
+        self.ids.push(id);
+        if entry == Self::SIX_POND_ENTRY {
+            self.six_route_only.insert(id, Some(false));
+            self.apply_override(id, pipeline);
+        }
+    }
+
+    fn apply_override(&mut self, id: i64, pipeline: &str) {
+        let Some(route_only) = self.six_route_only.get_mut(&id) else {
+            return;
+        };
+        if pipeline.trim().is_empty() {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(pipeline) else {
+            *route_only = None;
+            return;
+        };
+        let layers = value
+            .as_array()
+            .map_or(std::slice::from_ref(&value), Vec::as_slice);
+        // Later options can update unrelated parameters. Only override the
+        // decision when the six-pond entry explicitly sets route_only.
+        for layer in layers.iter().rev() {
+            if !layer.is_object() {
+                *route_only = None;
+                return;
+            }
+            let Some(node) = layer.get(Self::SIX_POND_ENTRY) else {
+                continue;
+            };
+            if !node.is_object() || node.get("custom_action_param").is_some_and(|p| !p.is_object()) {
+                *route_only = None;
+                return;
+            }
+            if let Some(flag) = node["custom_action_param"].get("route_only") {
+                *route_only = flag.as_bool();
+                return;
+            }
+        }
+    }
+
+    pub(super) fn six_route_only(&self, id: i64) -> Option<bool> {
+        self.six_route_only.get(&id).copied().flatten()
+    }
+
+    /// Six-pond entries can match generic fishing selectors too. Replace those
+    /// matches with the effective per-job flag, so route tests never require a journal.
+    pub(super) fn with_six_fishing(&self, matched: Vec<i64>) -> Vec<i64> {
+        if self.six_route_only.is_empty() {
+            return matched;
+        }
+        let regular: HashSet<_> = matched.into_iter().collect();
+        self.ids.iter().copied().filter(|id| {
+            match self.six_route_only(*id) {
+                Some(route_only) => !route_only,
+                // An ambiguous six-pond job still needs journal evidence.
+                None => self.six_route_only.contains_key(id) || regular.contains(id),
+            }
+        }).collect()
+    }
 }
 
 /// 实例运行时状态（持有 MaaFramework 对象句柄）
@@ -267,14 +346,16 @@ pub struct InstanceRuntime {
     pub task_run_state: TaskRunState,
     /// 当前分段之后仍待执行的分段数（为 0 时最后一个任务结束才触发整轮完成事件）
     pub(super) remaining_segments: usize,
-    /// 仅属于当前分段 Tasker 的原生任务 ID（供 TaskGroup 查询状态，避免跨分段查旧 ID）
-    pub(super) segment_task_ids: Vec<i64>,
+    /// 仅属于当前分段 Tasker 的原生任务与结算信息。
+    pub(super) segment_tasks: SegmentTasks,
     /// 已加载资源包中绑定宿主机特权动作的节点名集合（规范化小写）
     pub(super) resource_privileged_nodes: HashSet<String>,
     /// 当前运行期（含桌面端提交）涉及宿主机特权动作的任务 ID 集合
     pub(super) privileged_task_ids: HashSet<i64>,
     /// 当前运行期（含桌面端提交）绑定宿主机特权动作的节点名集合（规范化小写）
     pub(super) runtime_privileged_nodes: HashSet<String>,
+    /// maaTaskId → the session it was started with, by which its report is told from others. Until the next run.
+    pub(super) sessions: HashMap<i64, String>,
 }
 
 impl InstanceRuntime {
@@ -311,6 +392,13 @@ impl InstanceRuntime {
         Ok(())
     }
 
+    /// The session of the task that the run is at.
+    pub(super) fn session(&self) -> Option<&String> {
+        let tasks = &self.task_run_state;
+        self.active_run.as_ref()?;
+        self.sessions.get(tasks.pending_task_ids.get(tasks.current_task_index)?)
+    }
+
     pub(super) fn known_privileged_nodes(&self) -> HashSet<String> {
         let mut nodes = self.resource_privileged_nodes.clone();
         nodes.extend(self.runtime_privileged_nodes.iter().cloned());
@@ -323,6 +411,7 @@ impl InstanceRuntime {
         entry: &str,
         pipeline_override: &str,
     ) {
+        self.segment_tasks.record(task_id, entry, pipeline_override);
         let known = self.known_privileged_nodes();
         let (is_priv, priv_nodes) =
             crate::pipeline_guard::inspect_submitted_task(entry, pipeline_override, &known);
@@ -330,9 +419,13 @@ impl InstanceRuntime {
             self.privileged_task_ids.insert(task_id);
         }
         self.runtime_privileged_nodes.extend(priv_nodes);
+        if let Some(session) = crate::session::session_of(entry, pipeline_override) {
+            self.sessions.insert(task_id, session);
+        }
     }
 
     pub(super) fn record_submitted_override(&mut self, task_id: i64, pipeline_override: &str) {
+        self.segment_tasks.apply_override(task_id, pipeline_override);
         let known = self.known_privileged_nodes();
         let (is_priv, priv_nodes) =
             crate::pipeline_guard::inspect_submitted_override(pipeline_override, &known);
@@ -407,6 +500,8 @@ impl LogBuffer {
     }
 }
 
+type TaskEnded = dyn Fn(Option<&str>, bool) -> Option<String> + Send + Sync;
+
 /// MaaFramework 运行时状态
 #[derive(Default)]
 pub struct MaaState {
@@ -428,9 +523,18 @@ pub struct MaaState {
     pub log_buffer: Mutex<LogBuffer>,
     /// 开始任务期间对游戏窗口的占用（桌面端与 WebUI 共用），空闲断开时跳过被占用的实例
     pub window_holds: Mutex<WindowHolds>,
+    pub(super) task_ended: std::sync::OnceLock<Box<TaskEnded>>,
 }
 
 impl MaaState {
+    /// Have this done whenever a task of a queue has ended, however it did. It runs on the thread of the queue:
+    /// the next task starts, and the clients hear of the end, once it has returned. It is told the session of the
+    /// task, if it was started with one (`with_session`), and whether the run was stopped. What it answers the player reads in
+    /// the log of the run.
+    pub fn on_task_ended(&self, work: impl Fn(Option<&str>, bool) -> Option<String> + Send + Sync + 'static) {
+        let _ = self.task_ended.set(Box::new(work));
+    }
+
     /// Per-client, per-instance scope for optional local geometry annotations.
     pub fn video_channel(id: &str) -> String {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -529,4 +633,37 @@ pub struct Prepared {
     pub reply: Sender<Result<Vec<i64>, String>>,
     /// Host-private continuation payload (multi-segment launch & reconnect plan).
     pub extra: Option<Box<dyn std::any::Any + Send>>,
+}
+
+#[cfg(test)]
+mod segment_tests {
+    use super::SegmentTasks;
+
+    #[test]
+    fn only_explicit_boolean_route_flags_establish_a_mode_after_ambiguous_input() {
+        let mut segment = SegmentTasks::default();
+        let six = SegmentTasks::SIX_POND_ENTRY;
+        let route = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":true}}}"#;
+        let other = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"laps":2}}}"#;
+        let fishing = r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":false}}}"#;
+        segment.record(1, six, "");
+        assert_eq!(segment.six_route_only(1), Some(false));
+        assert_eq!(segment.six_route_only(2), None);
+        for invalid in [
+            "{", "null", "[false]",
+            r#"{"MaaPetit_SixFishing":{"custom_action_param":false}}"#,
+            r#"{"MaaPetit_SixFishing":{"custom_action_param":{"route_only":"false"}}}"#,
+        ] {
+            segment.apply_override(1, route);
+            segment.apply_override(1, other);
+            assert_eq!(segment.six_route_only(1), Some(true));
+            assert!(segment.with_six_fishing(vec![1]).is_empty());
+            segment.apply_override(1, invalid);
+            segment.apply_override(1, other);
+            assert_eq!(segment.six_route_only(1), None);
+            assert_eq!(segment.with_six_fishing(vec![]), [1]);
+            segment.apply_override(1, fishing);
+            assert_eq!(segment.six_route_only(1), Some(false));
+        }
+    }
 }

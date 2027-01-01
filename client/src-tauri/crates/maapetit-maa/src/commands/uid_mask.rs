@@ -758,6 +758,16 @@ mod tests {
                 None,
             )?;
             let _ = ShowWindow(game, SW_SHOWNOACTIVATE);
+            // Over ssh Windows does not show the desktop itself, and so no window on it. Never skip
+            // in CI: a skipped test counts as passed here.
+            if !IsWindowVisible(GetDesktopWindow()).as_bool()
+                && std::env::var_os("GITHUB_ACTIONS").is_none()
+            {
+                eprintln!("skip UID cover window test: no desktop that shows windows (ssh)");
+                DestroyWindow(game)?;
+                return Ok(());
+            }
+            assert!(IsWindowVisible(game).as_bool());
             let now = Instant::now();
             let mut mask = Mask::default();
             let target = Target::Game(game.0 as u64);

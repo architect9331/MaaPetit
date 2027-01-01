@@ -1,7 +1,7 @@
 """Shared OpenCV jump-prompt detector for 《星布谷地》(Petit Planet).
 
 Kept in a registration-free module so both 3D beacon navigation
-(`navigation/beacon_nav.py`) and resident assist (`daily/exploration.py`)
+(`navigation/beacon_nav.py`) and resident assist (`action/assist/kinds/jump.py`)
 share the exact same detection logic without re-running `@agent_action`.
 """
 from __future__ import annotations

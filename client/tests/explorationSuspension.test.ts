@@ -52,19 +52,19 @@ vi.mock('../src/services/maaService', () => ({
 vi.mock('../src/services/displayProfileService', () => ({ syncDisplayProfile: vi.fn() }));
 vi.mock('../src/services/taskStopService', () => ({ stopInstanceTasks: mocks.stopInstanceTasks }));
 vi.mock('../src/services/taskService', () => ({ taskService: {} }));
-vi.mock('@/components/connection/callbackCache', () => ({
+vi.mock('@/services/callbackCache', () => ({
   startGlobalCallbackListener: vi.fn(),
   waitForCtrlResult: vi.fn(async () => 'succeeded'),
   waitForResResult: vi.fn(async () => 'succeeded'),
 }));
-vi.mock('@/utils/controller', () => ({
+vi.mock('@/services/controller', () => ({
   connectPreferredController: vi.fn(async () => ({ config: {} })),
   getLinuxDiscoveryNeeds: () => null,
   requiresUnlockedWorkstation: () => false,
   resolvePreferredController: () => ({ type: 'Win32', name: 'test' }),
 }));
 vi.mock('@/utils/resourcePath', () => ({ computeResourcePaths: () => [] }));
-vi.mock('@/utils/pipelineOverride', () => ({ generateTaskPipelineOverride: () => undefined }));
+vi.mock('@/tasks/pipelineOverride', () => ({ generateTaskPipelineOverride: () => undefined }));
 vi.mock('@/utils/piEnv', () => ({ buildPiEnvVars: () => ({}) }));
 vi.mock('@/types/exploration', async (original) => ({
   ...await original<typeof import('@/types/exploration')>(),
@@ -279,7 +279,7 @@ describe('resident assist suspension around update install', () => {
   beforeEach(async () => {
     // updateSuspended 是模块级状态：跨用例必须显式复位，否则后面每条都会卡在 paused。
     resumeExplorationAfterUpdate();
-    useExplorationStore.setState({ enabled: false, status: 'off', error: '' });
+    useExplorationStore.setState({ enabled: false, status: 'off', pauseReason: null, error: '' });
     await Promise.resolve();
     await Promise.resolve();
     mocks.getAllStates.mockClear();
@@ -293,6 +293,7 @@ describe('resident assist suspension around update install', () => {
     await expect(suspendExplorationForUpdate()).resolves.toBe(true);
 
     expect(status()).toBe('paused');
+    expect(useExplorationStore.getState().pauseReason).toBe('update');
     expect(useExplorationStore.getState().enabled).toBe(true);
     expect(explorationEnabled()).toBe(true);
     expect(explorationOwnsWindow()).toBe(false);
@@ -307,6 +308,20 @@ describe('resident assist suspension around update install', () => {
     resumeExplorationAfterUpdate();
 
     await vi.waitFor(() => expect(status()).toBe('waiting'));
+    expect(useExplorationStore.getState().pauseReason).toBeNull();
+  });
+
+  it('distinguishes daily task reservation pause from update suspension', async () => {
+    initializeExploration(true);
+    await vi.waitFor(() => expect(status()).toBe('waiting'));
+
+    const release = await reserveDailyWindow();
+    try {
+      expect(status()).toBe('paused');
+      expect(useExplorationStore.getState().pauseReason).toBe('task');
+    } finally {
+      release();
+    }
   });
 
   it('ignores a second resume and stays paused when nothing was suspended', async () => {

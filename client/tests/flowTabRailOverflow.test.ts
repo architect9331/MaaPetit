@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   FlowQuickPickMenu,
   canCloseFlowTab,
-} from '@/components/shell/DesktopMainWorkspace';
+} from '@/features/tasks/TasksPage';
 import { computeTabRailScrollLeftForItem } from '@/components/ui/tabRailScroll';
 import { computeTabRailWheelScrollDelta } from '@/utils/tabBarWheelScroll';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
@@ -311,7 +311,7 @@ describe('FlowQuickPickMenu close actions', () => {
 describe('desktop flow tab reveal wiring', () => {
   it('reveals the active flow tab again when quick-pick selects the current flow', () => {
     const workspace = readFileSync(
-      new URL('../src/components/shell/DesktopMainWorkspace.tsx', import.meta.url),
+      new URL('../src/features/tasks/TasksPage.tsx', import.meta.url),
       'utf8',
     );
 

@@ -19,6 +19,157 @@ fn view(sel: Selection, run: &str) -> Value {
     )
 }
 #[test]
+fn consecutive_tasks_only_see_their_own_session() {
+    let mut doc = fixture();
+    let day = &mut doc["stats"]["days"]["2026-12-20"];
+    day["sessions"][3]["meta"]["maa_task_id"] = json!(11);
+    assert!(owned_task(day, "run3", Some(12)).is_none());
+    let now = DateTime::parse_from_rfc3339("2026-12-20T13:00:00+08:00").unwrap().to_utc();
+    let cfg = json!({"ownerTask":12, "words":{"countUnit":"条"}});
+    let view = |doc: &Value| project(doc, &cfg, Selection::default(), Some("run3"), true, now);
+    assert_eq!(view(&doc)["values"][0], "0条");
+    doc["stats"]["days"]["2026-12-20"]["sessions"].as_array_mut().unwrap().push(json!({
+        "meta":{"maa_run_id":"run3","maa_task_id":12},"catches":2,"status":"running"
+    }));
+    assert_eq!(view(&doc)["values"][0], "2条");
+    let mut shore = beach_fixture();
+    let now = now + Duration::days(1);
+    let row = &mut shore["stats"]["kinds"]["shore"]["days"]["2026-12-21"]["sessions"][3];
+    row["meta"]["maa_task_id"] = json!(11);
+    let waiting = project_beachcombing(&shore, &cfg, Selection::default(), Some("brun3"), true, now);
+    assert_eq!(waiting["values"][0], "0只");
+}
+
+#[test]
+fn legacy_hours_are_added_once_alongside_recorded_buckets() {
+    for hour in [10, 11] {
+        let doc = json!({"hourly":{"11":{"catches":3,"active_secs":300}},"sessions":[
+            {"started_at":format!("2026-12-20T{hour}:00:00+08:00"),"duration_secs":300,"catches":5},
+            {"hourly":{"11":{"catches":3,"active_secs":300}}}
+        ]});
+        let bins = hourly(&doc, true, 8);
+        assert_eq!(bins.iter().map(|b| b[3]).sum::<f64>(), 8.);
+        assert_eq!(bins.len(), if hour == 10 { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn unnamed_catch_replaces_previous_notice_and_keeps_ledger_rarity_totals() {
+    let summary = json!({"catches":2,"purple_catches":1,"gold_rarity_catches":1});
+    let last = json!({"time":"2026-12-20T11:01:00+08:00","name":"","rarity":"normal"});
+    let mut row = summary.clone();
+    row["last_catch"] = last;
+    row["fish"] = json!({"金鱼":1});
+    row["fish_rarity"] = json!({"金鱼":"gold"});
+    row["meta"] = json!({"maa_run_id":"a"});
+    let doc = json!({"stats":{"days":{"2026-12-20":{
+        "summary":summary,"fish":row["fish"],"fish_rarity":row["fish_rarity"],
+        "sessions":[{"last_catch":{"name":"旧鱼","rarity":"gold"}},row]
+    }}}});
+    let now = DateTime::parse_from_rfc3339("2026-12-20T13:00:00+08:00").unwrap().to_utc();
+    for today in [true, false] {
+        let sel = Selection { today, tab:2, ..Default::default() };
+        let frame = project(&doc, &json!({}), sel, Some("a"), true, now);
+        assert_eq!(frame["catchNotice"]["label"], "");
+        assert_eq!(frame["speciesPanel"]["total_catches"], 2);
+        assert_eq!(frame["speciesPanel"]["purple_total"], 1);
+        assert_eq!(frame["analysis"]["versions"][0]["purpleCatches"], 1.);
+    }
+}
+
+#[test]
+fn new_catch_counts_as_a_successful_reel() {
+    for outcome in ["caught", "new_catch", "timeout"] {
+        let mut frame = Capsule::default();
+        let packet = json!({"phase":"reeling","fishing":{"reel":{"line_state":"done","outcome":outcome}}});
+        live::apply(&mut frame, &packet, &json!({}));
+        assert_eq!(frame.progress == 1., outcome != "timeout");
+        assert_eq!(frame.accent == 0x34d399, outcome != "timeout");
+    }
+}
+
+#[test]
+fn strategy_selection_follows_the_pond_when_sessions_reorder() {
+    let mut doc = fixture();
+    let days = &mut doc["stats"]["days"];
+    let rows = &mut days["2026-12-20"]["sessions"];
+    rows[3]["status"] = json!("running");
+    rows[2]["mode"] = json!("coastal");
+    let mut sel = Selection { tab: 3, ..Default::default() };
+    let first = analysis::panel(days, &json!({}), sel);
+    assert_eq!(first["strategy"]["scopes"][1], "鱼塘 · 全部鱼影");
+    sel.scope = first["strategy"]["scope_ids"][1].as_u64().unwrap() as u32;
+    sel.view = 3;
+    days["2026-12-20"]["sessions"][3]["status"] = json!("completed");
+    let second = analysis::panel(days, &json!({}), sel);
+    assert_eq!(second["filters"][0], "鱼塘 · 全部鱼影");
+    assert_eq!(second["strategy"]["scope"], 0);
+    assert_eq!(second["strategy"]["view"], 3);
+}
+
+#[test]
+fn six_pond_scope_survives_reordering_with_an_identical_pond_target() {
+    for (quality, label, id) in [
+        ("all", "全部鱼影", 1),
+        ("gold_priority", "金边优先", 2),
+        ("gold_only", "仅金边", 3),
+    ] {
+        let mut doc = fixture();
+        let days = &mut doc["stats"]["days"];
+        let rows = &mut days["2026-12-20"]["sessions"];
+        for row in rows.as_array_mut().unwrap() {
+            row["meta"]["target_quality"] = json!(quality);
+        }
+        rows[0]["mode"] = json!("coastal");
+        rows[1]["mode"] = json!("six_ponds");
+        rows[1]["meta"]["patrol_strategy"] = json!("six_ponds");
+        rows[3]["mode"] = json!("six_ponds");
+        rows[3]["meta"]["patrol_strategy"] = json!("six_ponds");
+        rows[3]["status"] = json!("running");
+
+        let mut sel = Selection { tab: 3, view: 3, ..Default::default() };
+        let first = analysis::panel(days, &json!({}), sel);
+        assert_eq!(first["strategy"]["scope_ids"], json!([id + 3, id + 6, id]));
+        sel.scope = first["strategy"]["scope_ids"][1].as_u64().unwrap() as u32;
+        days["2026-12-20"]["sessions"][3]["status"] = json!("completed");
+
+        let six = analysis::panel(days, &json!({}), sel);
+        assert_eq!(six["strategy"]["scope_ids"], json!([id + 6, id + 3, id]));
+        assert_eq!(six["filters"][0], format!("双排六池 · {label}"));
+        assert_eq!(six["strategy"]["scope"], 0);
+        assert_eq!(six["strategy"]["count"], 2);
+        assert_eq!(six["strategy"]["rows"][0][1], "双排六池塘 × 甩狙 2.0");
+
+        sel.scope = first["strategy"]["scope_ids"][0].as_u64().unwrap() as u32;
+        let pond = analysis::panel(days, &json!({}), sel);
+        assert_eq!(pond["filters"][0], format!("鱼塘 · {label}"));
+        assert_eq!(pond["strategy"]["scope"], 1);
+        assert_eq!(pond["strategy"]["count"], 1);
+        assert_eq!(pond["strategy"]["rows"][0][1], "分段环塘内岸 × 甩狙 2.0");
+    }
+}
+
+#[test]
+fn beach_rates_exclude_untracked_attempts_and_prices_follow_radiant_policy() {
+    let days = json!({"2026-12-21":{"sessions":[
+        {"mode":"assist","catches":10,"duration_secs":600},
+        {"mode":"beachcombing","catches":6,"duration_secs":600,"meta":{"attempts":10,"unconfirmed":2}}
+    ]}});
+    let mut cfg = beach_config();
+    let sel = Selection { tab: 2, ..Default::default() };
+    let panel = analysis::panel_beachcombing(&days, &cfg, sel);
+    let mut versions = crate::comparison::Versions::default();
+    let list = versions.visible_for(&panel["versions"], &mut 0, true, vec![]).unwrap();
+    assert!(list.cards[0].summary.contains("16 只"));
+    assert!(list.cards[0].detail.contains("捕获率 60.0%  未确认率 20.0%"));
+    let row = json!({"species":{"椰子螺":2},"radiant_species":{"椰子螺":1}});
+    cfg["weights"] = json!([1,0,0]);
+    assert_eq!(prices::history_shore(&row, &cfg), 100.);
+    cfg["sellRadiant"] = json!(true);
+    assert_eq!(prices::history_shore(&row, &cfg), 300.);
+}
+
+#[test]
 fn isolates_accounts_sessions_and_hourly_data() {
     let sel = Selection::default();
     let frame = view(sel, "run3");
@@ -69,6 +220,26 @@ fn strategy_chooses_observed_pairs_only() {
         assert!(crate::strategy::recommend(s, &mut 0).is_some());
     }
 }
+#[test]
+fn six_ponds_filter_separates_new_sessions_from_legacy_pond_rows() {
+    let mut stats = fixture();
+    let days = &mut stats["stats"]["days"];
+    let sessions = &mut days["2026-12-20"]["sessions"];
+    sessions[2]["meta"]["patrol_strategy"] = json!("six_ponds");
+    sessions[3]["mode"] = json!("six_ponds");
+    sessions[3]["meta"]["patrol_strategy"] = json!("six_ponds");
+    let mut sel = Selection { tab: 1, mode: 5, ..Default::default() };
+    sel.change(4);
+    let panel = analysis::panel(days, &json!({}), sel);
+    assert_eq!(panel["filters"][0], "六池");
+    assert_eq!(panel["history"]["count"], 1);
+    sel.change(4);
+    assert_eq!(sel.mode, 0);
+    sel.mode = 3;
+    let pond = analysis::panel(days, &json!({}), sel);
+    assert_eq!(pond["history"]["count"], 3);
+}
+
 #[test]
 fn six_ponds_is_grouped_by_route_and_observed_pair() {
     let mut stats = fixture();
@@ -133,12 +304,12 @@ fn service_day_and_unambiguous_legacy_owner() {
     assert_eq!(game_day(now, None), "2026-12-19");
     assert_eq!(game_day(now + Duration::seconds(1), None), "2026-12-20");
     let mut ledger = json!({"sessions":[{"status":"running"}]});
-    assert!(owned(&ledger, "abc").is_some());
+    assert!(owned_task(&ledger, "abc", None).is_some());
     ledger["sessions"]
         .as_array_mut()
         .unwrap()
         .push(json!({"status":"running"}));
-    assert!(owned(&ledger, "abc").is_none());
+    assert!(owned_task(&ledger, "abc", None).is_none());
 }
 
 #[test]
@@ -274,6 +445,8 @@ fn beachcombing_projection_covers_kpis_prices_trend_and_all_analysis_tabs() {
     assert_eq!(tab0["trend"][0][3], 12.0);
     assert_eq!(tab0["trend"][0][4], 1.0);
     assert_eq!(tab0["catchNotice"]["label"], "椰子螺");
+    assert_eq!(tab0["catchNotice"]["radiant"], true);
+    assert_eq!(tab0["catchNotice"]["rarity"], "gold");
     assert_eq!(tab0["countUnit"], "只");
     assert_eq!(tab0["speciesPanel"]["latest_icon_key"], "椰子螺");
     assert!(tab0["speciesPanel"]["gold_total"].is_u64());

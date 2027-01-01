@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useAppStore } from '@/stores/appStore';
-import type { ConfigRecoveryNotice } from '@/services';
+import type { ConfigRecoveryNotice } from '@/stores/configFile';
 import i18n from '@/i18n';
 import { toast } from 'sonner';
 import { isTauri } from '@/utils/windowUtils';

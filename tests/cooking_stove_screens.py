@@ -1,8 +1,7 @@
 """Synthetic stove screens and a fake runtime for the cooking tests, and the stove loop under test.
 
 The screens, the runtime and the scenarios of ``test_cooking_stove_replay`` started as copies of the
-ones the stable auto-cook loop is tested with (``test_cooking_vision``, 854ebd5e). They are kept apart
-so the stable loop and its tests can be deleted without touching these.
+ones the earlier auto-cook loop was tested with (``test_cooking_vision``, 854ebd5e).
 """
 from __future__ import annotations
 
@@ -12,10 +11,16 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
-from maapetit.agent.cooking_vision import SLOT_SWATCH_NORMAL_BGR, CookingVision
-from maapetit.agent.next.l1.runtime_adapter import RuntimeOps
-from maapetit.agent.next.l2 import CookingStoveVision
-from maapetit.agent.next.l3 import StoveMacros, StoveTimings
+from maapetit.agent.cooking.vision import CookingVision
+from maapetit.agent.cooking.vision.slots import SLOT_SWATCH_NORMAL_BGR
+from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
+from maapetit.agent.cooking.screen.l2.cooking_page import CookingPages
+from maapetit.agent.cooking.stock.ledger import Ledger
+from maapetit.agent.cooking.stock.units import QUALITIES
+from maapetit.agent.cooking.stove.l2.stove import CookingStoveVision
+from maapetit.agent.cooking.stove.l3.cook import CookListener, CookOrder, CookRules, StoveTimings
+from maapetit.agent.cooking.stove.l3.stove import StoveMacros
+from tests.cooking_stock_parts import held_to
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +35,27 @@ class LoopResult(NamedTuple):
     quantity_clicks: int
 
 
+def stove_vision(ops, vision=None):
+    """The stove's L2, alone over ``ops``."""
+    return CookingStoveVision(ops, CookingPages(ops), vision)
+
+
+def cook_with(macros, *, selected=None, max_stars=3, **keywords):
+    """``StoveMacros.cook`` with all it takes as one flat list of keywords. The chosen slots are held to ``max_stars``, and to
+    ``max_quality`` like all of them."""
+    def those_of(kind):
+        return kind(**{name: keywords.pop(name) for name in kind.__dataclass_fields__ if name in keywords})
+
+    rules, listener, stock = those_of(CookRules), those_of(CookListener), Ledger()
+    stock.saw(selected or {})
+    keywords = {"keep": (), "max_rank": QUALITIES.index(keywords.pop("max_quality", "blue")), **keywords}
+    keywords["choices"] = [held_to(choice, keywords["max_rank"], max_stars) for choice in keywords.get("choices", ())]
+    run = macros.cook(CookOrder(**keywords), rules, stock=stock, listener=listener)
+    if selected is not None:
+        selected.update({name: stock.shown(name) for name in selected})  # less what the rounds took
+    return run
+
+
 def cook_loop(runtime, vision, *, max_rounds=0, max_quality="blue", auto_max_batch=True,
               miracle_feast_screenshot_dir=None, miracle_feast_screenshot_mask_uid=True,
               settle_sec=0.35, double_check_sec=0.14, poll_sec=0.10, start_wait_sec=3.0,
@@ -42,10 +68,10 @@ def cook_loop(runtime, vision, *, max_rounds=0, max_quality="blue", auto_max_bat
                            retry_after=retry_after_sec, disabled_confirm=disabled_confirm_sec,
                            hq_confirm_retry=hq_confirm_retry_sec, round_clear=round_clear_timeout_sec,
                            quantity_delay=quantity_click_delay_sec)
-    stove = CookingStoveVision(RuntimeOps(runtime), vision)
-    run = StoveMacros(stove, timings).cook(
-        max_rounds=max_rounds, max_portions=max_portions, max_quality=max_quality, auto_max=auto_max_batch,
-        stop_when_daily_full=stop_when_daily_full, screenshots=miracle_feast_screenshot_dir,
+    stove = stove_vision(RuntimeOps(runtime), vision)
+    run = cook_with(
+        StoveMacros(stove, timings), max_rounds=max_rounds, max_portions=max_portions, max_quality=max_quality,
+        auto_max=auto_max_batch, stop_when_daily_full=stop_when_daily_full, screenshots=miracle_feast_screenshot_dir,
         mask_uid=miracle_feast_screenshot_mask_uid)
     succeeded = run.stop_reason not in ("missing_templates", "cooking_ui_not_found")
     return LoopResult(succeeded, run.rounds, run.stop_reason, run.hq_cancels, run.esc_presses,

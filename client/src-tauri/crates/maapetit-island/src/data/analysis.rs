@@ -1,4 +1,4 @@
-use super::{n, prices, rate, s, stamp, Selection};
+use super::{n, prices, rate, s, stamp, Selection, FISHING_FILTERS};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -46,11 +46,15 @@ fn version_key(v: &str) -> ([u32; 3], bool, &str, u32) {
 fn versions(items: &[Sample]) -> Vec<Value> {
     let mut groups = std::collections::BTreeMap::new();
     for i in items {
-        let a = groups.entry(&i.version).or_insert([0.; 11]);
+        let a = groups.entry(&i.version).or_insert([0.; 12]);
         a[0] += 1.;
         a[1] += i.catches;
         a[2] += i.casts;
-        a[3] += i.fail;
+        // Untracked resident catches count towards totals, not attempt-based rates.
+        if i.casts > 0. {
+            a[3] += i.fail;
+            a[11] += i.catches;
+        }
         a[4] += i.seconds;
         if i.seconds >= 30. && i.catches > 0. {
             a[5] += i.catches;
@@ -65,7 +69,13 @@ fn versions(items: &[Sample]) -> Vec<Value> {
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
     groups.sort_by(|a, b| version_key(b.0).cmp(&version_key(a.0)));
-    groups.into_iter().map(|(v,a)|json!({"title":if v.is_empty(){"历史未标记版本"}else{v},"count":a[0]as u64,"catches":a[1]as u64,"casts":a[2]as u64,"failures":a[3]as u64,"seconds":a[4],"validCatches":a[5],"validSeconds":a[6],"revenue":a[7],"revenueSeconds":a[8],"goldCatches":a[9],"purpleCatches":a[10]})).collect()
+    groups.into_iter().map(|(v, a)| json!({
+        "title": if v.is_empty() { "历史未标记版本" } else { v },
+        "count": a[0] as u64, "catches": a[1] as u64, "casts": a[2] as u64,
+        "failures": a[3] as u64, "seconds": a[4], "validCatches": a[5],
+        "validSeconds": a[6], "revenue": a[7], "revenueSeconds": a[8],
+        "goldCatches": a[9], "purpleCatches": a[10], "rateCatches": a[11]
+    })).collect()
 }
 pub(super) fn panel(days: &Value, c: &Value, sel: Selection) -> Value {
     let tab = sel.tab;
@@ -75,22 +85,15 @@ pub(super) fn panel(days: &Value, c: &Value, sel: Selection) -> Value {
     let mode = if tab == 3 {
         0
     } else {
-        usize::from(sel.mode.min(5))
+        usize::from(sel.mode).min(FISHING_FILTERS.len() - 1)
     };
-    let filter = [
-        "",
-        "coastal",
-        "bazaar_bridge",
-        "inland_lake",
-        "spot",
-        "assist",
-    ][mode];
-    let filters = [["全部", "海岸", "街市", "鱼塘", "定点", "常驻"][mode]];
+    let (filter, label) = FISHING_FILTERS[mode];
+    let filters = [label];
     let mut items = vec![];
     for (day, doc) in days.as_object().into_iter().flatten() {
         for row in doc["sessions"].as_array().into_iter().flatten() {
             let m = match s(row, "mode") {
-                m @ ("coastal" | "bazaar_bridge" | "inland_lake" | "assist") => m,
+                m if FISHING_FILTERS[1..].iter().any(|(key, _)| *key == m) => m,
                 _ => "spot",
             };
             let catches = n(row, "catches");
@@ -208,24 +211,29 @@ impl Group {
 }
 fn strategy(items: &[Sample], sel: Selection) -> Value {
     let mut scopes = Vec::new();
+    let mut scope_ids = Vec::new();
     let mut samples = vec![];
     for i in items {
-        let pond = i.mode == "inland_lake";
-        if (!pond && i.mode != "coastal")
-            || s(i.row, "status") == "running"
-            || i.seconds < 30.
-            || i.casts < 1.
-        {
+        // Keep the original coastal (1–3) and pond (4–6) IDs stable.
+        let (scene, offset) = match i.mode {
+            "coastal" => ("海岸", 0),
+            "inland_lake" => ("鱼塘", 3),
+            "six_ponds" => ("双排六池", 6),
+            _ => continue,
+        };
+        if s(i.row, "status") == "running" || i.seconds < 30. || i.casts < 1. {
             continue;
         }
         let m = &i.row["meta"];
-        let target = match s(m, "target_quality") {
-            "all" => "全部鱼影",
-            "gold_priority" => "金边优先",
-            "gold_only" => "仅金边",
+        // Zero follows the latest scope. A click binds to the place and target,
+        // independent of the order in which sessions finish.
+        let (quality, target) = match s(m, "target_quality") {
+            "all" => (1, "全部鱼影"),
+            "gold_priority" => (2, "金边优先"),
+            "gold_only" => (3, "仅金边"),
             _ => continue,
         };
-        let route = if pond {
+        let route = if i.mode != "coastal" {
             match s(m, "patrol_strategy") {
                 "white_line" => "白线寻路",
                 "white_line_legacy" => "白线寻路（旧版）",
@@ -248,18 +256,21 @@ fn strategy(items: &[Sample], sel: Selection) -> Value {
         if route.is_empty() && cast.is_empty() {
             continue;
         }
-        let name = format!("{} · {target}", if pond { "鱼塘" } else { "海岸" });
-        let index = scopes.iter().position(|v| v == &name).unwrap_or_else(|| {
-            scopes.push(name);
+        let id = offset + quality;
+        let index = scope_ids.iter().position(|&v| v == id).unwrap_or_else(|| {
+            scope_ids.push(id);
+            scopes.push(format!("{scene} · {target}"));
             scopes.len() - 1
         });
         samples.push((index, i, route, cast));
     }
     if scopes.is_empty() {
-        return json!({"tab":3,"filters":[],"rows":["还没有可分析的策略记录","在鱼塘或海岸完成至少 30 秒的抛竿钓鱼后查看。"]});
+        return json!({"tab":3,"filters":[],"rows":["还没有可分析的策略记录","在鱼塘、六池或海岸完成至少 30 秒的抛竿钓鱼后查看。"]});
     }
-    let scope = sel.scope as usize % scopes.len();
-    let pond = scopes[scope].starts_with("鱼塘");
+    let scope = scope_ids.iter().position(|&id| id == sel.scope).unwrap_or(0);
+    let pond = samples.iter().any(|(index, item, _, _)| {
+        *index == scope && matches!(item.mode, "inland_lake" | "six_ponds")
+    });
     let goal = sel.goal != 0;
     let mut groups: [Vec<Group>; 5] = Default::default();
     let mut overall = Group::default();
@@ -348,7 +359,11 @@ fn strategy(items: &[Sample], sel: Selection) -> Value {
             .collect()
     };
     let candidates:Vec<_>=groups[4].iter().map(|a|json!({"name":a.name,"count":a.count,"attempts":a.casts,"seconds":a.secs,"score":a.score(goal)})).collect();
-    json!({"tab":3,"rows":[],"filters":[scopes[scope]],"strategy":{"scopes":scopes,"scope":scope,"views":views,"view":view,"rows":rows,"minimum":{"sessions":2,"casts":20,"seconds":600},"pond":pond,"rate":goal,"count":overall.count,"average":overall.score(goal),"candidates":candidates}})
+    json!({"tab":3,"rows":[],"filters":[scopes[scope]],"strategy":{
+        "scopes":scopes,"scope_ids":scope_ids,"scope":scope,"views":views,"view":view,"rows":rows,
+        "minimum":{"sessions":2,"casts":20,"seconds":600},"pond":pond,"rate":goal,
+        "count":overall.count,"average":overall.score(goal),"candidates":candidates
+    }})
 }
 
 pub(super) fn panel_beachcombing(days: &Value, c: &Value, sel: Selection) -> Value {
@@ -372,8 +387,7 @@ pub(super) fn panel_beachcombing(days: &Value, c: &Value, sel: Selection) -> Val
                 _ => "assist",
             };
             let catches = n(row, "catches");
-            let meta_attempts = n(&row["meta"], "attempts");
-            let attempts = meta_attempts.max(catches);
+            let attempts = n(&row["meta"], "attempts");
             let seconds = n(row, "duration_secs");
             if (mode != 0 && filter != m) || (catches == 0. && attempts == 0. && seconds < 30.) {
                 continue;
@@ -488,6 +502,7 @@ pub(super) fn panel_beachcombing(days: &Value, c: &Value, sel: Selection) -> Val
 
 fn strategy_beachcombing(items: &[Sample], sel: Selection) -> Value {
     let mut scopes = Vec::new();
+    let mut scope_ids = Vec::new();
     let mut samples = vec![];
     for i in items {
         if i.mode != "beachcombing" || s(i.row, "status") == "running" || i.seconds < 30. {
@@ -508,18 +523,18 @@ fn strategy_beachcombing(items: &[Sample], sel: Selection) -> Value {
         if dir.is_empty() && conf.is_empty() {
             continue;
         }
-        let scope_name = match s(m, "target_mode") {
-            "lobster" => "海岸赶海 · 龙虾",
-            "langoustine" => "海岸赶海 · 海螯虾",
-            "small" => "海岸赶海 · 小海鲜",
-            _ => "海岸赶海 · 全部",
-        }
-        .to_owned();
+        let (id, scope_name) = match s(m, "target_mode") {
+            "lobster" => (1, "海岸赶海 · 龙虾"),
+            "langoustine" => (2, "海岸赶海 · 海螯虾"),
+            "small" => (3, "海岸赶海 · 小海鲜"),
+            _ => (4, "海岸赶海 · 全部"),
+        };
         let index = scopes
             .iter()
-            .position(|v| v == &scope_name)
+            .position(|v| v == scope_name)
             .unwrap_or_else(|| {
-                scopes.push(scope_name);
+                scope_ids.push(id);
+                scopes.push(scope_name.to_owned());
                 scopes.len() - 1
             });
         samples.push((index, i, dir.to_owned(), conf));
@@ -531,7 +546,7 @@ fn strategy_beachcombing(items: &[Sample], sel: Selection) -> Value {
             "rows": ["还没有可分析的赶海策略记录", "完成至少 30 秒的自动赶海后查看。"]
         });
     }
-    let scope = sel.scope as usize % scopes.len();
+    let scope = scope_ids.iter().position(|&id| id == sel.scope).unwrap_or(0);
     let goal = sel.goal != 0;
     let mut groups: [Vec<Group>; 5] = Default::default();
     let mut overall = Group::default();
@@ -630,6 +645,7 @@ fn strategy_beachcombing(items: &[Sample], sel: Selection) -> Value {
         "filters": [scopes[scope]],
         "strategy": {
             "scopes": scopes,
+            "scope_ids": scope_ids,
             "scope": scope,
             "views": views,
             "view": view,

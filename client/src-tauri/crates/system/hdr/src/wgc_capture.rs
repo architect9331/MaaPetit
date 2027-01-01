@@ -5,7 +5,7 @@
 //! - D3D11 上下文启用 `ID3D11Multithread::SetMultithreadProtected(true)`；
 //! - 通过 `libloading` 动态加载 `d3dcompiler_47.dll` 编译内嵌 HLSL，零静态链接依赖、零 `.cso` 二进制；
 //! - Win11 24H2（`build >= 26100`，经 `RtlGetVersion` 真实查询）尽力设置 `MinUpdateInterval` 根据读取模式设置最小间隔；
-//! - `FrameArrived` 通过 `Arc<EventHandle>` 持有 Win32 事件句柄，杜绝 `Drop` 竞态访问已关闭句柄。
+//! - FrameArrived 持续释放过期帧，普通截图和订阅共享最近的原始 GPU 帧。
 
 use super::display::{query_window_geometry, WindowGeometry};
 use super::shader::{
@@ -15,8 +15,8 @@ use super::shader::{
 use super::{compute_client_crop_best, strip_bgra_to_bgr, ClientCrop, CROP_ROUNDING_TOLERANCE_PX};
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 use windows::core::{IInspectable, Interface, HRESULT};
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
@@ -25,7 +25,7 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Buffer, ID3D11ComputeShader, ID3D11Device, ID3D11DeviceContext, ID3D11ShaderResourceView,
     ID3D11Texture2D, ID3D11UnorderedAccessView, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
@@ -36,7 +36,6 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGIDevice, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED,
     DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
 };
-use windows::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent, WaitForSingleObject};
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
@@ -45,7 +44,9 @@ use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow};
 
 const FIRST_FRAME_TIMEOUT_MS: u32 = 500;
 const RESIZE_RETRY_TIMEOUT_MS: u32 = 250;
-const STEADY_FRAME_TIMEOUT_MS: u32 = 30;
+// One frame in the slot and one being produced. The reader shares the slot's
+// frame until replacement and never pins a second frame across requests.
+const FRAME_POOL_BUFFERS: i32 = 2;
 const MAX_RESIZE_ATTEMPTS: usize = 2;
 const MIN_UPDATE_INTERVAL_60FPS_100NS: i64 = 166_667;
 const WIN11_24H2_BUILD: u32 = 26100;
@@ -84,17 +85,57 @@ impl std::fmt::Display for CaptureError {
     }
 }
 
-/// RAII Win32 自动重置事件包装，供 `FrameArrived` 回调安全共享。
-struct EventHandle(HANDLE);
-unsafe impl Send for EventHandle {}
-unsafe impl Sync for EventHandle {}
-impl Drop for EventHandle {
+struct Captured(Direct3D11CaptureFrame);
+impl Drop for Captured {
     fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
+        let _ = self.0.Close();
+    }
+}
+
+// A snapshot may reuse the surface at its original resolution. A subscriber
+// must see a newer timestamp, even when another reader just took a snapshot.
+struct LatestFrame<T> {
+    slot: Mutex<Option<(i64, Arc<T>)>>,
+    ready: Condvar,
+}
+
+impl<T> LatestFrame<T> {
+    fn new() -> Self {
+        Self {
+            slot: Mutex::new(None),
+            ready: Condvar::new(),
         }
+    }
+
+    fn publish(&self, stamp: i64, frame: T) {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|(current, _)| *current >= stamp) {
+            return;
+        }
+        let old = slot.replace((stamp, Arc::new(frame)));
+        drop(slot);
+        self.ready.notify_one();
+        drop(old);
+    }
+
+    fn read(&self, after: Option<i64>, timeout: Duration) -> Option<(i64, Arc<T>)> {
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let (slot, result) = self
+            .ready
+            .wait_timeout_while(slot, timeout, |slot| {
+                slot.as_ref()
+                    .is_none_or(|(stamp, _)| after.is_some_and(|min| *stamp <= min))
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        if result.timed_out() {
+            return None;
+        }
+        slot.clone()
+    }
+
+    fn clear(&self) {
+        let old = self.slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(old);
     }
 }
 
@@ -190,13 +231,9 @@ pub struct WgcCapturer {
     frame_pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     frame_token: i64,
-    frame_event: Arc<EventHandle>,
+    latest: Arc<LatestFrame<Captured>>,
     pool_size: SizeInt32,
-    need_initial_wait: bool,
     targets: Option<OutputTargets>,
-    cached_bgr: Vec<u8>,
-    cached_size: (u32, u32),
-    cached_exposure: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -258,24 +295,25 @@ impl WgcCapturer {
             return Err(CaptureError::WindowUnavailable("WGC 目标尺寸为空"));
         }
 
-        // 4. 创建 R16G16B16A16Float (FP16) 双缓冲无锁帧池并挂接 Win32 事件
+        // 4. 创建 双缓冲帧池，回调独占取帧
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &winrt_device,
             pixel_format(raw),
-            2,
+            FRAME_POOL_BUFFERS,
             item_size,
         )
         .map_err(|e| CaptureError::Fatal(format!("CreateFreeThreaded 失败: {e}")))?;
         let mut init_guard = WgcInitGuard::new(frame_pool);
 
-        let raw_ev = unsafe { CreateEventW(None, false, false, None) }
-            .map_err(|e| CaptureError::Fatal(format!("CreateEventW 失败: {e}")))?;
-        let frame_event = Arc::new(EventHandle(raw_ev));
-        let ev_cb = Arc::clone(&frame_event);
+        let latest = Arc::new(LatestFrame::new());
+        let slot = latest.clone();
         let handler = TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
-            move |_pool, _args| {
-                unsafe {
-                    let _ = SetEvent(ev_cb.0);
+            move |pool, _args| {
+                if let Some(pool) = pool.as_ref() {
+                    while let Ok(frame) = pool.TryGetNextFrame() {
+                        let frame = Captured(frame);
+                        slot.publish(frame.0.SystemRelativeTime()?.Duration, frame);
+                    }
                 }
                 Ok(())
             },
@@ -322,13 +360,9 @@ impl WgcCapturer {
             frame_pool,
             session,
             frame_token,
-            frame_event,
+            latest,
             pool_size: item_size,
-            need_initial_wait: true,
             targets: None,
-            cached_bgr: Vec::new(),
-            cached_size: (0, 0),
-            cached_exposure: 0.0,
         })
     }
 
@@ -365,40 +399,18 @@ impl WgcCapturer {
         for attempt in 0..MAX_RESIZE_ATTEMPTS {
             let geom = query_window_geometry(HWND(self.hwnd as _))
                 .map_err(CaptureError::WindowUnavailable)?;
-            let expected_size = (geom.client_size[0] as u32, geom.client_size[1] as u32);
-            let exposure_changed = (exposure_scale - self.cached_exposure).abs() > 1e-4;
-            let wait_ms = if attempt > 0 {
-                RESIZE_RETRY_TIMEOUT_MS
-            } else if self.need_initial_wait {
+            let wait = if attempt == 0 {
                 FIRST_FRAME_TIMEOUT_MS
-            } else if exposure_changed {
-                120
             } else {
-                STEADY_FRAME_TIMEOUT_MS
+                RESIZE_RETRY_TIMEOUT_MS
             };
-
-            let Some(frame) = self.wait_for_latest_frame(wait_ms) else {
-                // 稳态静态画面无新帧推送时复用同尺寸缓存，防止菜单/对话静止期间超时报错。
-                if attempt == 0
-                    && !self.cached_bgr.is_empty()
-                    && !exposure_changed
-                    && self.cached_size == expected_size
-                {
-                    out_bgr.clear();
-                    out_bgr.extend_from_slice(&self.cached_bgr);
-                    return Ok(self.cached_size);
-                }
-                let msg = if attempt > 0 {
-                    "窗口缩放重建 WGC 帧池后等待新尺寸帧超时"
-                } else {
-                    "等待 WGC 帧超时"
-                };
-                return Err(CaptureError::Transient(msg.into()));
-            };
-
+            let (_, frame) = self
+                .latest
+                .read(None, Duration::from_millis(wait.into()))
+                .ok_or_else(|| CaptureError::Transient("等待 WGC 帧超时".into()))?;
             let outcome =
-                self.process_frame(&frame, geom, exposure_scale, Output::Snapshot(out_bgr));
-            let _ = frame.Close();
+                self.process_frame(&frame.0, geom, exposure_scale, Output::Snapshot(out_bgr));
+            drop(frame);
             match outcome? {
                 FrameOutcome::Captured(size) => return Ok(size),
                 FrameOutcome::NeedsRecreate(new_size) => {
@@ -429,81 +441,32 @@ impl WgcCapturer {
         }
         ensure_winrt_mta();
         self.set_streaming(true);
-        let deadline = Instant::now() + Duration::from_millis(200);
-        loop {
-            let left = deadline
-                .saturating_duration_since(Instant::now())
-                .as_millis() as u32;
-            let Some(frame) = self.wait_for_latest_frame(left) else {
-                return Ok(None);
-            };
-            let stamp = frame
-                .SystemRelativeTime()
-                .map_err(|e| CaptureError::Transient(e.to_string()))?
-                .Duration;
-            if stamp <= after {
-                let _ = frame.Close();
-                if left == 0 {
-                    return Ok(None);
-                }
-                continue;
-            }
-            let result =
-                self.process_frame(&frame, geom, exposure, Output::Stream(size.target, out));
-            let _ = frame.Close();
-            return match result? {
-                FrameOutcome::Captured(_) => Ok(Some(stamp)),
-                FrameOutcome::NeedsRecreate(new_size) => {
-                    self.recreate_pool(new_size)?;
-                    Err(CaptureError::Transient("frame size changed".into()))
-                }
-            };
-        }
-    }
-
-    /// 基于 deadline 的循环等待：严格先 `ResetEvent` 再 `drain_latest_frame`，
-    /// 若为空再 `WaitForSingleObject`，既消除残留信号导致的伪唤醒，也不丢失临界 `SetEvent`。
-    fn wait_for_latest_frame(&self, wait_ms: u32) -> Option<Direct3D11CaptureFrame> {
-        let deadline = Instant::now() + Duration::from_millis(u64::from(wait_ms));
-        loop {
-            unsafe {
-                let _ = ResetEvent(self.frame_event.0);
-            }
-            if let Some(frame) = self.drain_latest_frame() {
-                return Some(frame);
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return None;
-            }
-            let remain_ms = deadline
-                .saturating_duration_since(now)
-                .as_millis()
-                .clamp(1, u128::from(u32::MAX - 1)) as u32;
-            let wait_res = unsafe { WaitForSingleObject(self.frame_event.0, remain_ms) };
-            if wait_res != WAIT_OBJECT_0 {
-                return self.drain_latest_frame();
+        let Some((stamp, frame)) = self.latest.read(Some(after), Duration::from_millis(200)) else {
+            return Ok(None);
+        };
+        let result = self.process_frame(&frame.0, geom, exposure, Output::Stream(size.target, out));
+        drop(frame);
+        match result? {
+            FrameOutcome::Captured(_) => Ok(Some(stamp)),
+            FrameOutcome::NeedsRecreate(new_size) => {
+                self.recreate_pool(new_size)?;
+                Err(CaptureError::Transient("frame size changed".into()))
             }
         }
-    }
-
-    /// 排空帧池仅保留最新一帧，旧帧立即 `Close()` 防止双缓冲饥饿。
-    fn drain_latest_frame(&self) -> Option<Direct3D11CaptureFrame> {
-        let mut latest: Option<Direct3D11CaptureFrame> = None;
-        while let Ok(next) = self.frame_pool.TryGetNextFrame() {
-            if let Some(prev) = latest.replace(next) {
-                let _ = prev.Close();
-            }
-        }
-        latest
     }
 
     fn recreate_pool(&mut self, new_size: SizeInt32) -> Result<(), CaptureError> {
         if new_size.Width <= 0 || new_size.Height <= 0 {
             return Err(CaptureError::WindowUnavailable("重建尺寸无效"));
         }
+        self.latest.clear();
         self.frame_pool
-            .Recreate(&self.winrt_device, pixel_format(self.raw), 2, new_size)
+            .Recreate(
+                &self.winrt_device,
+                pixel_format(self.raw),
+                FRAME_POOL_BUFFERS,
+                new_size,
+            )
             .map_err(|e| {
                 if is_device_lost_hr(e.code()) {
                     CaptureError::DeviceLost(format!("Recreate 设备丢失: {e}"))
@@ -511,13 +474,8 @@ impl WgcCapturer {
                     CaptureError::Transient(format!("Recreate 失败: {e}"))
                 }
             })?;
-        unsafe {
-            let _ = ResetEvent(self.frame_event.0);
-        }
+        self.latest.clear();
         self.pool_size = new_size;
-        self.need_initial_wait = true;
-        self.cached_bgr.clear();
-        self.cached_size = (0, 0);
         Ok(())
     }
 
@@ -602,7 +560,6 @@ impl WgcCapturer {
         })
         .ok_or_else(|| CaptureError::Transient("客户区裁剪越界（窗口可能正在缩放）".into()))?;
 
-        let streaming = matches!(output, Output::Stream(..));
         let ((width, height), out_bgr) = match output {
             Output::Stream(size, pixels) => (size, pixels),
             Output::Snapshot(pixels) => {
@@ -711,17 +668,7 @@ impl WgcCapturer {
             return Err(CaptureError::Transient("Staging BGRA->BGR 剥离失败".into()));
         }
 
-        self.need_initial_wait = false;
-        if streaming {
-            // A later Maa request must never reuse a snapshot older than this frame.
-            self.cached_bgr.clear();
-            return Ok(FrameOutcome::Captured((width, height)));
-        }
-        self.cached_bgr.clear();
-        self.cached_bgr.extend_from_slice(out_bgr);
-        self.cached_size = (crop.width, crop.height);
-        self.cached_exposure = exposure_scale;
-        Ok(FrameOutcome::Captured((crop.width, crop.height)))
+        Ok(FrameOutcome::Captured((width, height)))
     }
 
     fn classify_d3d_err(&self, stage: &str, err: windows::core::Error) -> CaptureError {
@@ -742,6 +689,7 @@ impl Drop for WgcCapturer {
         ensure_winrt_mta();
         let _ = self.frame_pool.RemoveFrameArrived(self.frame_token);
         let _ = self.session.Close();
+        self.latest.clear();
         let _ = self.frame_pool.Close();
     }
 }
@@ -752,6 +700,25 @@ mod tests {
     use std::cell::Cell;
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use windows::Win32::Foundation::{E_FAIL, S_OK};
+
+    #[test]
+    fn snapshots_and_subscribers_share_the_latest_surface_until_reset() {
+        let frames = LatestFrame::new();
+        let now = Duration::ZERO;
+        frames.publish(10, "first");
+        let (stamp, borrowed) = frames.read(Some(0), now).unwrap();
+        assert!(frames.read(Some(stamp), now).is_none());
+        assert!(Arc::ptr_eq(&borrowed, &frames.read(None, now).unwrap().1));
+        frames.publish(30, "new");
+        frames.publish(20, "late callback");
+        assert_eq!(frames.read(None, now).unwrap().0, 30);
+        assert_eq!(frames.read(Some(stamp), now).unwrap().0, 30);
+        assert_eq!(*borrowed, "first");
+        frames.clear();
+        assert!(frames.read(None, now).is_none());
+        frames.publish(40, "recovered");
+        assert_eq!(frames.read(Some(30), now).unwrap().0, 40);
+    }
 
     #[test]
     fn is_device_lost_hr_covers_all_dxgi_removal_codes() {

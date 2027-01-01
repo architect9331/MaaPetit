@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dishRows, editDishLevels, parseDishScan, planDishes, type DishStack } from '../src/utils/dishPlan';
+import { dishRows, editDishLevels, parseDishScan, planDishes, type DishStack } from '@/records/dishShop';
 
 const stew: DishStack = {
   slot: 14, name: '果香鱼壶', stamina: 70, buff: true, perfect: false,

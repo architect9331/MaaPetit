@@ -20,9 +20,6 @@ pub(super) struct Input {
     pub extra: bool,
     pub menu: bool,
     away_since: Option<std::time::Instant>,
-    pub preview: bool,
-    pub preview_nonce: Option<u64>,
-    pub preview_pos: Option<(f64, f64)>,
     wheel: i32,
     pub scroll_hover: bool,
     fishing_active: bool,
@@ -50,6 +47,25 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub(super) fn clear_transient(&mut self) {
+        self.filters.close_editor();
+        self.menu = false;
+        self.point = None;
+        self.selection = None;
+        self.scroll_hover = false;
+        self.wheel = 0;
+        self.hover = None;
+        self.leave = None;
+        self.suppress_hover = false;
+    }
+
+    pub(super) fn collapse(&mut self) {
+        self.clear_transient();
+        self.expanded = false;
+        self.auto = false;
+        self.offset = 0;
+    }
+
     pub(super) fn sync_collapse_mode(&mut self, mode: &str) {
         if self.collapse_mode == mode {
             return;
@@ -57,10 +73,9 @@ impl Input {
         self.collapse_mode = mode.to_owned();
         self.hover = None;
         self.leave = None;
+        self.suppress_hover = false;
         if mode != "pinned-header" && self.auto {
-            self.expanded = false;
-            self.auto = false;
-            self.offset = 0;
+            self.collapse();
         }
         match mode {
             "hover-only" | "hover" => {
@@ -91,10 +106,7 @@ impl Input {
         if locked && pinned_header {
             // v0.3.0-beta.2 parity: only pinned-header forces collapse on click-through lock;
             // never / auto-dot / hover-only keep an expanded drawer & honor auto-expand on fishing.
-            self.expanded = false;
-            self.auto = false;
-            self.hover = None;
-            self.leave = None;
+            self.collapse();
         } else if active && !self.fishing_active && expand {
             self.expanded = true;
             self.auto = false;
@@ -105,6 +117,29 @@ impl Input {
         }
         self.fishing_active = active;
     }
+}
+
+#[test]
+fn auto_collapse_dismisses_menu_and_resets_transient_selection() {
+    let mut host = Host::default();
+    host.input.expanded = true;
+    host.input.update(Action::More);
+    host.input.point = Some(3);
+    host.input.selection = Some(("old".into(), String::new()));
+    host.input.away_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(6));
+    let mut frame = Capsule::default();
+    host.apply_collapse(&mut frame, "auto-dot", 5);
+    assert!(frame.compact() && !host.input.expanded);
+    assert!(!host.input.menu && host.input.point.is_none() && host.input.selection.is_none());
+}
+
+#[test]
+fn locking_the_pinned_header_closes_the_menu_and_resets_hover() {
+    let mut input = Input::default();
+    input.update(Action::Expand);
+    input.update(Action::More);
+    input.sync_fishing(false, false, true, "pinned-header");
+    assert!(!input.expanded && !input.menu && !input.suppress_hover);
 }
 
 #[test]
@@ -132,6 +167,13 @@ fn auto_expand_only_on_start_and_respect_manual_collapse() {
 }
 
 impl Input {
+    // The frame was composed before pumping the previous popup's messages.
+    // Keep a pressed dot under the cursor until its click or drag completes.
+    pub(super) fn hold_dot(&self, last: Option<&(Capsule, (i32, i32))>) -> bool {
+        (self.down.is_some() || matches!(self.pending, Some(Action::Drag(..))))
+            && last.is_some_and(|(frame, _)| frame.compact())
+    }
+
     pub fn compact(&self, mode: &str, seconds: u32, locked: bool) -> bool {
         if !locked && self.down.is_some() {
             return false;
@@ -206,7 +248,6 @@ impl Input {
             Action::Mode(mode) => {
                 self.analysis.mode = mode;
                 self.analysis.b = 0;
-                self.offset = 0;
                 self.auto = false;
                 self.offset = 0;
             }
@@ -216,7 +257,11 @@ impl Input {
                 self.auto = false;
             }
             Action::Analysis(i) => {
-                let modes = if self.scene == "beachcombing" { 3 } else { 6 };
+                let modes = if self.scene == "beachcombing" {
+                    3
+                } else {
+                    maapetit_island::data::FISHING_FILTERS.len() as u8
+                };
                 self.analysis.change_for(i, modes);
                 self.offset = 0;
                 self.auto = false;
@@ -377,10 +422,7 @@ impl Input {
                 if self.auto {
                     let left = self.leave.get_or_insert_with(std::time::Instant::now);
                     if left.elapsed().as_millis() >= 480 {
-                        self.expanded = false;
-                        self.auto = false;
-                        self.leave = None;
-                        self.offset = 0;
+                        self.collapse();
                     }
                 } else {
                     self.leave = None;
@@ -483,7 +525,7 @@ impl Input {
             if self.down.is_some()
                 && (GetCapture() != hwnd || GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0)
             {
-                if let Some((x, y)) = self.drag {
+                if let Some((x, y)) = self.drag.filter(|_| GetCapture() == hwnd) {
                     self.pending = Some(Action::Drag(x, y));
                 }
                 self.cancel(hwnd);
@@ -522,9 +564,11 @@ impl Host {
                 } else {
                     super::super::compute_custom_drag_offset(anchor, x, y, w, h, self.scale)
                 };
-                if self.input.preview && !desktop {
-                    self.input.preview_pos = Some((cx, cy));
-                    return;
+                if !debug {
+                    let width = if desktop { w as f64 } else { w as f64 / self.scale };
+                    if self.placement.drop_at((cx, cy), width) {
+                        return;
+                    }
                 }
                 (
                     "position",
@@ -542,6 +586,19 @@ impl Host {
 }
 
 #[test]
+fn dot_stays_compact_through_drag_release() {
+    let last = (Capsule { width: 44, height: 44, show_dot: true, ..Default::default() }, (0, 0));
+    let mut input = Input::default();
+    assert!(!input.hold_dot(Some(&last)));
+    input.down = Some((POINT::default(), (0, 0), Action::Expand));
+    assert!(input.hold_dot(Some(&last)));
+    input.down = None;
+    input.update(Action::Drag(40, 60));
+    assert!(input.hold_dot(Some(&last)));
+    assert!(!input.hold_dot(None));
+}
+
+#[test]
 fn analysis_coalesces_clicks_without_losing_window_actions() {
     let mut input = Input::default();
     for action in [
@@ -556,7 +613,7 @@ fn analysis_coalesces_clicks_without_losing_window_actions() {
     assert_eq!(input.pending, Some(Action::Lock));
     assert!(input.analysis.today);
     assert_eq!(input.analysis.b, 2);
-    for _ in 0..6 {
+    for _ in maapetit_island::data::FISHING_FILTERS {
         input.update(Action::Analysis(4));
     }
     assert_eq!((input.analysis.mode, input.analysis.b), (0, 0));

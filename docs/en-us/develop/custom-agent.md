@@ -6,7 +6,7 @@ MaaPetit executes game automation inside the embedded Python 3.12.10 process (`m
 
 ### 1. Implement an `@agent_action` Handler
 
-A task with many steps that keeps checking the screen can use the layered style instead; see [Tasks with Many Steps](#tasks-with-many-steps-the-layered-framework) below.
+First ask where it goes. Is it a task that has to walk, hold a key down, eat, or run in the background? Then it goes to `action/`. A layered task cannot do these yet; they move once L1 can. It is written as follows. Any other task about one place of the game goes to the package of that place; see [Tasks about One Place of the Game](#tasks-about-one-place-of-the-game-the-layered-framework) below. The whole list is in [Where a new file goes](layered-framework.md#where-a-new-file-goes).
 
 Create a module under `action/` (or add a handler class to an existing domain module). Always decorate with `@agent_action` from `maapetit.agent.registration`, not raw `AgentServer.custom_action`, so your handler inherits profiling, UI status scoping, telemetry summaries, failure snapshot capture, and C-callback exception containment:
 
@@ -79,25 +79,45 @@ Declare the `DirectHit` entry node and its default `custom_action_param` values 
 2. Add matching translation keys to **both** `resource/i18n/zh_cn.json` and `resource/i18n/en_us.json` (`tests/test_i18n_integrity.py` enforces parity).
 3. If the task belongs in a starter queue, update `tasks/Presets.json`.
 
-## Tasks with Many Steps: the Layered Framework
+## Tasks about One Place of the Game: the Layered Framework
 
-`src/maapetit/agent/next/` is a layered framework for the Agent. The refactored cooking scans, Auto-Cooking and Auto-Explore are built on it. It keeps reading the screen, operating the game and deciding what to do apart, so a change to the game's screens only touches the recognition, and the flow can be tested without the game. It is optional: a simple task still goes in `action/` as described above.
+`src/maapetit/agent/layers/` has the shared part of a layered framework for the Agent. Each feature built on it is about one place of the game and a package of its own with its layers inside: `agent/cooking/` for the cooking scans, Auto-Cooking and Auto-Explore, `agent/album/` for Sync Album, `agent/backpack/` for Scan Backpack, `agent/crafting/` for Auto-Craft, and `agent/neighbors/` for Scan Preferences, the smallest and a good one to start from. It keeps reading the screen, operating the game and deciding what to do apart, so a change to the game's screens only touches the recognition, and the flow can be tested without the game.
+
+A task in `action/` may use what is ready-made in `agent/layers/` and `agent/shared/` as well, for example to go through a whole list or to open a tab of the backpack. It hands its own `Runtime` to `RuntimeOps`, and goes on clicking and pressing keys through that `Runtime` as before. What to do when an input is lost or a page does not turn is in there already, and a list that was not seen whole says so:
+
+```python
+from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
+from maapetit.agent.layers.l3.coverage import ListReader, Part
+from maapetit.agent.shared.backpack_grid import BackpackCells
+from maapetit.agent.shared.backpack_tabs import BACKPACK_TABS
+from maapetit.agent.shared.l2.backpack_panel import BackpackPanel
+
+tab = BACKPACK_TABS[0]  # 消耗品
+panel = BackpackPanel(RuntimeOps(runtime))
+seen, opened = panel.open_tab(tab, panel.open())  # a tab the player had open may stand in the middle
+reader = ListReader(panel, seen, "背包的「消耗品」", opened=opened)
+reader.read()
+cells = reader.of(BackpackCells(reader.rows.views).cells())
+if isinstance(cells, Part):
+    runtime.log(f"只看到一部分：{cells.missing}")
+```
 
 | Layer | What goes here | Example (Scan Cooking Inventory) |
 | --- | --- | --- |
-| Assembly, `wiring` | Registers the task, builds the layers below and hands them to L4; no logic | `wiring/cooking_inventory_scan.py` |
-| L4 features | The flow and its policy: what comes first, when to skip or stop, what to record | `l4/cooking_inventory_scan.py` |
-| L3 macros | One procedure of several steps that reports done, or why it failed | `l3/cooking.py` |
-| L2 recognition | What one frame shows, and operating a single control while watching it | `l2/cooking_inventory.py` |
-| L1 basic operations | Capture, click, drag, keys and waits, shared by every task | `l1/ops.py` |
+| Assembly, `wiring` | Registers the task, builds the layers below and hands them to L4; no logic | `cooking/wiring/inventory_scan.py` |
+| L4 features | The flow and its policy: what comes first, when to skip or stop, what to record | `cooking/ingredients/l4/inventory_scan.py` |
+| L3 macros | One procedure of several steps that reports done, or why it failed | `cooking/ingredients/l3/ingredient_list.py` |
+| L2 recognition | What one frame shows, and operating a single control while watching it | `cooking/ingredients/l2/ingredient_list.py` |
+| L1 basic operations | Capture, click, drag, keys and waits, shared by every task | `layers/l1/ops.py` |
 
-When you write one:
+When you write a layered one:
 
-- Each layer imports only itself and the layer directly below, and only L1 touches `Runtime`. `tests/test_next_layers.py` checks this and fails on a wrong import.
-- In place of step 1 above, write the code in `l2`, `l3` and `l4` and add a module to `wiring/` that registers the task. In step 2, import that `wiring` module in `main.py`. The other steps stay the same.
-- Test L3 and L4 against a fake of the layer below, without the game; see `tests/test_cooking_auto_cook_next.py`.
+- Each layer imports only itself and the layer directly below, and only L1 touches `Runtime`. `tests/test_layers.py` checks this and fails on a wrong import.
+- In place of step 1 above, write the code in `l2`, `l3` and `l4` of the feature's own package and add a module to its `wiring/` that registers the task. In step 2, import that `wiring` module in `main.py`. The other steps stay the same.
+- For the items (which there are, what a name means, what a cell shows), the current account, and what shows in more than one place (the skip badge, the 获得物品 page, the backpack panel) use the modules in `agent/shared/`; do not import another feature's package or write a second copy. How a task reports and ends is in `agent/layers/l4/`.
+- Test L3 and L4 against a fake of the layer below, without the game; see `tests/test_cooking_auto_cook.py`.
 
-The full rules and what each layer holds are in the [Cooking Framework](cooking-framework.md#architecture).
+The full rules are in the [Agent Layered Framework](layered-framework.md); the [Cooking Framework](cooking-framework.md#architecture) and the [Handbook Tasks](handbook-tasks.md) show what their layers hold.
 
 ## Writing a Custom Recognition (`@agent_recognition`)
 
@@ -140,6 +160,7 @@ Never send raw Win32 `SetCursorPos`, `SendInput`, or `PostMessage` calls outside
 1. **Cooperative pause & stop**: `task_control.ForegroundSession` tracks `MaaPetit_FocusLost` (`pause`, `return`, `background`). Long waits must poll `runtime.stopped` (or `session.wait()`) in short intervals (`<= 0.05 s`) and allow `TaskStopped` to unwind cleanly instead of swallowing `Exception` broadly without re-raising `TaskStopped`.
 2. **Single controller proxy**: Do not repeatedly access `context.tasker.controller` inside tight loops. `ForegroundSession.controller` caches one proxy per active root task because repeated queries replace the native proxy and invalidate handles held by input adapters.
 3. **Background cursor borrowing**: In `background` focus mode, cursor clicks acquire a `450 ms` shared-memory lease from `mouse_guard.py` (`WH_MOUSE_LL` hook in Rust). The guard waits for user mouse buttons and movement to settle, blocks hand motion from deflecting the game click, accumulates physical `(accum_dx, accum_dy)` deltas, and restores the cursor to `saved + delta`. Bypassing `Runtime` / `mouse_guard` breaks this protection.
+4. **Logical keys**: Press a key by what it does, for example `runtime.press_key("interact")`, `"map"`, or `"skip"` (moves a dialogue on), never by a hardcoded key or key code; the names are in `game_keys.py`. An animation that offers `[Esc]` to skip it takes `"skip_cutscene"`: the game does not let the player change that key, and it is not the one of `"skip"`.
 
 ## Reusing `navigation/`
 
@@ -158,6 +179,13 @@ When adding vision models under `resource/model/`:
 
 - Load `.onnx` graphs through `ort_ctypes.py`, which binds via `ctypes` to `maafw/onnxruntime_maa.dll` (`find_onnxruntime_dll()`). Do **not** add `onnxruntime`, `torch`, or `torchvision` to `pyproject.toml` `[project].dependencies`.
 - Guard lazy model initialization and `session.run()` behind a `threading.Lock`, check `net is None` inside the lock before running inference (matching `coastal_ai.py`), and keep an OpenCV `cv2.dnn` fallback path so unit tests on environments without `maafw/` binaries continue to pass.
+
+## Masking the UID in Saved Pictures (`diagnostics.py`)
+
+- Before an action saves a debug screenshot or a sample, pass the frame through `diagnostics.diagnostic_image(frame, full_frame=True)`. It blacks out the UID in the bottom-right corner and in the title of the in-game phone. Never write a raw game frame to disk or to an upload queue.
+- The game can have black bars around it. The function does not judge by the pixels and masks both places wherever the game may be. Frames a task works on are squeezed to `1280x720`, along with any bars that went unnoticed. To allow for that, the function asks the running task for the size of the original screenshot. A thread of your own has no running task, so pass `capture_size` there.
+- Use a masked picture only for saving and uploading, never for recognition.
+- Screenshots the player keeps, such as Radiant catches, come from `capture_original_frame`. They have no bars and are taken with the phone closed, so pass `phone_closed=True` to mask the bottom-right corner only.
 
 ## Capturing Game Audio (`game_audio.py`)
 

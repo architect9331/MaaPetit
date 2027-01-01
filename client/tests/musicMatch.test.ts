@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { buildTilePlan, midiFrequency } from '../src/utils/music/tileMapping';
-import { detectMelodyNotes } from '../src/utils/music/dsp';
-import { buildInstrumentPlayback, closestRecorderKey } from '../src/utils/music/instrumentPlayback';
-import { PREVIEW_RATE, recorderBank, renderInstrument, REFERENCE_PITCHES } from '../src/utils/music/instrumentSound';
-import { MAX_MIDI_NOTES, MidiImportError, parseMidiFile } from '../src/utils/music/midiImport';
+import { buildTilePlan, midiFrequency } from '../src/features/mini-games/music/core/tileMapping';
+import { detectMelodyNotes } from '../src/features/mini-games/music/core/dsp';
+import { buildInstrumentPlayback, closestRecorderKey } from '../src/features/mini-games/music/core/instrumentPlayback';
+import { PREVIEW_RATE, recorderBank, renderInstrument, REFERENCE_PITCHES } from '../src/features/mini-games/music/core/instrumentSound';
+import { MAX_MIDI_NOTES, MidiImportError, parseMidiFile } from '../src/features/mini-games/music/core/midiImport';
 
 function note(midi: number, start: number, end: number, confidence = 1) {
   return { midi, start, end, confidence, frequency: midiFrequency(midi) };

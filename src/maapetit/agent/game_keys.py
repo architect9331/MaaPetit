@@ -32,6 +32,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     # World interaction & tools
     "interact": ("F", "交互／拾取"),
     "skip": ("F", "跳过／推进对话"),
+    "skip_cutscene": ("Esc", "跳过动画"),  # the ``[Esc] 跳过`` badge, whatever key ``skip`` is set to
     "jump": ("Space", "翻越"),
     "food": ("Z", "便携餐食"),
     "cursor": ("Alt", "显示鼠标"),

@@ -117,6 +117,7 @@ impl Summary {
                     FishingScene::Coast => ReportOutcome::Coastal,
                     FishingScene::Pond => ReportOutcome::InlandLake,
                     FishingScene::Bazaar => ReportOutcome::BazaarBridge,
+                    FishingScene::SixPond => ReportOutcome::SixPond,
                 },
                 run.trigger,
                 start,
@@ -137,16 +138,35 @@ impl Summary {
         record: &Record,
         evidence: &crate::history::RunEvidence,
     ) {
+        self.fishing = None;
         if !evidence.fishing_complete
-            || evidence.expected != evidence.tasks.len()
+            || evidence.expected != evidence.tasks.len() + evidence.unsubmitted_on_stop
             || evidence.fishing_tasks.is_empty()
         {
             return;
         }
-        self.fishing = Some(FishingEvidence {
-            run: record.run.id().into(),
-            tasks: evidence.fishing_tasks.clone(),
-        });
+
+        // A stopped queue retains Pending jobs, which never opened a journal.
+        // Keep failed jobs in scope and reject missing or ambiguous native evidence.
+        let statuses: std::collections::HashMap<_, _> =
+            evidence.tasks.iter().map(|(id, status)| (*id, status)).collect();
+        if statuses.len() != evidence.tasks.len() {
+            return;
+        }
+        let mut tasks = Vec::new();
+        for id in &evidence.fishing_tasks {
+            match statuses.get(id) {
+                Some(TaskStatus::Pending) if record.outcome == Outcome::Stopped => continue,
+                Some(TaskStatus::Failed | TaskStatus::Succeeded) => tasks.push(*id),
+                _ => return,
+            }
+        }
+        if !tasks.is_empty() {
+            self.fishing = Some(FishingEvidence {
+                run: record.run.id().into(),
+                tasks,
+            });
+        }
     }
 
     async fn fishing_stats(
@@ -278,33 +298,36 @@ impl Catches {
             self.0.pop_front();
         }
         self.0.push_back(key);
-        let (title, fallback, coastal_place, pond_place) = match settings["language"].as_str() {
+        let (title, fallback, coastal_place, pond_place, six_place) = match settings["language"].as_str() {
             Some("en-US") => (
                 "Radiant Catch",
                 "Radiant fish",
                 "Coastal Patrol",
                 "Pond Auto-Fishing",
+                "Six-Pond Fishing",
             ),
-            Some("zh-TW") => ("煥彩魚獲", "煥彩魚", "海岸巡邏", "魚塘自動釣魚"),
-            Some("ja-JP") => ("輝く魚獲", "輝く魚", "海岸巡回", "池の自動釣り"),
+            Some("zh-TW") => ("煥彩魚獲", "煥彩魚", "海岸巡邏", "魚塘自動釣魚", "雙排六池釣魚"),
+            Some("ja-JP") => ("輝く魚獲", "輝く魚", "海岸巡回", "池の自動釣り", "2列6池の自動釣り"),
             Some("ko-KR") => (
                 "빛나는 어획",
                 "빛나는 물고기",
                 "해안 순찰",
                 "연못 자동 낚시",
+                "두 줄 연못 6개 자동 낚시",
             ),
             Some("vi-VN") => (
                 "Cá Rực Rỡ",
                 "Cá Rực Rỡ",
                 "Tuần tra bờ biển",
                 "Tự động câu cá ở ao",
+                "Câu cá ở hai hàng sáu ao",
             ),
-            _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻", "鱼塘自动钓鱼"),
+            _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻", "鱼塘自动钓鱼", "双排六池钓鱼"),
         };
-        let place = if mode == "inland_lake" {
-            pond_place
-        } else {
-            coastal_place
+        let place = match (mode, event.data.route.as_deref()) {
+            ("inland_lake", Some("six_ponds")) => six_place,
+            ("inland_lake", _) => pond_place,
+            _ => coastal_place,
         };
         // Agent text also enters Markdown and webhook templates.
         let fish = event
@@ -408,6 +431,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "coastal".into(),
                 fish_name: Some("青鱼".into()),
                 cast_index: Some(3),
@@ -448,6 +472,7 @@ mod tests {
                 kind: "fishing.radiant_catch".into(),
                 occurred_at: "now".into(),
                 data: RadiantCatchData {
+                    route: None,
                     mode: "inland_lake".into(),
                     fish_name: Some("鲤鱼".into()),
                     cast_index: Some(4),
@@ -465,6 +490,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "spot".into(),
                 fish_name: Some("鲤鱼".into()),
                 cast_index: Some(4),
@@ -473,6 +499,39 @@ mod tests {
         assert!(catches
             .message(&json!({ "language": "zh-CN" }), unknown_mode)
             .is_none());
+    }
+
+    #[test]
+    fn six_pond_radiant_messages_use_localized_route_and_keep_other_places() {
+        use maapetit_maa::{AgentEventPayload, RadiantCatchData};
+        for (language, mode, route, place) in [
+            ("zh-CN", "inland_lake", "six_ponds", "双排六池钓鱼"),
+            ("zh-TW", "inland_lake", "six_ponds", "雙排六池釣魚"),
+            ("en-US", "inland_lake", "six_ponds", "Six-Pond Fishing"),
+            ("ja-JP", "inland_lake", "six_ponds", "2列6池の自動釣り"),
+            ("ko-KR", "inland_lake", "six_ponds", "두 줄 연못 6개 자동 낚시"),
+            ("vi-VN", "inland_lake", "six_ponds", "Câu cá ở hai hàng sáu ao"),
+            ("zh-CN", "inland_lake", "future_route", "鱼塘自动钓鱼"),
+            ("zh-CN", "coastal", "six_ponds", "海岸巡逻"),
+        ] {
+            let event = AgentEventPayload {
+                v: 1,
+                event_id: "six-1".into(),
+                instance_id: "one".into(),
+                kind: "fishing.radiant_catch".into(),
+                occurred_at: "now".into(),
+                data: RadiantCatchData {
+                    mode: mode.into(),
+                    route: Some(route.into()),
+                    fish_name: Some("鲤鱼".into()),
+                    cast_index: Some(4),
+                },
+            };
+            let (_, body) = Catches::default()
+                .message(&json!({ "language": language }), event)
+                .expect("valid catch");
+            assert_eq!(body, format!("鲤鱼 · {place}"));
+        }
     }
 
     #[test]
@@ -532,6 +591,7 @@ mod tests {
                 kind: "fishing.radiant_catch".into(),
                 occurred_at: "now".into(),
                 data: RadiantCatchData {
+                    route: None,
                     mode: mode.into(),
                     fish_name: None,
                     cast_index: Some(1),
@@ -556,6 +616,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "inland_lake".into(),
                 fish_name: Some("鲤鱼".into()),
                 cast_index: Some(4),
@@ -613,6 +674,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "coastal".into(),
                 fish_name: Some("青鱼".into()),
                 cast_index: Some(3),
@@ -671,6 +733,7 @@ mod tests {
             kind: "fishing.radiant_catch".into(),
             occurred_at: "now".into(),
             data: RadiantCatchData {
+                route: None,
                 mode: "inland_lake".into(),
                 fish_name: Some("鲤鱼".into()),
                 cast_index: Some(4),
@@ -892,6 +955,211 @@ mod tests {
         }
         task["optionValues"]["BazaarFishing_IntervalNotify"]["value"] = json!(false);
         assert!(maapetit_config::progress_interval(&task).is_none());
+    }
+
+    #[tokio::test]
+    async fn stopped_run_counts_only_started_fishing_across_game_days() {
+        use crate::history::RunEvidence;
+
+        let root = tempfile::tempdir().unwrap();
+        let ledger = root.path().join("config/fishing_stats");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::File::create(ledger.join("store.lock")).unwrap();
+        // A manual stop can leave the active job Succeeded and the rest Pending.
+        let mut evidence = RunEvidence {
+            tasks: vec![(1, TaskStatus::Succeeded)],
+            expected: 9,
+            fishing_tasks: (1..=9).collect(),
+            fishing_complete: true,
+            stopped: true,
+            ..Default::default()
+        };
+        evidence.tasks.extend((2..=9).map(|id| (id, TaskStatus::Pending)));
+        let record = Run::new("six", Trigger::Manual).finish(Ok(&evidence));
+        let row = |id: &str, status: &str, casts: u64, catches: u64| {
+            json!({
+                "session_id":id, "mode":"six_ponds", "status":status,
+                "casts":casts, "catches":catches,
+                "meta":{"maa_run_id":record.run.id(), "maa_task_id":1}
+            })
+        };
+        std::fs::write(
+            ledger.join("default.json"),
+            json!({"schema_version":1, "days":{
+                "2026-12-29":{"sessions":[row("first", "completed", 517, 498)]},
+                "2026-12-30":{"sessions":[row("second", "stopped", 2569, 2473)]}
+            }}).to_string(),
+        )
+        .unwrap();
+        let mut summary = Summary::final_run(&record, Some(&evidence.submitted));
+        summary.final_fishing_evidence(&record, &evidence);
+        let stats = summary.fishing_stats(root.path(), &json!({})).await.unwrap();
+        assert_eq!(stats.sessions(), 2);
+        assert_eq!(stats.counts(), (3086, 2971));
+        let (title, body, markdown) = summary.report.as_ref().unwrap().render_delivery(
+            &chrono::Utc, Some("zh-CN"), true, true, Some(&stats), true,
+        );
+        assert!(title.contains("已停止"), "{title}");
+        assert!(body.contains("渔获 2971 / 抛竿 3086"), "{body}");
+        let qq = markdown.unwrap();
+        assert!(qq.contains("**渔获 2971** / 抛竿 3086"), "{qq}");
+    }
+
+    #[tokio::test]
+    async fn continuation_reports_keep_previous_catches_only_for_proven_pre_post_cancellation() {
+        use crate::history::RunEvidence;
+        use maapetit_maa::SubmissionError::{CancelledBeforePost, Failed};
+
+        let root = tempfile::tempdir().unwrap();
+        let ledger = root.path().join("config/fishing_stats");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::File::create(ledger.join("store.lock")).unwrap();
+        for (error, stop, outcome, keep) in [
+            (CancelledBeforePost, true, Outcome::Stopped, true),
+            (Failed("native post failed".into()), false, Outcome::Failed, false),
+            (Failed("native post failed".into()), true, Outcome::Stopped, false),
+            (Failed("MXU_PRE_ACTION_CANCELLED".into()), true, Outcome::Stopped, false),
+        ] {
+            let mut evidence = RunEvidence {
+                tasks: vec![(7, TaskStatus::Succeeded)],
+                expected: 1,
+                fishing_tasks: vec![7],
+                fishing_complete: true,
+                ..Default::default()
+            };
+            evidence.record_submission_error(2, &error, stop);
+            let record = Run::new("six", Trigger::Manual).finish(Ok(&evidence));
+            assert_eq!(record.outcome, outcome);
+            assert_eq!(record.expected, 3);
+            std::fs::write(
+                ledger.join("default.json"),
+                json!({"schema_version":1, "days":{"today":{"sessions":[{
+                    "session_id":"six", "mode":"six_ponds", "status":"completed",
+                    "casts":14, "catches":12, "meta":{"maa_run_id":record.run.id(), "maa_task_id":7}
+                }]}}}).to_string(),
+            )
+            .unwrap();
+            let mut summary = Summary::final_run(&record, None);
+            summary.final_fishing_evidence(&record, &evidence);
+            let stats = summary.fishing_stats(root.path(), &json!({})).await;
+            assert_eq!(stats.as_ref().map(|s| s.counts()), keep.then_some((14, 12)));
+            let (_, body, markdown) = summary.report.as_ref().unwrap().render_delivery(
+                &chrono::Utc, Some("zh-CN"), true, true, stats.as_ref(), true,
+            );
+            assert_eq!(body.contains("渔获 12 / 抛竿 14"), keep);
+            assert_eq!(markdown.unwrap().contains("**渔获 12** / 抛竿 14"), keep);
+        }
+    }
+
+    #[test]
+    fn stopped_report_only_exempts_proven_unstarted_jobs() {
+        use crate::history::RunEvidence;
+        let mut evidence = RunEvidence {
+            tasks: vec![(1, TaskStatus::Succeeded), (2, TaskStatus::Pending)],
+            expected: 2,
+            fishing_tasks: vec![1, 2],
+            fishing_complete: true,
+            stopped: true,
+            ..Default::default()
+        };
+        let selected = |jobs: &RunEvidence| {
+            let record = Run::new("six", Trigger::Manual).finish(Ok(jobs));
+            let mut summary = Summary::final_run(&record, Some(&jobs.submitted));
+            summary.final_fishing_evidence(&record, jobs);
+            summary.fishing.map(|scope| scope.tasks)
+        };
+        // Continuations cancelled before submission cannot have a journal.
+        evidence.skip_continuations(3);
+        assert_eq!(selected(&evidence), Some(vec![1]));
+        evidence.tasks[0].1 = TaskStatus::Pending;
+        assert_eq!(selected(&evidence), None);
+        evidence.tasks[0].1 = TaskStatus::Succeeded;
+        evidence.tasks[1].1 = TaskStatus::Failed;
+        assert_eq!(selected(&evidence), Some(vec![1, 2]));
+        evidence.tasks[1].1 = TaskStatus::Running;
+        assert_eq!(selected(&evidence), None);
+        evidence.tasks[1].1 = TaskStatus::Pending;
+        evidence.fishing_complete = false;
+        assert_eq!(selected(&evidence), None);
+        evidence.fishing_complete = true;
+        evidence.expected += 1; // a failed native submission, not a skipped continuation
+        assert_eq!(selected(&evidence), None);
+        evidence.expected -= 1;
+        evidence.fishing_tasks.push(77);
+        assert_eq!(selected(&evidence), None);
+        evidence.fishing_tasks.pop();
+        evidence.tasks[1].0 = 1;
+        assert_eq!(selected(&evidence), None);
+    }
+
+    #[tokio::test]
+    async fn final_reports_count_owned_six_pond_sessions_and_require_complete_records() {
+        use crate::history::RunEvidence;
+
+        let root = tempfile::tempdir().unwrap();
+        let ledger = root.path().join("config/fishing_stats");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::File::create(ledger.join("store.lock")).unwrap();
+        for (status, mixed, outcome) in [
+            ("completed", false, Outcome::Completed),
+            ("completed", true, Outcome::Completed),
+            ("stopped", true, Outcome::Stopped),
+            ("interrupted", true, Outcome::Failed),
+        ] {
+            let run = Run::new("six", Trigger::Manual);
+            let mut evidence = RunEvidence {
+                tasks: vec![(7, TaskStatus::Succeeded), (8, TaskStatus::Succeeded)],
+                fishing_tasks: vec![7],
+                fishing_complete: true,
+                stopped: outcome == Outcome::Stopped,
+                failed: outcome == Outcome::Failed,
+                ..Default::default()
+            };
+            // Job 8 tested the route only. It has no ledger row.
+            if mixed {
+                evidence.tasks.push((9, TaskStatus::Succeeded));
+                evidence.fishing_tasks.push(9);
+            }
+            evidence.expected = evidence.tasks.len();
+            let record = run.finish(Ok(&evidence));
+            assert_eq!(record.outcome, outcome);
+            let row = |id: &str, task: i64, mode: &str, owner: &str, status: &str, caught: u64| {
+                json!({
+                    "session_id":id, "mode":mode, "status":status,
+                    "casts":caught + 1, "catches":caught,
+                    "meta":{"maa_run_id":owner, "maa_task_id":task}
+                })
+            };
+            let rows = [
+                row("six", 7, "six_ponds", record.run.id(), status, 24),
+                row("pond", 9, "inland_lake", record.run.id(), "completed", 8),
+                row("old", 7, "six_ponds", "prior-run", "completed", 99),
+            ];
+            std::fs::write(
+                ledger.join("default.json"),
+                json!({"schema_version":1, "days":{"today":{"sessions":rows}}}).to_string(),
+            )
+            .unwrap();
+            let mut summary = Summary::final_run(&record, Some(&evidence.submitted));
+            summary.final_fishing_evidence(&record, &evidence);
+            let stats = summary.fishing_stats(root.path(), &json!({})).await.unwrap();
+            let expected = if mixed { (34, 32) } else { (25, 24) };
+            assert_eq!(stats.counts(), expected);
+            assert_eq!(stats.sessions(), evidence.fishing_tasks.len());
+            let (_, body) = summary.report.as_ref().unwrap().render(
+                &chrono::Utc, Some("zh-CN"), true, true, Some(&stats),
+            );
+            assert!(body.contains(&format!("渔获 {} / 抛竿 {}", expected.1, expected.0)), "{body}");
+            assert!(summary
+                .fishing_stats(root.path(), &json!({"includeFishingStats":false}))
+                .await
+                .is_none());
+
+            // A real fishing task with no record must not yield a partial total.
+            evidence.fishing_tasks.push(8);
+            summary.final_fishing_evidence(&record, &evidence);
+            assert!(summary.fishing_stats(root.path(), &json!({})).await.is_none());
+        }
     }
 
     #[tokio::test]
@@ -1179,6 +1447,7 @@ mod tests {
                 "BazaarFishing",
                 FishingScene::Bazaar,
             ),
+            ("six_fishing", "SixFishing", FishingScene::SixPond),
         ] {
             let toggle = format!("{prefix}_IntervalNotify");
             let input = format!("{prefix}_IntervalMinutes");

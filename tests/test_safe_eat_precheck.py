@@ -8,20 +8,21 @@ from unittest.mock import patch
 
 import numpy as np
 
-from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
-from maapetit.agent.action import coastal_fishing as cf_mod
-from maapetit.agent.coastal_ai import PierAbsent
-from maapetit.agent.daily import exploration as exp_mod
 from maapetit.agent import ui_overlays as overlays
 from maapetit.agent import fishing_shared as fs_mod
 from maapetit.agent import fishing_vision as fv_mod
-from maapetit.agent.stamina import engine as food_mod
-from maapetit.agent.stamina.recovery import RecoveryGuard
-from maapetit.agent.stamina.engine import perform_safe_eat
-from maapetit.agent.stamina.vision import FoodStatus, VK_Z
+from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+from maapetit.agent.action import coastal_fishing as cf_mod
+from maapetit.agent.action.assist.hands import Hands
+from maapetit.agent.action.assist.kinds.eating import Eating
+from maapetit.agent.coastal_ai import PierAbsent
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation import controller as nav_ctrl
+from maapetit.agent.stamina import engine as food_mod
+from maapetit.agent.stamina.engine import perform_safe_eat
+from maapetit.agent.stamina.recovery import RecoveryGuard
+from maapetit.agent.stamina.vision import FoodStatus, VK_Z
 from tests._fishing_fakes import FakeFishingVision, FakeFoodVision, FakeForegroundInput, FakeRuntime
 
 
@@ -81,6 +82,123 @@ class TestFishingPreEatRecovery(unittest.TestCase):
         self.enterContext(patch.object(overlays, "blocking_popup_cue",
                                        side_effect=lambda f: "好友完成星标" if f == "popup" else None))
         self.dismiss = self.enterContext(patch.object(overlays, "dismiss_blocking_popup", return_value=(True, "full")))
+
+    def test_optional_precheck_is_bounded_without_pressing_food(self):
+        from maapetit.agent.stamina.models import ToolIdlePolicy
+        from maapetit.agent.stamina.recovery import recover_stamina
+
+        self.rt._frames = ["hidden"]
+        ok, eaten, _, _ = recover_stamina(
+            self.rt, self.food, "hidden", ToolIdlePolicy(), self.metrics,
+            lambda frame: True, optional=True,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(eaten, 0)
+        self.assertEqual(self.rt.keys, [])
+        self.assertLessEqual(self.rt.now, 1.01)
+        self.assertEqual(self.metrics.counts["precheck_retry_count"], 0)
+        self.assertEqual(self.records, [])
+
+    def test_straight_crossing_holds_through_animation_and_arrival(self):
+        from maapetit.agent.stamina.models import ToolIdlePolicy
+        from maapetit.agent.stamina.recovery import recover_stamina
+
+        self.food.mapping["low"] = (True, False, True)
+        # The normal eating animation hides the HUD beyond the earliest
+        # arrival time. The pond edge stops the character without a key-up.
+        self.rt.capture = lambda: "low" if not self.rt.keys else ("hidden" if self.rt.now < 2.5 else "full")
+        policy = ToolIdlePolicy(
+            is_idle=lambda frame: frame != "hidden",
+            continue_moving=lambda frame: True,
+            release_controls=lambda: self.fail("released during a straight crossing"),
+        )
+        pressed_at = []
+        original = self.rt.press_key
+
+        def press(*args, **kwargs):
+            pressed_at.append(self.rt.now)
+            return original(*args, **kwargs)
+
+        self.rt.press_key = press
+        with patch.object(food_mod, "is_food_bag", return_value=False):
+            ok, eaten, _, _ = recover_stamina(
+                self.rt, self.food, "low", policy, self.metrics, lambda frame: frame != "full", optional=True,
+            )
+        self.assertTrue(ok)
+        self.assertGreaterEqual(self.rt.now, 2.5)
+        self.assertEqual(pressed_at, [0.045])
+        self.assertEqual(eaten, 1)
+        self.assertEqual(self.rt.keys, [VK_Z])
+
+    def test_crossing_uses_only_the_first_food_press_in_motion(self):
+        from maapetit.agent.stamina.models import ToolIdlePolicy
+        from maapetit.agent.stamina.recovery import recover_stamina
+
+        self.food.mapping["blocked"] = (True, False, True)
+        self.food.mapping["low"] = (True, False, True)
+        released_at = []
+        poll_after_release = []
+        self.rt.passive_frame_poll = lambda frame: poll_after_release.append(bool(released_at))
+        policy = ToolIdlePolicy(
+            continue_moving=lambda frame: True,
+            release_controls=lambda: released_at.append(len(self.rt.keys)),
+        )
+
+        def capture():
+            if len(self.rt.keys) > 1:
+                return "full"
+            return "blocked" if self.rt.keys and self.rt.now < 1.8 else "low"
+
+        self.rt.capture = capture
+        ok, eaten, _, _ = recover_stamina(
+            self.rt, self.food, "low", policy, self.metrics, lambda frame: frame != "full", optional=True,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(eaten, 1)
+        self.assertEqual(self.rt.keys, [VK_Z, VK_Z])
+        self.assertEqual(released_at, [1])
+        self.assertTrue(poll_after_release)
+        self.assertTrue(all(poll_after_release))
+        self.assertEqual(self.metrics.counts["press_rejections"], 1)
+
+    def test_crossing_releases_before_popup_or_lost_heading(self):
+        from maapetit.agent.stamina.models import ToolIdlePolicy
+
+        for frame in ("hidden", "popup", "map", "drift"):
+            with self.subTest(frame=frame):
+                releases = []
+                policy = ToolIdlePolicy(
+                    continue_moving=lambda f: f != "drift",
+                    release_controls=lambda: releases.append(True),
+                )
+                guard = RecoveryGuard(self.rt, self.food, policy)
+                guard.check_movement("zero")
+                self.assertFalse(releases)
+                guard.check_movement(frame)
+                guard.check_movement("hidden")
+                self.assertEqual(releases, [True])
+
+    def test_optional_meal_rejection_uses_normal_retry_window(self):
+        from maapetit.agent.stamina.models import ToolIdlePolicy
+        from maapetit.agent.stamina.recovery import recover_stamina
+
+        self.food.mapping["blocked"] = (True, False, True)
+        self.food.mapping["low"] = (True, False, True)
+
+        def capture():
+            if len(self.rt.keys) > 1:
+                return "full"
+            return "blocked" if self.rt.keys and self.rt.now < 1.8 else "low"
+
+        self.rt.capture = capture
+        ok, eaten, _, _ = recover_stamina(
+            self.rt, self.food, "low", ToolIdlePolicy(), self.metrics,
+            lambda frame: frame != "full", optional=True,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(eaten, 1)
+        self.assertEqual(self.rt.keys, [VK_Z, VK_Z])
+        self.assertEqual(self.metrics.counts["press_rejections"], 1)
 
     def eat(self, *, toast=False):
         return fs_mod._perform_fishing_eat(
@@ -988,103 +1106,8 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         self.assertEqual(mock_metrics.call_args.kwargs["eat_failure_reason"], "eat_food_empty")
 
 
-class TestExplorationAutoEatGuard(unittest.TestCase):
-    """4. exploration 常驻自动吃食物：tab_visible=False 跳过且不拉长到 8s 冷却；咬钩瞬间不吞 Z 丢鱼。"""
-
-    def _run_assist_case(self, *, tab_fn, bite_at_t=None, stop_at: float = 3.2, food_fn=None, rejected_fn=None):
-        clock = [0.0]
-
-        class _FakeClock:
-            @staticmethod
-            def monotonic() -> float: return clock[0]
-            perf_counter = monotonic  # the rhythm session clock
-            @staticmethod
-            def sleep(s: float) -> None: clock[0] += max(0.0, float(s))
-
-        keys_z: list[float] = []
-        reels: list[float] = []
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-
-        exp = object.__new__(exp_mod.Exploration)
-        exp.allow_background = False
-        exp.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False), get_node_data=lambda _n: {})
-        exp.controller = SimpleNamespace(
-            post_click_key=lambda vk: (keys_z.append(round(clock[0], 2)) if vk == VK_Z else None)
-            or SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True)),
-        )
-        exp.display_profile = DisplayProfile.WINDOWED
-        exp.game_keys = SimpleNamespace(get=lambda name: Binding("key", {"food": VK_Z, "skip": ord("F")}.get(name, 32)))
-        exp._input = SimpleNamespace(
-            foreground=lambda: True, capturable=lambda: True, capture_requires_foreground=True,
-            window_alive=lambda: True, minimized=lambda: False, allow_background_input=lambda: False, release=lambda: None, check=lambda: None,
-        )
-        exp._detector = SimpleNamespace(ready=False, detect=lambda _f: None)
-        exp._pickup = SimpleNamespace(ready=False)
-        exp._fishing_vision = exp._food_vision = exp._tongs_vision = None
-        exp._bug_vision = exp._rhythm_vision = exp._cooking_vision = None
-        exp._collection_vision = exp._tool_tab_tpl = exp._last_frame_size_error = None
-        exp.frame_viewport = exp._viewport_generation = None
-        exp.log = lambda *_a, **_kw: None
-        exp._foreground_input = lambda: exp._input
-        enabled = {"MaaPetit_Assist_AutoEat"} | ({"MaaPetit_Assist_Fishing"} if bite_at_t is not None else set())
-        exp._feature_enabled = lambda node, default=True: node in enabled
-        exp._is_tab_hud_visible = lambda _f: tab_fn(clock[0])
-        exp._load_tool_tab_template = lambda: None
-        exp._run_auto_reel = lambda _ad, _fv: (reels.append(round(clock[0], 2)) or SimpleNamespace(outcome="caught", red_events=0, used_background=False, dialogue_frame=None, catch_toast_frames=()))
-        exp._capture_assist = lambda: (setattr(exp.context.tasker, "stopping", True) if clock[0] >= stop_at else None) or frame
-
-        def _inspect_food(_f):
-            if food_fn is not None:
-                return food_fn(clock[0], keys_z)
-            return FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
-
-        fake_food_cls = lambda **_kw: SimpleNamespace(
-            ready=True,
-            is_hud_visible=lambda f: _inspect_food(f).hud_visible,
-            inspect_resident=lambda frame, **kwargs: _inspect_food(frame),
-            eat_rejected=lambda frame: rejected_fn is not None and rejected_fn(clock[0]),
-        )
-        fake_fish_cls = lambda **_kw: SimpleNamespace(
-            bite_ready=True, tool_tab_ready=False, rod_action_ready=False,
-            is_tool_visible=lambda _f: bool(tab_fn(clock[0])),
-            detect_assist_bite=lambda _f, tab_visible=None: object() if (bite_at_t is not None and not reels and clock[0] >= bite_at_t) else None,
-        )
-        with (
-            patch.object(exp_mod, "wall_time", _FakeClock),
-            patch.object(exp_mod, "active_session", lambda: None),
-            patch("maapetit.agent.stamina.FoodVision", fake_food_cls),
-            patch.object(food_mod, "resolve_resident_prompt", return_value=False),
-            patch.object(fv_mod, "FishingVision", fake_fish_cls),
-            patch.object(overlays, "is_map_overlay_frame", return_value=False),
-            patch.object(overlays, "detect_incoming_call_popup", return_value=None),
-        ):
-            exp.run_assist()
-        return (keys_z, reels)
-
-    def test_skips_z_when_tab_hidden_without_8s_backoff_and_reels_immediately_on_bite(self) -> None:
-        # 0..2.5s tab_visible=False（用工具/开界面）-> 零按 Z；2.6s 恢复空闲 -> 立即按 Z（未落入 8.0s 冷却）！
-        keys_z, _ = self._run_assist_case(tab_fn=lambda t: t >= 2.6, stop_at=3.6)
-        self.assertGreaterEqual(len(keys_z), 1)
-        self.assertGreaterEqual(keys_z[0], 2.6)
-        self.assertLess(keys_z[0], 3.6)
-
-        # 鱼咬钩瞬间（即使 t=0.2s auto_eat 尚未到自身周期且 tab_visible=None）-> 直接提竿，不再调 _check_auto_eat 吞 Z 丢鱼。
-        keys_bite, reels = self._run_assist_case(tab_fn=lambda t: False if t < 0.15 else None, bite_at_t=0.2, stop_at=0.6)
-        self.assertEqual(keys_bite, [])
-        self.assertEqual(len(reels), 1)
-
-        # _is_auto_eat_hud_clear 拦截地图/来电/抛竿激活态。
-        exp = object.__new__(exp_mod.Exploration)
-        exp._detector = SimpleNamespace(ready=False)
-        exp._fishing_vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=True, is_tool_visible=lambda _f: True, is_fishing_rod_equipped=lambda _f: True, is_fishing_rod_active=lambda _f: True)
-        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
-        self.assertFalse(exp._is_auto_eat_hud_clear(blank, tab_visible=False))
-        self.assertFalse(exp._is_auto_eat_hud_clear(blank, tab_visible=True))
-        exp._fishing_vision = None
-        with patch.object(overlays, "is_map_overlay_frame", return_value=True):
-            self.assertFalse(exp._is_auto_eat_hud_clear(blank, tab_visible=True))
-        with patch.object(overlays, "is_map_overlay_frame", return_value=False), patch.object(overlays, "detect_incoming_call_popup", return_value=(1120, 134)):
-            self.assertFalse(exp._is_auto_eat_hud_clear(blank, tab_visible=True))
+class TestAssistTabBadge(unittest.TestCase):
+    """4. 常驻辅助看「Tab」角标判断玩家是不是闲着。什么时候按 Z 在 test_assist_stories.py。"""
 
     def test_tab_keycap_under_larger_equipped_tool_still_counts_as_idle(self) -> None:
         cv2 = fv_mod.cv2
@@ -1101,12 +1124,11 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
                 frame[y - 12:y, 1207:1258] = (178, 186, 192)
                 frame[y:y + h, 1217:1217 + w] = key
                 self.assertTrue(vision.is_tool_visible(frame))
-                with patch.object(overlays, "is_map_overlay_frame", return_value=True):
-                    exp = object.__new__(exp_mod.Exploration)
-                    exp._detector = SimpleNamespace(ready=False)
-                    exp._fishing_vision = vision
-                    self.assertTrue(exp._is_tab_hud_visible(frame))
-                    self.assertFalse(exp._is_auto_eat_hud_clear(frame, tab_visible=True))
+                hands = object.__new__(Hands)
+                hands.fishing_vision = vision
+                self.assertTrue(hands.tab_hud_visible(frame))
+                with patch("maapetit.agent.action.assist.kinds.eating.is_map_overlay_frame", return_value=True):
+                    self.assertFalse(Eating.in_the_world(SimpleNamespace(hands=hands), frame, tab_visible=True))
                 frame[y:y + h, 1217:1217 + w] = 0
                 self.assertFalse(vision.is_tool_visible(frame))
 
@@ -1126,168 +1148,12 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
         rx, ry, _rw, _rh = hud_roi(fv_mod.TOOL_TAB_ROI, scale)
         frame[ry:ry + tpl.shape[0], rx:rx + tpl.shape[1]] = tpl
 
-        exp = object.__new__(exp_mod.Exploration)
-        exp._fishing_vision = None
-        exp._tool_tab_tpl = vision._tool_tab
-        exp._scaled_tool_tab_tpl = {}
-        exp.frame_viewport = viewport
-        self.assertTrue(exp._is_tab_hud_visible(frame))
-        self.assertIn(round(scale, 3), exp._scaled_tool_tab_tpl)
-
-    def test_assist_only_closes_food_bag_after_own_z(self) -> None:
-        with (
-            patch.object(food_mod, "is_food_bag", return_value=True),
-            patch.object(exp_mod.Exploration, "_press_escape", return_value=True) as esc,
-        ):
-            def food(t, keys):
-                hidden = not keys and t < 0.8 or bool(keys) and t < keys[0] + 1.0
-                return FoodStatus(not hidden, not hidden, not hidden)
-
-            keys, _ = self._run_assist_case(tab_fn=lambda t: True, stop_at=4.4, food_fn=food)
-            self.assertEqual(esc.call_count, 1)
-            self.assertGreaterEqual(len(keys), 2)
-            self.assertGreaterEqual(keys[1] - keys[0], 1.0)
-
-    def test_assist_pauses_after_three_bags_until_sustained_recovery(self) -> None:
-        def food(t, keys):
-            hidden = bool(keys) and t < keys[-1] + 1.0
-            return FoodStatus(not hidden, not hidden and not (19.0 <= t < 24.0), not hidden)
-
-        with (
-            patch.object(food_mod, "is_food_bag", return_value=True),
-            patch.object(exp_mod.Exploration, "_press_escape", return_value=True) as esc,
-        ):
-            keys, _ = self._run_assist_case(tab_fn=lambda _: True, stop_at=26.0, food_fn=food)
-        self.assertEqual(len(keys), 4, keys)
-        self.assertEqual(esc.call_count, 4)
-        self.assertGreaterEqual(keys[2] - keys[1], 4.2)
-        self.assertLess(keys[2], 19.0)
-        self.assertGreaterEqual(keys[3], 24.0)
-
-    def test_unrelated_hud_block_after_z_does_not_confirm_eating(self) -> None:
-        keys_z, _ = self._run_assist_case(
-            tab_fn=lambda t: t < 0.9 or t >= 2.1,
-            stop_at=3.8,
-        )
-        self.assertGreaterEqual(len(keys_z), 2, keys_z)
-        self.assertGreaterEqual(keys_z[1], 2.1)
-        self.assertLess(keys_z[1], 3.8)
-
-    def test_resident_eat_does_not_consume_lingering_toast_twice(self) -> None:
-        # #725: the food slot stays visible while Tab disappears during the animation.
-        # A hidden HUD cannot establish that the original toast has cleared.
-        for duration in (3.2, 7.0):
-            with self.subTest(duration=duration):
-                keys, _ = self._run_assist_case(
-                    tab_fn=lambda t: t < 0.8 or t >= 3.0,
-                    food_fn=lambda t, _: FoodStatus(
-                        True, False, True, low_stamina_toast=(t < 0.8 or 3.0 <= t < duration),
-                    ),
-                    stop_at=7.8,
-                )
-                self.assertEqual(keys, [0.6])
-
-    def test_resident_eat_toast_still_allows_one_explicit_rejection_retry(self) -> None:
-        keys, _ = self._run_assist_case(
-            tab_fn=lambda _: True,
-            food_fn=lambda *_: FoodStatus(True, False, True, low_stamina_toast=True),
-            rejected_fn=lambda t: t >= 0.7,
-            stop_at=5.5,
-        )
-        self.assertEqual(len(keys), 2, keys)
-        self.assertLess(keys[1] - keys[0], 0.4)
-
-    def test_resident_eat_toast_does_not_suppress_zero_hunger(self) -> None:
-        keys, _ = self._run_assist_case(
-            tab_fn=lambda _: True,
-            food_fn=lambda t, _: FoodStatus(True, t >= 2.0, True, low_stamina_toast=t < 2.0),
-            stop_at=3.0,
-        )
-        self.assertEqual(len(keys), 2, keys)
-        self.assertGreaterEqual(keys[1], 2.0)
-
-    def test_low_stamina_toast_fade_does_not_confirm_eating(self) -> None:
-        def food_fn(t, _pressed):
-            return FoodStatus(
-                hud_visible=True,
-                hunger_zero=False,
-                food_configured=True,
-                low_stamina_toast=t < 0.9 or t >= 1.7,
-            )
-
-        keys_z, _ = self._run_assist_case(tab_fn=lambda _t: True, stop_at=3.1, food_fn=food_fn)
-        self.assertGreaterEqual(len(keys_z), 2, keys_z)
-        self.assertGreaterEqual(keys_z[1], 1.7)
-        self.assertLess(keys_z[1] - keys_z[0], 3.0)
-
-    def test_new_rejection_after_eating_gets_one_early_retry(self) -> None:
-        # The generic rejection toast alone must never start an eating attempt.
-        for hungry_at_start, toast_at, expected in ((True, 0.7, 2), (False, 0.7, 0), (True, 0.0, 1)):
-            with self.subTest(hungry=hungry_at_start, toast=toast_at):
-                keys, _ = self._run_assist_case(
-                    tab_fn=lambda t: True, stop_at=1.7,
-                    food_fn=lambda t, pressed: FoodStatus(True, hungry_at_start and not pressed, True),
-                    rejected_fn=lambda t: t >= toast_at,
-                )
-                self.assertEqual(len(keys), expected, keys)
-                if expected == 2:
-                    self.assertLess(keys[1] - keys[0], 0.4)
-
-    def test_rejection_never_retries_into_a_hidden_tool_hud_or_empty_slot(self) -> None:
-        for blocked in ("hidden", "empty"):
-            with self.subTest(blocked=blocked):
-                keys, _ = self._run_assist_case(
-                    tab_fn=lambda t: t < 0.7 or blocked != "hidden", stop_at=1.1,
-                    food_fn=lambda t, pressed: FoodStatus(True, True, not pressed or blocked != "empty"),
-                    rejected_fn=lambda t: t >= 0.7,
-                )
-                self.assertEqual(keys, [0.6])
-
-    def test_rejected_z_retries_shortly_without_long_cooldown_and_confirmed_eat_keeps_4_2s_guard(self) -> None:
-        # 模拟前 2 次按 Z 被游戏以「当前状态无法打开界面」拒键（HUD 与饥饿 0 纹丝不动），
-        # 第 3 次按 Z 真正进入进食动画（HUD 隐藏 2.0s，随后饥饿值恢复）。
-        eat_started_at = [None]
-
-        def _food_fn(t: float, pressed: list[float]) -> FoodStatus:
-            if len(pressed) >= 3 and eat_started_at[0] is None:
-                eat_started_at[0] = pressed[2]
-            if eat_started_at[0] is not None:
-                elapsed = t - eat_started_at[0]
-                if elapsed < 2.0:
-                    return FoodStatus(hud_visible=False, hunger_zero=False, food_configured=True)
-                return FoodStatus(hud_visible=True, hunger_zero=False, food_configured=True)
-            return FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
-
-        keys_z, _ = self._run_assist_case(tab_fn=lambda _t: True, stop_at=7.0, food_fn=_food_fn)
-        self.assertEqual(len(keys_z), 3, f"expected 2 rejected retries + 1 confirmed eat, got {keys_z}")
-        # 前两次拒键重试均应在 ~1.2s 内补按，不会落入 4.2s 或 8.0s 长冷却。
-        self.assertLess(keys_z[1] - keys_z[0], 2.0)
-        self.assertLess(keys_z[2] - keys_z[1], 2.0)
-
-    def test_confirmed_eat_retains_full_4_2s_cooldown_even_if_still_hungry(self) -> None:
-        # 第 1 次按 Z 真正进入进食动画（HUD 隐藏 2.0s），吃完后饥饿值仍为 0 ->
-        # 必须等待完整 4.2s 防过饱冷却，再按第 2 次 Z（且不会退避到 8.0s）。
-        def _food_fn(t: float, pressed: list[float]) -> FoodStatus:
-            if pressed and (t - pressed[-1]) < 2.0:
-                return FoodStatus(hud_visible=False, hunger_zero=False, food_configured=True)
-            return FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
-
-        keys_z, _ = self._run_assist_case(tab_fn=lambda _t: True, stop_at=9.5, food_fn=_food_fn)
-        self.assertGreaterEqual(len(keys_z), 2, f"expected >=2 confirmed eats, got {keys_z}")
-        self.assertGreaterEqual(keys_z[1] - keys_z[0], 4.2)
-        self.assertLess(keys_z[1] - keys_z[0], 5.5)
-
-    def test_persistent_rejected_z_backs_off_to_4_2s_then_8s(self) -> None:
-        # 持续被拒键（HUD 与饥饿 0 始终不变）：前 3 次短重试后逐步退避至 4.2s、8.0s，避免无限刷 Z。
-        keys_z, _ = self._run_assist_case(tab_fn=lambda _t: True, stop_at=22.0)
-        self.assertGreaterEqual(len(keys_z), 6, f"expected backoff sequence, got {keys_z}")
-        gaps = [round(keys_z[i] - keys_z[i - 1], 2) for i in range(1, len(keys_z))]
-        self.assertLess(gaps[0], 2.0)
-        self.assertLess(gaps[1], 2.0)
-        self.assertLess(gaps[2], 2.0)
-        self.assertGreaterEqual(gaps[3], 4.2)
-        self.assertGreaterEqual(gaps[4], 8.0)
-
+        hands = object.__new__(Hands)
+        hands.fishing_vision = None
+        hands._tab = {1.0: vision._tool_tab}
+        hands.frame_viewport = viewport
+        self.assertTrue(hands.tab_hud_visible(frame))
+        self.assertIn(round(scale, 3), hands._tab)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-import { toServerDate, type GameServer } from '@/types/config';
+import { PETIT_DAILY_RESET_HOUR, toServerDate, type GameServer } from '@/catalog/gameClock';
 import { uiLanguage } from '@/i18n';
 import { runSession } from './harvestSnapshot';
 import {
@@ -24,18 +24,14 @@ import {
   type FishingProfitSettings,
   type StarWeights,
 } from '@/utils/fishingProfit';
-import { creatureById, findFishCreatureId } from '@/utils/handbookCreatures';
+import { creatureById, findFishCreatureId } from '@/catalog/handbookCreatures';
 
 export type FishingTimeScope = 'session' | 'today' | 'week' | 'month' | 'history';
 export type FishingChartMetric = 'catches' | 'rare' | 'duration' | 'rate';
 export type FishingChartStyle = 'bar' | 'line';
 export type FishingDonutMode = 'quality' | 'star';
 
-export const GAME_DAY_HOUR_ORDER = [
-  '06', '07', '08', '09', '10', '11', '12', '13',
-  '14', '15', '16', '17', '18', '19', '20', '21',
-  '22', '23', '00', '01', '02', '03', '04', '05',
-] as const;
+export const GAME_DAY_HOUR_ORDER = Array.from({ length: 24 }, (_, i) => String((PETIT_DAILY_RESET_HOUR + i) % 24).padStart(2, '0'));
 
 export interface FishRankingItem {
   name: string;
@@ -1005,6 +1001,7 @@ export const MODE_TONE_COLORS: Record<FishingMode, string> = {
   coastal: '#38bdf8',
   bazaar_bridge: '#a855f7',
   inland_lake: '#14b8a6',
+  six_ponds: '#6366f1',
   assist: '#10b981',
   spot: '#6366f1',
 };

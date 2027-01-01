@@ -1,7 +1,7 @@
 """Shared zero-OCR pre-screen & claiming helpers for 足迹手册 and 万象收藏.
 
 Kept in a registration-free module so both standalone daily claim tasks
-(`agent/action/claim_tasks.py`) and resident assist (`agent/daily/exploration.py`)
+(`agent/action/claim_tasks.py`) and resident assist (`agent/action/assist/kinds/claims.py`)
 share the exact same calibrated ROIs, cached templates, and safe claiming loops
 without re-running `@agent_action`.
 """
@@ -37,8 +37,12 @@ from maapetit.agent.game_view import (
     hud_x as _hud_x,
     panel_roi as _panel_roi,
     panel_x as _panel_x,
+    scales_of,
 )
 from maapetit.agent.img_types import Frame
+from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
+from maapetit.agent.shared.reward_page import shows_reward
+from maapetit.agent.shared.world_hud import shows_world
 
 # Calibrated 1280x720 ROIs for 足迹手册 (Loomix Footprints).
 FOOTPRINTS_HEADER_ROI = (30, 15, 260, 75)
@@ -53,7 +57,6 @@ FOOTPRINTS_HUD_BADGE_ROI = (880, 0, 400, 44)
 FOOTPRINTS_HUD_BADGE_THRESHOLD = 0.68
 FOOTPRINTS_HUD_ENTRY_KEYWORDS = ("络米足迹", "足迹", "足跡", "Footprints", "Loomi")
 FOOTPRINTS_HUD_FORBID_KEYWORDS = ("街市导览", "导览", "活动中心", "活动", "星海唤舟", "星湾", "星球建设", "背包")
-FOOTPRINTS_HUD_MAIN_KEYWORDS = ("星湾", "络米足迹", "背包", "街市导览", "Footprints", "Backpack")
 FOOTPRINTS_HUD_CLOSE_X_ROI = (1150, 0, 130, 100)
 FOOTPRINTS_HUD_CLOSE_X_FALLBACK = (1222, 40)
 FOOTPRINTS_SIDEBAR_ROI = (40, 68, 105, 632)
@@ -115,15 +118,6 @@ ENCYCLOPEDIA_SETTLE_SKIP_KEYWORDS = ("跳过", "Skip", "スキップ")
 ENCYCLOPEDIA_SETTLE_SKIP_PT = (1195, 34)
 ENCYCLOPEDIA_SETTLE_CARD_ROI = (500, 350, 380, 260)
 ENCYCLOPEDIA_SETTLE_CARD_KEYWORDS = ("总计收藏值", "下一个")
-
-# Shared reward overlay detection.
-REWARD_POPUP_PROMPT_KEYWORDS = (
-    "点击屏幕继续", "点击空白处继续", "点击任意位置继续", "点击继续",
-    "画面をタップして続行", "画面をクリックして続行", "空白部分をクリック",
-)
-REWARD_POPUP_TITLE_KEYWORDS = ("获得物品", "恭喜获得", "獲得アイテム", "アイテム獲得")
-REWARD_POPUP_PROMPT_ROI = (420, 560, 440, 150)
-REWARD_POPUP_TITLE_ROI = (480, 110, 320, 95)
 
 # Union ROI covering all Footprints and Omnidex orange gift badges in one pass.
 BADGE_SCAN_ROI = (10, 0, 1250, 706)
@@ -640,6 +634,7 @@ class OCRHitLike(Protocol):
 
 
 class ClaimOCRRuntime(Protocol):
+    def ocr(self, *, roi: tuple[int, int, int, int] = ..., frame: Frame | None = ...) -> Sequence[OCRHitLike]: ...
     def find_text(
         self,
         patterns: str | Sequence[str],
@@ -978,14 +973,8 @@ class CollectionAssistVision:
 
 
 def has_reward_popup(runtime: ClaimOCRRuntime, frame: Frame | None, *, include_title: bool = True) -> bool:
-    """Detect modal reward overlays strictly in centered prompt/title zones."""
-    if frame is None:
-        return False
-    if runtime.find_text(REWARD_POPUP_PROMPT_KEYWORDS, roi=REWARD_POPUP_PROMPT_ROI, frame=frame) is not None:
-        return True
-    if include_title and runtime.find_text(REWARD_POPUP_TITLE_KEYWORDS, roi=REWARD_POPUP_TITLE_ROI, frame=frame) is not None:
-        return True
-    return False
+    """Whether the page 获得物品 lies over what is claimed here."""
+    return shows_reward(frame, scales_of(runtime), RuntimeOps(runtime).read, title=include_title)
 
 
 def _dismiss_reward_popup(
@@ -1044,23 +1033,6 @@ def _dismiss_encyclopedia_reward(driver: _ClaimDriver) -> bool:
             continue
         break
     return dismissed
-
-
-def dismiss_encyclopedia_reward(
-    runtime: Any,
-    *,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
-) -> bool:
-    """Dismiss the 获得物品 / 点击屏幕继续 overlay inside 万象收藏."""
-    driver = _ClaimDriver.from_runtime(
-        runtime,
-        capture_fn=capture_fn,
-        click_fn=click_fn,
-        is_stopped=is_stopped,
-    )
-    return _dismiss_encyclopedia_reward(driver)
 
 
 def _wait_daily_orbit_badge(
@@ -2815,8 +2787,7 @@ def _close_footprints_to_main_hud(runtime: _HudClaimRuntime) -> bool:
         header = runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame)
         if header is None:
             header_streak = 0
-            hud_roi = _anchor_roi(FOOTPRINTS_HUD_ENTRY_ROI, _hud_horizontal_scale(runtime))
-            if runtime.find_text(FOOTPRINTS_HUD_MAIN_KEYWORDS, roi=hud_roi, frame=frame) is not None:
+            if shows_world(frame, scales_of(runtime), RuntimeOps(runtime).read):
                 return True
         elif not esc_sent:
             esc_sent = True

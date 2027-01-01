@@ -836,6 +836,7 @@ def settle_catch_outcome(
     new_catch_log_suffix: str = "",
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
+    mask_phone_uid: bool = False,
     incomplete_reel_log_fmt: str | None = None,
 ) -> SettleCatchOutcome:
     """Settle a completed reel (`new_catch` / `caught` / incomplete) without mutating harvest counters."""
@@ -854,6 +855,7 @@ def settle_catch_outcome(
             detect_radiant=detect_radiant,
             screenshot_dir=screenshot_dir,
             mask_screenshot_uid=mask_screenshot_uid,
+            mask_phone_uid=mask_phone_uid,
         )
         caught_name, caught_radiant = catch_info.name, catch_info.is_radiant
         # Radiant individuals of already-collected species also use the cream catch dialogue;
@@ -890,6 +892,7 @@ def settle_catch_outcome(
                 live_fallback=not bool(toast_frames),
                 screenshot_dir=screenshot_dir,
                 mask_screenshot_uid=mask_screenshot_uid,
+                mask_phone_uid=mask_phone_uid,
             )
             caught_name = catch_info.name if record_harvest else None
             caught_radiant = catch_info.is_radiant
@@ -941,6 +944,7 @@ def finish_cast_and_reel(
     duration_expired_fn: Callable[[], bool] = _never_expired,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
+    mask_phone_uid: bool = False,
     network_guard: NetworkReconnectGuard | None = None,
     check_escape: Callable[[Frame, float, float], bool] = _never_escaped,
     reset_escape: Callable[[], None] = _noop,
@@ -1104,5 +1108,6 @@ def finish_cast_and_reel(
             toast_frames=toast_catch_frames,
             screenshot_dir=screenshot_dir,
             mask_screenshot_uid=mask_screenshot_uid,
+            mask_phone_uid=mask_phone_uid,
             incomplete_reel_log_fmt=policy.incomplete_reel_log_fmt,
         )

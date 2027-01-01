@@ -4,7 +4,6 @@ import { sessionStrategies } from '@/utils/fishingStrategy';
 import { FishingLayout } from './fishing/FishingLayout';
 import { useStatsTab } from '@/hooks/useStatsTab';
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -16,7 +15,7 @@ import {
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import i18n, { uiLanguage } from '@/i18n';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import { SelectDropdown } from './ui/SelectDropdown';
 import {
   ArrowDownRight,
@@ -36,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import { petitServerDayKey } from '@/stores/accountStateStore';
+import { CreatureDialog } from '@/components/shell/dialogs';
 import {
   countFishMapByRarity,
   FISH_RARITY_META,
@@ -61,6 +61,7 @@ import {
   type FishingProfitSettings,
 } from '@/utils/fishingProfit';
 import {
+  FISHING_MODES,
   calcCatchesPerHour,
   formatDuration,
   type FishingDayDoc,
@@ -103,7 +104,7 @@ import {
   type FishLocationFilter,
 } from '@/utils/fishingSpeciesHabitat';
 import { formatAppVersionTag } from '@/utils/fishingComparison';
-import { ConfirmDialog } from './ConfirmDialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FishingProfitCard } from './FishingProfitCard';
 import { Segmented } from './ui/Segmented';
 import { DisclosureToggleButton } from './ui/Disclosure';
@@ -128,11 +129,6 @@ export {
 /** 鱼种标签单击后等待双击的窗口（毫秒），用于区分「单击看详情」与「双击筛选」。
  * Web 无法读取系统双击间隔，这是同一控件兼顾单击/双击的固定折中窗口。 */
 const SPECIES_DOUBLE_CLICK_WINDOW = 300;
-
-const CreatureWorkbenchModal = lazy(async () => {
-  const module = await import('./CreatureWorkbenchModal');
-  return { default: module.CreatureWorkbenchModal };
-});
 
 export function FishRarityBadge({
   rarity,
@@ -202,6 +198,17 @@ export const MODE_META: Record<
     },
     get desc() {
       return i18n.t('stats.fishing.modes.inland_lake.desc');
+    },
+  },
+  six_ponds: {
+    get label() {
+      return i18n.t('stats.fishing.modes.six_ponds.label');
+    },
+    get shortLabel() {
+      return i18n.t('stats.fishing.modes.six_ponds.shortLabel');
+    },
+    get desc() {
+      return i18n.t('stats.fishing.modes.six_ponds.desc');
     },
   },
   assist: {
@@ -1482,11 +1489,7 @@ export function FishingReportPanel({
                 {(
                   [
                     ['all', T('detail.allModes')],
-                    ['coastal', MODE_META.coastal.shortLabel],
-                    ['bazaar_bridge', MODE_META.bazaar_bridge.shortLabel],
-                    ['inland_lake', MODE_META.inland_lake.shortLabel],
-                    ['spot', MODE_META.spot.shortLabel],
-                    ['assist', MODE_META.assist.shortLabel],
+                    ...FISHING_MODES.map(mode => [mode, MODE_META[mode].shortLabel] as const),
                   ] as const
                 ).filter(([key]) => key !== 'spot' || hasSpotHistory).map(([key, label]) => (
                   <button
@@ -1818,7 +1821,7 @@ export function FishingReportPanel({
                               <span className="mp-pill mp-pill-neutral">{session.stop_reason}</span>
                             )}
                           </div>
-                          {(session.mode === 'inland_lake' || session.mode === 'coastal') && (
+                          {(session.mode === 'inland_lake' || session.mode === 'six_ponds' || session.mode === 'coastal') && (
                             <dl className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-bg-subtle px-3 py-2 text-xs">
                               {sessionStrategies(session.mode, session.meta).map(({ field, key, model }) => (
                                 <div key={field} className="flex flex-wrap items-baseline gap-x-1.5">
@@ -1970,7 +1973,7 @@ export function FishingReportPanel({
       {/* 鱼种标签单击预览：直接复用生物手册的鱼类详情弹窗 */}
       {previewCreatureId && (
         <Suspense fallback={null}>
-          <CreatureWorkbenchModal
+          <CreatureDialog
             key={previewCreatureId}
             open
             variant="modal"

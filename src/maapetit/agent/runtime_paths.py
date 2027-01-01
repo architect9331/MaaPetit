@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from maapetit.paths import app_root
+
 
 def data_directory(root: Path) -> Path:
     configured = os.environ.get("MAAPETIT_DATA_DIR")
@@ -14,3 +16,9 @@ def data_directory(root: Path) -> Path:
     if any(parent.suffix == ".app" for parent in root.parents):
         return Path.home()/"Library/Application Support/MXU"
     return root
+
+
+def cache_path(*parts: str) -> Path:
+    """Where the program keeps what it can make or download again. It can lie outside the program's folder, so it is looked
+    up when it is needed."""
+    return data_directory(app_root()).joinpath("cache", *parts)

@@ -187,6 +187,7 @@ class ForegroundSession:
         self._allow_background: bool = False
         self._input_ready_at: float | None = None
         self.evidence = FailureEvidence()
+        self.capture_size: tuple[int, int] | None = None  # The last screenshot, before `normalize`.
 
     @property
     def started(self) -> bool:
@@ -403,6 +404,7 @@ class ForegroundSession:
                 except Exception:
                     traceback.print_exc()
             raise TaskStopped(message) from error
+        self.capture_size = viewport.frame_size
         return (viewport, valid_frame)
 
     def validate_frame(self, frame: Frame | None) -> GameViewport:

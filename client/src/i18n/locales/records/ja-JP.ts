@@ -1,0 +1,15 @@
+export default {
+  names: {
+    backpack: 'バッグの記録',
+    cooking: '料理の記録',
+    ingredient_groups: '食材グループ',
+    marks: '収集済みの印',
+    neighbors: 'ご近所さんの記録',
+    wishlist: 'ウィッシュリスト',
+  },
+  reading: '{{record}}を読み込み中…',
+  unread: '{{record}}を今は読み込めません。このページを開き直してみてください。',
+  unsaved: '{{record}}を保存できませんでした。直前の変更は保存されていません。',
+  leftOut: '{{record}}に読み込めないものが {{count}} 件あり、表示していません。ファイルにはそのまま残っています。',
+  ingredientsDamaged: '保存済みの食材を読み込めません。コンロで在庫を最後までスキャンすると復旧できます。',
+};

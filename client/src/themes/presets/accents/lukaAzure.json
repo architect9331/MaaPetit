@@ -1,0 +1,26 @@
+{
+  "name": "lukaAzure",
+  "label": {
+    "zh-CN": "仙鹤凌云",
+    "zh-TW": "仙鶴凌雲",
+    "en-US": "Crane Azure",
+    "ja-JP": "鶴の蒼天",
+    "ko-KR": "학의 창공",
+    "vi-VN": "Sếu Trời Xanh"
+  },
+  "default": "#4573c5",
+  "hover": "#3b62a7",
+  "cta": "#395ea2",
+  "ctaHover": "#32538e",
+  "secondary": "#bdd5e4",
+  "light": "#e5ebf7",
+  "lightDark": "#0b1220",
+  "dark": {
+    "default": "#7d9dd6",
+    "hover": "#93aedd",
+    "cta": "#32538e",
+    "ctaHover": "#2b477a",
+    "secondary": "#c9dde9"
+  },
+  "texture": "luka"
+}

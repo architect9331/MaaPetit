@@ -1,9 +1,10 @@
 //! Statistics files share a UID layout, but retain independent locks and contents.
-use super::account_rules::{account_uid, multi_account_stats_enabled_in, valid_account_key};
+use super::account_rules::{
+    account_uid, multi_account_stats_enabled_in, uid_files, unread, valid_account_key,
+};
 use super::lock::lock_file;
 use maapetit_storage::{read_json, write_atomic};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,11 @@ impl Ledger {
             Self::Fishing => "钓鱼统计",
             Self::Harvest => "收获统计",
         }
+    }
+
+    /// Why the file of an account cannot be read. What is wrong with it does not say which file it is.
+    pub(super) fn unread(self, error: String) -> String {
+        unread(&format!("{}账本", self.name()), error)
     }
 
     fn scope(self) -> &'static str {
@@ -59,22 +65,7 @@ impl Ledger {
 
     pub(super) fn keys(self, root: &Path) -> Vec<String> {
         let dir = self.dir(root);
-        let mut keys = BTreeSet::new();
-        if let Ok(entries) = fs::read_dir(dir.join("CN")) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|v| v.to_str()) != Some("json") {
-                    continue;
-                }
-                if let Some(uid) = path.file_stem().and_then(|v| v.to_str()) {
-                    let key = format!("CN:{uid}");
-                    if valid_account_key(&key) {
-                        keys.insert(key);
-                    }
-                }
-            }
-        }
-        let mut keys: Vec<_> = keys.into_iter().collect();
+        let mut keys: Vec<_> = uid_files(&dir.join("CN")).into_iter().collect();
         if keys.is_empty() || dir.join("default.json").is_file() {
             keys.push("default".to_string());
         }
@@ -127,7 +118,7 @@ impl Ledger {
         let path = self.path(root, &key)?;
         fs::create_dir_all(self.dir(root)).map_err(|_| format!("无法创建{}目录。", self.name()))?;
         let _lock = self.lock(root)?;
-        let current = read_json(&path).map_err(|_| format!("无法读取{}账本。", self.name()))?;
+        let current = read_json(&path).map_err(|error| self.unread(error))?;
         if current
             .as_ref()
             .is_some_and(|doc| !self.supports(doc, &key))

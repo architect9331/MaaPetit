@@ -9,10 +9,11 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from maapetit.agent import fishing_shared as fs_mod
+from maapetit.agent.action.assist.kinds.dialogue import match_dialogue_choice_blacklist
+from maapetit.agent.daily.catalog import DEFAULT_DIALOGUE_CHOICE_BLACKLIST
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit
 from maapetit.agent.fishing_shared import _perform_fishing_eat
-from maapetit.agent import fishing_shared as fs_mod
-from maapetit.agent.stamina.recovery import RecoveryGuard
 from maapetit.agent.fishing_vision import (
     BLOCKING_MODAL_ROI,
     BLOCKING_PROMPT_ROI,
@@ -25,7 +26,9 @@ from maapetit.agent.fishing_vision import (
     recover_pre_eat_daily_card,
     run_reel_loop,
 )
+from maapetit.agent.game_view import GameViewport, hud_roi, hud_x, panel_roi, panel_x
 from maapetit.agent.stamina.engine import dismiss_overeat_confirm, perform_safe_eat
+from maapetit.agent.stamina.recovery import RecoveryGuard
 from maapetit.agent.stamina.vision import (
     FOOD_SLOT_ROI,
     FOOD_Z_ROI,
@@ -42,11 +45,6 @@ from maapetit.agent.stamina.vision import (
     is_miracle_food_confirm_texts,
     is_overeat_confirm_texts,
 )
-from maapetit.agent.daily.exploration import (
-    DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
-    match_dialogue_choice_blacklist,
-)
-from maapetit.agent.game_view import GameViewport, hud_roi, hud_x, panel_roi, panel_x
 from maapetit.agent.ui_overlays import dismiss_line_loss_reward, recover_unknown_fishing_overlay
 from maapetit.agent.vision import anisotropic_scale
 

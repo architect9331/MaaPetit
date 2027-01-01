@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { giftReactions, matchesNeighborGift } from '@/utils/cookingNeighborGifts';
-import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/utils/neighborGifts';
+import { RECIPES } from '@/catalog/recipes';
+import { matchesNeighborGift } from '@/catalog/cookingNeighborGifts';
+import { giftReactions } from '@/catalog/giftReactions';
+import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/catalog/neighborGifts';
 
-const recipe = (name: string) => CUISINE_RECIPES.find((entry) => entry.name === name)!;
+const recipe = (name: string) => RECIPES.find((entry) => entry.name === name)!;
 
 describe('cooking handbook filter by neighbor', () => {
   it('reads reactions by tag and by name, one each, in a fixed order', () => {
@@ -21,7 +22,7 @@ describe('cooking handbook filter by neighbor', () => {
     expect(matchesNeighborGift({ neighbor: 'harpeno', reactions: ['dislike'] }, stew)).toBe(false);
     expect(matchesNeighborGift({ neighbor: 'harpeno', reactions: ['love'] }, stew)).toBe(true);
     expect(matchesNeighborGift({ neighbor: 'msafiri', reactions: ['love', 'like'] }, salad)).toBe(false);
-    const any = CUISINE_RECIPES.filter((entry) => matchesNeighborGift({ neighbor: 'msafiri', reactions: [] }, entry));
+    const any = RECIPES.filter((entry) => matchesNeighborGift({ neighbor: 'msafiri', reactions: [] }, entry));
     expect(any.length).toBeGreaterThan(0);
     expect(any.every((entry) => giftReactions(entry, 'msafiri').length > 0)).toBe(true);
   });

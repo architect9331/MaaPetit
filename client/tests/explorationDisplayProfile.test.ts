@@ -37,14 +37,14 @@ vi.mock('../src/services/taskStopService', () => ({
   stopInstanceTasks: mocks.stopInstanceTasks,
 }));
 
-vi.mock('@/components/connection/callbackCache', () => ({
+vi.mock('@/services/callbackCache', () => ({
   startGlobalCallbackListener: vi.fn(async () => undefined),
   waitForCtrlResult: vi.fn(async () => 'succeeded'),
   waitForResResult: vi.fn(async () => 'succeeded'),
 }));
 
-vi.mock('@/utils/controller', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/utils/controller')>();
+vi.mock('@/services/controller', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/controller')>();
   return {
     ...actual,
     connectPreferredController: vi.fn(async () => ({

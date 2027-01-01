@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import enUS from '@/i18n/locales/en-US';
 import zhCN from '@/i18n/locales/zh-CN';
-import { IsletChestCardLabel, IsletChestRow } from '@/components/handbook/IsletChest';
+import { IsletChestCardLabel, IsletChestRow } from '@/features/starsea/IsletChest';
 import {
   chestCardByIsletId,
   chestIsletIds,
@@ -11,7 +11,7 @@ import {
   getIsletChestCard,
   getLocalizedIsletChestCard,
   isletById,
-} from '@/utils/handbookStarsea';
+} from '@/catalog/handbookStarsea';
 
 const mockLocale = vi.hoisted(() => ({ current: 'zh-CN' as 'zh-CN' | 'en-US' }));
 

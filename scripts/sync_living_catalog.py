@@ -5,6 +5,8 @@ Builds, from the pages and data chunks the site serves to every visitor:
 - ``client/src/data/handbook/furniture.json``: every piece of furniture with its category, size,
   colours, materials, set, prices, crafting cost and where it comes from.
 - ``client/src/data/handbook/clothing.json``: the same for clothing, hair and makeup.
+- ``client/src/data/handbook/livingTabs.json``: the ids of what the backpack shows of them, tab by tab, for a page
+  that only asks whether there is one.
 - ``client/src/data/handbook/locales/living.json``: the labels those two files use (categories,
   sets, colours, sources) in the other interface languages.
 
@@ -12,7 +14,8 @@ Items are keyed by the game's item id (``client/src/data/gametaItemNames.json``,
 ``sync_gameta_item_names.py``, which runs first); their names in other languages are already in
 ``client/src/data/aggregator/locales/``.
 
-The furniture list carries no crafting cost, so each piece's own page is read once. Downloads are
+The furniture list carries no crafting cost and the clothing list does not say which clothes come in a
+version for neighbors, so the page of every piece is read once. Downloads are
 cached under ``.build/gameta``; delete that folder to read a new game version.
 
 Usage: uv run --no-project python scripts/sync_living_catalog.py
@@ -36,6 +39,12 @@ ITEM_NAMES = ROOT / "client" / "src" / "data" / "gametaItemNames.json"
 QUALITIES = {"grey": 1, "blue": 2, "purple": 3, "gold": 4, "prismatic": 5}
 CRAFT = "手工图桌制作"
 GLENN = "格连商店"
+# The version a neighbor can wear, an item of its own with the same name: only this one can be given as a gift.
+# Its id is this much higher. A few pages do not mention it, and one item has no such id in the name list.
+NEIGHBOR_VERSION, NEIGHBOR_ID = "友邻版本", 1_100_000
+# The album has these among the clothing, but no tab of the backpack shows them: of what is not seen there nobody can say
+# that the player has none.
+IN_NO_TAB = {"hairstyle", "eyes", "brows", "skin-tone", "tools"}
 # The clothing list calls some places differently from the furniture list and the game: one name for each.
 RENAMED = {
     "电视购": "络米电视购",
@@ -56,6 +65,23 @@ SOURCE: dict[str, Json] = {
     "name": "gameta.gg",
     "url": "https://gameta.gg/petit-planet/zh-hans/",
     "note": "Unofficial fan wiki; the game and its assets belong to their owners.",
+}
+# Ways to get a piece that the wiki does not list yet, by set name. Players reported the 凉草 set
+# also comes from the three Taffeh 创想礼盒 and the 裁荷 set from the three Hexia ones; the names are
+# the game's (resource/data/bag_items.json). The wiki has no pages for these labels, so their
+# other-language names follow its words for 创想卡 (Inspo Card / クリエイトカード / 아이디어 카드 /
+# Thẻ Tạo) and 礼盒. Not officially confirmed.
+SET_GIFT_BOXES: dict[str, list[str]] = {
+    "凉草": ["塔法创想礼盒·一", "塔法创想礼盒·二", "塔法创想礼盒·三"],
+    "裁荷": ["禾夏创想礼盒·一", "禾夏创想礼盒·二", "禾夏创想礼盒·三"],
+}
+GIFT_BOX_LABELS: dict[str, dict[str, str]] = {
+    "塔法创想礼盒·一": {"en": "Taffeh Inspo Gift Box I", "zh-TW": "塔法創想禮盒·一", "ja": "タファのクリエイトギフトボックス1", "ko": "타파 아이디어 선물 상자 1", "vi": "Hộp Quà Sáng Tạo Taffeh 1"},
+    "塔法创想礼盒·二": {"en": "Taffeh Inspo Gift Box II", "zh-TW": "塔法創想禮盒·二", "ja": "タファのクリエイトギフトボックス2", "ko": "타파 아이디어 선물 상자 2", "vi": "Hộp Quà Sáng Tạo Taffeh 2"},
+    "塔法创想礼盒·三": {"en": "Taffeh Inspo Gift Box III", "zh-TW": "塔法創想禮盒·三", "ja": "タファのクリエイトギフトボックス3", "ko": "타파 아이디어 선물 상자 3", "vi": "Hộp Quà Sáng Tạo Taffeh 3"},
+    "禾夏创想礼盒·一": {"en": "Hexia Inspo Gift Box I", "zh-TW": "禾夏創想禮盒·一", "ja": "ヘシャのクリエイトギフトボックス1", "ko": "헤샤 아이디어 선물 상자 1", "vi": "Hộp Quà Sáng Tạo Hexia 1"},
+    "禾夏创想礼盒·二": {"en": "Hexia Inspo Gift Box II", "zh-TW": "禾夏創想禮盒·二", "ja": "ヘシャのクリエイトギフトボックス2", "ko": "헤샤 아이디어 선물 상자 2", "vi": "Hộp Quà Sáng Tạo Hexia 2"},
+    "禾夏创想礼盒·三": {"en": "Hexia Inspo Gift Box III", "zh-TW": "禾夏創想禮盒·三", "ja": "ヘシャのクリエイトギフトボックス3", "ko": "헤샤 아이디어 선물 상자 3", "vi": "Hộp Quà Sáng Tạo Hexia 3"},
 }
 
 class _Literal:
@@ -262,6 +288,30 @@ def furniture_pages(slugs: Iterable[str]) -> dict[str, FurniturePage]:
         return dict(zip(listed, pool.map(lambda slug: parse_furniture_page(furniture_page(slug)), listed)))
 
 
+def neighbor_price(page: str) -> int | None:
+    """What the version for neighbors costs in the player's own Neighbor Wardrobe, or None without one."""
+    for block in _ways(_main_part(page)):
+        title, *rest = _spans(block) or [""]
+        if title == NEIGHBOR_VERSION:
+            price = re.search(r"售价\s*([\d,]+)\s*友邻服饰币", " ".join(rest))
+            if not price:
+                raise ValueError(f"no price in the neighbor version: {rest}")
+            return int(price.group(1).replace(",", ""))
+    return None
+
+
+def neighbor_prices(slugs: Iterable[str]) -> dict[str, int]:
+    """The price of the version for neighbors, by slug; clothes without one are left out."""
+    prefix = LOCALE_CONFIG["zh"]["prefix"]
+
+    def read(slug: str) -> int | None:
+        return neighbor_price(fetch(f"{prefix}clothes/{slug}/", f"zh-clothes/{slug}.html", delay=0.2))
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        listed = list(slugs)
+        return {slug: price for slug, price in zip(listed, pool.map(read, listed)) if price is not None}
+
+
 def chunk(chunks: dict[str, str], name: str, locale: str = "zh") -> dict[str, Json]:
     path = chunks[f"{LOCALE_CONFIG[locale]['chunk_folder']}{name}"]
     return parse_chunk(fetch(f"_nuxt/{path}", f"js/{path}"))
@@ -336,7 +386,7 @@ def build_furniture(chunks: dict[str, str], ids: Ids) -> tuple[dict[str, Json], 
                 "quality": QUALITIES[text(piece["tag"])], "size": [int(side) if side.is_integer() else side for side in page.size] if page.size else None,
                 "colors": piece["colors"], "materials": list(page.materials), "set": page.set,
                 "dye": bool(piece["dye"]), "sell": page.sell, "glenn": page.glenn, "craft": craft,
-                "sources": list(page.sources),
+                "sources": [*page.sources, *SET_GIFT_BOXES.get(page.set, [])],
             }))
     catalog: dict[str, Json] = {
         "source": SOURCE,
@@ -357,8 +407,10 @@ def _tokens(value: Json) -> list[str]:
     return [part.strip() for part in text(value).split("·") if part.strip()]
 
 
-def build_clothing(chunks: dict[str, str], colors: set[str]) -> dict[str, Json]:
+def build_clothing(chunks: dict[str, str], colors: set[str], names: dict[str, str]) -> dict[str, Json]:
     listing = chunk(chunks, "clothes")
+    neighbor = neighbor_prices(text(card["slug"]) for card in rows(listing["cards"]))
+    versions = {str(int(item) - NEIGHBOR_ID): name for item, name in names.items()}
     items: list[dict[str, Json]] = []
     for card in rows(listing["cards"]):
         look, where = _tokens(card["look"]), obj(card["where"])
@@ -374,6 +426,8 @@ def build_clothing(chunks: dict[str, str], colors: set[str]) -> dict[str, Json]:
             "price": None if at_glenn else price,
             "currency": CURRENCIES[currency]["zh"] if price is not None and not at_glenn else None,
             "sources": [RENAMED.get(source, source)] if source and not at_glenn else [],
+            "neighbor": versions.get(str(card["id"])) == text(card["name"]) or text(card["slug"]) in neighbor,
+            "neighborPrice": neighbor.get(text(card["slug"])),
         }))
     return {
         "source": SOURCE,
@@ -381,6 +435,17 @@ def build_clothing(chunks: dict[str, str], colors: set[str]) -> dict[str, Json]:
         "sets": [text(entry["name"]) for group in rows(chunk(chunks, "outfits")["groups"]) for entry in rows(group["sets"])],
         "items": [*sorted(items, key=_item_id)],
     }
+
+
+def living_tabs(furniture: dict[str, Json], clothing: dict[str, Json]) -> dict[str, list[int]]:
+    """What each tab of the backpack shows all there is of, by id. The version of an outfit for neighbors is an item of its own there."""
+    worn = [item for item in rows(clothing["items"]) if text(item["kind"]) not in IN_NO_TAB]
+    versions = [_item_id(item) + NEIGHBOR_ID for item in worn if item.get("neighbor")]
+    return {"furniture": [_item_id(item) for item in rows(furniture["items"])], "clothing": [*map(_item_id, worn), *versions]}
+
+
+def write_living_tabs(tabs: dict[str, list[int]]) -> None:
+    (HANDBOOK / "livingTabs.json").write_text(json.dumps(tabs, indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
 def _names(value: Json, key: str = "name") -> list[str]:
@@ -471,15 +536,19 @@ def main() -> None:
     ids = Ids(names)
     furniture, pages = build_furniture(chunks, ids)
     colors = set(_names(chunk(chunks, "furniture")["colors"]))
-    clothing = build_clothing(chunks, colors)
+    clothing = build_clothing(chunks, colors, names)
     write_catalog(HANDBOOK / "furniture.json", furniture)
     write_catalog(HANDBOOK / "clothing.json", clothing)
+    write_living_tabs(living_tabs(furniture, clothing))
     print(f"furniture {len(rows(furniture['items']))}, clothing {len(rows(clothing['items']))}")
     if ids.missing:
         print(f"no item id for {'、'.join(sorted(ids.missing))}: such furniture is left out, such materials keep their name")
 
     used = catalog_labels(names, furniture, clothing)
     labels = build_labels(chunks, pages)
+    for label, translations in GIFT_BOX_LABELS.items():
+        for locale, translated in translations.items():
+            labels.texts[locale].setdefault(label, translated)
     packs = {locale: {label: texts[label] for label in sorted(used) if label in texts} for locale, texts in labels.texts.items()}
     (LOCALES_OUT / "living.json").write_text(
         json.dumps({"source": SOURCE["url"], "labels": packs}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")

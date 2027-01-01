@@ -16,17 +16,26 @@ import numpy as np
 
 from maapetit.agent.img_types import F32Array, Frame, MaskBool
 from maapetit.agent.navigation.flat_map import FlatMapBundle
+from maapetit.agent.navigation.game_cache_map import (
+    account_cache_tag,
+    check_existing_cache_account,
+    extract_cache_account_tag,
+    redact_sensitive_path_text,
+    resolve_active_cache_uid,
+)
 from maapetit.agent.navigation.island_cache import (
     IslandCacheStore, default_calibration, default_overrides,
 )
 from maapetit.agent.navigation.jump_edges import DEGRADE_NOTE, build_grid_terrain, resample_height
 from maapetit.agent.navigation.map_objects import MapObjectDetector, MapObjectResult
 from maapetit.agent.navigation.map_rectify import build_island_id, compute_center_dhash, match_existing_island_id
+from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.navigation.terrain_cost import (
     HardMaskConfig, TERRAIN_BRIDGE, TERRAIN_BUILDING, TERRAIN_CLIFF_1, TERRAIN_FLAT,
     TERRAIN_RIVER_NARROW, TERRAIN_TREE_TRUNK, TERRAIN_WATER_DEEP, apply_hard_mask,
 )
 from maapetit.agent.navigation.weighted_grid import build_weighted_grid_from_panorama, decode_building_mask
+from maapetit.agent.task_control import TaskStopped
 
 # 海面 / navmesh 之外虚空的硬掩膜开关。
 # 实测：生产栅格 29.8% 的"可走格"落在 navmesh 之外（高度 NaN，台阶过滤对它们无从判断），
@@ -339,7 +348,11 @@ def attach_terrain_from_meta(runtime: Any, grid: Any, meta: dict[str, Any] | Non
         return False
     try:
         from maapetit.agent.navigation.game_cache import WorldGrid
-        from maapetit.agent.navigation.game_cache_map import select_cache_set
+        from maapetit.agent.navigation.game_cache_map import (
+            check_existing_cache_account,
+            resolve_active_cache_uid,
+            select_cache_set,
+        )
         # 米制格宽必须行列一致：不校验就会把全岛高度硬拉成残图的行数，高程错位。
         m_per_w = float(wg["meters_per_cell"]) * float(wg["width"])
         m_per_h = float(wg["meters_per_cell"]) * float(wg["height"])
@@ -351,14 +364,33 @@ def attach_terrain_from_meta(runtime: Any, grid: Any, meta: dict[str, Any] | Non
                 f"本次不挂接高程；请在 M 图里关闭「区域加载网格」后重新建图。{DEGRADE_NOTE}"
             )
             return False
-        chosen = select_cache_set(info.get("root"), uid=str(info.get("uid") or ""),
-                                  scene=info.get("scene"), map_id=info.get("map_id"))
+        active_uid = resolve_active_cache_uid(runtime)
+        acct_status = check_existing_cache_account(
+            meta,
+            island_id=str((meta or {}).get("island_id") or ""),
+            active_uid=active_uid,
+            cache_root=info.get("root"),
+        )
+        if acct_status != "ok":
+            runtime.log(f"[警告] 缓存高程归属校验未通过（{acct_status}），已跳过跨账号高程挂接。{DEGRADE_NOTE}")
+            return False
+        meta_uid = str(info.get("uid") or "").strip()
+        eff_uid = active_uid or meta_uid
+        chosen = select_cache_set(
+            info.get("root"),
+            uid=eff_uid,
+            scene=info.get("scene"),
+            map_id=info.get("map_id"),
+            strict_multi_account=True,
+        )
         if chosen is None:
             raise FileNotFoundError("缓存集不存在或已被清理")
         wg_obj = WorldGrid.from_meta(wg)
         world = chosen.to_world_grid(grid=wg_obj, samples=4)
+    except (TaskStopped, GameWindowClosed):
+        raise
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-        runtime.log(f"[警告] 游戏缓存高程不可用（{exc}），{DEGRADE_NOTE}")
+        runtime.log(f"[警告] 游戏缓存高程不可用（{redact_sensitive_path_text(exc)}），{DEGRADE_NOTE}")
         return False
     exact = bool((meta or {}).get("flat_rectified")) and world.grid.height == grid.shape[0] and world.grid.width == grid.shape[1]
     return attach_terrain(runtime, grid, world, cell_m, nav_path=chosen.nav_path, fuse_exact_cells=exact)
@@ -408,8 +440,63 @@ def run_flat_map_import[T](
         resolution_px=resolution_px, valid_mask=None,
     )
     obj_result = refresh_approach(obj_result, grid)
-    existing_id = match_existing_island_id(store.root, planet_name, center_rect)
-    island_id = existing_id or build_island_id(planet_name, center_rect)
+    reg = bundle.registration if isinstance(bundle.registration, dict) else {}
+    bundle_cache_id = str(reg.get("island_id") or "").strip()
+    reg_acct_tag = extract_cache_account_tag(reg, island_id="")
+    id_acct_tag = extract_cache_account_tag(None, island_id=bundle_cache_id)
+    acct_tag = reg_acct_tag or id_acct_tag
+    active_uid = resolve_active_cache_uid(runtime)
+    active_tag = account_cache_tag(active_uid)
+    use_bundle_id = bool(bundle_cache_id and (not reg_acct_tag or id_acct_tag == reg_acct_tag))
+    if use_bundle_id:
+        existing_meta_by_id = store.load_meta(bundle_cache_id)
+        existing_tag_by_id = (
+            extract_cache_account_tag(existing_meta_by_id, island_id=bundle_cache_id)
+            if existing_meta_by_id is not None
+            else ""
+        )
+        # 校验 bundle 显式 island_id 是否与当前活跃账号及磁盘既有目录归属一致，防止旧/伪造 island_id 跨账号覆写。
+        if acct_tag and active_tag and acct_tag != active_tag:
+            use_bundle_id = False
+            acct_tag = active_tag
+        elif existing_meta_by_id is not None:
+            if acct_tag:
+                if existing_tag_by_id != acct_tag:
+                    use_bundle_id = False
+            else:
+                if existing_tag_by_id:
+                    if not (active_tag and existing_tag_by_id == active_tag):
+                        use_bundle_id = False
+                elif check_existing_cache_account(existing_meta_by_id, island_id=bundle_cache_id, active_uid=active_uid) != "ok":
+                    use_bundle_id = False
+    if use_bundle_id:
+        # 纯缓存 bundle 已通过账号归属核验，保留其隔离标识，严禁被基于图像的 dHash 匹配覆盖成他账号目录。
+        island_id = bundle_cache_id
+        existing_id: str | None = island_id if store.load_meta(island_id) is not None else None
+        if not acct_tag and active_tag:
+            acct_tag = active_tag
+    else:
+        if not acct_tag and active_tag:
+            acct_tag = active_tag
+        matched_id = match_existing_island_id(store.root, planet_name, center_rect)
+        if matched_id:
+            matched_meta = store.load_meta(matched_id) or {}
+            matched_tag = extract_cache_account_tag(matched_meta, island_id=matched_id)
+            if acct_tag:
+                if matched_tag != acct_tag:
+                    matched_id = None
+            else:
+                # 当前导入未携带账号标签且无法识别活跃 UID：严禁覆写已归属特定账号的目录。
+                if matched_tag:
+                    matched_id = None
+                elif check_existing_cache_account(matched_meta, island_id=matched_id, active_uid=active_uid) != "ok":
+                    matched_id = None
+        existing_id = matched_id
+        if existing_id:
+            island_id = existing_id
+        else:
+            base_id = build_island_id(planet_name, center_rect)
+            island_id = f"{base_id}_{acct_tag}" if acct_tag else base_id
     if nav_world is not None:
         attach_terrain(runtime, grid, nav_world, float(bundle.meters_per_pixel) * grid.resolution_px,
                        store.island_dir(island_id), nav_path=nav_path)
@@ -419,18 +506,28 @@ def run_flat_map_import[T](
     calibration = store.load_calibration(island_id) if existing_id else default_calibration()
     calibration["meters_per_pixel"] = round(float(bundle.meters_per_pixel), 8)
     calibration["cell_meters"] = round(float(bundle.cell_meters), 6)
+    world_cell_px = (
+        float(bundle.cell_meters) / max(float(bundle.meters_per_pixel), 1e-6)
+        if (bundle.meters_per_pixel and float(bundle.meters_per_pixel) > 0.0)
+        else (float(bundle.grid.cell_width_px) if bundle.grid is not None else float(resolution_px))
+    )
     meta = dict(bundle.to_meta())
     meta.update({
         "island_id": island_id, "planet_name": planet_name,
         "center_dhash": compute_center_dhash(center_rect),
         "rectify": {"source": "flat_chunk_grid"},
         "H_rect": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        "map_source": str(bundle.registration.get("map_source", "flat")), "grid_resolution_px": int(resolution_px),
+        "map_source": str(bundle.registration.get("map_source", "flat")),
+        "grid_resolution_px": int(resolution_px),
+        "world_cell_px": round(float(world_cell_px), 6),
+        "tile_px": round(float(world_cell_px), 6),
         "tile_count": 1, "raw_tile_count": 1, "tile_w": pw, "tile_h": ph,
         "canvas_w": pw, "canvas_h": ph, "west_x": 0.0, "east_x": float(pw),
         "north_y": 0.0, "south_y": float(ph),
         "built_at": _dt.datetime.now().isoformat(timespec="seconds"),
     })
+    if acct_tag:
+        meta["account_tag"] = acct_tag
     diag_path = save_artifacts(
         store, island_id, clean_pano, center_rect, meta, grid, obj_result, overrides,
         calibration=calibration, export_diagnostic=export_diagnostic,
@@ -461,10 +558,25 @@ def try_flat_map_source[T](
         return None
     if source == "game_cache":
         try:
-            from maapetit.agent.navigation.game_cache_map import build_cache_bundle
-            bundle, world, chosen = build_cache_bundle(game_cache_root)
+            from maapetit.agent.navigation.game_cache_map import (
+                AmbiguousGameCacheAccountError,
+                build_cache_bundle,
+                resolve_active_cache_uid,
+            )
+            active_uid = resolve_active_cache_uid(runtime)
+            bundle, world, chosen = build_cache_bundle(
+                game_cache_root,
+                uid=active_uid,
+                strict_multi_account=True,
+            )
+        except (TaskStopped, GameWindowClosed):
+            raise
+        except AmbiguousGameCacheAccountError as exc:
+            runtime.log(f"游戏缓存 B 账号不明确：{redact_sensitive_path_text(exc)}")
+            return result_cls(succeeded=False, reason="ambiguous_account_cache")
         except (OSError, ValueError) as exc:
-            runtime.log(f"游戏缓存 B 读取失败：{game_cache_root or '自动探测'}（{exc}）。")
+            src_hint = redact_sensitive_path_text(game_cache_root) if game_cache_root else "自动探测"
+            runtime.log(f"游戏缓存 B 读取失败：{src_hint}（{redact_sensitive_path_text(exc)}）。")
             return result_cls(succeeded=False, reason="game_cache_read_failed")
         runtime.log(f"游戏缓存 B：{chosen.prefix}，图层 {sorted(world.layers)}，多边形 {world.polygon_count}。")
         return run_flat_map_import(
@@ -477,24 +589,41 @@ def try_flat_map_source[T](
     flat_dir = resolve_flat_map_dir(store, flat_map_dir)
     try:
         bundle = FlatMapBundle.load(flat_dir)
+    except (TaskStopped, GameWindowClosed):
+        raise
     except (OSError, ValueError) as exc:
         runtime.log(
-            f"平面图目录不可用：{flat_dir}（{exc}）；改为进入游戏自动扫描平面 M 图。"
+            f"平面图目录不可用：{redact_sensitive_path_text(flat_dir)}（{redact_sensitive_path_text(exc)}）；改为进入游戏自动扫描平面 M 图。"
         )
         return None
     nav_world, nav_path = None, None
     if source == "flat_cache":
         try:
-            from maapetit.agent.navigation.game_cache_map import attach_game_cache
-            bundle, nav_world, chosen = attach_game_cache(bundle, game_cache_root)
+            from maapetit.agent.navigation.game_cache_map import (
+                AmbiguousGameCacheAccountError,
+                attach_game_cache,
+                resolve_active_cache_uid,
+            )
+            active_uid = resolve_active_cache_uid(runtime)
+            bundle, nav_world, chosen = attach_game_cache(
+                bundle,
+                game_cache_root,
+                uid=active_uid,
+                strict_multi_account=True,
+            )
             nav_path = chosen.nav_path
             bundle.registration["map_source"] = "flat_cache"
             runtime.log(
                 f"平面图 A + 缓存 B：{chosen.prefix}，图层 {sorted(nav_world.layers)}，"
                 f"多边形 {nav_world.polygon_count}，尺度 {bundle.meters_per_pixel:.6f} m/px。"
             )
+        except (TaskStopped, GameWindowClosed):
+            raise
+        except AmbiguousGameCacheAccountError as exc:
+            runtime.log(f"游戏缓存 B 账号不明确：{redact_sensitive_path_text(exc)}")
+            return result_cls(succeeded=False, reason="ambiguous_account_cache")
         except (OSError, ValueError) as exc:
-            runtime.log(f"缓存 B 附加失败，继续使用平面图 A：{exc}")
+            runtime.log(f"缓存 B 附加失败，继续使用平面图 A：{redact_sensitive_path_text(exc)}")
     planet_name = str(bundle.registration.get("planet_name") or "home")
     return run_flat_map_import(
         runtime, store=store, detector=detector, bundle=bundle, planet_name=planet_name,

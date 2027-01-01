@@ -350,13 +350,13 @@ mod tests {
             // Both direct Web API clients and clients filtering the hidden
             // placeholders must be able to save an unrelated setting.
             let mut direct = state.web_config();
-            direct["config"]["settings"]["screenshotFrameRate"] = json!(15);
+            direct["config"]["settings"]["confirmBeforeDelete"] = json!(true);
             state
                 .apply_web(serde_json::from_value(direct).unwrap())
                 .unwrap();
             assert_eq!(
-                state.snapshot().value["settings"]["screenshotFrameRate"],
-                15
+                state.snapshot().value["settings"]["confirmBeforeDelete"],
+                true
             );
             assert_eq!(
                 state.snapshot().value["settings"]["externalNotification"]["configs"],

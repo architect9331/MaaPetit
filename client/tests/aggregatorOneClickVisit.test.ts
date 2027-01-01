@@ -1,14 +1,13 @@
-import { shuffleCodes } from '../src/components/aggregator/SellerCodes';
+import { shuffleCodes } from '../src/features/aggregator/SellerCodes';
 import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import AggregatorPage from '../src/components/AggregatorPage';
-import { StarVisitButton } from '../src/components/aggregator/StarVisitButton';
-import { aggregatorWindowKey } from '../src/services/aggregatorService';
+import AggregatorPage from '../src/features/aggregator/AggregatorPage';
+import { StarVisitButton } from '../src/components/items/StarCode';
+import { aggregatorWindowKey, type AggregatorChannel, type AggregatorItem } from '@/catalog/listing';
 import { useAppStore } from '../src/stores/appStore';
 import { useStarVisitStore } from '../src/services/starVisitService';
-import type { AggregatorChannel, AggregatorItem } from '../src/market/contract';
 import type { ProjectInterface } from '../src/types/interface';
 
 const fixture = vi.hoisted(() => ({
@@ -64,8 +63,8 @@ vi.mock('../src/hooks/useIsMobile', () => ({
   useMediaQuery: () => false,
 }));
 
-vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/components/aggregator/useAggregatorFeed')>();
+vi.mock('../src/features/aggregator/useAggregatorFeed', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/features/aggregator/useAggregatorFeed')>();
   return {
     ...actual,
     useAggregatorFeed: () => ({
@@ -85,13 +84,10 @@ vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal =
   };
 });
 
-vi.mock('../src/components/aggregator/aggregatorUtils', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/components/aggregator/aggregatorUtils')>();
-  return {
-    ...actual,
-    loadSavedViewMode: () => fixture.view,
-  };
-});
+vi.mock('@/records/aggregator/store', async importOriginal => ({
+  ...await importOriginal<typeof import('@/records/aggregator/store')>(),
+  savedViewMode: () => fixture.view,
+}));
 
 function makeInterface(): ProjectInterface {
   return {

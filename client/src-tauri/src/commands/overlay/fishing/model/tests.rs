@@ -21,6 +21,29 @@ fn work_rect() -> ScreenRect {
 }
 
 #[test]
+fn island_defaults_and_unknown_anchors_keep_the_expanded_drawer_off_center() {
+    let anchor = test_rect();
+    for placement in ["game", "desktop"] {
+        let mut options = FishingOverlayOptions {
+            placement_mode: placement.into(),
+            ..Default::default()
+        };
+        for position in [options.position.clone(), "unknown".into(), "custom".into()] {
+            options.position = position;
+            assert_eq!(
+                compute_fishing_anchor_position(anchor, 484, 542, 1.0, &options, None, None, None),
+                (884, 62)
+            );
+        }
+        options.position = "top-center".into();
+        assert_eq!(
+            compute_fishing_anchor_position(anchor, 484, 542, 1.0, &options, None, None, None),
+            (498, 62)
+        );
+    }
+}
+
+#[test]
 fn computes_all_corner_and_center_anchors() {
     let anchor = test_rect();
     let mut opts = FishingOverlayOptions {

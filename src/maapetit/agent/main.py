@@ -26,7 +26,6 @@ from maapetit.agent.image_ocr import OCRWorker, ocr_worker
 
 
 def _register_other_actions() -> None:
-    import maapetit.agent.action.album_sync
     import maapetit.agent.action.auto_recovery
     import maapetit.agent.action.bazaar_bridge_fishing
     import maapetit.agent.action.beachcombing
@@ -34,7 +33,6 @@ def _register_other_actions() -> None:
     import maapetit.agent.action.close_game
     import maapetit.agent.action.coastal_fishing
     import maapetit.agent.action.coastal_route_test
-    import maapetit.agent.action.cooking
     import maapetit.agent.action.custom_movement
     import maapetit.agent.action.daily_tasks
     import maapetit.agent.action.exploration
@@ -49,6 +47,7 @@ def _register_other_actions() -> None:
     import maapetit.agent.action.motion_calibrate_action
     import maapetit.agent.action.music_play
     import maapetit.agent.action.npc_chat
+    import maapetit.agent.action.npc_visit
     import maapetit.agent.action.open_meteors
     import maapetit.agent.action.recipe_explore
     import maapetit.agent.action.recipe_hint
@@ -57,11 +56,15 @@ def _register_other_actions() -> None:
     import maapetit.agent.action.star_visit
     import maapetit.agent.action.start_game
     import maapetit.agent.action.tree_chopping
-    import maapetit.agent.next.wiring.album_scan  # refactored edition (maapetit.agent.next)
-    import maapetit.agent.next.wiring.bag_scan  # refactored edition (maapetit.agent.next)
-    import maapetit.agent.next.wiring.cooking_inventory_scan  # refactored edition (maapetit.agent.next)
-    import maapetit.agent.next.wiring.cooking_recipe_scan  # refactored edition (maapetit.agent.next)
-    import maapetit.agent.next.wiring.cooking_auto_cook  # refactored edition (maapetit.agent.next)
+    import maapetit.agent.action.tree_chopping_pickup
+    import maapetit.agent.album.wiring.album_scan  # refactored edition (maapetit.agent.layers)
+    import maapetit.agent.backpack.wiring.backpack_scan  # refactored edition (maapetit.agent.layers)
+    import maapetit.agent.neighbors.wiring.neighbor_scan  # refactored edition (maapetit.agent.layers)
+    import maapetit.agent.cooking.wiring.inventory_scan  # refactored edition (maapetit.agent.layers)
+    import maapetit.agent.cooking.wiring.recipe_scan  # refactored edition (maapetit.agent.layers)
+    import maapetit.agent.cooking.wiring.auto_cook  # refactored edition (maapetit.agent.layers)
+    import maapetit.agent.cooking.wiring.value_cook  # refactored edition (maapetit.agent.layers)
+    import maapetit.agent.crafting.wiring.craft_queue  # refactored edition (maapetit.agent.layers)
     import maapetit.agent.recognition.ui_template
 
 

@@ -5,8 +5,8 @@ import {
   buildFishingOverlayViewModel,
   splitRadiantOverlaySpecies,
 } from '@/utils/fishingOverlayStats';
-import { normalizeFishingOverlaySettings, useAppStore } from '@/stores/appStore';
-import { defaultFishingOverlaySettings } from '@/types/config';
+import { useAppStore } from '@/stores/appStore';
+import { defaultFishingOverlaySettings, normalizeFishingOverlaySettings } from '@/types/config';
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
 
 function makeEmptyVm() {
@@ -134,9 +134,9 @@ describe('shared overlay statistics and settings', () => {
     expect(rows[2].isRadiant).toBe(false);
   });
 
-  it('defaults new users to dynamic-island + top-center while preserving classic for legacy configs', () => {
+  it('defaults to a top-right island and preserves saved positions and legacy mode', () => {
     expect(defaultFishingOverlaySettings.uiMode).toBe('dynamic-island');
-    expect(defaultFishingOverlaySettings.position).toBe('top-center');
+    expect(defaultFishingOverlaySettings.position).toBe('top-right');
     expect(defaultFishingOverlaySettings.islandCollapseMode).toBe('pinned-header');
     expect(normalizeFishingOverlaySettings(undefined).islandCollapseMode).toBe('pinned-header');
     for (const islandCollapseMode of ['never', 'hover-only', 'auto-dot', 'pinned-header'] as const) {
@@ -148,7 +148,10 @@ describe('shared overlay statistics and settings', () => {
     // New user (no persisted fishingOverlay)
     const fresh = normalizeFishingOverlaySettings(undefined);
     expect(fresh.uiMode).toBe('dynamic-island');
-    expect(fresh.position).toBe('top-center');
+    expect(fresh.position).toBe('top-right');
+    expect(normalizeFishingOverlaySettings({ uiMode: 'dynamic-island' }).position).toBe('top-right');
+    expect(normalizeFishingOverlaySettings({ uiMode: 'dynamic-island', position: 'top-center' }).position)
+      .toBe('top-center');
 
     // Legacy user (persisted object without uiMode) stays on classic with zero breaking change
     const legacy = normalizeFishingOverlaySettings({
@@ -158,15 +161,32 @@ describe('shared overlay statistics and settings', () => {
     });
     expect(legacy.uiMode).toBe('classic');
     expect(legacy.position).toBe('top-right');
+  });
 
-    // Reset position honors active uiMode
+  it('resets only the current placement and preserves custom coordinates across style changes', () => {
     const store = useAppStore.getState();
-    store.setFishingOverlay({ uiMode: 'dynamic-island', position: 'custom', customX: 200, customY: 80 });
-    useAppStore.getState().resetFishingOverlayPosition();
-    expect(useAppStore.getState().fishingOverlay.position).toBe('top-center');
-
-    store.setFishingOverlay({ uiMode: 'classic', position: 'custom', customX: 200, customY: 80 });
-    useAppStore.getState().resetFishingOverlayPosition();
-    expect(useAppStore.getState().fishingOverlay.position).toBe('top-right');
+    const settings = () => useAppStore.getState().fishingOverlay;
+    try {
+      store.setFishingOverlay({
+        uiMode: 'classic', placementMode: 'game', position: 'custom',
+        customX: 200, customY: 80, desktopCustomX: 800, desktopCustomY: 140,
+      });
+      store.setFishingOverlay({ uiMode: 'dynamic-island' });
+      expect(settings()).toMatchObject({ position: 'custom', customX: 200, customY: 80 });
+      store.resetFishingOverlayPosition();
+      expect(settings()).toMatchObject({ position: 'top-right', desktopCustomX: 800, desktopCustomY: 140 });
+      expect(settings().customX).toBeUndefined();
+      expect(settings().customY).toBeUndefined();
+      store.setFishingOverlay({ placementMode: 'desktop', position: 'custom' });
+      store.resetFishingOverlayPosition();
+      expect(settings().position).toBe('top-right');
+      expect(settings().desktopCustomX).toBeUndefined();
+      expect(settings().desktopCustomY).toBeUndefined();
+      store.setFishingOverlay({ uiMode: 'classic', position: 'bottom-left' });
+      store.resetFishingOverlayPosition();
+      expect(settings().position).toBe('top-right');
+    } finally {
+      useAppStore.setState(store);
+    }
   });
 });

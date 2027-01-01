@@ -1,7 +1,7 @@
 """各砍树路线共用的输入释放、步行模式与安全进食。"""
 from __future__ import annotations
 
-from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.shared.dialogue import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.stamina import FoodVision, StaminaReady, StaminaService, ToolIdlePolicy
 from maapetit.agent.telemetry import record_task_metrics

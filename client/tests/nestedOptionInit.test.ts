@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { initializeNestedOptionsForChange } from '@/stores/helpers';
+import { initializeNestedOptionsForChange } from '@/tasks/optionValues';
 import type { OptionDefinition, OptionValue } from '@/types/interface';
 
 describe('initializeNestedOptionsForChange', () => {

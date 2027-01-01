@@ -10,12 +10,15 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from maapetit.agent.action.album_sync import Reader
+from maapetit.agent.action.assist.harvest_vision import extract_creature_dialogue_info
+from maapetit.agent.action.assist.kinds.dialogue import match_dialogue_choice_blacklist
+from maapetit.agent.action.assist.pickup_prompt import PickupDetector
 from maapetit.agent.action.claim_tasks import _wait_redeem_submit_ready
 from maapetit.agent.action.daily_tasks import InspectUIAction
 from maapetit.agent.action.npc_chat import _compact_text, _is_chat_text, _is_exit_text, _is_submenu_text
 from maapetit.agent.action.recipe_hint import recipe_key
 from maapetit.agent.action.shop_bulk_buy import ITEM_EXACT_NAMES, _clean_ocr_label
+from maapetit.agent.album.l2.album import canonical_name
 from maapetit.agent.creature_catalog import lookup_creature, match_known_creature_in_text
 from maapetit.agent.daily.catalog import (
     DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
@@ -23,7 +26,6 @@ from maapetit.agent.daily.catalog import (
     resident_name_matches_text,
     route_for_daily_mission,
 )
-from maapetit.agent.daily.exploration import PickupDetector, match_dialogue_choice_blacklist
 from maapetit.agent.daily.runtime import OCRHit, Runtime
 from maapetit.agent.daily.t1_modules import _extract_ratio_near_crop
 from maapetit.agent.daily.ui import GameUI
@@ -32,7 +34,6 @@ from maapetit.agent.fishing_vision import (
     extract_catch_info,
     is_radiant_catch_text,
 )
-from maapetit.agent.harvest_vision import extract_creature_dialogue_info
 from maapetit.agent.network_recovery import classify_network_disconnect_hits
 from maapetit.agent.recipe_survey import (
     PICKER_LABEL_ROI,
@@ -89,9 +90,6 @@ class ZhTwOcrTests(unittest.TestCase):
 
     def test_pipeline_json_matches_zh_tw_prompts(self):
         common = json.loads((ROOT / "resource/pipeline/common.json").read_text(encoding="utf-8"))
-        main_expected = common["MaaPetit_MainDetected"]["expected"]
-        for label in ("手機", "地圖", "絡米足跡", "活動中心", "星訂單", "備忘錄", "相機"):
-            self.assertIn(label, main_expected)
         reward_expected = common["MaaPetit_RewardLayer"]["expected"]
         for label in ("點擊螢幕繼續", "點擊畫面繼續", "點擊空白處繼續", "獲得物品", "領取獎勵"):
             self.assertIn(label, reward_expected)
@@ -233,7 +231,7 @@ class ZhTwOcrTests(unittest.TestCase):
                 OCRHit("活動中心", (320, 200, 80, 30)),
             ]
         )
-        self.assertTrue(GameUI(rt).is_phone_open())
+        self.assertTrue(GameUI(rt).is_phone_open(np.zeros((720, 1280, 3), np.uint8)))
 
     def test_recipes_crops_shop_redeem_visit_and_album_zh_tw(self):
         # Recipes & crops official zh-TW regional names
@@ -275,10 +273,10 @@ class ZhTwOcrTests(unittest.TestCase):
         ]
         self.assertTrue(has_visit_skip_prompt(skip_labels))
 
-        # Album sync canonicalization
-        self.assertEqual(Reader._canonicalize_name("fish", "日光燈魚"), "红绿灯鱼")
-        self.assertEqual(Reader._canonicalize_name("dishes", "雲朵小餅乾"), "云朵小饼干")
-        self.assertEqual(Reader._canonicalize_name("crop", "馬鈴薯"), "土豆")
+        # Names in the album scan
+        self.assertEqual(canonical_name("fish", "日光燈魚"), "红绿灯鱼")
+        self.assertEqual(canonical_name("dishes", "雲朵小餅乾"), "云朵小饼干")
+        self.assertEqual(canonical_name("crop", "馬鈴薯"), "土豆")
 
     def test_wait_redeem_submit_ready_zh_tw(self):
         class _RedeemRuntime:

@@ -135,6 +135,16 @@ fn parses_inland_lake_radiant_catch_event() {
     assert_eq!(event.data.mode, "inland_lake");
     assert_eq!(event.data.fish_name.as_deref(), Some("鲤鱼"));
     assert_eq!(event.data.cast_index, Some(4));
+    assert!(event.data.route.is_none());
+    assert!(serde_json::to_value(&event.data)
+        .unwrap()
+        .get("route")
+        .is_none());
+
+    let six = line.replace(r#""inland_lake""#, r#""inland_lake","route":"six_ponds""#);
+    let data = parse_agent_event_line(&six).unwrap().unwrap().data;
+    assert_eq!(data.route.as_deref(), Some("six_ponds"));
+    assert_eq!(serde_json::to_value(&data).unwrap()["route"], "six_ponds");
 }
 
 #[test]

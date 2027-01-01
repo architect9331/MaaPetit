@@ -2,7 +2,7 @@
 
 Registration-free module safe to import from all fishing actions (`coastal_fishing.py`,
 `inland_lake_fishing.py`, `bazaar_bridge_fishing.py`) and resident assist
-(`daily/exploration.py`).
+(`action/assist/harvest_ledgers.py`).
 
 Design highlights (aligned with MaaNikki's adventure report architecture):
 - Game-day partitioned at 06:00 local server time (`daily.clock.server_day_key`).
@@ -63,7 +63,7 @@ ROOT = app_root()
 SCHEMA_VERSION = 1
 MAX_DAYS = 400
 MAX_SESSIONS_PER_DAY = 200
-VALID_MODES = ("spot", "coastal", "bazaar_bridge", "inland_lake", "assist")
+VALID_MODES = ("spot", "coastal", "bazaar_bridge", "inland_lake", "six_ponds", "assist")
 # One-time cleanup for v0.2.6-beta.1 issue #268 (`FishingSessionTracker.sync()`
 # shadowing `new_catches` with total `catches`).
 POLLUTED_NEW_CATCHES_MIGRATION_ID = "cleanup_v026_beta1_new_catches"

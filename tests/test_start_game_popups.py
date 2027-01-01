@@ -15,6 +15,13 @@ from maapetit.agent.network_recovery import NetworkOk
 from maapetit.agent.ui_overlays import REWARD_BLANK_POINT
 from maapetit.agent.zh_text import zh_text_matches
 
+from tests._reads import read_in_place
+
+
+@pytest.fixture(autouse=True)
+def _stand_ins_read_in_place(monkeypatch):
+    read_in_place(monkeypatch)
+
 
 def _box_inside(inner: tuple[int, int, int, int], outer: tuple[int, int, int, int]) -> bool:
     ix, iy, iw, ih = inner
@@ -231,7 +238,7 @@ def test_start_game_dismisses_single_and_localized_daily_pass_variants(pass_hits
     ocr_by_stage = {
         "title_enter": [OCRHit("进入游戏", (560, 575, 160, 34))],
         "pass_popup": [OCRHit(text, box) for text, box in pass_hits],
-        "main_hud": [OCRHit("显示鼠标", (20, 650, 80, 24))],
+        "main_hud": [OCRHit("络米足迹", (1080, 40, 80, 26))],
     }
     rt = _StartGameStageRuntime(stages, ocr_by_stage)
     ok, _ = _run_start_game_action(rt)
@@ -277,7 +284,7 @@ def test_start_game_dismisses_stacked_guide_over_daily_pass():
         "title_enter": [OCRHit("进入游戏", (560, 575, 160, 34))],
         "stacked_guide": [*dual_hits, OCRHit("跳过", (1110, 642, 48, 25))],
         "dual_pass": dual_hits,
-        "main_hud": [OCRHit("显示鼠标", (20, 650, 80, 24))],
+        "main_hud": [OCRHit("络米足迹", (1080, 40, 80, 26))],
     }
     rt = _StartGameStageRuntime(stages, ocr_by_stage)
     ok, _ = _run_start_game_action(rt)
@@ -400,7 +407,7 @@ def test_start_game_dismisses_post_entry_close_prompt_at_bottom_edge():
     ocr_by_stage = {
         "title_enter": [OCRHit("进入游戏", (560, 575, 160, 34))],
         "announcement": [OCRHit("活动预告", (560, 180, 160, 32)), OCRHit("点击空白处关闭", close_box)],
-        "main_hud": [OCRHit("显示鼠标", (20, 650, 80, 24))],
+        "main_hud": [OCRHit("络米足迹", (1080, 40, 80, 26))],
     }
     rt = _StartGameStageRuntime(stages, ocr_by_stage)
     ok, _ = _run_start_game_action(rt)
