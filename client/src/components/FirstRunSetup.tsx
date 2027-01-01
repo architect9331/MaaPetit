@@ -18,13 +18,13 @@ import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
 import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { SwitchButton } from '@/components/ui/FormControls';
-import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
+import { isTelemetryBlockedByBuild, TELEMETRY_POLICY_VERSION } from '@/stores/telemetrySwitch';
 import { markdownToHtml } from '@/services/contentResolver';
 import { lookupInterfaceI18n } from '@/stores/app/interfaceI18n';
 import { loggers } from '@/utils/logger';
 import './WelcomeDialog.css';
 import { GAME_ICONS } from '@/assets/gameIcons';
-import { getInterfaceLangKey } from '@/i18n';
+import { getInterfaceLangKey, resolveLanguagePreference } from '@/i18n';
 import { maaService } from '@/services/maaService';
 import { syncDisplayProfile } from '@/services/displayProfileService';
 import { buildDesktopWindowControllerConfig } from '@/services/controller';
@@ -40,8 +40,10 @@ import type { PresetItem } from '@/types/interface';
 import { SETUP_VERSION, SETUP_VERSION_NOTICE } from '@/hooks/app/useAppBindings';
 const REPO_URL = 'https://github.com/architect9331/MaaPetit';
 
-function getPrivacyPolicyUrl(language: string): string {
-  const docLang = language.toLowerCase().startsWith('zh') ? 'zh-cn' : 'en-us';
+export function getPrivacyPolicyUrl(language: string | null | undefined): string {
+  const docLang = resolveLanguagePreference(language ?? 'system').toLowerCase().startsWith('zh')
+    ? 'zh-cn'
+    : 'en-us';
   return `${REPO_URL}/blob/main/docs/${docLang}/manual/privacy-policy.md`;
 }
 const WIZARD_TEMP_IDS_STORAGE_KEY = 'maapetit-first-run-wizard-ids';
@@ -604,7 +606,8 @@ export function FirstRunSetup() {
                     <span>
                       {t(
                         'firstRun.privacyUpgradeBanner',
-                        '根据隐私政策 v1.0，旧版本的可选遥测与采样开关已重置为默认关闭。你可以按需逐项开启，或全部保持关闭直接继续。',
+                        '根据隐私政策 v{{version}}，旧版本的可选遥测与采样开关已重置为默认关闭。你可以按需逐项开启，或全部保持关闭直接继续。',
+                        { version: TELEMETRY_POLICY_VERSION },
                       )}
                     </span>
                   </div>

@@ -2988,7 +2988,7 @@ export default {
     privacyTitle: '隐私与可选数据上报',
     privacySubtitle: '以下三项均默认关闭。仅在你明确开启并确认后，软件才会按所选项目上传匿名数据。',
     privacyUpgradeBanner:
-      '根据隐私政策 v1.0，旧版本的可选遥测与采样开关已重置为默认关闭。你可以按需逐项开启，或全部保持关闭直接继续。',
+      '根据隐私政策 v{{version}}，旧版本的可选遥测与采样开关已重置为默认关闭。你可以按需逐项开启，或全部保持关闭直接继续。',
     privacyScreenshotBadge: '含截图 · 自动遮挡 UID',
     privacyFooterNote: '拒绝或随时在「设置 › 隐私与保护」中关闭不影响任何本地自动化功能。',
     privacyPolicyLink: '查看完整隐私政策',

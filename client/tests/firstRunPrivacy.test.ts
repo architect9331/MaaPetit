@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FirstRunSetup } from '@/components/FirstRunSetup';
+import { FirstRunSetup, getPrivacyPolicyUrl } from '@/components/FirstRunSetup';
 import { needsFirstRunSetup, SETUP_VERSION, SETUP_VERSION_NOTICE } from '@/hooks/app/useAppBindings';
 import { useAppStore } from '@/stores/appStore';
 import { hasValidTelemetryConsent, TELEMETRY_POLICY_VERSION } from '@/stores/telemetrySwitch';
@@ -362,5 +362,18 @@ describe('first-run and upgrade privacy onboarding', () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  it('resolves privacy policy URL from system language and handles undefined safely', () => {
+    vi.stubGlobal('navigator', { language: 'zh-CN', languages: ['zh-CN'] });
+    expect(getPrivacyPolicyUrl('system')).toContain('/docs/zh-cn/manual/privacy-policy.md');
+    expect(getPrivacyPolicyUrl(undefined)).toContain('/docs/zh-cn/manual/privacy-policy.md');
+
+    vi.stubGlobal('navigator', { language: 'en-US', languages: ['en-US'] });
+    expect(getPrivacyPolicyUrl('system')).toContain('/docs/en-us/manual/privacy-policy.md');
+    expect(getPrivacyPolicyUrl(undefined)).toContain('/docs/en-us/manual/privacy-policy.md');
+
+    expect(getPrivacyPolicyUrl('zh-TW')).toContain('/docs/zh-cn/manual/privacy-policy.md');
+    expect(getPrivacyPolicyUrl('ja-JP')).toContain('/docs/en-us/manual/privacy-policy.md');
   });
 });

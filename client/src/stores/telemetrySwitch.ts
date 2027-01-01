@@ -1,6 +1,6 @@
 // 匿名遥测开着没有：这个版本能不能开、隐私同意记录是否有效、以及玩家切换时告诉主机端。报告什么，在 services/telemetryService.ts。
 
-import type { TelemetryConsentRecord } from '@/types/config';
+import type { AppSettings, TelemetryConsentRecord } from '@/types/config';
 import type { ProjectInterface } from '@/types/interface';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
@@ -45,6 +45,38 @@ export function createTelemetryConsent(now = Date.now()): TelemetryConsentRecord
  */
 export function isTelemetryBlockedByBuild(pi?: ProjectInterface | null): boolean {
   return import.meta.env.DEV || isDebugVersion(pi?.version);
+}
+
+export interface StoredTelemetryState {
+  telemetryConsent: TelemetryConsentRecord | undefined;
+  helpImproveSoftware: boolean;
+  helpImproveUsageTelemetry: boolean;
+  helpImproveCoastalSamples: boolean;
+}
+
+/**
+ * 从配置文件原始 settings 解析并门控遥测开关状态：
+ * 仅在非调试构建且存在当前隐私政策有效同意记录时保留显式 true。
+ */
+export function resolveStoredTelemetryState(
+  settings: Pick<
+    AppSettings,
+    | 'telemetryConsent'
+    | 'helpImproveSoftware'
+    | 'helpImproveUsageTelemetry'
+    | 'helpImproveCoastalSamples'
+  >,
+  projectInterface?: ProjectInterface | null,
+): StoredTelemetryState {
+  const telemetryConsent = normalizeTelemetryConsent(settings.telemetryConsent);
+  const canReportTelemetry =
+    !isTelemetryBlockedByBuild(projectInterface) && hasValidTelemetryConsent(telemetryConsent);
+  return {
+    telemetryConsent,
+    helpImproveSoftware: canReportTelemetry && settings.helpImproveSoftware === true,
+    helpImproveUsageTelemetry: canReportTelemetry && settings.helpImproveUsageTelemetry === true,
+    helpImproveCoastalSamples: canReportTelemetry && settings.helpImproveCoastalSamples === true,
+  };
 }
 
 /**

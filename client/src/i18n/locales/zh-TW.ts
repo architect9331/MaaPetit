@@ -2987,7 +2987,7 @@ export default {
     privacyTitle: '隱私與可選資料回報',
     privacySubtitle: '以下三項均預設關閉。僅在你明確開啟並確認後，軟體才會依所選項目上傳匿名資料。',
     privacyUpgradeBanner:
-      '依據隱私政策 v1.0，舊版本的可選遙測與採樣開關已重設為預設關閉。你可以依需求逐項開啟，或全部保持關閉直接繼續。',
+      '依據隱私政策 v{{version}}，舊版本的可選遙測與採樣開關已重設為預設關閉。你可以依需求逐項開啟，或全部保持關閉直接繼續。',
     privacyScreenshotBadge: '含截圖 · 自動遮擋 UID',
     privacyFooterNote: '拒絕或隨時在「設定 › 隱私與保護」中關閉不影響任何本機自動化功能。',
     privacyPolicyLink: '檢視完整隱私政策',

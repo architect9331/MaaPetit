@@ -19,7 +19,7 @@ import { initTelemetry } from '@/services/telemetryService';
 import {
   hasValidTelemetryConsent,
   isTelemetryBlockedByBuild,
-  normalizeTelemetryConsent,
+  resolveStoredTelemetryState,
 } from '@/stores/telemetrySwitch';
 import { invoke } from '@tauri-apps/api/core';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
@@ -167,17 +167,9 @@ export function useAppStartup(
       // First-run profiles have a host-selected server but no workflows yet.
       if (!shouldImport) {
         const gameServer = parseGameServer(config.settings.gameServer) ?? serverForSource(config.settings.aggregatorSource);
-        const telemetryConsent = normalizeTelemetryConsent(config.settings.telemetryConsent);
-        const canReportTelemetry =
-          !isTelemetryBlockedByBuild(result.interface) && hasValidTelemetryConsent(telemetryConsent);
         useAppStore.setState({
           gameServer,
-          telemetryConsent,
-          helpImproveSoftware: canReportTelemetry && config.settings.helpImproveSoftware === true,
-          helpImproveUsageTelemetry:
-            canReportTelemetry && config.settings.helpImproveUsageTelemetry === true,
-          helpImproveCoastalSamples:
-            canReportTelemetry && config.settings.helpImproveCoastalSamples === true,
+          ...resolveStoredTelemetryState(config.settings, result.interface),
         });
       }
 

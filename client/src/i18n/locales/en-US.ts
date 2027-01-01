@@ -3034,7 +3034,7 @@ export default {
     privacySubtitle:
       'All three options are off by default. Anonymous data is uploaded only for items you explicitly enable and confirm.',
     privacyUpgradeBanner:
-      'Under Privacy Policy v1.0, optional telemetry and sampling switches from previous versions have been reset to off. Enable individual items if you wish, or keep all off to continue.',
+      'Under Privacy Policy v{{version}}, optional telemetry and sampling switches from previous versions have been reset to off. Enable individual items if you wish, or keep all off to continue.',
     privacyScreenshotBadge: 'Screenshots · UID masked',
     privacyFooterNote:
       'Declining or turning off any option later in Settings › Privacy & Protection does not affect local automation features.',
