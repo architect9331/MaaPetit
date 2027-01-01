@@ -37,9 +37,7 @@ import {
 import type { Win32Window } from '@/types/maa';
 import type { PresetItem } from '@/types/interface';
 
-/** Keep in step with SETUP_VERSION_NOTICE / SETUP_VERSION in useAppBindings.ts. */
-const SETUP_VERSION_NOTICE = 1;
-const SETUP_VERSION = 2;
+import { SETUP_VERSION, SETUP_VERSION_NOTICE } from '@/hooks/app/useAppBindings';
 const REPO_URL = 'https://github.com/architect9331/MaaPetit';
 
 function getPrivacyPolicyUrl(language: string): string {
@@ -676,7 +674,7 @@ export function FirstRunSetup() {
                   <span>
                     {t(
                       'firstRun.privacyFooterNote',
-                      '拒绝或随时在「设置 › 隐私」中关闭不影响任何本地自动化功能。',
+                      '拒绝或随时在「设置 › 隐私与保护」中关闭不影响任何本地自动化功能。',
                     )}
                   </span>
                   <button
@@ -1023,7 +1021,7 @@ export function FirstRunSetup() {
                   </button>
                 ) : (
                   <span className="text-xs text-text-muted">
-                    {t('firstRun.privacyChangeLaterHint', '可在「设置 › 隐私」中随时更改')}
+                    {t('firstRun.privacyChangeLaterHint', '可在「设置 › 隐私与保护」中随时更改')}
                   </span>
                 )}
                 <button

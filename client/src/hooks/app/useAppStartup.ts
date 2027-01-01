@@ -486,7 +486,7 @@ export function useAppStartup(
       // 检查是否缺少 VC++ 运行库
       checkVCRedistMissing();
 
-      // 预设初始化：新用户由首次引导（FirstRunSetup）第 2 步自主选择要创建的预设实例；
+      // 预设初始化：新用户由首次引导（FirstRunSetup）第 3 步自主选择要创建的预设实例；
       // 老用户升级且尚未完成预设初始化时，自动为每个预设创建一个 tab
       setTimeout(() => {
         const storeState = useAppStore.getState();

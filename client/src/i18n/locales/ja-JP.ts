@@ -3033,10 +3033,10 @@ export default {
       'プライバシーポリシー v1.0 に従い、旧バージョンの任意テレメトリ設定は既定でオフにリセットされました。必要に応じて個別にオンにするか、すべてオフのまま続行できます。',
     privacyScreenshotBadge: 'スクショ含む · UID 自動マスク',
     privacyFooterNote:
-      '拒否しても、後から「設定 › プライバシー」でオフにしても、ローカルの自動化機能には影響しません。',
+      '拒否しても、後から「設定 › プライバシーと保護」でオフにしても、ローカルの自動化機能には影響しません。',
     privacyPolicyLink: 'プライバシーポリシー全文を見る',
     privacyConfirmContinue: '確認して続行',
-    privacyChangeLaterHint: '「設定 › プライバシー」からいつでも変更できます',
+    privacyChangeLaterHint: '「設定 › プライバシーと保護」からいつでも変更できます',
     stepGoals: 'やりたいことを選ぶ',
     stepPrepare: 'ゲームの準備',
     freeNoticeTitle: '無料オープンソース・転売防止のお知らせ',

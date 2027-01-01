@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FirstRunSetup } from '@/components/FirstRunSetup';
 import { needsFirstRunSetup, SETUP_VERSION, SETUP_VERSION_NOTICE } from '@/hooks/app/useAppBindings';
 import { useAppStore } from '@/stores/appStore';
-import { TELEMETRY_POLICY_VERSION } from '@/stores/telemetrySwitch';
+import { hasValidTelemetryConsent, TELEMETRY_POLICY_VERSION } from '@/stores/telemetrySwitch';
+import { readSettings } from '@/stores/settings';
+import { defaultMirrorChyanSettings, defaultWindowPinSettings, type AppSettings } from '@/types/config';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
 const mocks = vi.hoisted(() => ({
@@ -234,6 +237,127 @@ describe('first-run and upgrade privacy onboarding', () => {
 
     expect(container.textContent ?? '').toContain('firstRun.privacyTitle');
     expect(container.textContent ?? '').toContain('firstRun.privacyUpgradeBanner');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('matches the shared telemetry_consent.json fixture across consent and switch gating', () => {
+    const fixture = JSON.parse(
+      readFileSync(new URL('../../tests/fixtures/telemetry_consent.json', import.meta.url), 'utf8'),
+    ) as {
+      policyVersion: string;
+      cases: Array<{
+        name: string;
+        settings: Record<string, unknown>;
+        expectedConsent: boolean;
+        expectedSoftware: boolean;
+      }>;
+    };
+    expect(fixture.policyVersion).toBe(TELEMETRY_POLICY_VERSION);
+    for (const c of fixture.cases) {
+      expect(hasValidTelemetryConsent(c.settings.telemetryConsent), c.name).toBe(c.expectedConsent);
+      const parsed = readSettings({
+        saved: c.settings as AppSettings,
+        appearance: null,
+        layout: null,
+        browser: false,
+        goesOn: false,
+        now: {
+          projectInterface: releaseInterface,
+          lockedSecrets: [],
+          windowPin: defaultWindowPinSettings,
+        },
+        withoutCredentials: () => defaultMirrorChyanSettings,
+      });
+      expect(parsed.helpImproveSoftware, c.name).toBe(c.expectedSoftware);
+    }
+  });
+
+  it('toggles each individual telemetry setter independently and enforces debug-build blocking', () => {
+    useAppStore.getState().setHelpImproveSoftware(true);
+    expect(useAppStore.getState().helpImproveSoftware).toBe(true);
+    expect(useAppStore.getState().helpImproveUsageTelemetry).toBe(false);
+    expect(useAppStore.getState().helpImproveCoastalSamples).toBe(false);
+    expect(useAppStore.getState().telemetryConsent?.policyVersion).toBe(TELEMETRY_POLICY_VERSION);
+
+    useAppStore.getState().setHelpImproveUsageTelemetry(true);
+    expect(useAppStore.getState().helpImproveUsageTelemetry).toBe(true);
+    expect(useAppStore.getState().helpImproveCoastalSamples).toBe(false);
+
+    useAppStore.getState().setHelpImproveCoastalSamples(true);
+    expect(useAppStore.getState().helpImproveCoastalSamples).toBe(true);
+
+    // On a debug build, individual setters and applyTelemetryPreferences must force false.
+    useAppStore.setState({
+      projectInterface: debugInterface,
+      helpImproveSoftware: false,
+      helpImproveUsageTelemetry: false,
+      helpImproveCoastalSamples: false,
+      telemetryConsent: undefined,
+    });
+    useAppStore.getState().setHelpImproveSoftware(true);
+    useAppStore.getState().setHelpImproveUsageTelemetry(true);
+    useAppStore.getState().setHelpImproveCoastalSamples(true);
+    expect(useAppStore.getState().helpImproveSoftware).toBe(false);
+    expect(useAppStore.getState().helpImproveUsageTelemetry).toBe(false);
+    expect(useAppStore.getState().helpImproveCoastalSamples).toBe(false);
+    expect(useAppStore.getState().telemetryConsent).toBeUndefined();
+
+    useAppStore.getState().applyTelemetryPreferences({
+      helpImproveSoftware: true,
+      helpImproveUsageTelemetry: true,
+      helpImproveCoastalSamples: true,
+    });
+    expect(useAppStore.getState().helpImproveSoftware).toBe(false);
+    expect(useAppStore.getState().helpImproveUsageTelemetry).toBe(false);
+    expect(useAppStore.getState().helpImproveCoastalSamples).toBe(false);
+    expect(useAppStore.getState().telemetryConsent).toBeUndefined();
+  });
+
+  it('includes the privacy step in the new-user wizard on release builds and omits it on debug builds', async () => {
+    useAppStore.setState({
+      onboardingCompleted: false,
+      setupVersion: 0,
+      projectInterface: releaseInterface,
+    });
+
+    const { container, root } = mountSetup();
+    await act(async () => {
+      root.render(createElement(FirstRunSetup));
+    });
+
+    expect(container.textContent ?? '').toContain('firstRun.stepPrivacy');
+
+    // Step 1 (notice) -> check accept box and click agreeContinue to reach step 2 (privacy)
+    const acceptCheckbox = (Array.from(container.querySelectorAll('input')) as HTMLInputElement[]).find(
+      (input) => input.type === 'checkbox',
+    );
+    expect(acceptCheckbox).toBeTruthy();
+    await act(async () => {
+      acceptCheckbox!.checked = true;
+      acceptCheckbox!.click();
+    });
+
+    const nextBtn = (Array.from(container.querySelectorAll('button')) as HTMLButtonElement[]).find(
+      (btn) => btn.textContent?.includes('firstRun.agreeContinue'),
+    );
+    expect(nextBtn).toBeTruthy();
+    expect(nextBtn!.getAttribute('disabled')).toBeNull();
+    await act(async () => {
+      nextBtn!.click();
+    });
+
+    expect(container.textContent ?? '').toContain('firstRun.privacyTitle');
+    expect(container.textContent ?? '').not.toContain('firstRun.privacyUpgradeBanner');
+
+    // On a debug build, new-user wizard omits the privacy step.
+    await act(async () => {
+      useAppStore.setState({ projectInterface: debugInterface });
+    });
+    expect(container.textContent ?? '').not.toContain('firstRun.stepPrivacy');
+    expect(container.textContent ?? '').not.toContain('firstRun.privacyTitle');
 
     await act(async () => {
       root.unmount();

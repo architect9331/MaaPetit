@@ -32,7 +32,7 @@ pub fn telemetry_switch_enabled(settings: &serde_json::Value, key: &str) -> bool
 /// Returns whether `version` represents a debug/development or non-public
 /// prerelease build where telemetry uploads must be blocked.
 ///
-/// Mirrors the frontend `isDebugVersion` rule while preserving substring
+/// Extends the frontend `isDebugVersion` rule while preserving substring
 /// matching for `DEBUG` builds (e.g. `1.0.0+DEBUG`).
 pub fn is_telemetry_debug_version(version: &str) -> bool {
     if version.is_empty() {
@@ -118,5 +118,30 @@ mod tests {
         assert!(is_telemetry_debug_version("0.3.0-ci.42"));
         assert!(is_telemetry_debug_version("0.3.0-alpha.1"));
         assert!(is_telemetry_debug_version("0.3.0-dev.1"));
+    }
+
+    #[test]
+    fn shared_telemetry_consent_fixture_matches() {
+        let raw: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../tests/fixtures/telemetry_consent.json"
+        ))
+        .expect("valid shared fixture json");
+        assert_eq!(raw["policyVersion"].as_str(), Some(TELEMETRY_POLICY_VERSION));
+        let cases = raw["cases"].as_array().expect("cases array");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let settings = &case["settings"];
+            assert_eq!(
+                has_valid_telemetry_consent(settings),
+                case["expectedConsent"].as_bool().unwrap(),
+                "consent mismatch for {name}"
+            );
+            assert_eq!(
+                telemetry_switch_enabled(settings, "helpImproveSoftware"),
+                case["expectedSoftware"].as_bool().unwrap(),
+                "switch mismatch for {name}"
+            );
+        }
     }
 }

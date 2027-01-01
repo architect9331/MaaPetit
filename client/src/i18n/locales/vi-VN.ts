@@ -2913,10 +2913,10 @@ export default {
       'Theo Chính sách quyền riêng tư v1.0, các tùy chọn đo lường từ phiên bản trước đã được đặt lại thành tắt. Bạn có thể bật từng mục hoặc giữ tắt tất cả để tiếp tục.',
     privacyScreenshotBadge: 'Có ảnh chụp · Tự động che UID',
     privacyFooterNote:
-      'Từ chối hoặc tắt bất kỳ lúc nào trong Cài đặt › Quyền riêng tư không ảnh hưởng đến tính năng tự động hóa cục bộ.',
+      'Từ chối hoặc tắt bất kỳ lúc nào trong Cài đặt › Quyền riêng tư & Bảo vệ không ảnh hưởng đến tính năng tự động hóa cục bộ.',
     privacyPolicyLink: 'Xem toàn bộ chính sách quyền riêng tư',
     privacyConfirmContinue: 'Xác nhận & Tiếp tục',
-    privacyChangeLaterHint: 'Có thể thay đổi bất kỳ lúc nào trong Cài đặt › Quyền riêng tư',
+    privacyChangeLaterHint: 'Có thể thay đổi bất kỳ lúc nào trong Cài đặt › Quyền riêng tư & Bảo vệ',
     stepGoals: 'Bạn muốn tự động hóa những gì?',
     stepPrepare: 'Chuẩn bị game',
     freeNoticeTitle: 'Tuyên bố miễn phí & mã nguồn mở',

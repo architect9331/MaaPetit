@@ -9,7 +9,6 @@ maapetit-config.workspace = true
 maapetit-storage.workspace = true
 log.workspace = true
 reqwest.workspace = true
-semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "net"] }

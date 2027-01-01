@@ -7,7 +7,7 @@ import { isTauri } from '@/utils/paths';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
-/** Keep in step with FirstRunSetup, which stays lazily loaded. */
+/** First-run wizard milestones: 1 = notice & presets, 2 = privacy opt-in step. */
 export const SETUP_VERSION_NOTICE = 1;
 export const SETUP_VERSION = 2;
 

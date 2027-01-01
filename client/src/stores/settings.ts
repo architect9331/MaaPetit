@@ -23,12 +23,11 @@ import { normalizeExplorationSettings } from '@/types/exploration';
 import type { OptionValue, ProjectInterface } from '@/types/interface';
 import { DEFAULT_MINIMAP_SETTINGS } from '@/types/minimap';
 import type { LockedSecretEntry } from '@/utils/lockedSecrets';
-import { hasValidTelemetryConsent, normalizeTelemetryConsent } from './telemetrySwitch';
 import { loadExternalNotificationSettings, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
 import { DEFAULT_LOG_RETENTION_DAYS, resolveLogRetentionPolicy } from '@/utils/storagePolicy';
 import { clampBackgroundBlur } from '@/utils/wallpaper';
 import { patchWebUIAppearance, patchWebUILayout, type WebUIAppearance, type WebUILayout } from './appearanceStorage';
-import { isTelemetryBlockedByBuild } from './telemetrySwitch';
+import { hasValidTelemetryConsent, isTelemetryBlockedByBuild, normalizeTelemetryConsent } from './telemetrySwitch';
 
 /** Each browser keeps these itself (`appearanceStorage.ts`), as it need not look like the program on the desktop. What the host has of them stays as it is */
 type Own<Key> = Key extends keyof WebUIAppearance ? { own: 'appearance' } : Key extends keyof WebUILayout ? { own: 'layout' } : { own?: never };

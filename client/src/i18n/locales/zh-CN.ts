@@ -2990,10 +2990,10 @@ export default {
     privacyUpgradeBanner:
       '根据隐私政策 v1.0，旧版本的可选遥测与采样开关已重置为默认关闭。你可以按需逐项开启，或全部保持关闭直接继续。',
     privacyScreenshotBadge: '含截图 · 自动遮挡 UID',
-    privacyFooterNote: '拒绝或随时在「设置 › 隐私」中关闭不影响任何本地自动化功能。',
+    privacyFooterNote: '拒绝或随时在「设置 › 隐私与保护」中关闭不影响任何本地自动化功能。',
     privacyPolicyLink: '查看完整隐私政策',
     privacyConfirmContinue: '确认并继续',
-    privacyChangeLaterHint: '可在「设置 › 隐私」中随时更改',
+    privacyChangeLaterHint: '可在「设置 › 隐私与保护」中随时更改',
     stepGoals: '你想用它做什么',
     stepPrepare: '准备游戏',
     freeNoticeTitle: '免费开源防骗声明',

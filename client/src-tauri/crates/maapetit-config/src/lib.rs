@@ -29,7 +29,7 @@ pub use credential::{
 
 mod telemetry;
 pub use telemetry::{
-    has_valid_telemetry_consent, is_telemetry_debug_version, telemetry_switch_enabled,
+    is_telemetry_debug_version, telemetry_switch_enabled,
     TELEMETRY_POLICY_VERSION,
 };
 

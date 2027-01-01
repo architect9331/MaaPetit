@@ -25,6 +25,7 @@ const sources: SettingsSource[] = manifest.import.map((file) =>
   JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')),
 );
 const project = {
+  version: '1.0.0',
   setting: sources.flatMap((source) => source.setting ?? []),
   option: Object.assign({}, ...sources.map((source) => source.option)),
 };
@@ -39,6 +40,7 @@ vi.mock('@/components/options/OptionEditor', () => ({
     globalScope ? createElement('span', { 'data-option': optionKey }) : null,
 }));
 const delivery = vi.hoisted(() => ({ enable: false, botCommands: false, botControl: false }));
+const telemetry = vi.hoisted(() => ({ software: false, usage: false, coastal: false }));
 vi.mock('@/stores/appStore', () => ({
   useAppStore: (select: (state: unknown) => unknown) => select({
     externalNotification: { delivery },
@@ -50,9 +52,9 @@ vi.mock('@/stores/appStore', () => ({
     fishingOverlay: { enabled: false, antiCapture: false },
     debugOverlay: { enabled: false, antiCapture: false },
     minimapSettings: { autoShow: false },
-    helpImproveSoftware: false,
-    helpImproveUsageTelemetry: false,
-    helpImproveCoastalSamples: false,
+    helpImproveSoftware: telemetry.software,
+    helpImproveUsageTelemetry: telemetry.usage,
+    helpImproveCoastalSamples: telemetry.coastal,
     setFishingOverlay: () => {},
     setDebugOverlay: () => {},
     setHelpImproveSoftware: () => {},
@@ -274,8 +276,20 @@ it('anchors the support navigation group to the bottom outside active search', (
 });
 
 it('does not offer a one-click enable-all button for telemetry in Privacy', () => {
+  vi.stubEnv('DEV', false);
   Object.assign(platform, { desktop: true, backendOS: 'windows', controllerName: 'petit_windows' });
-  const html = renderToStaticMarkup(createElement(PrivacySection));
-  expect(html).not.toContain('settings.helpImproveEnableAll');
-  expect(html).not.toContain('settings.helpImproveDisableAll');
+  Object.assign(telemetry, { software: false, usage: false, coastal: false });
+  try {
+    const offHtml = renderToStaticMarkup(createElement(PrivacySection));
+    expect(offHtml).not.toContain('settings.helpImproveEnableAll');
+    expect(offHtml).not.toContain('settings.helpImproveDisableAll');
+
+    telemetry.software = true;
+    const onHtml = renderToStaticMarkup(createElement(PrivacySection));
+    expect(onHtml).not.toContain('settings.helpImproveEnableAll');
+    expect(onHtml).toContain('settings.helpImproveDisableAll');
+  } finally {
+    vi.unstubAllEnvs();
+    Object.assign(telemetry, { software: false, usage: false, coastal: false });
+  }
 });

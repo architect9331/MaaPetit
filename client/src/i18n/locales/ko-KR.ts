@@ -3021,10 +3021,10 @@ export default {
       '개인정보 처리방침 v1.0에 따라 이전 버전의 선택적 원격 측정 스위치가 기본 꺼짐으로 초기화되었습니다. 필요에 따라 항목별로 켜거나 모두 꺼진 상태로 계속할 수 있습니다.',
     privacyScreenshotBadge: '스크린샷 포함 · UID 자동 마스킹',
     privacyFooterNote:
-      '거부하거나 나중에「설정 › 개인정보」에서 꺼도 로컬 자동화 기능에는 영향을 주지 않습니다.',
+      '거부하거나 나중에「설정 › 개인정보 및 보호」에서 꺼도 로컬 자동화 기능에는 영향을 주지 않습니다.',
     privacyPolicyLink: '개인정보 처리방침 전문 보기',
     privacyConfirmContinue: '확인 및 계속',
-    privacyChangeLaterHint: '「설정 › 개인정보」에서 언제든 변경할 수 있습니다',
+    privacyChangeLaterHint: '「설정 › 개인정보 및 보호」에서 언제든 변경할 수 있습니다',
     stepGoals: '자동화할 작업 선택',
     stepPrepare: '게임 준비',
     freeNoticeTitle: '무료 오픈소스 및 되팔이 주의 안내',

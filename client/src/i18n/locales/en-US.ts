@@ -3037,10 +3037,10 @@ export default {
       'Under Privacy Policy v1.0, optional telemetry and sampling switches from previous versions have been reset to off. Enable individual items if you wish, or keep all off to continue.',
     privacyScreenshotBadge: 'Screenshots · UID masked',
     privacyFooterNote:
-      'Declining or turning off any option later in Settings › Privacy does not affect local automation features.',
+      'Declining or turning off any option later in Settings › Privacy & Protection does not affect local automation features.',
     privacyPolicyLink: 'View full privacy policy',
     privacyConfirmContinue: 'Confirm & Continue',
-    privacyChangeLaterHint: 'You can change this anytime in Settings › Privacy',
+    privacyChangeLaterHint: 'You can change this anytime in Settings › Privacy & Protection',
     stepGoals: 'What would you like to automate?',
     stepPrepare: 'Prepare the Game',
     freeNoticeTitle: 'Free & Open-Source Statement',
