@@ -66,6 +66,7 @@ import maapetit.agent.cooking.wiring.recipe_scan  # refactored edition (maapetit
 import maapetit.agent.cooking.wiring.auto_cook  # refactored edition (maapetit.agent.layers)
 import maapetit.agent.cooking.wiring.value_cook  # refactored edition (maapetit.agent.layers)
 import maapetit.agent.crafting.wiring.craft_queue  # refactored edition (maapetit.agent.layers)
+import maapetit.agent.dyeing.wiring.dye_furniture  # refactored edition (maapetit.agent.layers)
 import maapetit.agent.recognition.ui_template
 
 

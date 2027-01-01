@@ -917,5 +917,10 @@
   "option.Beachcombing_RechaseConfidence.description": "Nếu mục tiêu vẫn ở gần sau lần dùng kẹp, nhân vật chỉ đuổi theo khi độ tin cậy đạt ngưỡng này (mặc định 18%). Giảm ngưỡng giúp ít bỏ sót hơn nhưng dễ đuổi nhầm. Thiết lập này không ảnh hưởng đến lần nhận diện đầu tiên.",
   "option.Beachcombing_RechaseConfidence.input.rechase_confidence_percent.label": "Độ tin cậy tối thiểu khi đuổi theo (%)",
   "option.Beachcombing_Debug.label": "Lưu thêm ảnh chẩn đoán",
-  "option.Beachcombing_Debug.description": "Khi tác vụ kết thúc, trợ lý luôn lưu ảnh cuối cùng đã che UID vào debug/beachcombing. Bật tùy chọn này để lưu thêm ảnh khi mất dấu mục tiêu và ghi nhật ký chi tiết. Nếu bạn bật gửi báo cáo lỗi, ảnh chẩn đoán có thể được gửi kèm."
+  "option.Beachcombing_Debug.description": "Khi tác vụ kết thúc, trợ lý luôn lưu ảnh cuối cùng đã che UID vào debug/beachcombing. Bật tùy chọn này để lưu thêm ảnh khi mất dấu mục tiêu và ghi nhật ký chi tiết. Nếu bạn bật gửi báo cáo lỗi, ảnh chẩn đoán có thể được gửi kèm.",
+  "task.dye_furniture.label": "Nhuộm đồ nội thất (Nhiệm vụ Dấu Chân Loomix)",
+  "task.dye_furniture.description": "Mở tab đồ nội thất trong ba lô, chọn một món đồ (bên dưới hiện nút nhuộm sáng lên) rồi bắt đầu; tác vụ sẽ nhuộm đi nhuộm lại cùng một món để tích lũy số lần nhuộm. Mỗi vòng tự đổi một màu khác, xác nhận và áp dụng, bỏ qua đoạn cắt cảnh, bấm nút nhận ở trang thành công, rồi chọn lại món đồ đầu tiên trong ba lô cho vòng kế tiếp cho đến khi đủ số lần đã đặt; kết thúc ở trang đồ nội thất trong ba lô. Hãy giữ cửa sổ trò chơi ở tiền cảnh và chuẩn bị đủ xu nhuộm (mỗi lần tốn 2 xu). Nếu hết xu nhuộm, tác vụ dừng ngay và báo số lần đã hoàn tất.",
+  "option.DyeFurniture_Count.label": "Số lần nhuộm",
+  "option.DyeFurniture_Count.description": "Số lần nhuộm liên tiếp (1-999). Mỗi lần hoàn tất tính là 1 lần; đủ số lần thì tác vụ kết thúc.",
+  "option.DyeFurniture_Count.error": "Hãy nhập số nguyên từ 1 đến 999."
 }

@@ -1,0 +1,39 @@
+{
+  "task": [
+    {
+      "name": "dye_furniture",
+      "label": "$task.dye_furniture.label",
+      "description": "$task.dye_furniture.description",
+      "group": ["daily"],
+      "default_check": false,
+      "entry": "MaaPetit_DyeFurniture",
+      "controller": ["petit_windows", "petit_linux_gamescope", "petit_linux_portal", "petit_macos"],
+      "option": ["DyeFurniture_Count"]
+    }
+  ],
+  "option": {
+    "DyeFurniture_Count": {
+      "type": "input",
+      "label": "$option.DyeFurniture_Count.label",
+      "description": "$option.DyeFurniture_Count.description",
+      "inputs": [
+        {
+          "name": "count",
+          "label": "$option.DyeFurniture_Count.label",
+          "default": "10",
+          "placeholder": "10",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]{0,2}$",
+          "pattern_msg": "$option.DyeFurniture_Count.error"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_DyeFurniture": {
+          "custom_action_param": {
+            "count": "{count}"
+          }
+        }
+      }
+    }
+  }
+}
