@@ -334,6 +334,33 @@ def test_uncertain_row_reads_each_price_from_its_own_crop(hit):
         assert read_price_row(Mock(), crops) == [56, 58]
 
 
+def test_input_quiet_retries_preserve_the_original_watermark(monkeypatch):
+    from maapetit.agent.frame_stream import ReadFrame
+    from maapetit.agent.glenn_food import wait_frame
+
+    monkeypatch.setattr("time.perf_counter_ns", lambda: 1500)
+    exchange = Mock(side_effect=[0, 0, 21])
+    pixels = np.ones((1, 1, 3), dtype=np.uint8)
+    reader = ReadFrame(exchange, lambda: pixels)
+    reader.after_input()
+    view = Mock()
+    view.capture.side_effect = reader.borrow
+    assert wait_frame(view, lambda frame: frame is pixels) is pixels
+    assert [call.args[0] for call in exchange.call_args_list] == [15, 15, 15]
+
+
+@pytest.mark.parametrize("timeout, attempts", [(0.18, 1), (1.2, 3)])
+def test_quiet_retry_budget_never_falls_back_to_a_snapshot(timeout, attempts):
+    from maapetit.agent.frame_stream import InputFrameQuiet
+    from maapetit.agent.glenn_food import wait_frame
+
+    view = Mock()
+    view.capture.side_effect = InputFrameQuiet
+    with pytest.raises(InputFrameQuiet):
+        wait_frame(view, lambda _: True, timeout)
+    assert view.capture.call_count == attempts
+
+
 def test_stop_during_frame_wait_is_not_a_timeout():
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.glenn_food import wait_frame

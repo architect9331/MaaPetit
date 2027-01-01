@@ -38,6 +38,10 @@ class StreamStatus(Enum):
     DISCONNECTED = auto()
 
 
+class InputFrameQuiet(TimeoutError):
+    """The subscription is live but has not observed the last input yet."""
+
+
 class ReadFrame:
     """Single-reader frame stream.
 
@@ -85,7 +89,7 @@ class ReadFrame:
             # as evidence of an input that this subscription has yet to see.
             if self._awaiting_input_frame:
                 if result is StreamStatus.QUIET:
-                    raise TimeoutError("输入后未收到新画面")
+                    raise InputFrameQuiet("输入后未收到新画面")
                 raise OSError("输入后截图订阅已断开")
             return None
         return result

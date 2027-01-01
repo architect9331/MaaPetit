@@ -16,6 +16,7 @@ from typing import Self
 import cv2
 import numpy as np
 
+from maapetit.agent.frame_stream import InputFrameQuiet
 from maapetit.agent.glenn_food_view import ShopView, centered, detail, inventory
 from maapetit.agent.glenn_goods import safe_click
 from maapetit.agent.glenn_sell_vision import (
@@ -53,12 +54,26 @@ def require(condition: object, message: str) -> None:
         raise Unreadable(message)
 
 
+def _capture_response(rt: ShopView, deadline: float) -> Frame:
+    # Each Quiet costs one 200 ms host wait. Keep the original input watermark
+    # and only start another wait when it fits in the caller's remaining time.
+    retries = 2
+    while True:
+        try:
+            return rt.capture()
+        except InputFrameQuiet:
+            rt.runtime.check_stopped()
+            if not retries or deadline - task_time.monotonic() < 0.2:
+                raise
+            retries -= 1
+
+
 def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = 0.7) -> Frame | None:
     """Return only an observed match. A stalled stream is never a new page."""
     deadline = task_time.monotonic() + timeout
     while task_time.monotonic() < deadline:
         rt.runtime.check_stopped()
-        frame = rt.capture()
+        frame = _capture_response(rt, deadline)
         if ready(frame):
             return frame
     return None
@@ -441,12 +456,12 @@ def scroll_grid(rt: ShopView, initial: F32Array, ticks: int) -> tuple[Frame, boo
     # capture means nothing until we have actually seen the list move.
     for _ in range(2):
         wheel(rt, 1035, 350, ticks)
-        frame = rt.capture()
+        deadline = task_time.monotonic() + 1.2
+        frame = _capture_response(rt, deadline)
         previous = initial
         bounced = False
         moving = False
         stable = 0
-        deadline = task_time.monotonic() + 1.2
         while task_time.monotonic() < deadline:
             rt.runtime.check_stopped()
             current = compute_grid_fingerprint(inventory(frame))
