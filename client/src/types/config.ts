@@ -4,6 +4,7 @@ import type { ActionConfig, OptionValue } from './interface';
 import type { AccentColor, CustomAccent } from '@/themes/types';
 import type { AggregatorSource } from '@/catalog/aggregatorSource';
 import type { GameServer } from '@/catalog/gameClock';
+import type { LegalConsentRecord, LegalDocConfirmation } from '@/utils/legalProtocols';
 
 export const DEFAULT_MAX_LOGS_PER_INSTANCE = 500;
 
@@ -700,7 +701,6 @@ export interface AppSettings {
   gameServer?: GameServer;
 }
 
-import type { LegalConsentRecord, LegalDocConfirmation } from '@/constants/legalProtocols';
 export type { LegalConsentRecord, LegalDocConfirmation };
 
 // MXU 配置文件完整结构
