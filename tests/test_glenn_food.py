@@ -471,6 +471,25 @@ def test_read_only_picker_proves_release_before_advancing_to_next_slot():
         assert cursor.before_click(view) is hovered
 
 
+def test_picker_failure_back_in_shop_rechecks_release_without_the_old_frame():
+    from maapetit.agent import glenn_food as food
+
+    view = Mock(panel="shop", stopped=False)
+    previous = Mock(cancel_btn_xy=(965, 180))
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        patch.object(food, "verify_released") as verify,
+        patch.object(food, "selected") as badge,
+    ):
+        cursor = food.ScanCursor(worker, previous)
+        with pytest.raises(Unreadable, match="interrupted"), cursor.focus(view, Mock(), lambda: "dish"):
+            cursor.released = None
+            raise Unreadable("interrupted")
+        badge.assert_not_called()
+        verify.assert_called_once()
+        assert cursor.before_click(view) is verify.return_value
+
+
 @pytest.mark.parametrize("stopped,panel", [(True, "shop"), (False, "picker")])
 def test_interrupted_picker_does_not_retry_cancel(stopped, panel):
     from maapetit.agent.glenn_food import ScanCursor

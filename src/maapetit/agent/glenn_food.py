@@ -781,12 +781,13 @@ class ScanCursor:
                 self.released = rt.capture()
                 yield details.result()
             finally:
-                if (
-                    not rt.stopped
-                    and rt.panel == "shop"
-                    and (self.released is None or selected(self.released, previous))
-                ):
-                    self.released = verify_released(rt, previous, deadline=deadline)
+                if not rt.stopped and rt.panel == "shop":
+                    self._check_release(rt, previous, deadline)
+
+    def _check_release(self, rt: ShopView, previous: GridSlot, deadline: float) -> None:
+        # The picker may have cleared or replaced the frame while focus yielded.
+        if self.released is None or selected(self.released, previous):
+            self.released = verify_released(rt, previous, deadline=deadline)
 
     def clear(self, rt: ShopView) -> None:
         self.released = None
