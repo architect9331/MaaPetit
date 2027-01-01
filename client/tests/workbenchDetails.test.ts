@@ -673,6 +673,26 @@ describe('crop workbench navigation', () => {
     expect(button('湖青果王小麦').getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('distinguishes overnight finishes and uses the next morning preset after 08:00', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 20, 0));
+      const { openMenu, options } = setupCropDropdowns();
+      await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'fertilizer' }));
+      await openMenu();
+      await click(options().find(entry => text(entry).startsWith('Lv.12 '))!);
+      expect(text(button(/^10 袋/))).toContain('今日 22:40');
+      await click(button(/^30 袋/));
+      expect(dom.document.body.textContent).toContain('次日 04:00');
+      expect(dom.document.body.textContent).toContain('截止时间 今日 23:30');
+      await click(button(/08:00.*清晨/));
+      expect(dom.document.body.textContent).toContain('次日 08:00');
+      expect(dom.document.body.textContent).not.toContain('{{');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the fertilizer clock when switching days and drops an unavailable wizard tier', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
@@ -684,8 +704,9 @@ describe('crop workbench navigation', () => {
       await click(button(i18n.t('cropWorkbench.deadlineDayToday')));
       await click(button('+30m'));
       expect(dom.document.body.textContent).toContain(i18n.t('cropWorkbench.deadlineBadgeTomorrow', { time: '00:00' }));
-      await click(button(/08:00.*次日清晨/));
-      expect(dom.document.body.textContent).toContain(i18n.t('cropWorkbench.deadlineBadgeTomorrow', { time: '08:00' }));
+      await click(button(/08:00.*清晨/));
+      expect(dom.document.body.textContent).toContain(i18n.t('cropWorkbench.deadlineBadgeToday', { time: '08:00' }));
+      await click(button(i18n.t('cropWorkbench.deadlineDayTomorrow')));
       await click(button(i18n.t('cropWorkbench.viewWizard')));
       await click(button(i18n.t('cropWorkbench.wizardNext')));
       const level = async (n: number) => {

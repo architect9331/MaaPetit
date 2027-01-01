@@ -33,7 +33,7 @@ describe('fertilizer deadline helpers', () => {
     tomorrow.setDate(tomorrow.getDate() + 1);
     expect(minutesUntilDeadline(at(7, 0), tomorrow)).toBe(1500);
     expect(minutesUntilDeadline(at(20, 0), at(8, 0))).toBe(0);
-    expect(pickTierForDeadline(8, at(20, 0), at(8, 0))).toBeNull();
+    expect(pickTierForDeadline(getFertilizerTiersWithDeadline(8, at(20, 0), at(8, 0)))).toBeNull();
     const midnight = new Date(tomorrow);
     midnight.setHours(0);
     expect(minutesUntilDeadline(midnight, tomorrow)).toBe(480);
@@ -45,11 +45,13 @@ describe('fertilizer deadline helpers', () => {
     const fits = evaluateFertilizerDeadline(at(20, 0), '23:30', 160)!;
     expect(fits.fits).toBe(true);
     expect(fits.overMinutes).toBe(0);
+    expect(fits.finishDay).toBe('today');
     expect(fits.finishClock).toBe('22:40');
 
     const late = evaluateFertilizerDeadline(at(21, 0), '23:30', 240)!;
     expect(late.fits).toBe(false);
     expect(late.overMinutes).toBe(90);
+    expect(late.finishDay).toBe('tomorrow');
     expect(late.finishClock).toBe('01:00');
   });
 
@@ -57,11 +59,11 @@ describe('fertilizer deadline helpers', () => {
     const tiers = getFertilizerTiersWithDeadline(8, at(20, 0), '23:30').filter((tier) => tier.bags >= 10);
     expect(tiers.find((tier) => tier.bags === 10)?.status.fits).toBe(true);
     expect(tiers.find((tier) => tier.bags === 15)?.status.fits).toBe(false);
-    expect(pickTierForDeadline(8, at(20, 0), '23:30')?.bags).toBe(10);
+    expect(pickTierForDeadline(getFertilizerTiersWithDeadline(8, at(20, 0), '23:30'))?.bags).toBe(10);
 
     // 20:00 -> 04:00 gives 480 minutes, exactly enough for the 30-bag tier.
-    expect(pickTierForDeadline(8, at(20, 0), '04:00')?.bags).toBe(30);
+    expect(pickTierForDeadline(getFertilizerTiersWithDeadline(8, at(20, 0), '04:00'))?.bags).toBe(30);
     // 21:00 -> 23:30 gives 150 minutes; no >=10-bag tier can finish.
-    expect(pickTierForDeadline(8, at(21, 0), '23:30')).toBeNull();
+    expect(pickTierForDeadline(getFertilizerTiersWithDeadline(8, at(21, 0), '23:30'))).toBeNull();
   });
 });

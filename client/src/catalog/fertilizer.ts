@@ -690,6 +690,7 @@ export interface FertilizerDeadlineStatus {
   finishMinuteOfDay: number;
   /** 预计完成时刻 HH:MM */
   finishClock: string;
+  finishDay: 'today' | 'tomorrow';
   /** 是否能赶在截止时间前完成 */
   fits: boolean;
   /** 超过截止时间多少分钟（能按时完成时为 0） */
@@ -735,10 +736,11 @@ export function evaluateFertilizerDeadline(
 ): FertilizerDeadlineStatus | null {
   const availableMinutes = minutesUntilDeadline(now, deadline);
   if (availableMinutes === null) return null;
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const finishMinuteOfDay = (nowMinutes + Math.max(0, fermentMinutes)) % 1440;
+  const finish = new Date(now.getTime() + Math.max(0, fermentMinutes) * 60_000);
+  const finishMinuteOfDay = finish.getHours() * 60 + finish.getMinutes();
   return {
     availableMinutes,
+    finishDay: finish.toDateString() === now.toDateString() ? 'today' : 'tomorrow',
     finishMinuteOfDay,
     finishClock: formatClockMinutes(finishMinuteOfDay),
     fits: fermentMinutes <= availableMinutes,
@@ -765,11 +767,7 @@ export function getFertilizerTiersWithDeadline(
 }
 
 /** 在截止前能完成的最高档位；一个都赶不上时返回 null */
-export function pickTierForDeadline(
-  plantingLevel: number,
-  now: Date,
-  deadline: string | Date,
-): FertilizerTierDeadline | null {
-  const fitting = getFertilizerTiersWithDeadline(plantingLevel, now, deadline).filter((tier) => tier.status.fits);
-  return fitting.length ? fitting[fitting.length - 1] : null;
+export function pickTierForDeadline(tiers: readonly FertilizerTierDeadline[]): FertilizerTierDeadline | null {
+  return tiers.reduce<FertilizerTierDeadline | null>((best, tier) =>
+    tier.status.fits && (!best || tier.bags > best.bags) ? tier : best, null);
 }
