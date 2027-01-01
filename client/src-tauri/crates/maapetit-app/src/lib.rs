@@ -354,22 +354,7 @@ mod tests {
 
     #[test]
     fn telemetry_switches_require_valid_consent_and_default_disabled() {
-        let valid_consent = serde_json::json!({
-            "confirmedAt": 1767000000000u64,
-            "telemetryConsentVersion": maapetit_config::REQUIRED_TELEMETRY_CONSENT_VERSION,
-            "userAgreement": {
-                "version": "1.0",
-                "revisedAt": "2026-12-22",
-            },
-            "riskDisclaimer": {
-                "version": "1.0",
-                "revisedAt": "2026-12-27",
-            },
-            "privacyPolicy": {
-                "version": "1.0",
-                "revisedAt": "2026-12-28",
-            },
-        });
+        let valid_consent = maapetit_config::current_legal_consent_value(1767000000000);
 
         // Missing keys or missing consent record always force both channels off.
         assert_eq!(

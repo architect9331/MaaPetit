@@ -106,9 +106,62 @@ pub fn game_server(config: &serde_json::Value) -> &str {
 }
 
 /// Minimum telemetry consent version required before any optional telemetry channel may send data.
+/// Kept in lockstep with `resource/data/legal_protocols.json` (verified in unit tests).
 pub const REQUIRED_TELEMETRY_CONSENT_VERSION: u64 = 1;
 
-/// Validate the shape of a `settings.legalConsent` object before persisting it or enabling telemetry.
+const LEGAL_PROTOCOLS_JSON: &str =
+    include_str!("../../../../../resource/data/legal_protocols.json");
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegalDocBaseline {
+    version: String,
+    revised_at: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegalDocumentsBaseline {
+    user_agreement: LegalDocBaseline,
+    risk_disclaimer: LegalDocBaseline,
+    privacy_policy: LegalDocBaseline,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegalProtocolsBaseline {
+    required_telemetry_consent_version: u64,
+    documents: LegalDocumentsBaseline,
+}
+
+static LEGAL_PROTOCOLS_BASELINE: std::sync::LazyLock<LegalProtocolsBaseline> =
+    std::sync::LazyLock::new(|| {
+        serde_json::from_str(LEGAL_PROTOCOLS_JSON)
+            .expect("resource/data/legal_protocols.json must be valid JSON")
+    });
+
+/// Build a current `settings.legalConsent` JSON value matching the shared baseline.
+pub fn current_legal_consent_value(confirmed_at: u64) -> serde_json::Value {
+    let base = &*LEGAL_PROTOCOLS_BASELINE;
+    serde_json::json!({
+        "userAgreement": {
+            "version": base.documents.user_agreement.version,
+            "revisedAt": base.documents.user_agreement.revised_at,
+        },
+        "riskDisclaimer": {
+            "version": base.documents.risk_disclaimer.version,
+            "revisedAt": base.documents.risk_disclaimer.revised_at,
+        },
+        "privacyPolicy": {
+            "version": base.documents.privacy_policy.version,
+            "revisedAt": base.documents.privacy_policy.revised_at,
+        },
+        "confirmedAt": confirmed_at.max(1),
+        "telemetryConsentVersion": base.required_telemetry_consent_version,
+    })
+}
+
+/// Validate the shape of a `settings.legalConsent` object before persisting it.
 /// Requires all three mandatory legal documents (`userAgreement`, `riskDisclaimer`, `privacyPolicy`).
 pub fn is_valid_legal_consent(value: &serde_json::Value) -> bool {
     let Some(obj) = value.as_object() else {
@@ -141,16 +194,80 @@ pub fn is_valid_legal_consent(value: &serde_json::Value) -> bool {
         && valid_doc("privacyPolicy")
 }
 
-/// True only when settings carry a valid confirmation record for all mandatory legal docs and the current telemetry consent version.
-pub fn telemetry_consent_valid(settings: &serde_json::Value) -> bool {
-    let Some(consent) = settings.get("legalConsent") else {
+/// True only when a `legalConsent` value matches all three current protocol documents
+/// (`version` and `revisedAt`) and meets the current telemetry consent version.
+pub fn legal_consent_is_current(consent: &serde_json::Value) -> bool {
+    if !is_valid_legal_consent(consent) {
         return false;
+    }
+    let base = &*LEGAL_PROTOCOLS_BASELINE;
+    let doc_matches = |key: &str, expected: &LegalDocBaseline| {
+        consent.get(key).and_then(|v| v.as_object()).is_some_and(|doc| {
+            doc.get("version").and_then(|v| v.as_str()) == Some(expected.version.as_str())
+                && doc.get("revisedAt").and_then(|v| v.as_str())
+                    == Some(expected.revised_at.as_str())
+        })
     };
-    is_valid_legal_consent(consent)
+    doc_matches("userAgreement", &base.documents.user_agreement)
+        && doc_matches("riskDisclaimer", &base.documents.risk_disclaimer)
+        && doc_matches("privacyPolicy", &base.documents.privacy_policy)
         && consent
             .get("telemetryConsentVersion")
             .and_then(|v| v.as_u64())
-            .is_some_and(|v| v >= REQUIRED_TELEMETRY_CONSENT_VERSION)
+            .is_some_and(|v| v >= base.required_telemetry_consent_version)
+}
+
+/// True when `incoming` would downgrade an existing valid current host `legalConsent`.
+pub fn legal_consent_is_downgrade(
+    previous_settings: &serde_json::Value,
+    incoming: &serde_json::Value,
+) -> bool {
+    let Some(prev) = previous_settings.get("legalConsent") else {
+        return false;
+    };
+    if !legal_consent_is_current(prev) {
+        return false;
+    }
+    if incoming.is_null() || !legal_consent_is_current(incoming) {
+        return true;
+    }
+    let prev_ver = prev
+        .get("telemetryConsentVersion")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let next_ver = incoming
+        .get("telemetryConsentVersion")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    if next_ver < prev_ver {
+        return true;
+    }
+    if next_ver == prev_ver {
+        let prev_ts = prev.get("confirmedAt").and_then(|v| v.as_u64()).unwrap_or(0);
+        let next_ts = incoming
+            .get("confirmedAt")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        if next_ts < prev_ts {
+            return true;
+        }
+    }
+    false
+}
+
+/// True only when settings carry a valid confirmation record matching all three current legal
+/// documents (`version` and `revisedAt`) and the current telemetry consent version.
+/// Mirrors `hasAcceptedRequiredLegal` in TypeScript.
+pub fn has_accepted_required_legal(settings: &serde_json::Value) -> bool {
+    settings
+        .get("legalConsent")
+        .is_some_and(legal_consent_is_current)
+}
+
+/// True only when settings carry a valid confirmation record for the current baseline.
+/// Mirrors `hasValidTelemetryConsent` in TypeScript.
+pub fn telemetry_consent_valid(settings: &serde_json::Value) -> bool {
+    has_accepted_required_legal(settings)
 }
 
 /// Resolve whether error & crash diagnostics may run under the saved settings.
@@ -167,44 +284,72 @@ mod legal_consent_tests {
     use super::*;
     use serde_json::json;
 
-    fn full_legal_consent(telemetry_ver: u64, confirmed_at: u64) -> serde_json::Value {
-        json!({
-            "userAgreement": { "version": "1.0", "revisedAt": "2026-12-22" },
-            "riskDisclaimer": { "version": "1.0", "revisedAt": "2026-12-27" },
-            "privacyPolicy": { "version": "1.0", "revisedAt": "2026-12-28" },
-            "confirmedAt": confirmed_at,
-            "telemetryConsentVersion": telemetry_ver
-        })
+    #[test]
+    fn baseline_matches_constant() {
+        assert_eq!(
+            LEGAL_PROTOCOLS_BASELINE.required_telemetry_consent_version,
+            REQUIRED_TELEMETRY_CONSENT_VERSION
+        );
     }
 
     #[test]
-    fn telemetry_consent_requires_docs_version_and_timestamp() {
+    fn telemetry_consent_requires_current_docs_version_and_timestamp() {
         assert!(!telemetry_consent_valid(&json!({})));
         assert!(!telemetry_consent_valid(&json!({ "helpImproveSoftware": true })));
         assert!(!telemetry_consent_valid(&json!({
             "legalConsent": { "confirmedAt": 1767000000000u64, "telemetryConsentVersion": 1 }
         })));
-        assert!(!telemetry_consent_valid(&json!({
-            "legalConsent": full_legal_consent(1, 0)
-        })));
-        assert!(!telemetry_consent_valid(&json!({
-            "legalConsent": full_legal_consent(0, 1767000000000u64)
-        })));
-        assert!(telemetry_consent_valid(&json!({
-            "legalConsent": full_legal_consent(1, 1767000000000u64)
-        })));
+        let mut zero_ts = current_legal_consent_value(1767000000000);
+        zero_ts["confirmedAt"] = json!(0);
+        assert!(!telemetry_consent_valid(&json!({ "legalConsent": zero_ts })));
+
+        let mut old_ver = current_legal_consent_value(1767000000000);
+        old_ver["telemetryConsentVersion"] = json!(0);
+        assert!(!telemetry_consent_valid(&json!({ "legalConsent": old_ver })));
+
+        let mut old_doc = current_legal_consent_value(1767000000000);
+        old_doc["privacyPolicy"]["version"] = json!("0.9");
+        assert!(!telemetry_consent_valid(&json!({ "legalConsent": old_doc })));
+        assert!(!has_accepted_required_legal(&json!({ "legalConsent": old_doc })));
+
+        let mut old_date = current_legal_consent_value(1767000000000);
+        old_date["userAgreement"]["revisedAt"] = json!("2026-01-01");
+        assert!(!telemetry_consent_valid(&json!({ "legalConsent": old_date })));
+
+        let valid = current_legal_consent_value(1767000000000);
+        assert!(telemetry_consent_valid(&json!({ "legalConsent": valid })));
+    }
+
+    #[test]
+    fn legal_consent_downgrade_detection_blocks_stale_overwrite() {
+        let prev = json!({ "legalConsent": current_legal_consent_value(1767000000000) });
+        let mut stale_doc = current_legal_consent_value(1768000000000);
+        stale_doc["privacyPolicy"]["version"] = json!("0.9");
+        assert!(legal_consent_is_downgrade(&prev, &stale_doc));
+        assert!(legal_consent_is_downgrade(&prev, &serde_json::Value::Null));
+        assert!(legal_consent_is_downgrade(
+            &prev,
+            &current_legal_consent_value(1766000000000)
+        ));
+        assert!(!legal_consent_is_downgrade(
+            &prev,
+            &current_legal_consent_value(1767000000000)
+        ));
+        assert!(!legal_consent_is_downgrade(
+            &prev,
+            &current_legal_consent_value(1768000000000)
+        ));
     }
 
     #[test]
     fn diagnostics_telemetry_defaults_off_and_gates_on_consent() {
+        let valid = current_legal_consent_value(1767000000000);
         assert!(!diagnostics_telemetry_enabled(&json!({})));
         assert!(!diagnostics_telemetry_enabled(&json!({ "helpImproveSoftware": true })));
-        assert!(!diagnostics_telemetry_enabled(&json!({
-            "legalConsent": full_legal_consent(1, 1767000000000u64)
-        })));
+        assert!(!diagnostics_telemetry_enabled(&json!({ "legalConsent": valid })));
         assert!(diagnostics_telemetry_enabled(&json!({
             "helpImproveSoftware": true,
-            "legalConsent": full_legal_consent(1, 1767000000000u64)
+            "legalConsent": current_legal_consent_value(1767000000000)
         })));
     }
 }

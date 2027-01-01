@@ -40,6 +40,9 @@ fn matching<'a>(instance: &'a Value, day: u32, time: &str) -> Option<(&'a str, &
 /// Resolve a launch target using the same preference order in either host.
 pub fn startup(config: &Value, autostart: bool, requested: Option<&str>) -> Option<Box<str>> {
     let settings = &config["settings"];
+    if !maapetit_config::has_accepted_required_legal(settings) {
+        return None;
+    }
     if !autostart && settings["autoRunOnLaunch"] != true {
         return None;
     }
@@ -103,6 +106,9 @@ fn claim(data: &Path, now: DateTime<Local>, due: &mut Vec<Trigger>) -> Result<()
 }
 
 fn due(config: &Value, now: DateTime<Local>) -> Vec<Trigger> {
+    if !maapetit_config::has_accepted_required_legal(&config["settings"]) {
+        return Vec::new();
+    }
     let time = now.format("%H:%M").to_string();
     let day = now.weekday().num_days_from_sunday();
     config["instances"]
@@ -155,10 +161,45 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn valid_legal_settings() -> Value {
+        json!({ "legalConsent": maapetit_config::current_legal_consent_value(1_767_000_000_000) })
+    }
+
+    #[test]
+    fn startup_and_schedule_are_blocked_without_current_legal_consent() {
+        let now = DateTime::from_timestamp(1_800_000_000, 0)
+            .unwrap()
+            .with_timezone(&Local);
+        let policy = json!({
+            "enabled": true,
+            "name": "daily",
+            "weekdays": [now.weekday().num_days_from_sunday()],
+            "times": [now.format("%H:%M").to_string()]
+        });
+        let config = json!({
+            "settings": { "autoRunOnLaunch": true, "autoStartInstanceId": "a" },
+            "instances": [{ "id": "a", "name": "日常", "schedulePolicies": [policy] }]
+        });
+        assert_eq!(startup(&config, true, Some("日常")), None);
+        assert_eq!(startup(&config, false, None), None);
+        assert!(due(&config, now).is_empty());
+
+        let mut outdated = config.clone();
+        outdated["settings"]["legalConsent"] =
+            maapetit_config::current_legal_consent_value(1_767_000_000_000);
+        outdated["settings"]["legalConsent"]["privacyPolicy"]["version"] = json!("0.9");
+        assert_eq!(startup(&outdated, true, Some("日常")), None);
+        assert!(due(&outdated, now).is_empty());
+    }
+
     #[test]
     fn startup_never_uses_tab_order_or_the_default_to_break_a_name_tie() {
         let mut config = json!({
-            "settings": {"autoRunOnLaunch": true, "autoStartInstanceId": "b"},
+            "settings": {
+                "autoRunOnLaunch": true,
+                "autoStartInstanceId": "b",
+                "legalConsent": maapetit_config::current_legal_consent_value(1_767_000_000_000)
+            },
             "instances": [
                 {"id": "a", "name": "日常"},
                 {"id": "b", "name": "日常"},
@@ -184,7 +225,7 @@ mod tests {
     fn deadlines_follow_the_matched_start_and_survive_later_policy_edits() {
         use chrono::TimeZone;
         let midnight = Local.with_ymd_and_hms(2026, 12, 21, 0, 0, 45).unwrap();
-        let mut config = json!({"instances":[{"id":"a","schedulePolicies":[{
+        let mut config = json!({"settings": valid_legal_settings(), "instances":[{"id":"a","schedulePolicies":[{
             "name":"night", "enabled":true, "weekdays":[1],
             "times":["00:00","08:00","23:00"],
             "endTimes":{"00:00":"03:50","23:00":"01:00"}
@@ -214,7 +255,7 @@ mod tests {
         let mut policy = json!({"enabled":true,"name":"first","weekdays":[now.weekday().num_days_from_sunday()],"times":[now.format("%H:%M").to_string()]});
         let first = policy.clone();
         policy["name"] = json!("second");
-        let config = json!({"instances":[{"id":"a:b","schedulePolicies":[null,first,policy]}]});
+        let config = json!({"settings": valid_legal_settings(), "instances":[{"id":"a:b","schedulePolicies":[null,first,policy]}]});
         let mut candidates = due(&config, now);
         assert_eq!(candidates.len(), 1);
         assert_eq!(&*candidates[0].policy, "first");

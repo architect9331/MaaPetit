@@ -1,0 +1,20 @@
+{
+  "requiredTelemetryConsentVersion": 1,
+  "documents": {
+    "userAgreement": {
+      "version": "1.0",
+      "revisedAt": "2026-12-22",
+      "docsPath": "manual/user-agreement/"
+    },
+    "riskDisclaimer": {
+      "version": "1.0",
+      "revisedAt": "2026-12-27",
+      "docsPath": "manual/risk-disclaimer/"
+    },
+    "privacyPolicy": {
+      "version": "1.0",
+      "revisedAt": "2026-12-28",
+      "docsPath": "manual/privacy-policy/"
+    }
+  }
+}
