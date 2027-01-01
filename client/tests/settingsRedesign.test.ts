@@ -129,8 +129,9 @@ it('keeps the grouped desktop and web navigation in display order', () => {
   expect(settingsPages(false, true)).toEqual(
     pages.filter((p) => p.id !== 'overlays' && p.id !== 'ai-assistant'),
   );
-  // Privacy (including UID cover) stays visible in WebUI on every host.
-  expect(settingsPages(false, true).some((p) => p.id === 'privacy')).toBe(true);
+  // Privacy stays visible in WebUI on Windows hosts (for UID cover) and is hidden on non-Windows WebUI.
+  expect(settingsPages(false, true, true).some((p) => p.id === 'privacy')).toBe(true);
+  expect(settingsPages(false, true, false).some((p) => p.id === 'privacy')).toBe(false);
   expect(settingsPages(true, false)).toEqual(pages.filter((p) => p.id !== 'update'));
 });
 
@@ -295,6 +296,7 @@ it('does not offer a one-click enable-all button for telemetry in Privacy', () =
     expect(webHtml).not.toContain('id="card-telemetry"');
   } finally {
     vi.unstubAllEnvs();
+    Object.assign(platform, { desktop: false, backendOS: 'windows', controllerName: 'petit_windows' });
     Object.assign(telemetry, { software: false, usage: false, coastal: false });
   }
 });

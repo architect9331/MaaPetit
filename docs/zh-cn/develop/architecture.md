@@ -233,7 +233,7 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 ## 遥测与隐私边界
 
-MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码层面的硬边界分布在 `interface.json`、`client/src/stores/telemetrySwitch.ts`、`client/src/services/telemetryService.ts`、`client/src-tauri/crates/maapetit-telemetry/src/telemetry.rs` 与 `coastal_samples.py` 中：
+MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码层面的硬边界分布在 `interface.json`、`client/src/stores/telemetrySwitch.ts`、`client/src/services/telemetryService.ts`、`client/src-tauri/crates/maapetit-config/src/telemetry.rs`、`client/src-tauri/crates/maapetit-telemetry/src/telemetry.rs` 与 `coastal_samples.py` 中：
 
 1. **开发构建强制熔断**：前端 `isTelemetryBlockedByBuild()` 在 `import.meta.env.DEV` 或非正式发行构建下直接禁用遥测通道，本地开发调试不会向线上端点发送杂音数据。
 2. **剔除系统身份信息**：Rust 端初始化 Sentry 时固定设置 `send_default_pii(false)`，仅使用由本机硬件标识单向哈希生成的匿名 `MACHINE_ID`，不采集操作系统登录名、计算机名、IP 或账号信息。

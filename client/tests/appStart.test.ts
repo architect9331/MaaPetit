@@ -1,6 +1,6 @@
 /**
- * The program starts with whatever file the player has. One without a flow, and without the other things that the start looks for, is not taken into the store
- * (`shouldImport` in `useAppStartup`). What he has chosen stands in the file alone then, and whoever asks the store hears what a new player begins with.
+ * The program starts with whatever file the player has. When a file has no flows (`!shouldImport` in `useAppStartup`),
+ * startup still hydrates `gameServer` and consent-gated telemetry state into the store and passes the same gated decision to `initTelemetry`.
  */
 import { act, createElement, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
