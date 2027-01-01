@@ -30,15 +30,14 @@ function FoundBadge({ neighbor, found }: { neighbor: NeighborItem; found: Neighb
   );
 }
 
-/** 头像，点它切换已结识；肯定已经结识的只显示 */
-function MetIcon({ id, label, known: { met, certain }, onToggle, className, children }: Pick<NeighborCollectionViewProps, 'known' | 'onToggle'> & {
+/** 头像切换已结识，名字打开详情 */
+function MetIcon({ id, label, known: { met }, onToggle, className, children }: Pick<NeighborCollectionViewProps, 'known' | 'onToggle'> & {
   id: string;
   label: string;
   className: string;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  if (certain.has(id)) return <span role="img" aria-label={`${t('handbook.met')} · ${label}`} className={className}>{children}</span>;
   return (
     <CollectIcon checked={isMarked(met, id)} label={`${t('handbook.markMet')} · ${label}`} onToggle={() => onToggle(id)} className={className}>
       {children}
@@ -144,7 +143,7 @@ export function NeighborListView({ items, known, language, found, onSelect, onTo
 export function NeighborGridView({ items, known, language, found, onSelect, onToggle }: NeighborCollectionViewProps) {
   const { t } = useTranslation();
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 pt-2 pr-2 items-stretch" data-neighbor-grid="true">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 pr-2 items-stretch" data-neighbor-grid="true">
       {items.map((item) => {
         const displayName = handbookName(item.names, language);
         const recipeName = handbookName(item.recipe.names, language);

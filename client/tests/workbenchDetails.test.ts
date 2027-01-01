@@ -9,12 +9,14 @@ import { FlowerWorkbenchModal } from '@/features/flowers/FlowerWorkbenchModal';
 import { CreatureWorkbenchModal } from '@/features/creatures/CreatureWorkbenchModal';
 import { NeighborWorkbenchModal } from '@/features/neighbors/NeighborWorkbenchModal';
 import { StarseaWorkbenchModal } from '@/features/starsea/StarseaWorkbenchModal';
-import { isletById, islets } from '@/catalog/handbookStarsea';
+import { isletById, isletHandbook, islets } from '@/catalog/handbookStarsea';
 import { RECIPES } from '@/catalog/recipes';
 import { MAX_FERTILIZER_INPUT_ITEMS } from '@/catalog/fertilizer';
 import { neighborById } from '@/catalog/handbookNeighbors';
 import { cookingDetails } from '@/catalog/handbookCooking';
-import { cropDetails } from '@/catalog/handbookCrops';
+import { cropDetails, cropHandbook } from '@/catalog/handbookCrops';
+import { flowerHandbook } from '@/catalog/handbookFlowers';
+import { useFlowerInventory } from '@/records/flowerInventory/store';
 import { RecipePeekCard } from '@/components/items/RecipePeekCard';
 import { CropHandbookDetail } from '@/features/crops/CropHandbookDetail';
 import { giftReactions } from '@/catalog/giftReactions';
@@ -22,6 +24,7 @@ import { creatureById, creatures, isCreatureAvailableInSeason } from '@/catalog/
 import { CROP_CATALOG } from '@/catalog/cropPlantingData';
 import i18n, { setLanguage } from '@/i18n';
 import { notSavedText } from '@/records/account/recordNotice';
+import { showAccount } from '@/records/account/shownAccount';
 import { FLOWER_INVENTORY_KEY, readFlowers } from './stubs/flowers';
 import { freshMarks } from './stubs/marks';
 import { marksHost } from './stubs/marksHost';
@@ -65,6 +68,11 @@ async function render(element: React.ReactElement) {
 
 const buttons = () => dom.document.body.elements('button');
 const text = (element: WorkbenchElement) => element.textContent.trim();
+const fruitProgress = () => buttons().find((entry) => entry.getAttribute('aria-haspopup') === 'dialog'
+  && text(entry).startsWith(i18n.t('handbook.fruitIndexPill')))!;
+const wholeBook = () => buttons().find((entry) => entry.getAttribute('data-progress-all') !== null)!;
+const progressGroup = (id: string) => dom.document.body.elements().find((el) => el.getAttribute('data-progress-group') === id)!
+  .elements('button').find((entry) => entry.getAttribute('data-progress-batch') !== null)!;
 
 function button(match: string | RegExp) {
   const target = buttons().find((entry) => typeof match === 'string' ? text(entry) === match : match.test(text(entry)));
@@ -75,6 +83,14 @@ function button(match: string | RegExp) {
 async function click(target: WorkbenchElement) {
   await React.act(async () => target.click());
   dom.flushFrames();
+}
+
+async function rightClick(target: WorkbenchElement) {
+  const event = new WorkbenchEvent('contextmenu');
+  event.button = 2;
+  await React.act(async () => { target.dispatchEvent(event); });
+  dom.flushFrames();
+  expect(event.defaultPrevented).toBe(true);
 }
 
 async function escape() {
@@ -88,6 +104,90 @@ function expectBackCount(count: number) {
   if (count === 1) expect(dom.document.activeElement).toBe(back[0]);
   expect(dom.pendingFrames()).toBe(0);
 }
+
+describe('handbook progress', () => {
+  const page = () => ({ open: true, onClose, variant: 'page' as const });
+  const hint = () => dom.document.body.elements().find((el) => el.getAttribute('data-collect-icon-hint') !== null);
+  const dialog = () => dom.document.body.elements().find((el) => el.getAttribute('data-testid') === 'handbook-progress');
+
+  it.each([
+    [cropHandbook, () => React.createElement(CropWorkbenchModal, { ...page(), initialTab: 'handbook' }), 'chrome.crop.searchPlaceholder'],
+    [flowerHandbook, () => React.createElement(FlowerWorkbenchModal, page()), 'flowerWorkbench.searchPlaceholder'],
+    [isletHandbook, () => React.createElement(StarseaWorkbenchModal, page()), 'handbook.search'],
+  ] as const)('shows the entire $0.id handbook after a search and keeps the search on close', async (book, element, placeholder) => {
+    const [first] = book.ids;
+    marksHost.mark(book.id, [first]);
+    await render(element());
+    if (book === isletHandbook) {
+      expect(hint()).toBeUndefined(); // Clicking the map selects an islet, it does not mark it.
+      await click(buttons().find((entry) => entry.getAttribute('aria-label') === i18n.t('handbook.grid'))!);
+    }
+    expect(hint()).toBeDefined();
+    if (book === flowerHandbook) expect(hint()!.textContent).toBe(i18n.t('flowerWorkbench.cardHint'));
+    const search = () => dom.document.body.elements('input').find((el) => el.getAttribute('placeholder') === i18n.t(placeholder))!;
+    await React.act(async () => search().input('no-matching-items'));
+    expect(hint()).toBeUndefined();
+    expect(dialog()).toBeUndefined();
+    await click(buttons().find((el) => el.textContent.endsWith(`1/${book.ids.size}`))!);
+    const bars = dialog()!.elements().filter((el) => el.getAttribute('role') === 'progressbar');
+    const sum = (key: string) => bars.reduce((n, el) => n + Number(el.getAttribute(key)), 0);
+    expect(bars.length).toBeGreaterThan(1);
+    expect(sum('aria-valuemax')).toBe(book.ids.size);
+    expect(sum('aria-valuenow')).toBe(1);
+    await escape();
+    expect(dialog()).toBeUndefined();
+    expect(search().value).toBe('no-matching-items');
+    expect(marksHost.asked).toHaveLength(0);
+
+    // The header batch operates on the entire handbook, not the empty result.
+    await click(buttons().find((el) => el.textContent.endsWith(`1/${book.ids.size}`))!);
+    const all = wholeBook();
+    await click(all);
+    expect(new Set(marksHost.marked(book.id))).toEqual(new Set([...book.ids].map(String)));
+    expect(wholeBook()).toBe(all);
+    expect(all.getAttribute('data-batch-action')).toBe('undo');
+    await rightClick(all);
+    expect(marksHost.marked(book.id)).toEqual([String(first)]);
+    expect(all.getAttribute('data-batch-action')).toBe('select');
+    expect(marksHost.asked).toHaveLength(2);
+  });
+
+  it('changes only the marked flower colors in the chosen family, keeping plant counts intact', async () => {
+    const inventory = { 'lily:white': 4, 'daisy:white': 6 };
+    readFlowers(new Map([[FLOWER_INVENTORY_KEY, JSON.stringify(inventory)]]));
+    marksHost.mark('flower', Object.keys(inventory));
+    await render(React.createElement(FlowerWorkbenchModal, page()));
+    await click(buttons().find((el) => el.getAttribute('aria-haspopup') === 'dialog'
+      && text(el).startsWith(i18n.t('handbook.flowerColorPill')))!);
+    const group = progressGroup('lily');
+    await rightClick(group);
+    expect(marksHost.marked('flower')).toEqual(['daisy:white']);
+    expect(useFlowerInventory.getState().inventory).toEqual(inventory);
+    expect(group.getAttribute('data-batch-action')).toBe('undo');
+    await click(group);
+    expect(new Set(marksHost.marked('flower'))).toEqual(new Set(Object.keys(inventory)));
+    expect(useFlowerInventory.getState().inventory).toEqual(inventory);
+  });
+
+  it('marks visits for one region without changing chests or creatures', async () => {
+    const target = islets.find((item) => item.region)!;
+    const region = islets.filter((item) => item.region === target.region);
+    marksHost.mark('chest', ['heartsea']);
+    marksHost.mark('creature', ['41009']);
+    marksHost.mark('islet', [target.id]);
+    await render(React.createElement(StarseaWorkbenchModal, page()));
+    await click(buttons().find((el) => el.getAttribute('aria-haspopup') === 'dialog'
+      && text(el).startsWith(i18n.t('handbook.isletVisitPill')))!);
+    const group = progressGroup(target.region!);
+    await click(group);
+    expect(new Set(marksHost.marked('islet'))).toEqual(new Set(region.map(({ id }) => id)));
+    await rightClick(group);
+    expect(marksHost.marked('islet')).toEqual([target.id]);
+    expect(marksHost.marked('chest')).toEqual(['heartsea']);
+    expect(marksHost.marked('creature')).toEqual(['41009']);
+    for (const { changes } of marksHost.asked) expect(Object.keys(changes.ticked!)).toEqual(['islet']);
+  });
+});
 
 describe('workbench detail navigation', () => {
   it('keeps a single recipe back button across repeat entry, related recipes and Escape', { timeout: 30_000 }, async () => {
@@ -126,17 +226,15 @@ describe('workbench detail navigation', () => {
     expect(tab?.className).toContain('text-choice');
     expect(sort?.getAttribute('role')).toBe('combobox');
     expect(sort?.getAttribute('aria-label')).toContain(i18n.t('handbook.sortBy'));
-    for (const label of [
-      i18n.t('cookingWorkbench.category'),
-    ]) {
-      const element = dom.document.body.elements('span').find((entry) => text(entry) === label);
-      expect(element, label).toBeDefined();
-      let current: WorkbenchElement | null = element!;
-      while (current && !/(^| )(mp-pill-neutral|text-(accent|on-accent|text-\w+))( |$)/.test(current.className)) {
-        current = current.parentNode as WorkbenchElement | null;
-      }
-      expect(current?.className, label).toMatch(/(^| )(mp-pill-neutral|text-text-(primary|secondary))( |$)/);
-    }
+    // The category caption is gone. The active "All" chip and the neutral choices remain distinct.
+    const all = buttons.find(entry => entry.getAttribute('data-clear-filter') === 'category')!;
+    expect(all.className).toContain('active');
+    const first = buttons.find(entry => entry.getAttribute('data-facet') === 'category')!;
+    expect(first.className).toContain('mp-dex-chip');
+    expect(first.className).not.toContain('active');
+    await click(first);
+    expect(first.className).toContain('active');
+    expect(all.className).not.toContain('active');
   });
 
   it('uses high-contrast pills and active styles for handbook cards and selected controls', async () => {
@@ -365,18 +463,28 @@ describe('workbench detail navigation', () => {
     expect(grid.className).toContain('grid-cols-2');
   });
 
-  it('folds the fruit index and level roadmap into the crop page', async () => {
+  it('keeps forms and planting levels in the crop toolbar without repeating the progress row', async () => {
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
-    // No separate index tab any more: its progress, forms and level roadmap sit above the cards.
     expect(buttons().some((entry) => text(entry) === i18n.t('cropWorkbench.tabCodex'))).toBe(true);
     const toggle = (attr: string) => buttons().find((entry) => entry.getAttribute(attr) !== null)!;
     const section = (attr: string) => dom.document.body.elements('div').find((entry) => entry.getAttribute(attr) !== null);
+    expect(fruitProgress()).toBeDefined();
+    expect(section('data-crop-progress')).toBeUndefined();
+    expect(wholeBook()).toBeUndefined();
+    expect(section('data-crop-levels')).toBeUndefined();
     expect(section('data-crop-forms')).toBeUndefined();
+    expect(toggle('data-crop-forms-toggle').parentNode).toBe(toggle('data-crop-levels-toggle').parentNode);
     await click(toggle('data-crop-forms-toggle'));
-    expect(section('data-crop-forms')?.textContent).toContain(i18n.t('cropWorkbench.selectAllCrop'));
+    expect(toggle('data-crop-forms-toggle').getAttribute('aria-expanded')).toBe('true');
+    expect(section('data-crop-forms')!.elements('button').filter((entry) =>
+      entry.getAttribute('data-progress-batch') !== null)).toHaveLength(CROP_CATALOG.length);
+    expect(section('data-crop-forms')!.textContent).toContain(i18n.t('cropWorkbench.selectAllCrop'));
     await click(toggle('data-crop-levels-toggle'));
     expect(section('data-crop-forms')).toBeUndefined();
     expect(section('data-crop-levels')?.textContent).toContain('Lv.12');
+    await click(toggle('data-crop-levels-toggle'));
+    expect(toggle('data-crop-levels-toggle').getAttribute('aria-expanded')).toBe('false');
+    expect(section('data-crop-levels')).toBeUndefined();
   });
 
   it('mounts and removes the crop detail back button on repeated opens', async () => {
@@ -393,7 +501,7 @@ describe('workbench detail navigation', () => {
 
   it.each([
     ['neighbor', () => React.createElement(NeighborWorkbenchModal, { open: true, onClose, initialNeighborId: 'manna' })],
-    ['creature', () => React.createElement(CreatureWorkbenchModal, { open: true, onClose, initialCreatureId: '41009' })],
+    ['creature', () => React.createElement(CreatureWorkbenchModal, { open: true, onClose, initialCreatureId: '41304' })],
     ['starsea', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose, initialIsletId: 'insect-chorus' })],
   ] as const)('removes the back button from the %s list', async (_name, element) => {
     await render(element());
@@ -404,7 +512,7 @@ describe('workbench detail navigation', () => {
   });
 
   it('names things only in the language of the interface', async () => {
-    const [neighbor, creature, islet] = [neighborById.get('medowlyn')!, creatureById.get('41009')!, isletById.get('insect-chorus')!];
+    const [neighbor, creature, islet] = [neighborById.get('medowlyn')!, creatureById.get('41304')!, isletById.get('insect-chorus')!];
     const recipe = RECIPES.find(({ name }) => name === '云朵小饼干')!;
     const crop = CROP_CATALOG[0];
     const foreign = (names: { 'zh-CN': string; 'zh-TW'?: string; en?: string }) =>
@@ -673,6 +781,61 @@ describe('crop workbench navigation', () => {
     expect(button('湖青果王小麦').getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('distinguishes overnight finishes and uses the next morning preset after 08:00', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 20, 0));
+      const { openMenu, options } = setupCropDropdowns();
+      await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'fertilizer' }));
+      await openMenu();
+      await click(options().find(entry => text(entry).startsWith('Lv.12 '))!);
+      expect(text(button(/^10 袋/))).toContain('今日 22:40');
+      await click(button(/^30 袋/));
+      expect(dom.document.body.textContent).toContain('次日 04:00');
+      expect(dom.document.body.textContent).toContain('截止时间 今日 23:30');
+      await click(button(/08:00.*清晨/));
+      expect(dom.document.body.textContent).toContain('次日 08:00');
+      expect(dom.document.body.textContent).not.toContain('{{');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the fertilizer clock when switching days and drops an unavailable wizard tier', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 7, 0));
+      const { openMenu, options } = setupCropDropdowns();
+      await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'fertilizer' }));
+      await click(button(i18n.t('cropWorkbench.deadlineDayTomorrow')));
+      expect(dom.document.body.textContent).toContain(i18n.t('cropWorkbench.deadlineBadgeTomorrow', { time: '23:30' }));
+      await click(button(i18n.t('cropWorkbench.deadlineDayToday')));
+      await click(button('+30m'));
+      expect(dom.document.body.textContent).toContain(i18n.t('cropWorkbench.deadlineBadgeTomorrow', { time: '00:00' }));
+      await click(button(/08:00.*清晨/));
+      expect(dom.document.body.textContent).toContain(i18n.t('cropWorkbench.deadlineBadgeToday', { time: '08:00' }));
+      await click(button(i18n.t('cropWorkbench.deadlineDayTomorrow')));
+      await click(button(i18n.t('cropWorkbench.viewWizard')));
+      await click(button(i18n.t('cropWorkbench.wizardNext')));
+      const level = async (n: number) => {
+        await openMenu();
+        await click(options().find(entry => text(entry).startsWith(`Lv.${n} `))!);
+      };
+      await level(12);
+      await click(button(/^75 袋/));
+      await click(button(i18n.t('cropWorkbench.wizardNext')));
+      await click(button(i18n.t('cropWorkbench.wizardPrev')));
+      await level(2);
+      expect(button(/^20 袋/).className).toContain('border-accent');
+      expect(buttons().some(entry => text(entry).startsWith('75 袋'))).toBe(false);
+      await click(button(i18n.t('cropWorkbench.wizardNext')));
+      await click(button(/这套我材料够/));
+      expect(dom.document.body.textContent).toContain('产出 20 袋');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   function setupCropDropdowns() {
     vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '0px' }));
     Object.assign(dom.document.defaultView, { innerWidth: 390, innerHeight: 850 });
@@ -801,45 +964,44 @@ describe('crop workbench navigation', () => {
   function failFirstCodexSave() {
     marksHost.mark('crop', [30215]);
     marksHost.unwritable = 'disk full';
-    return () => buttons().find(entry => entry.getAttribute('data-crop-codex-clear') !== null)!;
   }
 
   it('shows the last fruit as collected again, and says why, when unchecking it could not be saved', async () => {
-    const clear = failFirstCodexSave();
+    failFirstCodexSave();
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
     const wheat = () => buttons().find(entry =>
       entry.getAttribute('aria-label') === `${i18n.t('handbook.markPlanted')} · 小麦`)!;
     expect(wheat().getAttribute('aria-pressed')).toBe('true');
-    expect(clear().getAttribute('disabled')).toBeNull();
+    await click(fruitProgress());
+    expect(wholeBook().getAttribute('disabled')).toBeNull();
+    await escape();
     await click(wheat());
     expect(wheat().getAttribute('aria-pressed')).toBe('true');
     expect(dom.document.body.textContent).toContain(notSavedText('marks'));
     expect(marksHost.marked('crop')).toEqual(['30215']);
-    expect(clear().getAttribute('disabled')).toBeNull();
+    await click(fruitProgress());
+    expect(wholeBook().getAttribute('disabled')).toBeNull();
   });
 
   it('retries clearing the fruit index after a failed save', async () => {
-    const clear = failFirstCodexSave();
-    const dialog = () => dom.document.body.elements('div').find(entry =>
-      entry.getAttribute('role') === 'dialog' && text(entry).startsWith(i18n.t('cropWorkbench.codexClear')));
+    failFirstCodexSave();
     const warning = notSavedText('marks');
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
 
-    await click(clear());
-    expect(text(dialog()!)).toContain(i18n.t('cropWorkbench.codexClearConfirm', { count: 1 }));
-    await click(dialog()!.elements('button').find(entry => text(entry) === i18n.t('cropWorkbench.codexClear'))!);
-    expect(dialog()).toBeUndefined();
+    await click(fruitProgress());
+    await rightClick(wholeBook());
     expect(marksHost.marked('crop')).toEqual(['30215']);
     expect(dom.document.body.textContent).toContain(warning);
-    expect(clear().getAttribute('disabled')).toBeNull();
+    expect(wholeBook().getAttribute('disabled')).toBeNull();
+    expect(wholeBook().getAttribute('data-batch-action')).toBe('select');
 
     marksHost.unwritable = null;
-    await click(clear());
-    await click(dialog()!.elements('button').find(entry => text(entry) === i18n.t('cropWorkbench.codexClear'))!);
-    expect(dialog()).toBeUndefined();
+    await rightClick(wholeBook());
     expect(marksHost.of()).toEqual({ marks: {}, whole: { crop: true }, old_lists: { crop: ['30215'] } });
     expect(dom.document.body.textContent).not.toContain(warning);
-    expect(clear().getAttribute('disabled')).not.toBeNull();
+    expect(wholeBook().getAttribute('data-batch-action')).toBe('undo');
+    await click(wholeBook());
+    expect(marksHost.marked('crop')).toEqual(['30215']);
   });
 
   it('pauses the market clock when its tab or page is hidden and keeps the quantity', async () => {
@@ -951,7 +1113,9 @@ describe('cooking ingredient card reverse lookup', () => {
     const cards = () => dom.document.body.elements('article').map(text);
     for (const name of included) expect(cards().some((card) => card.includes(name)), name).toBe(true);
     for (const name of excluded) expect(cards().some((card) => card.includes(name)), name).toBe(false);
-    await click(button(`${ingredient} ×`));
+    const remove = buttons().find(entry => entry.getAttribute('data-remove-filter') === 'item')!;
+    expect(text(remove)).toContain(ingredient);
+    await click(remove);
     expect(cards()).toHaveLength(165);
   });
 });
@@ -960,16 +1124,16 @@ describe('cooking handbook filter by neighbor', () => {
   it('shows the dishes a neighbor reacts to, split by reaction, and clears back to all recipes', { timeout: 20_000 }, async () => {
     await render(React.createElement(CookingWorkbenchModal, { open: true, onClose }));
     const cards = () => dom.document.body.elements('article');
-    const toggle = dom.document.body.elements('button').find((entry) => entry.getAttribute('data-cooking-filters-toggle') !== null)!;
-    await click(toggle);
-    const option = dom.document.body.elements('button').find((entry) => entry.getAttribute('data-neighbor-option') === 'harpeno')!;
-    const any = RECIPES.filter((recipe) => giftReactions(recipe, 'harpeno').length > 0).length;
-    expect(text(option)).toContain(String(any));
-    await click(option);
+    await click(buttons().find(entry => entry.getAttribute('data-handbook-gifts-toggle') !== null)!);
+    const reaction = (id: string) => buttons().find(entry =>
+      entry.getAttribute('data-facet') === 'gift:harpeno' && entry.getAttribute('data-value') === id)!;
+    const any = RECIPES.filter(recipe => giftReactions(recipe, 'harpeno').length > 0).length;
+    for (const id of ['love', 'like', 'dislike']) await click(reaction(id));
     expect(cards()).toHaveLength(any);
-    await click(button(new RegExp(`^${i18n.t('handbook.love')}\\s*1$`)));
+    for (const id of ['like', 'dislike']) await click(reaction(id));
+    expect(text(reaction('love'))).toContain('1');
     expect(cards().map(text)).toEqual([expect.stringContaining('卡拉红汁炖肉')]);
-    await click(option);
+    await click(buttons().find(entry => entry.getAttribute('data-remove-filter') === 'gift:harpeno')!);
     expect(cards()).toHaveLength(165);
   });
 });
@@ -1092,18 +1256,21 @@ describe('starsea creature references', () => {
 });
 
 describe('creature planner workbench navigation', () => {
-  it('pins the full scenario even when the winter catalog hides targets', async () => {
+  it('pins the full seasonal encounter pool even when handbook filters narrow the list', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    marksHost.mark('creature', ['41304']);
     await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose }));
-    expect(button('全部地区 (255)')).toBeDefined();
+    expect(dom.document.body.textContent).toContain('当前池子共 255 种');
+    await click(buttons().find(entry => entry.getAttribute('data-facet') === 'progress' && entry.getAttribute('data-value') === 'owned')!);
+    expect(dom.document.body.textContent).toContain('当前池子共 1 种');
     await click(button(i18n.t('handbook.pinCurrentScenario')));
     await click(button(/^刷取规划/));
     const metric = dom.document.body.elements('dt').find((el) => text(el) === i18n.t('handbook.compareMetricPool'));
-    expect(metric?.parentNode?.textContent).toContain('317');
+    expect(metric?.parentNode?.textContent).toContain('255');
   });
 
   it('plans co-occurring bycatch from creature detail and pins plans in modal variant', async () => {
-    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 3, 15).getTime());
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await render(React.createElement(CreatureWorkbenchModal, {
       open: true, onClose, initialCreatureId: '41009',
@@ -1125,6 +1292,7 @@ describe('creature planner workbench navigation', () => {
   });
 
   it('keeps planner and browse areas independent after jumping from the detail dialog', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 3, 15).getTime());
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await render(React.createElement(CreatureWorkbenchModal, {
       open: true, onClose, variant: 'page', initialCreatureId: '41009', jumpSeq: 1,
@@ -1144,9 +1312,11 @@ describe('creature planner workbench navigation', () => {
     // Mode toggle switches back to condition search with mp-dex-card grid
     await click(button(i18n.t('handbook.creatureBrowseTab')));
     expect(dom.document.body.elements('article').length).toBeGreaterThan(0);
-    expect(button(new RegExp(`^${i18n.t('handbook.labels.hexia')}`))).toBeDefined();
-    await click(button(i18n.t('handbook.resetFilters')));
-    expect(button(new RegExp(`^${i18n.t('handbook.labels.allAreas')}`))).toBeDefined();
+    const browseArea = () => buttons().find(entry => entry.getAttribute('data-remove-filter') === 'area');
+    expect(browseArea()?.getAttribute('data-value')).toBe('hexia');
+    await click(browseArea()!);
+    expect(browseArea()).toBeUndefined();
+    expect(dom.document.body.textContent).toContain('当前池子共 282 种');
     await click(button(new RegExp(`^${i18n.t('handbook.creaturePlannerTab')}`)));
     const preservedArea = buttons().find(
       (entry) => entry.getAttribute('aria-pressed') !== null && text(entry).includes(i18n.t('handbook.labels.hexia')),
@@ -1160,6 +1330,9 @@ describe('creature planner workbench navigation', () => {
 describe('creature album layout', () => {
   const view = (name: 'creatureAlbum' | 'list' | 'grid') =>
     click(buttons().find((b) => b.getAttribute('aria-label') === i18n.t(`handbook.${name}`))!);
+  const live = () => buttons().find(el => el.getAttribute('data-creature-now') !== null)!;
+  const liveLabel = () => text(buttons().find(el => el.getAttribute('data-remove-filter') === 'now')!);
+  const clear = () => click(buttons().find(el => el.getAttribute('data-clear-filters') !== null)!);
   const pagination = () => dom.document.body.elements('nav')[0].textContent;
 
   it('refreshes the local season and page at midnight and on reopen', async () => {
@@ -1168,26 +1341,27 @@ describe('creature album layout', () => {
     const page = (open: boolean) => render(React.createElement(CreatureWorkbenchModal, { open, onClose, variant: 'page' }));
     await page(true);
     const body = dom.document.body;
-    expect(body.textContent).toContain('当前季节：冬');
-    expect(buttons().some((item) => item.getAttribute('role') === 'switch' ||
-      /当前季节|活跃季节/.test(item.getAttribute('aria-label') ?? ''))).toBe(false);
+    expect(body.textContent).not.toContain('当前季节：');
+    expect(body.textContent).toContain('当前池子共 255 种');
+    expect(buttons().some(item => item.getAttribute('role') === 'switch' || /当前季节/.test(item.getAttribute('aria-label') ?? ''))).toBe(false);
+    expect(body.elements('div').filter(item => item.getAttribute('data-filter-group') === 'season')).toHaveLength(1);
     await click(button(i18n.t('handbook.next')));
     expect(pagination()).toContain('2 / 8');
     clock.mockReturnValue(new Date(2026, 2, 1).getTime());
     const tick = timer.mock.calls.find(([, delay]) => delay === 1_250)![0] as () => void;
     await React.act(async () => tick());
-    expect(body.textContent).toContain('当前季节：春');
-    expect(button('全部地区 (282)')).toBeDefined();
+    expect(body.textContent).not.toContain('当前季节：');
+    expect(body.textContent).toContain('当前池子共 282 种');
     expect(pagination()).toContain('1 / 8');
     await page(false);
     clock.mockReturnValue(new Date(2026, 6, 15).getTime());
     await page(true);
-    expect(body.textContent).toContain('当前季节：夏');
-    expect(button('全部地区 (257)')).toBeDefined();
+    expect(body.textContent).not.toContain('当前季节：');
+    expect(body.textContent).toContain('当前池子共 257 种');
     clock.mockReturnValue(new Date(2026, 8, 1).getTime());
     await React.act(async () => { dom.document.dispatchEvent(new WorkbenchEvent('visibilitychange')); });
-    expect(body.textContent).toContain('当前季节：秋');
-    expect(button('全部地区 (210)')).toBeDefined();
+    expect(body.textContent).not.toContain('当前季节：');
+    expect(body.textContent).toContain('当前池子共 210 种');
     expect(pagination()).toContain('1 / 6');
   });
 
@@ -1199,23 +1373,23 @@ describe('creature album layout', () => {
     };
     try {
       await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
-      await click(button(/^当前时段可遇/));
+      await click(live());
       await click(button(i18n.t('handbook.next')));
       await tick(Date.UTC(2026, 11, 28, 7, 59));
       expect(pagination()).toContain('2 /');
       await tick(Date.UTC(2026, 11, 28, 8));
-      expect(text(button(/^当前时段可遇/))).toContain('夜晚');
+      expect(liveLabel()).toContain('夜晚');
       expect(pagination()).toContain('1 /');
     } finally {
       clock.mockRestore();
     }
   });
 
-  it('updates collection links on rollover without changing full set progress', async () => {
+  it('updates collection links and seasonal set progress on rollover', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 1, 28).getTime());
     await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, initialCreatureId: '41059' }));
     const progress = () => dom.document.body.elements('span')
-      .find((el) => el.getAttribute('aria-label') === `${i18n.t('handbook.labels.owned')} 0/20`);
+      .find((el) => el.getAttribute('aria-label') === `${i18n.t('handbook.labels.owned')} 0/18`);
     expect(progress()).toBeDefined();
     expect(buttons().some((el) => text(el).includes('红钻吸鳅'))).toBe(false);
     clock.mockReturnValue(new Date(2026, 2, 1).getTime());
@@ -1236,42 +1410,42 @@ describe('creature album layout', () => {
     expect(body.elements('article')).toHaveLength(3);
     await view('list');
     expect(body.elements('article').filter((row) => row.getAttribute('data-creature-list-row'))).toHaveLength(3);
-    await click(button(/^当前时段可遇/));
-    await click(button(i18n.t('handbook.resetFilters')));
+    await click(live());
+    await clear();
     expect(pagination()).toContain('1 / 8');
-    expect(body.textContent).toContain('当前季节：冬');
+    expect(body.textContent).not.toContain('当前季节：');
+    expect(body.textContent).toContain('当前池子共 255 种');
     await view('creatureAlbum');
     expect(body.elements('nav')).toHaveLength(0);
     expect(body.elements('details')).toHaveLength(24);
     expect(body.elements('article')).toHaveLength(255);
     expect(body.textContent).not.toContain('红钻吸鳅');
     expect(button('13蛇仔鱼')).toBeDefined(); // slot 12 is rain-only
-    expect(body.elements('details').find((group) => text(group).includes('蛇仔鱼'))?.textContent).toContain('0 / 20');
+    expect(body.elements('details').find((group) => text(group).includes('蛇仔鱼'))?.textContent).toContain('0 / 18');
   });
 
   it('follows the server clock only while the current-time filter is selected', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 28, 7, 59)); // 15:59 CN
     const timer = vi.spyOn(window, 'setTimeout');
-    const current = () => button(/^当前时段可遇/);
     const visibleTimes = () => new Set(dom.document.body.elements('article')
       .map((card) => creatureById.get(card.getAttribute('data-creature-card')!)?.time));
     try {
       await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
-      expect(current().getAttribute('aria-pressed')).toBe('false');
-      await click(current());
-      expect(current().getAttribute('aria-pressed')).toBe('true');
+      expect(live().getAttribute('aria-pressed')).toBe('false');
+      await click(live());
+      expect(live().getAttribute('aria-pressed')).toBe('true');
       expect(visibleTimes()).toEqual(new Set(['day', 'all']));
 
       clock.mockReturnValue(Date.UTC(2026, 11, 28, 8));
       const tick = timer.mock.calls.find(([, delay]) => delay === 60_000)![0] as () => void;
       await React.act(async () => tick());
       expect(visibleTimes()).toEqual(new Set(['night', 'all']));
-      expect(text(current())).toContain('夜晚');
-      await click(current());
+      expect(liveLabel()).toContain('夜晚');
+      await click(live());
       expect(visibleTimes()).toEqual(new Set(['day', 'night', 'all']));
-      await click(current());
-      await click(button(i18n.t('handbook.resetFilters')));
-      expect(current().getAttribute('aria-pressed')).toBe('false');
+      await click(live());
+      await clear();
+      expect(live().getAttribute('aria-pressed')).toBe('false');
       expect(visibleTimes()).toEqual(new Set(['day', 'night', 'all']));
     } finally {
       clock.mockRestore();
@@ -1306,7 +1480,7 @@ describe('creature album layout', () => {
     expect(limited('41104')).toEqual([]);
     expect(text(card('41104'))).toContain(`${i18n.t('handbook.labels.yearRound')} · ${i18n.t('handbook.labels.allDay')}`);
     expect(text(card('41104'))).toContain(i18n.t('handbook.coinsAmount', { price: 152 }));
-    await click(button(i18n.t('album.star')));
+    await click(buttons().find(entry => entry.getAttribute('data-facet') === 'category' && entry.getAttribute('data-value') === 'shore')!);
     expect(dom.document.body.elements('details')).toHaveLength(6);
     const first = dom.document.body.elements('details')[0];
     expect(text(first)).toContain('浪潮涌岸·沐雪');
@@ -1350,6 +1524,22 @@ describe('starsea bountiful chests', () => {
   const filter = () => buttons().find((entry) => entry.getAttribute('data-islet-chest-filter') !== null);
   const cards = () => dom.document.body.elements('article').map((entry) => entry.getAttribute('data-starsea-card')).filter(Boolean);
   const page = (props = {}) => React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page', ...props });
+
+  it.each(['page', 'modal'] as const)('shows one visit total for encounters and keeps distinct filtered totals in the %s', async variant => {
+    const encounters = islets.filter(item => !item.region);
+    const first = encounters[0];
+    marksHost.mark('islet', [first.id]);
+    await render(page({ variant }));
+    await click(button(new RegExp(i18n.t('handbook.encounters'))));
+    const visits = () => dom.document.body.textContent.match(/去过 \d+\/\d+/g);
+    const total = `去过 1/${encounters.length}`;
+    expect(visits()).toEqual([total]);
+    const input = searchInput(i18n.t('handbook.search'));
+    await React.act(async () => input.input(first.names['zh-CN']));
+    expect(visits()).toEqual([total, '去过 1/1']);
+    await React.act(async () => input.input(''));
+    expect(visits()).toEqual([total]);
+  });
 
   it('are kept apart from visits', async () => {
     await render(page({ initialIsletId: 'heartsea' }));
@@ -1436,20 +1626,111 @@ describe('neighbor gift tags', () => {
   });
 });
 
-describe('crop codex clear', () => {
-  it('asks before clearing every form of every crop, and cancel keeps the progress', async () => {
-    marksHost.mark('crop', [CROP_CATALOG[0].fruits[0].id, CROP_CATALOG[1].fruits[0].id]);
+describe('crop codex batches', () => {
+  const forms = () => buttons().find((entry) => entry.getAttribute('data-crop-forms-toggle') !== null)!;
+  const batch = (name: string) => buttons().find((entry) => entry.getAttribute('data-progress-batch') === name)!;
+
+  it('expires the old clear when leaving an account and starts a fresh undo on return', async () => {
+    const first = marksHost.inUse();
+    const other = 'CN:500000002';
+    marksHost.mark('crop', [CROP_CATALOG[0].fruits[0].id]);
+    marksHost.mark('crop', [CROP_CATALOG[1].fruits[0].id], { account: other });
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook', variant: 'page' }));
+    await click(fruitProgress());
+    await rightClick(wholeBook());
+    expect(wholeBook().getAttribute('data-batch-action')).toBe('undo');
+    await React.act(async () => showAccount(other));
+    expect(wholeBook()).toBeUndefined();
+    await click(fruitProgress());
+    expect(wholeBook().getAttribute('data-batch-action')).toBe('select');
+    expect(marksHost.marked('crop', first)).toEqual([]);
+    expect(marksHost.marked('crop', other)).toEqual([String(CROP_CATALOG[1].fruits[0].id)]);
+    await React.act(async () => showAccount(first));
+    await click(fruitProgress());
+    expect(wholeBook().getAttribute('data-batch-action')).toBe('select');
+    expect(marksHost.marked('crop', first)).toEqual([]);
+    await click(wholeBook());
+    expect(wholeBook().getAttribute('data-batch-action')).toBe('undo');
+    await click(wholeBook());
+    expect(marksHost.marked('crop', first)).toEqual([]);
+    expect(marksHost.asked.map(({ account }) => account)).toEqual([first, first, first]);
+  });
+
+  it('disables form batches and keeps the progress dialog unavailable without a readable account', async () => {
+    marksHost.unreadable = 'unavailable';
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
-    const clear = () => buttons().find((entry) => entry.getAttribute('data-crop-codex-clear') !== null)!;
-    const dialog = () => dom.document.body.elements('div').find((entry) =>
-      entry.getAttribute('role') === 'dialog' && text(entry).startsWith(i18n.t('cropWorkbench.codexClear')));
-    await click(clear());
-    expect(text(dialog()!)).toContain(i18n.t('cropWorkbench.codexClearConfirm', { count: 2 }));
-    await click(dialog()!.elements('button').find((entry) => text(entry) === i18n.t('common.cancel'))!);
-    expect(dialog()).toBeUndefined();
-    expect(clear().getAttribute('disabled')).toBeNull(); // nothing cleared
-    await click(clear());
-    await click(dialog()!.elements('button').find((entry) => text(entry) === i18n.t('cropWorkbench.codexClear'))!);
-    expect(clear().getAttribute('disabled')).not.toBeNull();
+    expect(fruitProgress()).toBeUndefined();
+    expect(wholeBook()).toBeUndefined();
+    await click(forms());
+    const group = batch(CROP_CATALOG[0].name);
+    expect(group.getAttribute('disabled')).not.toBeNull();
+    await click(group);
+    await rightClick(group);
+    expect(marksHost.asked).toHaveLength(0);
+  });
+
+  it('undoes only the newly selected forms from the same crop button', async () => {
+    const [crop, other] = CROP_CATALOG;
+    const sticky = [crop.fruits[0].id, other.fruits[0].id];
+    marksHost.mark('crop', sticky);
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
+    await click(forms());
+    const action = batch(crop.name);
+    expect(action.getAttribute('data-batch-action')).toBe('select');
+    await click(action);
+    expect(batch(crop.name)).toBe(action);
+    expect(action.getAttribute('data-batch-action')).toBe('undo');
+    expect(text(action)).toBe(i18n.t('handbook.batchUndo'));
+    expect(action.getAttribute('aria-label')).toContain(i18n.t('handbook.undoSelection'));
+    expect(new Set(marksHost.marked('crop'))).toEqual(new Set([...crop.fruits.map((fruit) => String(fruit.id)), String(sticky[1])]));
+    await click(action);
+    expect(new Set(marksHost.marked('crop'))).toEqual(new Set(sticky.map(String)));
+    expect(batch(crop.name).getAttribute('data-batch-action')).toBe('select');
+    expect(marksHost.asked).toHaveLength(2);
+  });
+
+  it('keeps a full crop on left click, clears only that crop on right click and undoes in place', async () => {
+    const [crop, other] = CROP_CATALOG;
+    const ids = crop.fruits.map((fruit) => fruit.id);
+    const initial = [...ids, other.fruits[0].id];
+    marksHost.mark('crop', initial);
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook', variant: 'page' }));
+    await click(forms());
+    const action = batch(crop.name);
+    expect(action.getAttribute('data-batch-action')).toBe('select');
+    await click(action);
+    expect(marksHost.asked).toHaveLength(0);
+    await rightClick(action);
+    expect(marksHost.marked('crop')).toEqual([String(other.fruits[0].id)]);
+    expect(batch(crop.name)).toBe(action);
+    expect(action.getAttribute('data-batch-action')).toBe('undo');
+    await rightClick(action);
+    expect(new Set(marksHost.marked('crop'))).toEqual(new Set(initial.map(String)));
+  });
+
+  it('keeps the radiant count current and restores the exact set after clearing the whole book', async () => {
+    const initial = [CROP_CATALOG[0].mutants[0].fruitId, CROP_CATALOG[1].fruits[0].id];
+    marksHost.mark('crop', initial);
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook', variant: 'page' }));
+    const summary = () => dom.document.body.elements().find((entry) => entry.getAttribute('data-testid') === 'handbook-progress')!;
+    const radiantTotal = CROP_CATALOG.reduce((n, crop) => n + crop.mutants.length, 0);
+    const count = (radiantOwned: number) => i18n.t('cropWorkbench.codexSub', { radiantOwned, radiantTotal });
+    expect(wholeBook()).toBeUndefined();
+    expect(dom.document.body.textContent).not.toContain(count(1));
+    await click(fruitProgress());
+    expect(text(summary())).toContain(count(1));
+    const action = wholeBook();
+    expect(marksHost.asked).toHaveLength(0);
+    await rightClick(action);
+    expect(wholeBook()).toBe(action);
+    expect(action.getAttribute('data-batch-action')).toBe('undo');
+    expect(action.getAttribute('aria-label')).toContain(i18n.t('handbook.undoClear'));
+    expect(summary().elements('button').some((entry) => entry.getAttribute('data-progress-undo') !== null)).toBe(false);
+    expect(text(summary())).toContain(count(0));
+    expect(marksHost.marked('crop')).toHaveLength(0);
+    await click(action);
+    expect(new Set(marksHost.marked('crop'))).toEqual(new Set(initial.map(String)));
+    expect(text(summary())).toContain(count(1));
+    expect(action.getAttribute('data-batch-action')).toBe('select');
   });
 });

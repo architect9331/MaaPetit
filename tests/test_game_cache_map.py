@@ -1191,9 +1191,14 @@ def test_interface_options_and_tasks_schema_for_game_cache_opt_in() -> None:
         assert [c["name"] for c in opt["cases"]] == ["inherit", "off", "on"]
 
     gathering_tasks = json.loads((ROOT / "tasks" / "Gathering.json").read_text(encoding="utf-8"))["task"]
-    for task_name in ("island_map_init", "island_map_update"):
-        task = next(t for t in gathering_tasks if t["name"] == task_name)
-        assert "IslandMap_UseGameCache" in task["option"]
+    update_task = next(t for t in gathering_tasks if t["name"] == "island_map_update")
+    assert "IslandMap_UseGameCache" in update_task["option"]
+    map_source = gathering_opts["MapSource"]
+    for case in map_source["cases"]:
+        if case["name"] in ("pano", "flat", "game_cache", "flat_cache"):
+            assert "IslandMap_UseGameCache" in case.get("option", [])
+        else:
+            assert "IslandMap_UseGameCache" not in case.get("option", [])
 
     goto_task = next(t for t in nav_doc["task"] if t["name"] == "minimap_goto")
     assert "MinimapGoto_UseGameCache" in goto_task["option"]

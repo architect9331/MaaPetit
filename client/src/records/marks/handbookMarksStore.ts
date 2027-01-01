@@ -78,6 +78,12 @@ const accountMarks = (record: AccountRecord<MarksRecord>): AccountMarks => ({
   whole: (handbook, kinds) => wholeMarks(record, handbook, kinds),
 });
 
+/** The marks actually shown, only while both sides of a multi-record edit refer to the same account. */
+export function shownMarks(key: string): AccountMarks | null {
+  const { record } = useMarksStore.getState();
+  return record?.accountKey === key ? accountMarks(record) : null;
+}
+
 /** The marks of an account as they are now, or of the one in use. Rejects when they cannot be read */
 export async function readMarks(account: string | null): Promise<AccountMarks> {
   await handedOver();
@@ -114,9 +120,30 @@ export async function markSeen<Id extends MarkId>(handbook: Handbook<Id>, ids: I
 export async function tick<Id extends MarkId>(
   handbook: Handbook<Id>, difference: MarksDifference<Id>, whose = lastRead(useMarksStore.getState())?.accountKey,
 ): Promise<boolean> {
+  const ticked = [{ handbook, ...difference }];
+  if (handbook.unmarked) {
+    ticked.push({ handbook: handbook.unmarked, add: difference.remove, remove: difference.add });
+  }
+  return tickTogether(ticked, whose);
+}
+
+/** Apply several manual choices in the same write, with the usual error notice. */
+export async function tickTogether(ticked: MarksToSave['ticked'], whose: string | undefined): Promise<boolean> {
   const state = useMarksStore.getState();
-  const { changes } = changesFor(lastRead(state) ?? { marks: {}, whole: {}, old_lists: {} }, { ticked: [{ handbook, ...difference }] });
+  const { changes } = changesFor(lastRead(state) ?? { marks: {}, whole: {}, old_lists: {} }, { ticked });
   return Object.keys(changes).length === 0 || state.change(changes, whose ?? null);
+}
+
+/** A tick can override an inferred value. Undo only these ids, restoring both sets as they were for that account. */
+export function rememberOverrides(handbook: Handbook, ids: readonly string[], whose?: string) {
+  const before = lastRead(useMarksStore.getState());
+  if (!before || before.accountKey !== whose || !handbook.unmarked) return;
+  const ticked = [handbook, handbook.unmarked].map((book) => {
+    const prior = marksOf(before, book).marked;
+    return { handbook: book, add: ids.filter((id) => prior.has(id)), remove: ids.filter((id) => !prior.has(id)) };
+  });
+  const { changes } = changesFor(before, { ticked });
+  return () => useMarksStore.getState().change(changes, whose);
 }
 
 /**
