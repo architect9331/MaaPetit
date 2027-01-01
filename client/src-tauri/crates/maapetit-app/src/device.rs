@@ -5,6 +5,11 @@ use serde_json::{json, Value};
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::{sleep, timeout};
 
+/// Reported when the user has selected a window but it is not on the desktop.
+/// The host must not wait for it or silently use another window.
+pub(crate) const SELECTED_WINDOW_NOT_FOUND: &str =
+    "已选窗口当前未找到，请确认窗口已打开并尝试刷新";
+
 fn desktop(kind: &Value, locked: impl FnOnce() -> bool) -> Result<(), String> {
     match kind.as_str() {
         Some("Linux" | "WlRoots" | "Adb" | "PlayCover" | "MacOS") => Ok(()),
@@ -123,7 +128,12 @@ async fn discover(
             // game's own. Regex discovery is only the fallback when nothing
             // has been selected.
             let window = if maa::selected_window_from_settings(settings).is_some() {
-                maa::resolve_settings_window(settings)?
+                // Do not wait for a selected window that is not open, and do
+                // not let the generic discovery error stand in for it.
+                Some(
+                    maa::resolve_settings_window(settings)?
+                        .ok_or_else(|| SELECTED_WINDOW_NOT_FOUND.to_string())?,
+                )
             } else {
                 let windows = maa::find_win32_windows(
                     maa,

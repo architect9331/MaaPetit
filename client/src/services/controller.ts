@@ -35,6 +35,11 @@ export function resolvePreferredController(
   );
 }
 
+/** 手动选择窗口仅对 Win32 桌面采集生效（设置项与宿主发现都按这一范围实现）。 */
+export function supportsManualWindowSelection(type: ControllerType | undefined): boolean {
+  return type === 'Win32';
+}
+
 /** 使用 MaaToolkit 桌面窗口发现流程的控制器类型。 */
 export function isDesktopWindowControllerType(
   type: ControllerType | undefined,

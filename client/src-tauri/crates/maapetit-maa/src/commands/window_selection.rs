@@ -34,6 +34,10 @@ impl SelectedWindow {
                 .window_name
                 .as_deref()
                 .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .class_name
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
     }
 }
 
@@ -42,14 +46,28 @@ impl SelectedWindow {
 /// OCR capture). `None` keeps the original automatic detection.
 static ACTIVE: OnceLock<RwLock<Option<SelectedWindow>>> = OnceLock::new();
 
+/// The last live resolution of the active selection. Overlay, UID-cover and
+/// animation loops ask several times per second; re-enumerating the desktop
+/// each time is wasteful, and one of those callers runs inside an `EnumWindows`
+/// callback. The entry is only reused while the live window still satisfies
+/// the saved identity, and is dropped whenever the selection changes.
+static RESOLVED: OnceLock<std::sync::Mutex<Option<(SelectedWindow, Win32Window)>>> = OnceLock::new();
+
 fn active_slot() -> &'static RwLock<Option<SelectedWindow>> {
     ACTIVE.get_or_init(|| RwLock::new(None))
+}
+
+fn resolved_slot() -> &'static std::sync::Mutex<Option<(SelectedWindow, Win32Window)>> {
+    RESOLVED.get_or_init(|| std::sync::Mutex::new(None))
 }
 
 /// Publish the current manual selection to every in-process subsystem.
 pub fn set_active_window(selected: Option<SelectedWindow>) {
     if let Ok(mut slot) = active_slot().write() {
         *slot = selected.filter(SelectedWindow::is_meaningful);
+    }
+    if let Ok(mut cached) = resolved_slot().lock() {
+        *cached = None;
     }
 }
 
@@ -66,9 +84,71 @@ pub fn active_window() -> Option<SelectedWindow> {
 /// Resolve the process-wide selection to a live window. Used by subsystems that
 /// can only see the desktop: returns `None` for automatic mode and on failure,
 /// so they keep their regex fallback.
+///
+/// The last resolution is cached and validated cheaply against the live window
+/// (HWND still alive, title/class unchanged), never by re-enumerating the
+/// desktop. A reused or closed HWND fails that check immediately, so a stale
+/// cached window is never trusted while the selected window is gone. The saved
+/// process path is still applied on the next full resolution.
 pub fn active_resolved_window() -> Option<Win32Window> {
     let selected = active_window()?;
-    resolve_selected_window(&selected).ok().flatten()
+    let cached = resolved_slot()
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone());
+    if let Some((cached_selection, window)) = cached {
+        if cached_selection == selected && live_window_matches(window.handle, &selected) {
+            return Some(window);
+        }
+    }
+    let window = resolve_selected_window(&selected).ok().flatten()?;
+    if let Ok(mut cached) = resolved_slot().lock() {
+        *cached = Some((selected, window.clone()));
+    }
+    Some(window)
+}
+
+/// Cheap liveness/identity check for a previously resolved window: no desktop
+/// enumeration. On Windows the class and title are read straight from the HWND.
+fn live_window_matches(handle: u64, selected: &SelectedWindow) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use winsafe::HWND;
+        if handle == 0 {
+            return false;
+        }
+        // SAFETY: `IsWindow` accepts stale/foreign handles without dereferencing.
+        let hwnd = unsafe { HWND::from_ptr(handle as *mut _) };
+        if !hwnd.IsWindow() {
+            return false;
+        }
+        let Ok(class_name) = hwnd.GetClassName() else {
+            return false;
+        };
+        let window_name = hwnd.GetWindowText().unwrap_or_default();
+        if handle_only(selected) {
+            return true;
+        }
+        // Only check title/class here; opening the window's process on every
+        // overlay tick would be the cost this cache exists to avoid.
+        let title = selected
+            .window_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let class = selected
+            .class_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        title.is_none_or(|t| same_text(t, &window_name))
+            && class.is_none_or(|c| same_text(c, &class_name))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (handle, selected);
+        false
+    }
 }
 
 /// The selected live window's HWND, for window-message subsystems that only
@@ -110,13 +190,14 @@ fn process_path_for_handle(_handle: u64) -> Option<String> {
 }
 
 fn same_text(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
+    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 fn same_path(a: &str, b: &str) -> bool {
     a.replace('/', "\\")
         .trim()
-        .eq_ignore_ascii_case(b.replace('/', "\\").trim())
+        .to_lowercase()
+        == b.replace('/', "\\").trim().to_lowercase()
 }
 
 /// The saved identity that a live window must match. Every identity field that
@@ -147,7 +228,7 @@ fn identity_score(window: &Win32Window, selected: &SelectedWindow) -> u8 {
     if title.is_some_and(|t| !same_text(t, &window.window_name)) {
         return 0;
     }
-    if class.is_some_and(|c| !c.eq_ignore_ascii_case(window.class_name.trim())) {
+    if class.is_some_and(|c| !same_text(c, &window.class_name)) {
         return 0;
     }
     let process_match = process.is_some_and(|p| {
@@ -250,14 +331,10 @@ pub fn selected_window_env(settings: &Value) -> Vec<(String, String)> {
     let Some(selected) = selected_window_from_settings(settings) else {
         return Vec::new();
     };
-    let mut entries = vec![(
+    vec![(
         "PI_MAAPETIT_SELECTED_WINDOW".to_owned(),
         serde_json::to_string(&selected).unwrap_or_default(),
-    )];
-    if let Some(handle) = selected.handle.filter(|h| *h != 0) {
-        entries.push(("PI_MAAPETIT_SELECTED_HWND".to_owned(), handle.to_string()));
-    }
-    entries
+    )]
 }
 
 #[cfg(test)]
@@ -364,6 +441,34 @@ mod tests {
         };
         let windows = vec![candidate(7, "Qt6121QWindowIcon", "elcamx - Moonlight")];
         assert!(best_match(&windows, &selected).is_none());
+    }
+
+    #[test]
+    fn class_only_selection_is_meaningful_and_matches_by_class() {
+        let settings = json!({
+            "selectedWindow": { "className": "SDL_app" }
+        });
+        let selected = selected_window_from_settings(&settings).unwrap();
+        assert!(selected.is_meaningful());
+        assert!(!handle_only(&selected));
+        let windows = vec![
+            candidate(1, "SDL_app", "Moonlight"),
+            candidate(2, "Other", "Moonlight"),
+        ];
+        assert_eq!(
+            resolve_selected_window_from(&windows, &selected).unwrap().unwrap().handle,
+            1
+        );
+    }
+
+    #[test]
+    fn titles_compare_unicode_case_insensitively() {
+        let settings = json!({
+            "selectedWindow": { "windowName": "星布谷地 – ÉTÉ" }
+        });
+        let selected = selected_window_from_settings(&settings).unwrap();
+        let windows = vec![candidate(1, "UnityWndClass", "星布谷地 – été")];
+        assert_eq!(best_match(&windows, &selected).unwrap().handle, 1);
     }
 
     #[test]

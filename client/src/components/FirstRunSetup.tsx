@@ -28,7 +28,7 @@ import { getInterfaceLangKey, resolveLanguagePreference } from '@/i18n';
 import { maaService } from '@/services/maaService';
 import { syncDisplayProfile } from '@/services/displayProfileService';
 import { buildDesktopWindowControllerConfig } from '@/services/controller';
-import { findSelectedWindow, toSelectedWindowInfo } from '@/utils/selectedWindow';
+import { findSelectedWindow } from '@/utils/selectedWindow';
 import { isLinuxOS, isTauri } from '@/utils/paths';
 import {
   autoReconnectAttempted,
@@ -378,7 +378,6 @@ export function FirstRunSetup() {
           ...instance.savedDevice,
           windowName: selectedWindow.window_name,
         });
-        state.setSelectedWindow(toSelectedWindowInfo(selectedWindow));
         state.setInstanceConnectionStatus(instance.id, 'Connected');
         finish(true);
       } else {

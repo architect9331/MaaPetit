@@ -76,6 +76,32 @@ describe('selectedWindow', () => {
     expect(findSelectedWindow([window(6, 'PetitPlanet - Moonlight', 'SDL_app')], selected)).toBeUndefined();
   });
 
+  it('does not guess between two identical windows without the saved handle', () => {
+    const selected = { windowName: 'PetitPlanet - Moonlight', className: 'SDL_app' };
+    const windows = [
+      window(5, 'PetitPlanet - Moonlight', 'SDL_app'),
+      window(6, 'PetitPlanet - Moonlight', 'SDL_app'),
+    ];
+    expect(findSelectedWindow(windows, selected)).toBeUndefined();
+    // With the saved handle still present, that window wins.
+    expect(
+      findSelectedWindow(windows, { handle: 6, windowName: 'PetitPlanet - Moonlight', className: 'SDL_app' })?.handle,
+    ).toBe(6);
+  });
+
+  it('accepts a class-only selection and rounds its title/class case and padding', () => {
+    expect(
+      findSelectedWindow([window(5, 'Moonlight', 'SDL_APP')], { className: ' SDL_app ' })?.handle,
+    ).toBe(5);
+    expect(
+      findSelectedWindow([window(5, 'Été - Moonlight', 'SDL_app')], { windowName: 'été - moonlight' })
+        ?.handle,
+    ).toBe(5);
+    expect(selectedWindowEnvVars({ className: 'SDL_app' })).toHaveProperty(
+      'PI_MAAPETIT_SELECTED_WINDOW',
+    );
+  });
+
   it('means automatic detection when nothing is selected', () => {
     expect(findSelectedWindow([window(1, '星布谷地', 'UnityWndClass')], undefined)).toBeUndefined();
     expect(selectedWindowEnvVars(undefined)).toEqual({});
@@ -90,7 +116,7 @@ describe('selectedWindow', () => {
       processPath: 'C:\\moonlight.exe',
     });
     const env = selectedWindowEnvVars(info);
-    expect(env.PI_MAAPETIT_SELECTED_HWND).toBe('42');
+    expect(Object.keys(env)).toEqual(['PI_MAAPETIT_SELECTED_WINDOW']);
     expect(JSON.parse(env.PI_MAAPETIT_SELECTED_WINDOW)).toMatchObject({
       windowName: 'PetitPlanet - Moonlight',
       className: 'SDL_app',

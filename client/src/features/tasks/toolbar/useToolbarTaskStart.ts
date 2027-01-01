@@ -51,6 +51,7 @@ import {
   findMatchingAdbDevice,
   isDesktopWindowControllerType,
   requiresUnlockedWorkstation,
+  supportsManualWindowSelection,
 } from '@/services/controller';
 import type { Instance, TaskItem, PretaskItem } from '@/types/interface';
 import { resolveI18nText } from '@/services/contentResolver';
@@ -682,7 +683,9 @@ export function useToolbarTaskStart(
               const isWindowType = isDesktopWindowControllerType(controllerType);
               log.info(`实例 ${targetInstance.name}: 等待${isWindowType ? '窗口' : '设备'}就绪...`);
               if (isWindowType) {
-                const selectedName = selectedWindow?.windowName;
+                const selectedName = supportsManualWindowSelection(controllerType)
+                  ? selectedWindow?.windowName
+                  : undefined;
                 addLog(targetId, {
                   type: 'info',
                   message: selectedName
@@ -714,7 +717,7 @@ export function useToolbarTaskStart(
                       deviceFound = devices.length > 0;
                     }
                   } else if (isDesktopWindowControllerType(controllerType)) {
-                    if (selectedWindow) {
+                    if (supportsManualWindowSelection(controllerType) && selectedWindow) {
                       const allWindows = await maaService.findWin32Windows(undefined, undefined);
                       deviceFound = !!findSelectedWindow(allWindows, selectedWindow);
                     } else {
@@ -773,7 +776,7 @@ export function useToolbarTaskStart(
                         });
                       }
                     } else if (isDesktopWindowControllerType(controllerType)) {
-                      if (selectedWindow) {
+                      if (supportsManualWindowSelection(controllerType) && selectedWindow) {
                         addLog(targetId, {
                           type: 'info',
                           message: t('taskList.autoConnect.autoSelectedWindow', {
@@ -874,7 +877,7 @@ export function useToolbarTaskStart(
           let deviceName = '';
           let targetType: 'device' | 'window' = 'device';
 
-          if (isDesktopWindowControllerType(controllerType) && selectedWindow) {
+          if (supportsManualWindowSelection(controllerType) && selectedWindow) {
             // 手动选择的窗口优先于所有历史/自动识别结果，且不受游戏类名/标题限制。
             log.info(`实例 ${targetInstance.name}: 连接手动选择的窗口...`);
             onPhaseChange?.('searching');
@@ -999,7 +1002,7 @@ export function useToolbarTaskStart(
               deviceName = firstDevice.name || firstDevice.address;
               targetType = 'device';
             } else if (isDesktopWindowControllerType(controllerType)) {
-              if (selectedWindow) {
+              if (supportsManualWindowSelection(controllerType) && selectedWindow) {
                 const allWindows = await maaService.findWin32Windows(undefined, undefined);
                 const matchedWindow = findSelectedWindow(allWindows, selectedWindow);
                 if (!matchedWindow) {
@@ -1549,6 +1552,7 @@ export function useToolbarTaskStart(
       basePath,
       selectedController,
       selectedResource,
+      selectedWindow,
       instanceConnectionStatus,
       instanceResourceLoaded,
       setInstanceConnectionStatus,

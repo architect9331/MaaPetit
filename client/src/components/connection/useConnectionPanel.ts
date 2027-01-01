@@ -19,6 +19,7 @@ import {
   getLinuxDeviceName,
   getLinuxDiscoveryNeeds,
   isDesktopWindowControllerType,
+  supportsManualWindowSelection,
 } from '@/services/controller';
 import { getInterfaceLangKey } from '@/i18n';
 import {
@@ -433,7 +434,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
   useEffect(() => {
     const previous = manualWindowRef.current;
     manualWindowRef.current = manualWindow;
-    if (!isDesktopWindowController) return;
+    if (!supportsManualWindowSelection(controllerType)) return;
     if (previous === manualWindow) return;
     if (!manualWindow) {
       setSelectedWindow(null);
@@ -441,7 +442,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
     }
     const cached = useAppStore.getState().cachedWin32Windows;
     setSelectedWindow(findSelectedWindow(cached, manualWindow) ?? null);
-  }, [manualWindow, isDesktopWindowController, instanceId]);
+  }, [manualWindow, controllerType, instanceId]);
 
   // 监听 store 中连接状态变化（当 Toolbar 自动连接时同步状态）
   useEffect(() => {
@@ -576,6 +577,14 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
     }
   };
 
+  // 同一个窗口重新写入手动选择时，保留之前查到的进程路径；换了窗口则由
+  // 后续的 fetchAndStoreProcessPath 重新查询。进程路径只用于后端二次匹配，
+  // 不能因为一次重连就丢掉。
+  const manualProcessPath = (win: Win32Window): string | undefined => {
+    const previous = useAppStore.getState().selectedWindow;
+    return previous?.handle === win.handle ? previous.processPath : undefined;
+  };
+
   // 开了「空闲时断开游戏窗口」时，Win32 只在开始任务时连接：扫描和点选窗口都只记住窗口。
   // 手动选过窗口时不再走空闲断开（见 idleReleaseService），此时点选窗口直接连接。
   const connectOnTaskStartOnly =
@@ -602,7 +611,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
     // 自动发现/自动重连得到的窗口不是用户的手动选择，不能写进全局设置，
     // 否则「恢复自动识别」后仍会被当成手动选窗。
     if (manual && controllerType === 'Win32') {
-      useAppStore.getState().setSelectedWindow(toSelectedWindowInfo(win));
+      useAppStore.getState().setSelectedWindow(toSelectedWindowInfo(win, manualProcessPath(win)));
     }
     const prevSaved = useAppStore.getState().instances.find((i) => i.id === instanceId)
       ?.savedDevice;
@@ -645,7 +654,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
         };
         deviceName = selectedAdbDevice.name || selectedAdbDevice.address;
         targetType = 'device';
-      } else if (isDesktopWindowController && selectedWindow) {
+      } else if (supportsManualWindowSelection(controllerType) && selectedWindow) {
         const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
         const desktopConfig = buildDesktopWindowControllerConfig(
           currentController,
@@ -948,7 +957,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
         setSelectedWindow(win);
       }
       if (manual && controllerType === 'Win32') {
-        useAppStore.getState().setSelectedWindow(toSelectedWindowInfo(win));
+        useAppStore.getState().setSelectedWindow(toSelectedWindowInfo(win, manualProcessPath(win)));
       }
       const prevSaved = useAppStore.getState().instances.find((i) => i.id === instanceId)
         ?.savedDevice;

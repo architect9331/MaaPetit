@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { maaService } from '@/services/maaService';
 import { SelectDropdown, type SelectDropdownOption } from '@/components/ui/SelectDropdown';
 import { HelpTip } from '@/components/ui/HelpTip';
-import { isWindowsOS, isTauri } from '@/utils/paths';
+import { isWindowsOS } from '@/utils/paths';
 import { findSelectedWindow, toSelectedWindowInfo } from '@/utils/selectedWindow';
 import type { Win32Window } from '@/types/maa';
 import type { SelectedWindowInfo } from '@/types/config';
@@ -38,7 +38,6 @@ export function SelectedWindowSetting() {
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!isTauri()) return;
     setLoading(true);
     setError(null);
     try {

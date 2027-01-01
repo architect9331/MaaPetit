@@ -15,10 +15,10 @@ from __future__ import annotations
 import json
 import os
 import sys
+from functools import lru_cache
 from typing import Any
 
 ENV_KEY = "PI_MAAPETIT_SELECTED_WINDOW"
-ENV_HWAIT = "PI_MAAPETIT_SELECTED_HWND"
 
 
 def _parse(raw: object) -> dict[str, Any] | None:
@@ -33,7 +33,7 @@ def _parse(raw: object) -> dict[str, Any] | None:
         return None
     if not isinstance(value, dict):
         return None
-    if not (value.get("handle") or value.get("windowName")):
+    if not (value.get("handle") or value.get("windowName") or value.get("className")):
         return None
     return value
 
@@ -49,29 +49,32 @@ def _from_config() -> dict[str, Any] | None:
         return None
 
 
+@lru_cache(maxsize=1)
+def _cached_config_selection() -> dict[str, Any] | None:
+    """Read the config fallback once per process.
+
+    The config file is rewritten by the client when the user changes the
+    selection, and a task always starts a new Agent process, so one read is
+    enough for a run. Reading it on every call would add a disk read to every
+    captured frame in automatic mode.
+    """
+    return _from_config()
+
+
 def selected_window() -> dict[str, Any] | None:
     """Return the manually selected window identity, or ``None`` for auto mode."""
     value = _parse(os.environ.get(ENV_KEY))
     if value is not None:
         return value
-    if sys.platform == "darwin" or os.name == "nt":
-        return _from_config()
+    # The setting is Windows-only (Win32 discovery/connection); a macOS install
+    # that imported a config with a stale selection must stay in auto mode.
+    if os.name == "nt":
+        return _cached_config_selection()
     return None
 
 
-def selected_handle() -> int | None:
-    value = selected_window()
-    if not value:
-        return None
-    handle = value.get("handle")
-    if type(handle) is int and handle > 0:
-        return handle
-    env = os.environ.get(ENV_HWAIT, "").strip()
-    return int(env) if env.isdigit() and int(env) > 0 else None
-
-
 def _normalize_title(title: object) -> str:
-    return "".join(str(title or "").split()).lower()
+    return str(title or "").strip().lower()
 
 
 def matches_selected_class_title(class_name: object, title: object) -> bool:
@@ -92,7 +95,7 @@ def matches_selected_class_title(class_name: object, title: object) -> bool:
     if isinstance(saved_class, str) and saved_class.strip():
         if sys.platform == "win32" and not str(class_name or "").strip():
             return False
-        if saved_class.strip().casefold() != str(class_name or "").strip().casefold():
+        if saved_class.strip().lower() != str(class_name or "").strip().lower():
             return False
     return bool(
         (isinstance(saved_title, str) and saved_title.strip())
@@ -136,7 +139,7 @@ def identity_score(class_name: object, title: object, value: dict[str, Any]) -> 
         return 0
     if has_title and _normalize_title(saved_title) != _normalize_title(title):
         return 0
-    if has_class and saved_class.strip().casefold() != str(class_name or "").strip().casefold():
+    if has_class and saved_class.strip().lower() != str(class_name or "").strip().lower():
         return 0
     return (4 if has_title else 0) + (2 if has_class else 0)
 
@@ -154,16 +157,7 @@ def best_window_match(
     selected = value if value is not None else selected_window()
     if not selected:
         return None
-    has_identity = bool(
-        (
-            isinstance(selected.get("windowName"), str)
-            and selected["windowName"].strip()
-        )
-        or (
-            isinstance(selected.get("className"), str)
-            and selected["className"].strip()
-        )
-    )
+    handle_only = not _has_identity(selected)
     saved_handle = selected.get("handle")
 
     def score(row: tuple[int, str, str]) -> int:
@@ -171,10 +165,10 @@ def best_window_match(
 
     if type(saved_handle) is int and saved_handle > 0:
         for row in windows:
-            if row[0] == saved_handle and (not has_identity or score(row) > 0):
+            if row[0] == saved_handle and (handle_only or score(row) > 0):
                 return (row[0], row[1])
 
-    if not has_identity:
+    if handle_only:
         return None
 
     scored = [(score(row), row) for row in windows]

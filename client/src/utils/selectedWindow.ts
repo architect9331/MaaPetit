@@ -9,7 +9,8 @@ import type { Win32Window } from '@/types/maa';
  * 只按类名或进程匹配会在所选窗口关闭后悄悄连到别的窗口。
  */
 function identityScore(window: Win32Window, selected: SelectedWindowInfo): number {
-  // processPath 不在此处比对（需要额外的 IPC 查询），由后端按进程路径重新匹配。
+  // processPath 不在此处比对（需要额外的 IPC 查询）；持久化后由 Rust 侧作为
+  // 同身份窗口的加分项，不能单独决定选择。
   const title = selected.windowName?.trim();
   const class_name = selected.className?.trim();
   const titleMatch = !!title && title.toLowerCase() === window.window_name.trim().toLowerCase();
@@ -38,19 +39,18 @@ export function findSelectedWindow(
     }
   }
   if (!hasIdentity(selected)) return undefined;
-  let best: Win32Window | undefined;
-  let bestScore = 0;
-  for (const window of windows) {
-    const score = identityScore(window, selected);
-    if (score > bestScore) {
-      best = window;
-      bestScore = score;
-    }
-  }
-  return best;
+  const scored = windows
+    .map((window) => ({ window, score: identityScore(window, selected) }))
+    .filter((item) => item.score > 0);
+  if (scored.length === 0) return undefined;
+  const best = Math.max(...scored.map((item) => item.score));
+  const winners = scored.filter((item) => item.score === best);
+  // Two different windows with the same identity cannot be told apart anymore;
+  // matching the Rust/Python sides, do not guess.
+  return winners.length === 1 ? winners[0].window : undefined;
 }
 
-/** 把窗口对象转成持久化的选择信息。processPath/processId 由调用方补充。 */
+/** 把窗口对象转成持久化的选择信息。processPath 需要单独查询，由调用方补充。 */
 export function toSelectedWindowInfo(
   window: Win32Window,
   processPath?: string,
@@ -68,10 +68,6 @@ export function toSelectedWindowInfo(
 export function selectedWindowEnvVars(
   selected: SelectedWindowInfo | undefined,
 ): Record<string, string> {
-  if (!selected || (!selected.handle && !selected.windowName)) return {};
-  const envs: Record<string, string> = {
-    PI_MAAPETIT_SELECTED_WINDOW: JSON.stringify(selected),
-  };
-  if (selected.handle) envs.PI_MAAPETIT_SELECTED_HWND = String(selected.handle);
-  return envs;
+  if (!selected || (!selected.handle && !hasIdentity(selected))) return {};
+  return { PI_MAAPETIT_SELECTED_WINDOW: JSON.stringify(selected) };
 }

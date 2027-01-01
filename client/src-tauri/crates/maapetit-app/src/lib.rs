@@ -75,7 +75,6 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
                 | "PI_RESOURCE"
                 | "PI_VERSION"
                 | "PI_MAAPETIT_SELECTED_WINDOW"
-                | "PI_MAAPETIT_SELECTED_HWND"
         )
     });
     let reports =

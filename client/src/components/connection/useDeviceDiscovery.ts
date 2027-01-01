@@ -10,6 +10,7 @@ import {
   findMatchingAdbDevice,
   getLinuxDiscoveryNeeds,
   isDesktopWindowControllerType,
+  supportsManualWindowSelection,
 } from '@/services/controller';
 import { autoReconnectAttempted } from '@/services/callbackCache';
 import { isEligibleGamescopeInstance, isLinuxReady } from './connectionLogic';
@@ -92,6 +93,7 @@ export function useDeviceDiscovery({
   );
   const controllerType = currentController?.type;
   const isDesktopWindowController = isDesktopWindowControllerType(controllerType);
+  const manualSelectionSupported = supportsManualWindowSelection(controllerType);
   const { classRegex: desktopWindowClassRegex, titleRegex: desktopWindowTitleRegex } =
     getDesktopWindowFilters(currentController);
   const linuxNeeds = controllerType === 'Linux' ? getLinuxDiscoveryNeeds(currentController) : null;
@@ -133,7 +135,7 @@ export function useDeviceDiscovery({
     const savedDevice = activeInstance.savedDevice;
     const manualSelection = useAppStore.getState().selectedWindow;
     const hasHistoricalDevice =
-      (isDesktopWindowController && Boolean(manualSelection)) ||
+      (manualSelectionSupported && Boolean(manualSelection)) ||
       (savedDevice &&
         ((controllerType === 'Adb' && savedDevice.adbDeviceName) ||
           (isDesktopWindowController && savedDevice.windowName) ||
@@ -163,11 +165,19 @@ export function useDeviceDiscovery({
   useEffect(() => {
     const previous = prevManualSelectionRef.current;
     prevManualSelectionRef.current = manualSelection;
-    if (!isDesktopWindowController) return;
-    if (previous && !manualSelection) {
-      void handleSearch();
-    }
-  }, [manualSelection, isDesktopWindowController]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!manualSelectionSupported) return;
+    if (!previous || manualSelection) return;
+    // A search/connect in flight, or a running task, owns the connection. The
+    // next task start rediscovers; do not yank the window out from under it.
+    if (isSearching || isConnecting || activeInstance?.isRunning) return;
+    void handleSearch();
+  }, [
+    manualSelection,
+    manualSelectionSupported,
+    isSearching,
+    isConnecting,
+    activeInstance,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 搜索设备
   const handleSearch = async () => {
@@ -218,7 +228,9 @@ export function useDeviceDiscovery({
           setShowDeviceDropdown(true);
         }
       } else if (isDesktopWindowController) {
-        const selectedWindow = useAppStore.getState().selectedWindow;
+        const selectedWindow = manualSelectionSupported
+          ? useAppStore.getState().selectedWindow
+          : undefined;
         let windows: Win32Window[];
         let autoSelected: Win32Window | null = null;
         if (selectedWindow) {
@@ -403,7 +415,9 @@ export function useDeviceDiscovery({
           setShowDeviceDropdown(true);
         }
       } else if (isDesktopWindowController) {
-        const selectedWindow = useAppStore.getState().selectedWindow;
+        const selectedWindow = manualSelectionSupported
+          ? useAppStore.getState().selectedWindow
+          : undefined;
         const windows = await maaService.findWin32Windows(undefined, undefined);
         setCachedWin32Windows(windows);
         if (!isActiveInstance(instanceId)) return;

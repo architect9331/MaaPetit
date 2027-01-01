@@ -811,18 +811,24 @@ class Win32ForegroundInput(ForegroundInput):
         else:
             class_name_value = class_name.value
         length = self.user32.GetWindowTextLengthW(self.hwnd)
-        if not 0 < length <= 256:
-            raise NavigationError("无法确认连接窗口的标题，导航已停止。")
-        title = ctypes.create_unicode_buffer(length+1)
-        titled = bool(self.user32.GetWindowTextW(self.hwnd, title, len(title)))
+        title = None
+        title_value = ""
+        if 0 < length <= 256:
+            title = ctypes.create_unicode_buffer(length+1)
+            if self.user32.GetWindowTextW(self.hwnd, title, len(title)):
+                title_value = title.value
         # A manually selected window (e.g. Moonlight, class SDL_app, title
         # "PetitPlanet - Moonlight") is authoritative. The client connects to
         # exactly that HWND, so the game's own class/title checks do not apply.
+        # A class-only selection may legitimately have no title, so the manual
+        # check runs before the title requirement.
         from maapetit.agent.selected_window import accepts_window
-        if not accepts_window(self.hwnd, class_name_value, title.value if titled else ""):
+        if not accepts_window(self.hwnd, class_name_value, title_value):
+            if title is None:
+                raise NavigationError("无法确认连接窗口的标题，导航已停止。")
             if class_name_value not in {"UnityWndClass", "UnrealWindow"}:
                 raise NavigationError("当前连接的窗口不是游戏客户端，请重新连接星布谷地。")
-            if not titled or not re.fullmatch(r"\s*(Petit\s*Planet|星布谷地)\s*", title.value):
+            if not title_value or not re.fullmatch(r"\s*(Petit\s*Planet|星布谷地)\s*", title.value):
                 raise NavigationError("当前连接的窗口不是星布谷地，导航已停止，请检查连接对象。")
         self._register_active_session()
 

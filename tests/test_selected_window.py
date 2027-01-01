@@ -12,8 +12,10 @@ from maapetit.agent import selected_window as sw
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     monkeypatch.delenv(sw.ENV_KEY, raising=False)
-    monkeypatch.delenv(sw.ENV_HWAIT, raising=False)
     monkeypatch.setattr(sw, "_from_config", lambda: None)
+    sw._cached_config_selection.cache_clear()
+    yield
+    sw._cached_config_selection.cache_clear()
 
 
 def _select(monkeypatch, **value):
@@ -32,6 +34,17 @@ def test_moonlight_window_is_accepted_by_identity(monkeypatch):
     # identity still matches after a restart changed the HWND
     assert sw.accepts_window(99, "SDL_app", "PetitPlanet - Moonlight")
     assert not sw.accepts_window(99, "SDL_app", "Something Else")
+
+
+def test_class_only_selection_is_accepted(monkeypatch):
+    _select(monkeypatch, className="SDL_app")
+    assert sw.accepts_window(1, "SDL_app", "")
+    assert sw.best_window_match([(1, "SDL_app", "")]) == (1, "SDL_app")
+
+
+def test_title_matching_trims_and_folds_unicode_case(monkeypatch):
+    _select(monkeypatch, windowName="  ÉTÉ - Moonlight ")
+    assert sw.accepts_window(1, "SDL_app", "été - moonlight")
 
 
 def test_saved_handle_alone_is_not_trusted_for_a_reused_hwnd(monkeypatch):
