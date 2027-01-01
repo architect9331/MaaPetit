@@ -1031,7 +1031,7 @@ pub fn take_config_recovery_notice(
 pub async fn telemetry_init(
     state: State<'_, Arc<AppConfigState>>,
     mut config: TelemetryInitConfig,
-) {
+) -> Result<(), String> {
     // 仅校验有效法务确认记录：前端切换开关时会先发 IPC 再防抖落盘，由宿主兜底法务门槛。
     let consented = state
         .snapshot()
@@ -1041,6 +1041,7 @@ pub async fn telemetry_init(
     config.enabled = config.enabled && consented;
     config.route_telemetry_enabled = config.route_telemetry_enabled && consented;
     maapetit_telemetry::telemetry_init(config).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1048,14 +1049,19 @@ pub async fn telemetry_set_enabled(
     state: State<'_, Arc<AppConfigState>>,
     enabled: bool,
     route_telemetry_enabled: Option<bool>,
-) {
+) -> Result<(), String> {
     let consented = state
         .snapshot()
         .value
         .get("settings")
         .is_some_and(maapetit_config::telemetry_consent_valid);
-    let route_enabled = route_telemetry_enabled.map(|v| v && consented);
+    let route_enabled = if consented {
+        route_telemetry_enabled
+    } else {
+        Some(false)
+    };
     maapetit_telemetry::telemetry_set_enabled(enabled && consented, route_enabled).await;
+    Ok(())
 }
 
 /// Copy a desktop file into the managed background store.

@@ -161,8 +161,12 @@ pub fn current_legal_consent_value(confirmed_at: u64) -> serde_json::Value {
     })
 }
 
+/// Maximum safe integer shared with JavaScript (`Number.MAX_SAFE_INTEGER = 2^53 - 1`).
+const MAX_SAFE_INTEGER: u64 = (1u64 << 53) - 1;
+
 /// Validate the shape of a `settings.legalConsent` object before persisting it.
-/// Requires all three mandatory legal documents (`userAgreement`, `riskDisclaimer`, `privacyPolicy`).
+/// Requires all three mandatory legal documents (`userAgreement`, `riskDisclaimer`, `privacyPolicy`)
+/// and JS-safe integer bounds matching TypeScript `normalizeLegalConsent`.
 pub fn is_valid_legal_consent(value: &serde_json::Value) -> bool {
     let Some(obj) = value.as_object() else {
         return false;
@@ -182,11 +186,11 @@ pub fn is_valid_legal_consent(value: &serde_json::Value) -> bool {
     let confirmed_ok = obj
         .get("confirmedAt")
         .and_then(|v| v.as_u64())
-        .is_some_and(|ts| ts > 0);
+        .is_some_and(|ts| ts > 0 && ts <= MAX_SAFE_INTEGER);
     let telemetry_ver_ok = obj
         .get("telemetryConsentVersion")
         .and_then(|v| v.as_u64())
-        .is_some();
+        .is_some_and(|ver| ver <= MAX_SAFE_INTEGER);
     confirmed_ok
         && telemetry_ver_ok
         && valid_doc("userAgreement")
@@ -195,7 +199,8 @@ pub fn is_valid_legal_consent(value: &serde_json::Value) -> bool {
 }
 
 /// True only when a `legalConsent` value matches all three current protocol documents
-/// (`version` and `revisedAt`) and meets the current telemetry consent version.
+/// (`version` and `revisedAt`, trimmed to match TypeScript normalization).
+/// Optional telemetry consent is checked separately via `telemetry_consent_valid`.
 pub fn legal_consent_is_current(consent: &serde_json::Value) -> bool {
     if !is_valid_legal_consent(consent) {
         return false;
@@ -203,18 +208,18 @@ pub fn legal_consent_is_current(consent: &serde_json::Value) -> bool {
     let base = &*LEGAL_PROTOCOLS_BASELINE;
     let doc_matches = |key: &str, expected: &LegalDocBaseline| {
         consent.get(key).and_then(|v| v.as_object()).is_some_and(|doc| {
-            doc.get("version").and_then(|v| v.as_str()) == Some(expected.version.as_str())
-                && doc.get("revisedAt").and_then(|v| v.as_str())
+            doc.get("version").and_then(|v| v.as_str()).map(str::trim)
+                == Some(expected.version.as_str())
+                && doc
+                    .get("revisedAt")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
                     == Some(expected.revised_at.as_str())
         })
     };
     doc_matches("userAgreement", &base.documents.user_agreement)
         && doc_matches("riskDisclaimer", &base.documents.risk_disclaimer)
         && doc_matches("privacyPolicy", &base.documents.privacy_policy)
-        && consent
-            .get("telemetryConsentVersion")
-            .and_then(|v| v.as_u64())
-            .is_some_and(|v| v >= base.required_telemetry_consent_version)
 }
 
 /// True when `incoming` would downgrade an existing valid current host `legalConsent`.
@@ -256,7 +261,7 @@ pub fn legal_consent_is_downgrade(
 }
 
 /// True only when settings carry a valid confirmation record matching all three current legal
-/// documents (`version` and `revisedAt`) and the current telemetry consent version.
+/// documents (`version` and `revisedAt`).
 /// Mirrors `hasAcceptedRequiredLegal` in TypeScript.
 pub fn has_accepted_required_legal(settings: &serde_json::Value) -> bool {
     settings
@@ -264,10 +269,18 @@ pub fn has_accepted_required_legal(settings: &serde_json::Value) -> bool {
         .is_some_and(legal_consent_is_current)
 }
 
-/// True only when settings carry a valid confirmation record for the current baseline.
+/// True only when settings carry a valid confirmation record for all three current legal documents
+/// AND meet the current telemetry consent version baseline.
 /// Mirrors `hasValidTelemetryConsent` in TypeScript.
 pub fn telemetry_consent_valid(settings: &serde_json::Value) -> bool {
-    has_accepted_required_legal(settings)
+    let Some(consent) = settings.get("legalConsent") else {
+        return false;
+    };
+    legal_consent_is_current(consent)
+        && consent
+            .get("telemetryConsentVersion")
+            .and_then(|v| v.as_u64())
+            .is_some_and(|v| v >= LEGAL_PROTOCOLS_BASELINE.required_telemetry_consent_version)
 }
 
 /// Resolve whether error & crash diagnostics may run under the saved settings.
@@ -305,7 +318,26 @@ mod legal_consent_tests {
 
         let mut old_ver = current_legal_consent_value(1767000000000);
         old_ver["telemetryConsentVersion"] = json!(0);
+        assert!(has_accepted_required_legal(&json!({ "legalConsent": old_ver })));
         assert!(!telemetry_consent_valid(&json!({ "legalConsent": old_ver })));
+
+        // Trimmed doc strings match TS normalizeLegalConsent behavior
+        let mut padded = current_legal_consent_value(1767000000000);
+        padded["userAgreement"]["version"] = json!(format!(" {} ", LEGAL_PROTOCOLS_BASELINE.documents.user_agreement.version));
+        padded["userAgreement"]["revisedAt"] = json!(format!(" {} ", LEGAL_PROTOCOLS_BASELINE.documents.user_agreement.revised_at));
+        assert!(has_accepted_required_legal(&json!({ "legalConsent": padded })));
+        assert!(telemetry_consent_valid(&json!({ "legalConsent": padded })));
+
+        // Integers above JS MAX_SAFE_INTEGER are rejected consistently with TypeScript
+        let mut unsafe_ts = current_legal_consent_value(1767000000000);
+        unsafe_ts["confirmedAt"] = json!(MAX_SAFE_INTEGER + 1);
+        assert!(!is_valid_legal_consent(&unsafe_ts));
+        assert!(!has_accepted_required_legal(&json!({ "legalConsent": unsafe_ts })));
+
+        let mut unsafe_ver = current_legal_consent_value(1767000000000);
+        unsafe_ver["telemetryConsentVersion"] = json!(MAX_SAFE_INTEGER + 1);
+        assert!(!is_valid_legal_consent(&unsafe_ver));
+        assert!(!telemetry_consent_valid(&json!({ "legalConsent": unsafe_ver })));
 
         let mut old_doc = current_legal_consent_value(1767000000000);
         old_doc["privacyPolicy"]["version"] = json!("0.9");

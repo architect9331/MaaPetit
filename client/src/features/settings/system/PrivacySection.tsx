@@ -9,6 +9,7 @@ import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
 import {
   LEGAL_PROTOCOLS,
   hasAcceptedRequiredLegal,
+  hasValidTelemetryConsent,
   type LegalDocsPagePath,
 } from '@/utils/legalProtocols';
 import { buildDocsUrl, openDocsPage } from '@/utils/docsLinks';
@@ -60,7 +61,8 @@ export function PrivacySection() {
   const windowsHost = isWindowsOS(backendOS);
   const telemetryBlocked = isTelemetryBlockedByBuild(projectInterface);
   const consentValid = hasAcceptedRequiredLegal(legalConsent);
-  const telemetryDisabled = telemetryBlocked || !consentValid;
+  const telemetryConsentValid = hasValidTelemetryConsent(legalConsent);
+  const telemetryDisabled = telemetryBlocked || !telemetryConsentValid;
   const anyTelemetryEnabled =
     !telemetryDisabled &&
     (helpImproveSoftware || helpImproveUsageTelemetry || helpImproveCoastalSamples);
@@ -266,7 +268,7 @@ export function PrivacySection() {
               content={
                 telemetryBlocked
                   ? t('settings.helpImproveSoftwareDisabledHint')
-                  : !consentValid
+                  : !telemetryConsentValid
                     ? t('legal.telemetryRequiresConsentHint')
                     : t('settings.helpImproveCardHint')
               }

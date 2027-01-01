@@ -164,21 +164,32 @@ function docMatchesCurrent(
   confirmed: LegalDocConfirmation | undefined,
   spec: LegalProtocolSpec,
 ): boolean {
-  return confirmed?.version === spec.version && confirmed?.revisedAt === spec.revisedAt;
+  return (
+    confirmed?.version.trim() === spec.version &&
+    confirmed?.revisedAt.trim() === spec.revisedAt
+  );
 }
 
 /**
- * True only when all three required legal documents match the current baseline,
- * `confirmedAt > 0`, and `telemetryConsentVersion >= REQUIRED_TELEMETRY_CONSENT_VERSION`.
+ * True only when all three required legal documents match the current baseline
+ * and `confirmedAt` is a positive safe integer.
+ * Optional telemetry consent is checked separately via `hasValidTelemetryConsent`
+ * so declining or deferring optional telemetry does not block unrelated app features.
  * Mirrors `maapetit_config::has_accepted_required_legal` in Rust.
  */
 export function hasAcceptedRequiredLegal(consent?: LegalConsentRecord | null): boolean {
-  if (!consent || consent.confirmedAt <= 0) return false;
+  if (
+    !consent ||
+    typeof consent.confirmedAt !== 'number' ||
+    !Number.isSafeInteger(consent.confirmedAt) ||
+    consent.confirmedAt <= 0
+  ) {
+    return false;
+  }
   return (
     docMatchesCurrent(consent.userAgreement, LEGAL_PROTOCOLS.userAgreement) &&
     docMatchesCurrent(consent.riskDisclaimer, LEGAL_PROTOCOLS.riskDisclaimer) &&
-    docMatchesCurrent(consent.privacyPolicy, LEGAL_PROTOCOLS.privacyPolicy) &&
-    consent.telemetryConsentVersion >= REQUIRED_TELEMETRY_CONSENT_VERSION
+    docMatchesCurrent(consent.privacyPolicy, LEGAL_PROTOCOLS.privacyPolicy)
   );
 }
 
@@ -188,7 +199,12 @@ export function hasAcceptedRequiredLegal(consent?: LegalConsentRecord | null): b
  * Mirrors `maapetit_config::telemetry_consent_valid` in Rust.
  */
 export function hasValidTelemetryConsent(consent?: LegalConsentRecord | null): boolean {
-  return hasAcceptedRequiredLegal(consent);
+  if (!hasAcceptedRequiredLegal(consent) || !consent) return false;
+  return (
+    typeof consent.telemetryConsentVersion === 'number' &&
+    Number.isSafeInteger(consent.telemetryConsentVersion) &&
+    consent.telemetryConsentVersion >= REQUIRED_TELEMETRY_CONSENT_VERSION
+  );
 }
 
 /** Construct a fresh consent record matching the current protocol baseline. */
@@ -231,7 +247,12 @@ export function getPendingLegalUpdates(consent?: LegalConsentRecord | null): Pen
   const needsAgreementConsent =
     changedDocs.includes('userAgreement') || changedDocs.includes('riskDisclaimer');
   const needsPrivacyReadConfirm = changedDocs.includes('privacyPolicy');
-  const needsTelemetryReconfirm = !hasValidTelemetryConsent(consent);
+  const telemetryVersionCurrent =
+    consent != null &&
+    typeof consent.telemetryConsentVersion === 'number' &&
+    Number.isSafeInteger(consent.telemetryConsentVersion) &&
+    consent.telemetryConsentVersion >= REQUIRED_TELEMETRY_CONSENT_VERSION;
+  const needsTelemetryReconfirm = needsPrivacyReadConfirm || !telemetryVersionCurrent;
 
   const releases = LEGAL_CHANGE_RELEASES.filter((rel) => {
     const spec = LEGAL_PROTOCOLS[rel.docId];

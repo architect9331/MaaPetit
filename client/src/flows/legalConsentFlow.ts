@@ -1,10 +1,9 @@
 import { exit } from '@tauri-apps/plugin-process';
 import i18n, { getInterfaceLangKey } from '@/i18n';
-import { SETUP_VERSION } from '@/constants/setup';
 import { useAppStore, flushSaveConfigAsync } from '@/stores/appStore';
 import { setTelemetryEnabled } from '@/stores/telemetrySwitch';
 import { initializeExploration } from '@/services/explorationService';
-import { hasAcceptedRequiredLegal } from '@/utils/legalProtocols';
+import { SETUP_VERSION, hasAcceptedRequiredLegal } from '@/utils/legalProtocols';
 import { flushFileLogs, loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
 
@@ -20,6 +19,16 @@ export const DEFAULT_TELEMETRY_CHOICES: TelemetryChoices = {
   coastalSamples: false,
 };
 
+function isConfigPersistenceAvailable(
+  state: ReturnType<typeof useAppStore.getState>,
+): boolean {
+  return Boolean(
+    state.configPersistenceReady &&
+      state.projectInterface?.name &&
+      (!isTauri() || (state.dataPath && state.dataPath !== '.')),
+  );
+}
+
 /**
  * 持久化当前版本的法律协议确认结果，并在写入配置完成后同步 Rust 遥测与探索后台服务。
  * 桌面端与 Web 端均先等待 flushSaveConfigAsync 完成，失败时回滚状态；
@@ -27,6 +36,10 @@ export const DEFAULT_TELEMETRY_CHOICES: TelemetryChoices = {
  */
 export async function commitLegalConsentAndSync(choices: TelemetryChoices): Promise<boolean> {
   const store = useAppStore.getState();
+  if (!isConfigPersistenceAvailable(store)) {
+    loggers.ui.warn('配置持久化尚未就绪，跳过法律协议确认落盘');
+    return false;
+  }
   const prev = {
     legalConsent: store.legalConsent,
     helpImproveSoftware: store.helpImproveSoftware,

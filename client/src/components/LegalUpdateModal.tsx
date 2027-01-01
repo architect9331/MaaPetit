@@ -18,13 +18,22 @@ export function LegalUpdateModal() {
   const { t } = useTranslation();
   const language = useAppStore((state) => state.language);
   const legalConsent = useAppStore((state) => state.legalConsent);
+  const helpImproveSoftware = useAppStore((state) => state.helpImproveSoftware);
+  const helpImproveUsageTelemetry = useAppStore((state) => state.helpImproveUsageTelemetry);
+  const helpImproveCoastalSamples = useAppStore((state) => state.helpImproveCoastalSamples);
   const telemetryBlocked = useAppStore((state) => isTelemetryBlockedByBuild(state.projectInterface));
   const pending = useMemo(() => getPendingLegalUpdates(legalConsent), [legalConsent]);
 
   const [acceptedAgreements, setAcceptedAgreements] = useState(false);
   const [readPrivacyPolicy, setReadPrivacyPolicy] = useState(false);
-  const [telemetryChoices, setTelemetryChoices] = useState<TelemetryChoices>(
-    () => ({ ...DEFAULT_TELEMETRY_CHOICES }),
+  const [telemetryChoices, setTelemetryChoices] = useState<TelemetryChoices>(() =>
+    pending.needsTelemetryReconfirm
+      ? { ...DEFAULT_TELEMETRY_CHOICES }
+      : {
+          diagnostics: helpImproveSoftware,
+          usageTelemetry: helpImproveUsageTelemetry,
+          coastalSamples: helpImproveCoastalSamples,
+        },
   );
   const [submitting, setSubmitting] = useState(false);
 

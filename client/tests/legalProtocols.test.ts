@@ -97,6 +97,48 @@ describe('legalProtocols consent model', () => {
     };
     expect(hasAcceptedRequiredLegal(outdatedDate)).toBe(false);
     expect(hasValidTelemetryConsent(outdatedDate)).toBe(false);
+
+    // Non-privacy agreement update must NOT force telemetry re-confirmation when privacy policy & telemetry version are current
+    const uaPending = getPendingLegalUpdates(outdatedDate);
+    expect(uaPending.changedDocs).toEqual(['userAgreement']);
+    expect(uaPending.needsAgreementConsent).toBe(true);
+    expect(uaPending.needsPrivacyReadConfirm).toBe(false);
+    expect(uaPending.needsTelemetryReconfirm).toBe(false);
+    expect(uaPending.releases.map((r) => r.docId)).toEqual(['userAgreement']);
+
+    // Required legal acceptance is decoupled from optional telemetryConsentVersion:
+    // accepting all 3 current docs with telemetryConsentVersion=0 unlocks core app features
+    // while keeping optional telemetry disabled until telemetry consent version is current.
+    const declinedTelemetry = {
+      ...buildCurrentLegalConsent(1766900000000),
+      telemetryConsentVersion: 0,
+    };
+    expect(hasAcceptedRequiredLegal(declinedTelemetry)).toBe(true);
+    expect(hasValidTelemetryConsent(declinedTelemetry)).toBe(false);
+    expect(getPendingLegalUpdates(declinedTelemetry).needsTelemetryReconfirm).toBe(true);
+
+    // Whitespace-padded doc strings normalize and match consistently with Rust; unsafe integers are rejected
+    const padded = normalizeLegalConsent({
+      ...buildCurrentLegalConsent(1766900000000),
+      userAgreement: {
+        version: ` ${LEGAL_PROTOCOLS.userAgreement.version} `,
+        revisedAt: ` ${LEGAL_PROTOCOLS.userAgreement.revisedAt} `,
+      },
+    });
+    expect(padded).toBeDefined();
+    expect(hasAcceptedRequiredLegal(padded)).toBe(true);
+    expect(
+      normalizeLegalConsent({
+        ...buildCurrentLegalConsent(1766900000000),
+        confirmedAt: Number.MAX_SAFE_INTEGER + 1,
+      }),
+    ).toBeUndefined();
+    expect(
+      hasAcceptedRequiredLegal({
+        ...buildCurrentLegalConsent(1766900000000),
+        confirmedAt: Number.MAX_SAFE_INTEGER + 1,
+      }),
+    ).toBe(false);
   });
 
   it('flags legacy users without legalConsent for full migration and telemetry re-confirmation', () => {
