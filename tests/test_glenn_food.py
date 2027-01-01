@@ -225,6 +225,30 @@ def test_observed_bottom_bounce_still_scans_and_clears_the_final_page():
         assert cursor.clear.call_count == 2
 
 
+def test_picker_waits_an_extra_frame_after_cancelling_the_previous_stack():
+    from maapetit.agent import glenn_food as food
+
+    view = Mock(stopped=False, panel="shop")
+    previous = Mock(cancel_btn_xy=(965, 180))
+
+    def scan(rt, slot, count, total, cursor):
+        assert view.capture.call_count == 2
+        cursor.released = Mock()
+        return [2, 3]
+
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        patch.object(food, "open_slot", return_value=(Mock(), False, False)),
+        patch.object(food, "read_dish", return_value=lambda: ("dish", 10, 2, 5)),
+        patch.object(food, "scan_servings", side_effect=scan),
+        patch.object(food, "selected", return_value=False),
+    ):
+        cursor = food.ScanCursor(worker, previous)
+        dish = food.inspect(view, 1, Mock(), Mock(), cursor)
+        assert dish and dish.prices == [2, 3]
+        view.click.assert_called_once_with(965, 180, post_delay=0)
+
+
 @pytest.mark.parametrize("still_selected", [True, False])
 def test_scrolling_relocates_only_the_verified_selected_tile(still_selected):
     from maapetit.agent import glenn_food as food
@@ -382,6 +406,7 @@ def test_detail_read_overlaps_release_and_checks_latest_frame_even_on_failure(fa
     view.capture.side_effect = capture
     with (
         ThreadPoolExecutor(max_workers=1) as worker,
+        patch("maapetit.agent.glenn_food.task_time.monotonic", return_value=1.0),
         patch("maapetit.agent.glenn_food.selected", return_value=True) as badge,
         patch("maapetit.agent.glenn_food.verify_released", return_value=verified) as verify,
     ):
@@ -395,9 +420,35 @@ def test_detail_read_overlaps_release_and_checks_latest_frame_even_on_failure(fa
                 verify.assert_not_called()
             assert cursor.before_click(view) is verified
         badge.assert_called_once_with(verified, previous)
-        verify.assert_called_once_with(view, previous)
+        verify.assert_called_once_with(view, previous, deadline=pytest.approx(1.32))
         assert cursor.previous is current
     view.click.assert_called_once_with(965, 180, post_delay=0)
+
+
+@pytest.mark.parametrize("still_selected", [True, False])
+def test_slow_picker_consumes_release_timeout_but_retry_requires_a_fresh_badge(still_selected):
+    from maapetit.agent import glenn_food as food
+
+    view = Mock(stopped=False, panel="shop")
+    previous = Mock(cancel_btn_xy=(965, 180))
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        patch.object(food.task_time, "monotonic", side_effect=[1.0, 1.5]),
+        patch.object(food, "selected", side_effect=[True, still_selected]),
+        patch.object(food, "wait_frame") as wait,
+    ):
+        cursor = food.ScanCursor(worker, previous)
+        with cursor.focus(view, Mock(), lambda: "dish"):
+            cursor.released = Mock()
+        assert view.capture.call_count == 2
+        if still_selected:
+            assert view.click.call_count == 2
+            wait.assert_called_once()
+            assert cursor.released is wait.return_value
+        else:
+            view.click.assert_called_once()
+            wait.assert_not_called()
+            assert cursor.released is view.capture.return_value
 
 
 def test_read_only_picker_proves_release_before_advancing_to_next_slot():

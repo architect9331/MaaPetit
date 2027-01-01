@@ -721,14 +721,26 @@ def selected(frame: Frame, slot: GridSlot) -> bool:
     return bool(orange.sum() > 120 and orange.sum(axis=0).astype(bool).sum() >= 14)
 
 
-def verify_released(rt: ShopView, slot: GridSlot) -> Frame:
+RELEASE_TIMEOUT = 0.32
+
+
+def verify_released(rt: ShopView, slot: GridSlot, *, deadline: float | None = None) -> Frame:
     def released(img: Frame) -> bool:
         return not selected(img, slot)
 
-    frame = wait_frame(rt, released, 0.32)
+    # The picker may have consumed the entire release timeout. Always check
+    # a fresh frame before retrying, even if the last observed badge was stale.
+    remaining = RELEASE_TIMEOUT if deadline is None else deadline - task_time.monotonic()
+    if remaining <= 0:
+        frame = rt.capture()
+        if released(frame):
+            return frame
+        frame = None
+    else:
+        frame = wait_frame(rt, released, remaining)
     if frame is None:
         require(safe_click(rt, *slot.cancel_btn_xy, post_delay=0), "取消勾选失败")
-        frame = wait_frame(rt, released, 0.32)
+        frame = wait_frame(rt, released, RELEASE_TIMEOUT)
         if frame is None:
             raise Unreadable("无法确认已取消勾选")
     return frame
@@ -762,6 +774,7 @@ class ScanCursor:
         with pending_read(self.worker, read) as details:
             del read  # Release OCR crops when the worker finishes, even with the picker open.
             require(safe_click(rt, *previous.cancel_btn_xy, post_delay=0), "取消勾选失败")
+            deadline = task_time.monotonic() + RELEASE_TIMEOUT
             try:
                 # Separate clicks by a new game frame. If a picker is needed,
                 # Unity can finish releasing the old tile while it opens.
@@ -773,7 +786,7 @@ class ScanCursor:
                     and rt.panel == "shop"
                     and (self.released is None or selected(self.released, previous))
                 ):
-                    self.released = verify_released(rt, previous)
+                    self.released = verify_released(rt, previous, deadline=deadline)
 
     def clear(self, rt: ShopView) -> None:
         self.released = None
@@ -1178,6 +1191,11 @@ def inspect(
         name, stamina, count, total = details
         prices = [total]
         if count > 1:
-            operation.released = None
+            if operation.released is not None:
+                # The first frame after cancelling the previous stack may arrive
+                # within the same input tick. Cross one more frame before opening
+                # the picker so its click does not swallow the cancellation.
+                operation.released = None
+                rt.capture()
             prices = scan_servings(rt, slot, count, total, operation)
         return Dish(index, name, stamina, buff, perfect, prices)
