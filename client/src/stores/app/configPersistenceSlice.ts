@@ -1,3 +1,4 @@
+import { materializeLoops } from '@/utils/taskLoop';
 import i18n, { setLanguage as setI18nLanguage } from '@/i18n';
 import { toast } from 'sonner';
 import {
@@ -5,7 +6,7 @@ import {
   resetLockedConfigSecrets as resetLockedConfigSecretsApi,
   saveConfig,
 } from '@/stores/configFile';
-import { remapLegacyChannelIds } from '@/utils/lockedSecrets';
+import { remapLegacyChannelIds, stripLockedSecretsFromTask } from '@/utils/lockedSecrets';
 import {
   deleteCredential,
   getCredentialStatus,
@@ -361,7 +362,9 @@ export function createConfigPersistence(getState: AppStore['getState']) {
         resourceName: inst.resourceName,
         savedDevice: inst.savedDevice,
         tasks: persistTasks(
-          inst.selectedTasks.map((t) => ({
+          materializeLoops(inst.selectedTasks, task => stripLockedSecretsFromTask(task, inst.id, state.lockedSecrets)).map((t) => ({
+            loop: t.loop,
+            loopSource: t.loopSource,
             id: t.id,
             taskName: t.taskName,
             customName: t.customName,

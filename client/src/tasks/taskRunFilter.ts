@@ -1,3 +1,4 @@
+import { materializeLoops } from '@/utils/taskLoop';
 import type { SelectedTask } from '@/types/interface';
 
 export interface TaskRunFilterOptions {
@@ -29,7 +30,7 @@ export function filterTasksForRun(
     startIndex = idx;
   }
 
-  const sliced = tasks.slice(startIndex);
+  const sliced = materializeLoops(tasks.slice(startIndex)).filter(task => !task.loopSource || !task.runOnce);
   if (sliced.length === 0) return [];
 
   if (options?.startFromTaskId) {

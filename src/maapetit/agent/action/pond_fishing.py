@@ -263,10 +263,16 @@ class PondFishing(ABC):
         )
         return [f for f in candidates if self.ready_to_cast(f, reach)]
 
+    min_water_px = 2500
+
+    def school_water(self, frame):
+        """Return a usable water mask before running the fish detector."""
+        seg = self.segment(frame)
+        return seg.water_mask if seg is not None and seg.water_px >= self.min_water_px else None
+
     def observe_school(self, frame, *, check_margin=False, water=None):
         if water is None:
-            seg = self.segment(frame)
-            water = seg.water_mask if seg is not None and seg.water_px >= 2500 else None
+            water = self.school_water(frame)
         self.observed_frame = frame
         self.observed_generation = self.adapter.generation
         self.observed_water = water

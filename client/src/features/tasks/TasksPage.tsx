@@ -24,6 +24,9 @@ import {
   ClipboardPaste,
   Copy,
   Download,
+  Upload,
+  Undo2,
+  Redo2,
   FileText,
   History,
   Pencil,
@@ -39,6 +42,9 @@ import { useAppStore } from '@/stores/appStore';
 import { AddTaskPanel } from './AddTaskPanel';
 import { LogsPanel } from './LogsPanel';
 import { EmptyInstanceGuide, TaskList } from './TaskList';
+import { useFlowHistory } from './useFlowHistory';
+import { LoopContext } from './TaskLoop';
+import type { LoopTarget } from '@/utils/taskLoop';
 import { CheckboxMark } from '@/components/ui/TriStateCheckbox';
 import { TaskDetailPanel } from './task-item/TaskDetailPanel';
 import { ContextMenu, useContextMenu, type MenuItem } from '@/components/ui/ContextMenu';
@@ -844,7 +850,74 @@ export function TasksPage() {
   }, [isRunning, statusMap, tasks]);
 
   const presets = projectInterface?.preset ?? [];
-  const hasQueue = tasks.length > 0 || Boolean(activeInstance?.preActions?.length);
+  const [draftLoops, setDraftLoops] = useState<(LoopTarget & { instanceId: string })[]>([]);
+  const [destination, setDestination] = useState<string | null>(null);
+  const drafts = useMemo(() => draftLoops.filter(loop => loop.instanceId === instanceId &&
+    !activeInstance?.selectedTasks.some(task => task.loop?.id === loop.id)),
+  [draftLoops, instanceId, activeInstance?.selectedTasks]);
+  const edit = useMemo(() => ({
+    selectedTasks: activeInstance?.selectedTasks ?? [],
+    preActions: activeInstance?.preActions,
+    selectedId: storedSelectedId ?? null,
+    drafts,
+  }), [activeInstance?.selectedTasks, activeInstance?.preActions, storedSelectedId, drafts]);
+  const history = useFlowHistory(
+    !instanceId || isRunning ? '' : JSON.stringify([instanceId, currentControllerName, currentResourceName]),
+    edit,
+    next => {
+      setShowAddTaskPanel(false);
+      setDestination(null);
+      setDraftLoops(prev => [
+        ...prev.filter(loop => loop.instanceId !== instanceId),
+        ...next.drafts.map(loop => ({ ...loop, instanceId })),
+      ]);
+      setSelectedTaskId(instanceId, next.selectedId);
+      updateInstance(instanceId, { selectedTasks: next.selectedTasks, preActions: next.preActions });
+    },
+  );
+  const target = showAddTaskPanel && !isRunning && destination
+    ? tasks.find(task => task.loop?.id === destination)?.loop ?? drafts.find(d => d.id === destination) ?? null
+    : null;
+  useEffect(() => {
+    if (!showAddTaskPanel || isRunning) setDestination(null);
+  }, [showAddTaskPanel, isRunning]);
+  useEffect(() => {
+    setDraftLoops(prev => {
+      const next = prev.filter(d => !tasks.some(task => task.loop?.id === d.id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [tasks]);
+  const editDraft = (loop: LoopTarget) => {
+    if (!activeInstance) return;
+    setDraftLoops(prev => loop.rounds === 1 ? prev.filter(d => d.id !== loop.id)
+      : prev.some(d => d.id === loop.id) ? prev.map(d => d.id === loop.id ? { ...d, rounds: loop.rounds } : d)
+      : [...prev, { ...loop, instanceId: activeInstance.id }]);
+  };
+  const openLoop = (loop: LoopTarget | null) => {
+    if (!activeInstance) return;
+    if (loop && !tasks.some(task => task.loop?.id === loop.id)) editDraft(loop);
+    setDestination(loop?.id ?? null);
+    setShowAddTaskPanel(true);
+    if (isNarrowSplit) setNarrowPane('detail');
+  };
+  const hasQueue = drafts.length > 0 || tasks.length > 0 || Boolean(activeInstance?.preActions?.length);
+  const editActions = (
+    <div className="flex items-center gap-0.5">
+      {([
+        [Undo2, t('flowEdit.undo') + ' (Ctrl+Z)', history.undo, !history.canUndo],
+        [Redo2, t('flowEdit.redo') + ' (Ctrl+Shift+Z)', history.redo, !history.canRedo],
+        [Upload, t('flowEdit.importFlow'), () => void handleImportNewFlow('file'), !projectInterface?.name],
+        [Download, t('flowEdit.exportFlow'), () => activeInstance && handleExportFlowToFile(activeInstance),
+          !projectInterface?.name || !activeInstance?.selectedTasks.length],
+      ] as const).map(([Icon, label, action, disabled]) => (
+        <button key={label} type="button" aria-label={label} data-mp-tooltip={label}
+          disabled={disabled || isRunning} onClick={action}
+          className="rounded-lg p-1.5 text-text-secondary hover:bg-bg-hover hover:text-text-primary disabled:opacity-30">
+          <Icon size={16} />
+        </button>
+      ))}
+    </div>
+  );
   const narrowPaneOptions = [
     { value: 'queue' as const, label: `${t('redesign.mobile.queueTab', '队列')} · ${tasks.length}` },
     { value: 'detail' as const, label: t('redesign.mobile.configTab', '配置') },
@@ -888,6 +961,7 @@ export function TasksPage() {
   );
 
   return (
+    <LoopContext.Provider value={{ target, openLoop, drafts, editDraft }}>
     <PageFrame
       key="main-view"
       split
@@ -1088,7 +1162,7 @@ export function TasksPage() {
             )}
           >
             {/* 44px .queue-head */}
-            <div className="mp-queue-toolbar shrink-0 px-4 flex items-center justify-between gap-2 text-reading text-text-secondary select-none">
+            <div className="mp-queue-toolbar shrink-0 px-2 min-[375px]:px-4 flex items-center justify-between gap-1 text-reading text-text-secondary select-none">
               {isRunning && runProgress ? (
                 isMobile ? (
                   <span className="tabular-nums text-body text-text-secondary truncate">
@@ -1119,6 +1193,7 @@ export function TasksPage() {
                     }
                   />
 
+                  {editActions}
                   <Button
                     id="add-task-button"
                     variant="quiet"
@@ -1127,7 +1202,8 @@ export function TasksPage() {
                     ariaLabel={t('taskList.addTask')}
                     tooltip={t('taskList.addTask')}
                     onClick={() => {
-                      toggleAddTaskPanel();
+                      if (target) openLoop(null);
+                      else toggleAddTaskPanel();
                       if (isNarrowSplit) setNarrowPane('detail');
                     }}
                     aria-expanded={showAddTaskPanel}
@@ -1176,8 +1252,14 @@ export function TasksPage() {
             }
             className="mp-page-pane mp-island-pane flex-1 min-w-0 flex flex-col min-h-0 bg-bg-elevated overflow-hidden"
           >
+            {!hasQueue && !isRunning && (
+              <div className="flex justify-end px-4 pt-2">{editActions}</div>
+            )}
             {showAddTaskPanel ? (
-              <AddTaskPanel desktopMode onDone={() => setShowAddTaskPanel(false)} />
+              <AddTaskPanel desktopMode onDone={() => {
+                setShowAddTaskPanel(false);
+                if (isNarrowSplit && target) setNarrowPane('queue');
+              }} />
             ) : tasks.length === 0 ? (
               <EmptyInstanceGuide
                 instanceId={activeInstance.id}
@@ -1187,6 +1269,7 @@ export function TasksPage() {
               />
             ) : (
               <TaskDetailPanel
+                key={resolvedSelectedTask?.id}
                 instanceId={activeInstance.id}
                 task={resolvedSelectedTask}
                 runElapsedSec={runElapsedSec}
@@ -1656,5 +1739,6 @@ export function TasksPage() {
         />
       )}
     </PageFrame>
+    </LoopContext.Provider>
   );
 }
