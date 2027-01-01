@@ -473,14 +473,16 @@ impl AppConfigState {
         config: Value,
         degraded: bool,
     ) -> Result<CommitReceipt, CommitError> {
-        if let Some(consent) = config.get("settings").and_then(|s| s.get("legalConsent")) {
-            if !consent.is_null() && !crate::is_valid_legal_consent(consent) {
-                return Err(CommitError::Invalid("协议确认记录格式无效"));
-            }
-            let current_snapshot = self.snapshot();
-            if crate::legal_consent_is_downgrade(&current_snapshot.value["settings"], consent) {
-                return Err(CommitError::Invalid("协议确认记录版本过旧，请刷新页面后重试"));
-            }
+        let incoming_consent = config
+            .get("settings")
+            .and_then(|s| s.get("legalConsent"))
+            .unwrap_or(&Value::Null);
+        if !incoming_consent.is_null() && !crate::is_valid_legal_consent(incoming_consent) {
+            return Err(CommitError::Invalid("协议确认记录格式无效"));
+        }
+        let current_snapshot = self.snapshot();
+        if crate::legal_consent_is_downgrade(&current_snapshot.value["settings"], incoming_consent) {
+            return Err(CommitError::Invalid("协议确认记录版本过旧，请刷新页面后重试"));
         }
         self.write_revision(revision, Desktop { config, degraded })
     }
@@ -1718,6 +1720,77 @@ mod ownership {
             .commit(0, make_config(crate::MAX_NOTIFICATION_CHANNELS))
             .unwrap();
         assert_eq!(rev, 1);
+        drop(store);
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_desktop_rejects_invalid_and_downgraded_or_omitted_legal_consent() {
+        let dir = temp_dir().join(format!(
+            "maapetit-legal-consent-save-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        let current_consent = crate::current_legal_consent_value(1766900000000);
+
+        // Malformed legalConsent must be rejected
+        assert!(matches!(
+            store.save_desktop(
+                0,
+                serde_json::json!({
+                    "version": "1.0",
+                    "instances": [],
+                    "settings": { "legalConsent": { "confirmedAt": 0 } }
+                }),
+                false,
+            ),
+            Err(CommitError::Invalid(_))
+        ));
+
+        // Saving valid current legalConsent succeeds
+        let receipt = store
+            .save_desktop(
+                0,
+                serde_json::json!({
+                    "version": "1.0",
+                    "instances": [],
+                    "settings": { "legalConsent": current_consent }
+                }),
+                false,
+            )
+            .unwrap();
+        assert_eq!(receipt.revision, 1);
+
+        // Omitting legalConsent after a valid confirmation must be rejected (no silent wipe)
+        assert!(matches!(
+            store.save_desktop(
+                1,
+                serde_json::json!({
+                    "version": "1.0",
+                    "instances": [],
+                    "settings": {}
+                }),
+                false,
+            ),
+            Err(CommitError::Invalid(_))
+        ));
+
+        // Downgrading legalConsent to an older timestamp / version must be rejected
+        let older_consent = crate::current_legal_consent_value(1766800000000);
+        assert!(matches!(
+            store.save_desktop(
+                1,
+                serde_json::json!({
+                    "version": "1.0",
+                    "instances": [],
+                    "settings": { "legalConsent": older_consent }
+                }),
+                false,
+            ),
+            Err(CommitError::Invalid(_))
+        ));
+
         drop(store);
         remove_dir_all(dir).unwrap();
     }

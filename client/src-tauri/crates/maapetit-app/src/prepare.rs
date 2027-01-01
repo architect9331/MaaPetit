@@ -937,7 +937,7 @@ mod tests {
         let store = AppConfigState::open(&root, data.path());
         let mut cfg = json!({
             "version":"1.0",
-            "settings":{"autoStartInstanceId":"mixed", "autoRunOnLaunch":true},
+            "settings":{"autoStartInstanceId":"mixed", "autoRunOnLaunch":true, "legalConsent": maapetit_config::current_legal_consent_value(1766900000000)},
             "instances":[
                 {"id":"regular", "name":"A", "tasks":[{"id":"r","taskName":"claim_mail","enabled":true}]},
                 {"id":"mixed", "name":"B", "controllerName":"petit_windows","resourceName":"default",

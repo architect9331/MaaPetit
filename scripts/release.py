@@ -529,6 +529,7 @@ CLIENT_EMBEDDED_INPUTS = (
     "resource/data/diagnostic_images.json",
     "resource/data/ingredient_kinds.json",
     "resource/data/item_places.json",
+    "resource/data/legal_protocols.json",
     "resource/data/living_items.json",
     "resource/data/material_prices.json",
     "src/maapetit/agent/no_catch_minutes.json",

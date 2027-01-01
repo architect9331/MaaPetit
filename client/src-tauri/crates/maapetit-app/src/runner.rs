@@ -1204,7 +1204,7 @@ mod tests {
         config
             .commit(
                 0,
-                json!({"version":"1.0","settings":{},"instances":instances}),
+                json!({"version":"1.0","settings":{"legalConsent": maapetit_config::current_legal_consent_value(1766900000000)},"instances":instances}),
             )
             .unwrap();
         let maa = Arc::new(MaaState::default());
