@@ -34,7 +34,7 @@ fn startup_survives_missing_ca_certificates() {
         std::fs::create_dir_all(dir.path().join("config")).unwrap();
         std::fs::write(
             dir.path().join("config/mxu-offline.json"),
-            r#"{"settings":{"helpImproveSoftware":true,"telemetryConsent":{"policyVersion":"1.0","confirmedAt":1766000000000}}}"#,
+            r#"{"version":"2","instances":[],"settings":{"helpImproveSoftware":true,"telemetryConsent":{"policyVersion":"1.0","confirmedAt":1766000000000}}}"#,
         )
         .unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -378,28 +378,28 @@ fn an_event_says_how_many_screenshots_were_left_out() {
 fn startup_config_defaults_disabled_and_requires_valid_consent() {
     let cases = [
         (None, false),
-        (Some(r#"{"settings":{"helpImproveSoftware":true}}"#), false),
+        (Some(r#"{"version":"2","instances":[],"settings":{"helpImproveSoftware":true}}"#), false),
         (
             Some(
-                r#"{"settings":{"helpImproveSoftware":true,"telemetryConsent":{"policyVersion":"0.9","confirmedAt":1766000000000}}}"#,
+                r#"{"version":"2","instances":[],"settings":{"helpImproveSoftware":true,"telemetryConsent":{"policyVersion":"0.9","confirmedAt":1766000000000}}}"#,
             ),
             false,
         ),
         (
             Some(
-                r#"{"settings":{"helpImproveSoftware":true,"telemetryConsent":{"policyVersion":"1.0","confirmedAt":0}}}"#,
+                r#"{"version":"2","instances":[],"settings":{"helpImproveSoftware":true,"telemetryConsent":{"policyVersion":"1.0","confirmedAt":0}}}"#,
             ),
             false,
         ),
         (
             Some(
-                r#"{"settings":{"helpImproveSoftware":false,"telemetryConsent":{"policyVersion":"1.0","confirmedAt":1766000000000}}}"#,
+                r#"{"version":"2","instances":[],"settings":{"helpImproveSoftware":false,"telemetryConsent":{"policyVersion":"1.0","confirmedAt":1766000000000}}}"#,
             ),
             false,
         ),
         (
             Some(
-                r#"{"settings":{"helpImproveSoftware":true,"telemetryConsent":{"policyVersion":"1.0","confirmedAt":1766000000000}}}"#,
+                r#"{"version":"2","instances":[],"settings":{"helpImproveSoftware":true,"telemetryConsent":{"policyVersion":"1.0","confirmedAt":1766000000000}}}"#,
             ),
             true,
         ),
