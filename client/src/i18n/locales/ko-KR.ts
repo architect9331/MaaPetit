@@ -412,6 +412,8 @@ export default {
     "giftObservedNote": "여러 선호에 해당합니다. 실제 결과는 해당 선물 시도에 한합니다.",
     "giftAlsoMatches": "「{{name}}」에도 해당",
     "giftBlockedBy": "「{{name}}」에 막힘",
+    "giftBlockedByDislike": "'{{name}}'(싫어함) 때문에 반품됩니다",
+    "giftRuleOrder": "선물이 여러 선호 조건에 해당하면 그중 하나만 반영됩니다. '싫어함'에 해당하는 선물은 돌려보내지며(당일 횟수 미소모), 지정된 '가장 좋아함'이 일반 태그보다 우선합니다. 여러 '좋아함' 태그에 동시에 해당할 때 어느 쪽으로 반영될지는 고정되어 있지 않습니다.",
     "giftMayUnlock": "해금될 수도 있음",
     "giftTagInferred": "같은 색 꽃 {{count}}종, 빠진 것이 있을 수 있음",
     "giving": { "refused": "선물할 수 없음", "unsure": "선물할 수 있는지 알 수 없음" },
@@ -1019,6 +1021,7 @@ export default {
 
   // 창 컨트롤
   windowControls: {
+    drag: '창 끌기',
     minimize: '최소화',
     maximize: '최대화',
     restore: '복원',
@@ -1198,6 +1201,8 @@ export default {
     hotkeysGlobalRegisterFailed: '{{combo}} 키를 전역 단축키로 등록하지 못했습니다. 다른 등록된 단축키는 계속 작동합니다. {{error}}',
     minimizeToTray: '닫을 때 트레이로 최소화',
     minimizeToTrayHint: '닫기 버튼을 클릭하면 종료하지 않고 시스템 트레이에 숨깁니다',
+    win32CaptureCompatibility: '호환 캡처 모드',
+    win32CaptureCompatibilityHint: '도우미를 켠 뒤 마우스 잔상이 보이면 사용해 보세요. 변경 후 게임 창에 다시 연결하고 다른 창이 게임 화면을 가리지 않게 해 주세요.',
     releaseWindowWhenIdle: '유휴 시 게임 창 연결 해제',
     releaseWindowWhenIdleHint:
       '작업 실행 중에만 게임 창에 연결하고 작업이 끝나면 자동으로 끊어, 도구 휠·행성 건설 등 화면의 프레임 저하를 줄입니다.',

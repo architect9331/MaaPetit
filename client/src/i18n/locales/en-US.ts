@@ -412,6 +412,8 @@ export default {
     "giftObservedNote": "Matches several preferences. An observed result applies only to that gift attempt.",
     "giftAlsoMatches": "Also matches “{{name}}”",
     "giftBlockedBy": "Blocked by “{{name}}”",
+    "giftBlockedByDislike": "Returned because of \"{{name}}\" (Dislike)",
+    "giftRuleOrder": "When a gift matches multiple preferences, only one counts: gifts matching \"Dislike\" are returned without using the daily limit, named \"Favorite\" items take priority over general tags, and matching multiple \"Like\" tags has no fixed priority.",
     "giftMayUnlock": "May unlock this preference",
     "giftTagInferred": "{{count}} flowers of the same color, may be incomplete",
     "giving": { "refused": "Cannot be given", "unsure": "May not be giftable" },
@@ -1019,6 +1021,7 @@ export default {
 
   // Window controls
   windowControls: {
+    drag: 'Drag window',
     minimize: 'Minimize',
     maximize: 'Maximize',
     restore: 'Restore',
@@ -1200,6 +1203,8 @@ export default {
       'Could not register {{combo}} globally. Other registered hotkeys still work. {{error}}',
     minimizeToTray: 'Minimize to tray on close',
     minimizeToTrayHint: 'Hide to system tray instead of exiting when clicking close button',
+    win32CaptureCompatibility: 'Capture compatibility mode',
+    win32CaptureCompatibilityHint: 'Try this if enabling assistance leaves a ghost cursor. Reconnect after changing this setting and keep the game window visible and unobstructed.',
     releaseWindowWhenIdle: 'Release game window when idle',
     releaseWindowWhenIdleHint:
       'Connect to the game window only while tasks run and disconnect when they finish, reducing frame drops on screens like the tool wheel or planet building.',

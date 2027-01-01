@@ -288,6 +288,8 @@ export default {
     "giftObservedNote": "Khớp nhiều sở thích. Kết quả thử chỉ phản ánh lần tặng đó.",
     "giftAlsoMatches": "Cũng khớp với “{{name}}”",
     "giftBlockedBy": "Bị chặn bởi “{{name}}”",
+    "giftBlockedByDislike": "Bị trả lại vì \"{{name}}\" (Không thích)",
+    "giftRuleOrder": "Khi một món quà khớp nhiều sở thích cùng lúc, chỉ một mục được tính: quà khớp \"Không thích\" sẽ bị trả lại (không tốn lượt trong ngày), món \"Yêu thích nhất\" được chỉ định ưu tiên hơn thẻ chung, còn khi khớp nhiều thẻ \"Thích\" thì thứ tự tính không cố định.",
     "giftMayUnlock": "Vẫn có cơ hội mở khóa",
     "giftTagInferred": "{{count}} loài hoa cùng màu, có thể thiếu",
     "giving": { "refused": "Không tặng được", "unsure": "Không chắc tặng được" },
@@ -895,6 +897,7 @@ export default {
 
   // Window controls
   windowControls: {
+    drag: 'Kéo cửa sổ',
     minimize: 'Thu nhỏ',
     maximize: 'Phóng to',
     restore: 'Khôi phục',
@@ -1075,6 +1078,8 @@ export default {
       'Không thể đăng ký {{combo}} toàn cục. Các phím tắt đã đăng ký khác vẫn hoạt động. {{error}}',
     minimizeToTray: 'Thu nhỏ xuống khay khi đóng',
     minimizeToTrayHint: 'Ẩn xuống khay hệ thống thay vì thoát khi bấm nút đóng',
+    win32CaptureCompatibility: 'Chế độ chụp tương thích',
+    win32CaptureCompatibilityHint: 'Hãy thử nếu con trỏ chuột để lại bóng mờ khi bật hỗ trợ. Sau khi thay đổi, hãy kết nối lại và giữ cửa sổ trò chơi hiển thị, không bị che khuất.',
     releaseWindowWhenIdle: 'Ngắt kết nối cửa sổ game khi rảnh',
     releaseWindowWhenIdleHint:
       'Chỉ kết nối với cửa sổ game khi tác vụ đang chạy và ngắt kết nối khi hoàn tất, giúp giảm tụt khung hình ở các màn hình như vòng công cụ hoặc xây dựng hành tinh.',

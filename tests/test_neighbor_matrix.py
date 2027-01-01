@@ -249,12 +249,16 @@ def test_mixed_gifts_do_not_widen_furniture_filter():
     assert all(tab != 447 for tab, _, _ in visit.gifts.search_plan(["未知材料"], "love"))
 
 
-def test_budget_moves_to_second_item_after_two_scrolls(monkeypatch):
+@pytest.mark.parametrize("first_filter,second_filter,limit", [("起居", "全部", 5), ("全部", "起居", 30)])
+@pytest.mark.parametrize("retry", [False, True])
+def test_budget_scrolls_before_next_item(monkeypatch, first_filter, second_filter, limit, retry):
     import numpy as np
     from unittest.mock import Mock
     from maapetit.agent.action import visit_inventory as inv
 
     items = ("裁荷长凳", "暖黄新草盆栽")
+    if first_filter == "全部":
+        items = items[::-1]
     runtime = Mock(stopped=False, capture_vertical_scale=1.0, capture_horizontal_scale=1.0)
     runtime.capture.return_value = np.zeros((720, 1280, 3), dtype=np.uint8)
     filters = []
@@ -262,16 +266,20 @@ def test_budget_moves_to_second_item_after_two_scrolls(monkeypatch):
     monkeypatch.setattr(inv, "_filter_furniture", lambda rt, cap, scale, label: filters.append(label) or True)
     monkeypatch.setattr(inv, "_match", lambda *args, **kwargs: True)
     monkeypatch.setattr(inv, "_recipient_matches", lambda *args: True)
-    monkeypatch.setattr(inv, "_same_grid", lambda *args: False)
+    # The first wheel event may land on the overlay. Count the offset retry too.
+    monkeypatch.setattr(inv, "_same_grid", lambda *args: retry and scroll.call_count == 1)
+    monkeypatch.setattr(inv, "_full_grid", lambda *args: True)
     monkeypatch.setattr(inv, "_scroll", scroll)
     monkeypatch.setattr(inv, "_gift_templates", lambda *args: (True,))
     monkeypatch.setattr(inv, "_icon_cells", lambda f, s, name: [] if name == items[0] else [(990, 200)])
     monkeypatch.setattr(inv, "_read", lambda *args: items[1])
     config = NS(target_candidates=("热贝尔",))
     assert inv._select_inventory_gift(runtime, config, items, "budget", lambda: 0) == items[1]
-    assert filters == ["起居", "全部"]
-    assert scroll.call_count == 2
-    assert all(call.kwargs["steps"] == 6 for call in scroll.call_args_list)
+    assert filters == [first_filter, second_filter]
+    assert scroll.call_count == limit
+    assert all(call.args[3] == -120 for call in scroll.call_args_list)
+    strides = [call.kwargs["steps"] for call in scroll.call_args_list]
+    assert strides == ([6, 2] if retry else [6, 6]) + [6] * (limit - 2)
 
 
 def test_daily_stones_survive_reservation_and_resume(tmp_path, monkeypatch):
@@ -307,12 +315,15 @@ def test_budget_icons_on_dark_slots(name):
     assert any(abs(x-990) <= 4 and abs(y-238) <= 4 for x, y in cells)
 
 
-@pytest.mark.parametrize("full,expected_pages", [(True, 5), (False, 3)])
-def test_budget_last_item_search_limit_and_name_check(monkeypatch, tmp_path, full, expected_pages):
+@pytest.mark.parametrize("item,expected_pages,found_last", [
+    ("暖黄新草盆栽", 31, True),
+    ("暖黄新草盆栽", 31, False),
+    ("朱顶红盆栽", 6, False),
+])
+def test_budget_last_item_search_limit_and_name_check(monkeypatch, tmp_path, item, expected_pages, found_last):
     import cv2
     from maapetit.agent.action import visit_inventory as inv
 
-    item = "暖黄新草盆栽"
     runtime = Mock(stopped=False, capture_vertical_scale=1.0, capture_horizontal_scale=1.0)
     runtime.capture.return_value = np.zeros((720, 1280, 3), dtype=np.uint8)
     monkeypatch.setenv("MAAPETIT_DATA_DIR", str(tmp_path))
@@ -320,22 +331,23 @@ def test_budget_last_item_search_limit_and_name_check(monkeypatch, tmp_path, ful
     monkeypatch.setattr(inv, "_match", lambda *args, **kwargs: True)
     monkeypatch.setattr(inv, "_recipient_matches", lambda *args: True)
     monkeypatch.setattr(inv, "_same_grid", lambda *args: False)
-    monkeypatch.setattr(inv, "_full_grid", lambda *args: full)
+    monkeypatch.setattr(inv, "_full_grid", lambda *args: False)
     wheel = Mock(return_value=True)
     monkeypatch.setattr(inv, "_scroll", wheel)
     hits = Mock(return_value=[(990, 238)])
     monkeypatch.setattr(inv, "_icon_cells", hits)
     # A similar pot must be rejected even with a visible gift button.
-    labels = iter(["朱顶红盆栽"] * 4 + ["", item])
+    labels = iter(["其他盆栽"] * (expected_pages - 1) + ["", item if found_last else "其他盆栽"])
     monkeypatch.setattr(inv, "_read", lambda *args: next(labels))
     config = NS(target_candidates=("热贝尔",))
-    found = inv._select_inventory_gift(runtime, config, [item], "budget", lambda: 0)
-    assert found == (item if full else None)
+    found = inv._select_inventory_gift(runtime, config, [item], "budget", lambda: wheel.call_count * 0.8)
+    assert found == (item if found_last else None)
     assert hits.call_count == expected_pages
     assert wheel.call_count == expected_pages - 1
+    assert all(call.args[3] == -120 for call in wheel.call_args_list)
     debug = tmp_path / "debug" / "neighbor_gifts" / f"{item}.png"
-    assert debug.exists() == (not full)
-    if not full:
+    assert debug.exists() == (not found_last)
+    if not found_last:
         image = cv2.imdecode(np.fromfile(debug, dtype=np.uint8), cv2.IMREAD_COLOR)
         assert image.shape == (602, 312 * expected_pages, 3)
 

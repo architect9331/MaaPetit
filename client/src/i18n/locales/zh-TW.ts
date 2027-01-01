@@ -412,6 +412,8 @@ export default {
     "giftObservedNote": "同時符合多條喜好。實測僅代表當次結果。",
     "giftAlsoMatches": "也符合「{{name}}」",
     "giftBlockedBy": "被「{{name}}」阻擋",
+    "giftBlockedByDislike": "會被「{{name}}」退回（不喜歡）",
+    "giftRuleOrder": "一件禮物同時符合多條偏好時只會結算其中一條：符合「不喜歡」的禮物會被退回（不消耗當日次數），點名的「最喜愛」優先於一般標籤；同時符合多條「喜歡」標籤時計入哪一條並不固定。",
     "giftMayUnlock": "可能可以解鎖",
     "giftTagInferred": "同色的花 {{count}} 種，可能不全",
     "giving": { "refused": "無法贈送", "unsure": "不確定能否贈送" },
@@ -1019,6 +1021,7 @@ export default {
 
   // 視窗控制按鈕
   windowControls: {
+    drag: '拖曳視窗',
     minimize: '最小化',
     maximize: '最大化',
     restore: '還原',
@@ -1197,6 +1200,8 @@ export default {
     hotkeysGlobalRegisterFailed: '無法註冊全域快捷鍵 {{combo}}。其他已註冊的快捷鍵仍有效。錯誤訊息：{{error}}',
     minimizeToTray: '關閉時最小化到托盤',
     minimizeToTrayHint: '點選關閉按鈕時隱藏到系統托盤而非退出程式',
+    win32CaptureCompatibility: '相容截圖模式',
+    win32CaptureCompatibilityHint: '開啟輔助後若出現滑鼠殘影，可試用此模式。變更後請重新連線遊戲視窗，並保持視窗可見且未被遮擋。',
     releaseWindowWhenIdle: '閒置時中斷遊戲視窗',
     releaseWindowWhenIdleHint:
       '僅在執行任務時連接遊戲視窗，任務結束後自動中斷，減少工具輪盤、星球建設等介面掉幀。',

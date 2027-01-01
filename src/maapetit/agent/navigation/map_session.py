@@ -45,9 +45,9 @@ MAP_CLOSE_PT = (1222, 40)
 VK_M = ord("M")
 
 MAP_CATEGORY_TAB_ALIASES: dict[str, tuple[str, ...]] = {
-    "友邻": ("友邻", "Neighbors", "ご近所さん"),
-    "设施": ("设施", "Facilities", "建築・インフラ"),
-    "房屋": ("房屋", "Houses", "家"),
+    "友邻": ("友邻", "Neighbors", "Hàng Xóm", "Hang Xom", "ご近所さん"),
+    "设施": ("设施", "Facilities", "Công Trình", "Công Trinh", "Cong Trinh", "建築・インフラ"),
+    "房屋": ("房屋", "Houses", "Nhà Ở", "Nha O", "家"),
 }
 MAP_CATEGORY_TRACK_LABELS: dict[str, tuple[str, ...]] = {
     "友邻": ("寻找友邻",),
@@ -282,14 +282,24 @@ def dedupe_target_names(target_name: str, aliases: tuple[str, ...] = ()) -> tupl
     return tuple(ordered)
 
 
+_MAP_HEADERS = (
+    "区域负荷显示", "区域负荷", "Display Area Load", "エリア負荷表示",
+    "Tải Trọng Khu Vực", "Tai Trong Khu Vuc",
+    # 当前 OCR 模型在 #1852 的三张截图中均略去了带声调的元音。
+    "Ti Trng Khu Vc",
+)
+# 单字「家」只用于选中已确认的地图页签，不能独自证明地图已打开。
+_MAP_TABS = tuple(label for labels in MAP_CATEGORY_TAB_ALIASES.values() for label in labels if len(label) > 1)
+
+
 def is_map_open(runtime: Any, frame: Frame | None) -> bool:
     """通过顶部标题或底部页签 OCR 明确确认当前画面处于 `M` 大地图界面。"""
     # 守卫 frame is None，避免 Runtime.ocr 在空帧时隐式触发二次 capture() 或假桩抛错。
     if frame is None:
         return False
-    if runtime.find_text(("区域负荷显示", "区域负荷", "エリア負荷表示"), roi=MAP_HEADER_ROI, frame=frame) is not None:
+    if runtime.find_text(_MAP_HEADERS, roi=MAP_HEADER_ROI, frame=frame) is not None:
         return True
-    return runtime.find_text(("友邻", "设施", "房屋", "ご近所さん", "建築・インフラ"), roi=MAP_TABS_ROI, frame=frame) is not None
+    return runtime.find_text(_MAP_TABS, roi=MAP_TABS_ROI, frame=frame) is not None
 
 
 def is_map_visible(

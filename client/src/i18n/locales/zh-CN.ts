@@ -412,6 +412,8 @@ export default {
     "giftObservedNote": "同时符合多条喜好。实测仅代表当次结果。",
     "giftAlsoMatches": "也符合「{{name}}」",
     "giftBlockedBy": "被「{{name}}」阻塞",
+    "giftBlockedByDislike": "会被「{{name}}」退回（不喜欢）",
+    "giftRuleOrder": "一件礼物同时符合多条偏好时只会结算其中一条：符合「不喜欢」的礼物会被退回（不消耗当日次数），点名的「最喜爱」优先于一般标签；同时符合多条「喜欢」标签时计入哪一条并不固定。",
     "giftMayUnlock": "仍有机会解锁该条目",
     "giftTagInferred": "同色的花 {{count}} 种，可能不全",
     "giving": { "refused": "无法赠送", "unsure": "不确定能否赠送" },
@@ -1019,6 +1021,7 @@ export default {
 
   // 窗口控制按钮
   windowControls: {
+    drag: '拖动窗口',
     minimize: '最小化',
     maximize: '最大化',
     restore: '还原',
@@ -1197,6 +1200,8 @@ export default {
     hotkeysGlobalRegisterFailed: '无法注册全局快捷键 {{combo}}。其他已注册的快捷键仍有效。错误信息：{{error}}',
     minimizeToTray: '关闭时最小化到托盘',
     minimizeToTrayHint: '点击关闭按钮时隐藏到系统托盘而非退出程序',
+    win32CaptureCompatibility: '兼容截图模式',
+    win32CaptureCompatibilityHint: '开启辅助后出现鼠标残影时可尝试此模式。更改后请重新连接游戏窗口，并保持窗口可见、无遮挡。',
     releaseWindowWhenIdle: '空闲时断开游戏窗口',
     releaseWindowWhenIdleHint:
       '仅在运行任务时连接游戏窗口，任务结束后自动断开，减少工具轮盘、星球建设等界面掉帧。',

@@ -412,6 +412,8 @@ export default {
     "giftObservedNote": "複数の好みに該当します。実測結果はそのときのものです。",
     "giftAlsoMatches": "「{{name}}」にも該当",
     "giftBlockedBy": "「{{name}}」に阻まれます",
+    "giftBlockedByDislike": "「{{name}}」（苦手）により返却されます",
+    "giftRuleOrder": "贈り物が複数の好みに該当する場合、集計されるのは 1 つだけです。「苦手」に該当する贈り物は返却され（当日の回数も消費しません）、名指しの「大好物」は一般的なタグより優先されます。複数の「好き」タグに該当した場合、どれに計上されるかは固定ではありません。",
     "giftMayUnlock": "解放できる可能性あり",
     "giftTagInferred": "同じ色の花 {{count}} 種（漏れあり）",
     "giving": { "refused": "贈れない", "unsure": "贈れるかわからない" },
@@ -1019,6 +1021,7 @@ export default {
 
   // ウィンドウコントロール
   windowControls: {
+    drag: 'ウィンドウをドラッグ',
     minimize: '最小化',
     maximize: '最大化',
     restore: '元に戻す',
@@ -1198,6 +1201,8 @@ export default {
     hotkeysGlobalRegisterFailed: '{{combo}} をグローバルショートカットに登録できませんでした。他の登録済みキーは引き続き使えます。{{error}}',
     minimizeToTray: '閉じる時にトレイに最小化',
     minimizeToTrayHint: '閉じるボタンをクリックすると、終了せずにシステムトレイに隠れます',
+    win32CaptureCompatibility: '互換キャプチャモード',
+    win32CaptureCompatibilityHint: 'アシスト開始後にカーソルの残像が出る場合にお試しください。変更後はゲームに再接続し、ゲーム画面がほかのウィンドウに隠れないようにしてください。',
     releaseWindowWhenIdle: 'アイドル時にゲームウィンドウを切断',
     releaseWindowWhenIdleHint:
       'タスク実行中だけゲームウィンドウに接続し、タスク終了後に自動で切断します。ツールホイールや惑星建設などの画面でのフレーム落ちを減らします。',
