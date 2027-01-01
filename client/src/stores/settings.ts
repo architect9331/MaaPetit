@@ -17,7 +17,7 @@ import type { AccentColor } from '@/themes';
 import {
   clampHdrBrightness, DEFAULT_MAX_LOGS_PER_INSTANCE, defaultAccentColor, defaultExternalNotificationSettings, defaultHotkeySettings, defaultMirrorChyanSettings,
   defaultWindowPinSettings, defaultWindowSize, normalizeAddTaskPanelHeight, normalizeDebugOverlaySettings, normalizeFishingOverlaySettings, normalizeHdrCaptureMode, normalizeWindowPinSettings,
-  type AppSettings, type ExternalNotificationSettings, type MirrorChyanSettings, type WindowPinSettings,
+  type AppSettings, type ExternalNotificationSettings, type LegalConsentRecord, type MirrorChyanSettings, type WindowPinSettings,
 } from '@/types/config';
 import { normalizeExplorationSettings } from '@/types/exploration';
 import type { OptionValue, ProjectInterface } from '@/types/interface';
@@ -27,6 +27,7 @@ import { loadExternalNotificationSettings, serializeExternalNotificationSettings
 import { DEFAULT_LOG_RETENTION_DAYS, resolveLogRetentionPolicy } from '@/utils/storagePolicy';
 import { clampBackgroundBlur } from '@/utils/wallpaper';
 import { patchWebUIAppearance, patchWebUILayout, type WebUIAppearance, type WebUILayout } from './appearanceStorage';
+import { hasValidTelemetryConsent, normalizeLegalConsent } from '@/constants/legalProtocols';
 import { isTelemetryBlockedByBuild } from './telemetrySwitch';
 
 /** Each browser keeps these itself (`appearanceStorage.ts`), as it need not look like the program on the desktop. What the host has of them stays as it is */
@@ -142,7 +143,9 @@ const otherwise = <Kept, const Key extends keyof AppSettings>(setting: Otherwise
 const RETIRED_ACCENTS = new Set<string>([
   'emerald', 'lava', 'titanium', 'celadon', 'danxia', 'deepsea', 'cambrian', 'pearl', 'rosegold', 'gold', 'celeste', 'meadow', 'starsea', 'dream', 'slate', 'clover', 'lagoon', 'pebble',
 ]);
-const mayReport = ({ now }: Reading) => !isTelemetryBlockedByBuild(now.projectInterface);
+const mayReport = ({ saved, now }: Reading) =>
+  !isTelemetryBlockedByBuild(now.projectInterface) &&
+  hasValidTelemetryConsent(normalizeLegalConsent(saved.legalConsent));
 const retention = ({ saved }: Reading) => resolveLogRetentionPolicy(saved.logRetentionDays, saved.logRetentionConfigured);
 
 /** The file has another name or another form for these, or they go by more than what was saved of them */
@@ -182,23 +185,28 @@ export const SAVED_OTHERWISE = {
     read: (reading) => retention(reading).logRetentionConfigured,
     write: (logRetentionConfigured) => ({ logRetentionConfigured }),
   }),
+  legalConsent: otherwise<LegalConsentRecord | undefined, 'legalConsent'>({
+    keys: ['legalConsent'],
+    first: undefined,
+    read: ({ saved }) => normalizeLegalConsent(saved.legalConsent),
+    write: (legalConsent) => ({ legalConsent }),
+  }),
   helpImproveSoftware: otherwise({
     keys: ['helpImproveSoftware'],
-    first: true,
-    read: (reading) => mayReport(reading) && (reading.saved.helpImproveSoftware ?? true),
+    first: false,
+    read: (reading) => mayReport(reading) && reading.saved.helpImproveSoftware === true,
     write: (helpImproveSoftware) => ({ helpImproveSoftware }),
   }),
-  // It had no switch of its own at first, and whoever had turned the other one off meant both
   helpImproveUsageTelemetry: otherwise({
     keys: ['helpImproveUsageTelemetry'],
-    first: true,
-    read: (reading) => mayReport(reading) && (reading.saved.helpImproveUsageTelemetry ?? reading.saved.helpImproveCoastalSamples ?? true),
+    first: false,
+    read: (reading) => mayReport(reading) && reading.saved.helpImproveUsageTelemetry === true,
     write: (helpImproveUsageTelemetry) => ({ helpImproveUsageTelemetry }),
   }),
   helpImproveCoastalSamples: otherwise({
     keys: ['helpImproveCoastalSamples'],
-    first: true,
-    read: (reading) => mayReport(reading) && (reading.saved.helpImproveCoastalSamples ?? true),
+    first: false,
+    read: (reading) => mayReport(reading) && reading.saved.helpImproveCoastalSamples === true,
     write: (helpImproveCoastalSamples) => ({ helpImproveCoastalSamples }),
   }),
   explorationSettings: otherwise({

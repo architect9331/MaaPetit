@@ -13,6 +13,7 @@ import { patchWebUIAppearance } from '@/stores/appearanceStorage';
 import { isTauri } from '@/utils/paths';
 import { moveItem } from '@/utils/lists';
 import { changedSetting } from '../settings';
+import { buildCurrentLegalConsent, hasValidTelemetryConsent } from '@/constants/legalProtocols';
 import { isTelemetryBlockedByBuild, setTelemetryEnabled } from '../telemetrySwitch';
 import { persistRuntimeLogs } from '@/utils/runtimeLogPersistence';
 import { VALID_LOG_RETENTION_DAYS } from '@/utils/storagePolicy';
@@ -92,22 +93,30 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     setLastLogCleanupAt: (timestamp) => set({ lastLogCleanupAt: timestamp }),
     setLastCacheCleanupAt: (timestamp) => set({ lastCacheCleanupAt: timestamp }),
     setHelpImproveSoftware: (enabled) => {
-      // 调试 / 开发版本强制关闭，忽略开启请求
-      const blocked = isTelemetryBlockedByBuild(get().projectInterface);
+      // 调试 / 开发版本或未确认当前协议时强制关闭，忽略开启请求
+      const blocked =
+        isTelemetryBlockedByBuild(get().projectInterface) ||
+        !hasValidTelemetryConsent(get().legalConsent);
       const next = blocked ? false : enabled;
       set({ helpImproveSoftware: next });
       setTelemetryEnabled(next, false);
     },
     setHelpImproveUsageTelemetry: (enabled) => {
-      const blocked = isTelemetryBlockedByBuild(get().projectInterface);
+      const blocked =
+        isTelemetryBlockedByBuild(get().projectInterface) ||
+        !hasValidTelemetryConsent(get().legalConsent);
       set({ helpImproveUsageTelemetry: blocked ? false : enabled });
     },
     setHelpImproveCoastalSamples: (enabled) => {
-      const blocked = isTelemetryBlockedByBuild(get().projectInterface);
+      const blocked =
+        isTelemetryBlockedByBuild(get().projectInterface) ||
+        !hasValidTelemetryConsent(get().legalConsent);
       set({ helpImproveCoastalSamples: blocked ? false : enabled });
     },
     setAllHelpImprove: (enabled) => {
-      const blocked = isTelemetryBlockedByBuild(get().projectInterface);
+      const blocked =
+        isTelemetryBlockedByBuild(get().projectInterface) ||
+        !hasValidTelemetryConsent(get().legalConsent);
       const next = blocked ? false : enabled;
       set({
         helpImproveSoftware: next,
@@ -115,6 +124,15 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
         helpImproveCoastalSamples: next,
       });
       setTelemetryEnabled(next, false);
+    },
+    confirmLegalConsent: ({ diagnostics, usageTelemetry, coastalSamples }) => {
+      const blocked = isTelemetryBlockedByBuild(get().projectInterface);
+      set({
+        legalConsent: buildCurrentLegalConsent(),
+        helpImproveSoftware: blocked ? false : diagnostics,
+        helpImproveUsageTelemetry: blocked ? false : usageTelemetry,
+        helpImproveCoastalSamples: blocked ? false : coastalSamples,
+      });
     },
     addCustomAccent: (accent) => {
       set((state) => ({

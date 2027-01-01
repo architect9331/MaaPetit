@@ -1,9 +1,15 @@
+import { useCallback } from 'react';
 import { useSettingMatch } from '@/features/settings/settingFilter';
 import { useTranslation } from 'react-i18next';
+import { ExternalLink, FileText, ShieldAlert, ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
+import { LEGAL_PROTOCOLS, hasAcceptedRequiredLegal } from '@/constants/legalProtocols';
+import { buildDocsUrl } from '@/utils/docsLinks';
+import { loggers } from '@/utils/logger';
 import { isTauri, isWindowsOS } from '@/utils/paths';
 import { SwitchButton } from '@/components/ui/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
@@ -26,6 +32,8 @@ export function PrivacySection() {
     setHelpImproveCoastalSamples,
     setAllHelpImprove,
     projectInterface,
+    legalConsent,
+    language,
   } = useAppStore(
     useShallow((state) => ({
       backendOS: state.backendOS,
@@ -41,15 +49,40 @@ export function PrivacySection() {
       setHelpImproveCoastalSamples: state.setHelpImproveCoastalSamples,
       setAllHelpImprove: state.setAllHelpImprove,
       projectInterface: state.projectInterface,
+      legalConsent: state.legalConsent,
+      language: state.language,
     })),
   );
 
   const tauriRuntime = isTauri();
   const windowsHost = isWindowsOS(backendOS);
   const telemetryBlocked = isTelemetryBlockedByBuild(projectInterface);
+  const consentValid = hasAcceptedRequiredLegal(legalConsent);
+  const telemetryDisabled = telemetryBlocked || !consentValid;
   const anyTelemetryEnabled =
-    !telemetryBlocked &&
+    !telemetryDisabled &&
     (helpImproveSoftware || helpImproveUsageTelemetry || helpImproveCoastalSamples);
+
+  const privacyPolicyUrl = buildDocsUrl(LEGAL_PROTOCOLS.privacyPolicy.docsPath, language);
+  const userAgreementUrl = buildDocsUrl(LEGAL_PROTOCOLS.userAgreement.docsPath, language);
+  const riskDisclaimerUrl = buildDocsUrl(LEGAL_PROTOCOLS.riskDisclaimer.docsPath, language);
+
+  const handleOpenExternal = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+      if (!isTauri()) return;
+      e.preventDefault();
+      openUrl(url).catch((err) => {
+        loggers.ui.error('打开隐私政策与法律协议链接失败:', err);
+      });
+    },
+    [],
+  );
+
+  const formattedConfirmedAt = (() => {
+    if (!legalConsent?.confirmedAt) return null;
+    const parsed = new Date(legalConsent.confirmedAt);
+    return Number.isNaN(parsed.getTime()) ? legalConsent.confirmedAt : parsed.toLocaleString();
+  })();
 
   const showScreenPrivacy =
     windowsHost &&
@@ -63,6 +96,96 @@ export function PrivacySection() {
   return (
     <section id="section-privacy" className="space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.privacy')}</h2>
+
+      {/* 隐私政策与法律协议入口及确认状态 */}
+      <div
+        id="card-legal-privacy"
+        hidden={
+          !show(
+            'legal.cardTitle',
+            'legal.docs.privacyPolicy',
+            'legal.docs.userAgreement',
+            'legal.docs.riskDisclaimer',
+          )
+        }
+        className="mp-card"
+      >
+        <div className="mp-card-head flex items-center justify-between gap-3 flex-wrap">
+          <div className="inline-flex items-center gap-1.5 min-w-0">
+            <FileText className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
+            <h3 className="mp-card-title">{t('legal.cardTitle')}</h3>
+          </div>
+          <span
+            data-testid="legal-consent-status"
+            className={clsx(
+              'inline-flex items-center gap-1 text-xs font-medium',
+              consentValid ? 'text-success' : 'text-warning',
+            )}
+          >
+            {consentValid ? (
+              <>
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('legal.statusConfirmed')}</span>
+              </>
+            ) : (
+              <>
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('legal.statusPending')}</span>
+              </>
+            )}
+          </span>
+        </div>
+
+        <div className="px-4 py-3 flex flex-col gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={privacyPolicyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="privacy-policy-docs-link"
+              onClick={(e) => handleOpenExternal(e, privacyPolicyUrl)}
+              className="mp-btn mp-btn-sm mp-btn-primary inline-flex items-center gap-1.5"
+            >
+              <span>{t('legal.docs.privacyPolicy')}</span>
+              <span className="text-xs font-mono opacity-85">
+                v{LEGAL_PROTOCOLS.privacyPolicy.version} ({LEGAL_PROTOCOLS.privacyPolicy.revisedAt})
+              </span>
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </a>
+            <a
+              href={userAgreementUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="user-agreement-docs-link"
+              onClick={(e) => handleOpenExternal(e, userAgreementUrl)}
+              className="mp-btn mp-btn-sm inline-flex items-center gap-1.5"
+            >
+              <span>{t('legal.docs.userAgreement')}</span>
+              <ExternalLink className="w-3 h-3 opacity-70" aria-hidden="true" />
+            </a>
+            <a
+              href={riskDisclaimerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="risk-disclaimer-docs-link"
+              onClick={(e) => handleOpenExternal(e, riskDisclaimerUrl)}
+              className="mp-btn mp-btn-sm inline-flex items-center gap-1.5"
+            >
+              <span>{t('legal.docs.riskDisclaimer')}</span>
+              <ExternalLink className="w-3 h-3 opacity-70" aria-hidden="true" />
+            </a>
+          </div>
+          {consentValid && formattedConfirmedAt ? (
+            <p className="text-xs text-text-muted leading-relaxed">
+              {t('legal.confirmedAtLabel', { time: formattedConfirmedAt })}
+            </p>
+          ) : (
+            <p className="text-xs text-warning leading-relaxed">
+              {t('legal.telemetryRequiresConsentHint')}
+            </p>
+          )}
+        </div>
+      </div>
 
       {/* 直播与录屏画面保护（UID 遮挡 + 悬浮窗防截屏） */}
       {windowsHost && (
@@ -143,11 +266,13 @@ export function PrivacySection() {
               content={
                 telemetryBlocked
                   ? t('settings.helpImproveSoftwareDisabledHint')
-                  : t('settings.helpImproveCardHint')
+                  : !consentValid
+                    ? t('legal.telemetryRequiresConsentHint')
+                    : t('settings.helpImproveCardHint')
               }
             />
           </div>
-          {!telemetryBlocked && (
+          {!telemetryDisabled && (
             <button
               type="button"
               onClick={() => setAllHelpImprove(!anyTelemetryEnabled)}
@@ -180,8 +305,8 @@ export function PrivacySection() {
           <div className="mp-set-row-right">
             <SwitchButton
               ariaLabel={t('settings.helpImproveDiagnostics')}
-              value={telemetryBlocked ? false : helpImproveSoftware}
-              disabled={telemetryBlocked}
+              value={telemetryDisabled ? false : helpImproveSoftware}
+              disabled={telemetryDisabled}
               onChange={(v) => setHelpImproveSoftware(v)}
             />
           </div>
@@ -202,8 +327,8 @@ export function PrivacySection() {
           <div className="mp-set-row-right">
             <SwitchButton
               ariaLabel={t('settings.helpImproveUsageTelemetry')}
-              value={telemetryBlocked ? false : helpImproveUsageTelemetry}
-              disabled={telemetryBlocked}
+              value={telemetryDisabled ? false : helpImproveUsageTelemetry}
+              disabled={telemetryDisabled}
               onChange={(v) => setHelpImproveUsageTelemetry(v)}
             />
           </div>
@@ -224,8 +349,8 @@ export function PrivacySection() {
           <div className="mp-set-row-right">
             <SwitchButton
               ariaLabel={t('settings.helpImproveCoastalSamples')}
-              value={telemetryBlocked ? false : helpImproveCoastalSamples}
-              disabled={telemetryBlocked}
+              value={telemetryDisabled ? false : helpImproveCoastalSamples}
+              disabled={telemetryDisabled}
               onChange={(v) => setHelpImproveCoastalSamples(v)}
             />
           </div>

@@ -15,6 +15,7 @@ import { getInterfaceLangKey } from '@/i18n';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
 import { buildDocsUrl } from '@/utils/docsLinks';
+import { LEGAL_PROTOCOLS } from '@/constants/legalProtocols';
 import {
   resolveContent,
   loadIconAsDataUrl,
@@ -65,6 +66,9 @@ export function AboutSection() {
   const officialRepositoryUrl = 'https://github.com/architect9331/MaaPetit';
   const repositoryUrl = projectInterface?.github || officialRepositoryUrl;
   const docsCenterUrl = buildDocsUrl('', language);
+  const privacyPolicyUrl = buildDocsUrl(LEGAL_PROTOCOLS.privacyPolicy.docsPath, language);
+  const userAgreementUrl = buildDocsUrl(LEGAL_PROTOCOLS.userAgreement.docsPath, language);
+  const riskDisclaimerUrl = buildDocsUrl(LEGAL_PROTOCOLS.riskDisclaimer.docsPath, language);
   //   const version = projectInterface?.version || '0.1.0';
 
   // 解析内容（支持文件路径、URL、国际化）
@@ -127,7 +131,7 @@ export function AboutSection() {
       <h2 className="text-base font-bold text-text-primary">{t('about.title')}</h2>
 
       {/* 项目标识与快捷动作 */}
-      <div hidden={!show('docs.center', 'changelog.viewButton', 'welcome.viewAgain', 'about.supportProject')} className="mp-card">
+      <div hidden={!show('docs.center', 'legal.docs.privacyPolicy', 'legal.docs.userAgreement', 'legal.docs.riskDisclaimer', 'changelog.viewButton', 'welcome.viewAgain', 'about.supportProject')} className="mp-card">
         <div className="px-6 py-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             {resolvedContent.iconPath ? (
@@ -180,6 +184,39 @@ export function AboutSection() {
             >
               <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{t('docs.center', '文档中心')}</span>
+              <ExternalLink className="w-3 h-3 opacity-70" aria-hidden="true" />
+            </a>
+            <a
+              href={privacyPolicyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="open-privacy-policy-from-about"
+              onClick={(event) => handleOpenExternalLink(event, privacyPolicyUrl)}
+              className="mp-btn mp-btn-sm"
+            >
+              <span>{t('legal.docs.privacyPolicy')}</span>
+              <ExternalLink className="w-3 h-3 opacity-70" aria-hidden="true" />
+            </a>
+            <a
+              href={userAgreementUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="open-user-agreement-from-about"
+              onClick={(event) => handleOpenExternalLink(event, userAgreementUrl)}
+              className="mp-btn mp-btn-sm"
+            >
+              <span>{t('legal.docs.userAgreement')}</span>
+              <ExternalLink className="w-3 h-3 opacity-70" aria-hidden="true" />
+            </a>
+            <a
+              href={riskDisclaimerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="open-risk-disclaimer-from-about"
+              onClick={(event) => handleOpenExternalLink(event, riskDisclaimerUrl)}
+              className="mp-btn mp-btn-sm"
+            >
+              <span>{t('legal.docs.riskDisclaimer')}</span>
               <ExternalLink className="w-3 h-3 opacity-70" aria-hidden="true" />
             </a>
             <button
