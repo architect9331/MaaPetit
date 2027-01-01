@@ -36,6 +36,7 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGIDevice, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED,
     DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
 };
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
@@ -83,6 +84,23 @@ impl std::fmt::Display for CaptureError {
             Self::Fatal(m) => write!(f, "fatal capture error: {m}"),
         }
     }
+}
+
+// SystemRelativeTime sometimes leads the callback by a refresh interval.
+// A frame already delivered at input time cannot show that input.
+fn counter_100ns(frequency: i64) -> windows::core::Result<i64> {
+    let mut ticks = 0;
+    // SAFETY: ticks is a live, writable i64 for the duration of the call.
+    unsafe { QueryPerformanceCounter(&mut ticks) }?;
+    Ok((i128::from(ticks) * 10_000_000 / i128::from(frequency)) as i64)
+}
+
+fn counter_frequency() -> Result<i64, CaptureError> {
+    let mut frequency = 0;
+    // SAFETY: the system writes the counter frequency to this local.
+    unsafe { QueryPerformanceFrequency(&mut frequency) }
+        .map_err(|e| CaptureError::Fatal(e.to_string()))?;
+    Ok(frequency)
 }
 
 struct Captured(Direct3D11CaptureFrame);
@@ -305,6 +323,7 @@ impl WgcCapturer {
         .map_err(|e| CaptureError::Fatal(format!("CreateFreeThreaded 失败: {e}")))?;
         let mut init_guard = WgcInitGuard::new(frame_pool);
 
+        let frequency = counter_frequency()?;
         let latest = Arc::new(LatestFrame::new());
         let slot = latest.clone();
         let handler = TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
@@ -312,7 +331,9 @@ impl WgcCapturer {
                 if let Some(pool) = pool.as_ref() {
                     while let Ok(frame) = pool.TryGetNextFrame() {
                         let frame = Captured(frame);
-                        slot.publish(frame.0.SystemRelativeTime()?.Duration, frame);
+                        let received = counter_100ns(frequency)?;
+                        let stamp = frame.0.SystemRelativeTime()?.Duration;
+                        slot.publish(stamp.min(received), frame);
                     }
                 }
                 Ok(())
@@ -703,6 +724,35 @@ mod tests {
     use std::cell::Cell;
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use windows::Win32::Foundation::{E_FAIL, S_OK};
+
+    #[test]
+    #[ignore = "requires MAAPETIT_WGC_HWND for an animating local window"]
+    fn live_snapshot_and_stream_after_idle() {
+        let hwnd = std::env::var("MAAPETIT_WGC_HWND").unwrap().parse().unwrap();
+        let frequency = counter_frequency().unwrap();
+        let now = || counter_100ns(frequency).unwrap();
+        for raw in [true, false] {
+            let mut cap = WgcCapturer::new(hwnd, raw).unwrap();
+            let mut snapshot = Vec::new();
+            let source = cap.capture_bgr(1., &mut snapshot).unwrap();
+            let size = StreamSize {
+                source,
+                target: (1280, 720),
+            };
+            let mut pixels = vec![0; 1280 * 720 * 3];
+            for pause in [50, 200, 1000, 5000] {
+                let after = now();
+                std::thread::sleep(Duration::from_millis(pause));
+                let request = now();
+                let stamp = cap.next_bgr(size, after, 1., &mut pixels).unwrap().unwrap();
+                let delivered = now();
+                assert!(stamp > after && stamp <= delivered);
+                assert_eq!(cap.capture_bgr(1., &mut snapshot).unwrap(), source);
+                eprintln!("raw={raw} source={source:?} idle_ms={pause} age_us={} read_us={} snapshot_us={}",
+                    (delivered - stamp) / 10, (delivered - request) / 10, (now() - delivered) / 10);
+            }
+        }
+    }
 
     #[test]
     fn snapshots_and_subscribers_share_the_latest_surface_until_reset() {
