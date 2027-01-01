@@ -1588,5 +1588,156 @@ def test_run_calibrate_motion_and_map_player_locate_action_propagate_opt_in(tmp_
             assert mock_qpp.call_args.kwargs.get("allow_game_cache") is global_on
 
 
+
+def test_preserve_local_terrain_rejects_unaligned_or_mismatched_scale() -> None:
+    """_preserve_existing_local_terrain 必须校验配准成功、分辨率/全景尺寸及平移上限，并在合法复用时保留 coastal_dock_runs。"""
+    from maapetit.agent.action.island_map import _preserve_existing_local_terrain
+    from maapetit.agent.navigation.jump_edges import HeightTerrain
+    from maapetit.agent.navigation.terrain_cost import TERRAIN_FLAT
+    from maapetit.agent.navigation.weighted_grid import WeightedTraversableGrid
+
+    rt = _OptInFakeRuntime(enabled=False)
+    saved_h = np.full((8, 8), 1.2, dtype=np.float32)
+
+    def _make_grid(*, res: int = 16, pano_w: int = 128, pano_h: int = 128, with_terrain: bool = False) -> WeightedTraversableGrid:
+        return WeightedTraversableGrid(
+            cost=np.ones((8, 8), dtype=np.float32),
+            jump_mask=np.zeros((8, 8), dtype=np.uint8),
+            terrain_code=np.full((8, 8), TERRAIN_FLAT, dtype=np.uint8),
+            resolution_px=res,
+            pano_w=pano_w,
+            pano_h=pano_h,
+            meta={"coastal_dock_runs": [[1, 2]]} if with_terrain else {},
+            terrain=HeightTerrain(height=saved_h, cell_meters=0.6, jumps=None) if with_terrain else None,
+        )
+
+    old_grid = _make_grid(with_terrain=True)
+
+    # 配准未成功：拒绝复用
+    g_unaligned = _make_grid()
+    assert _preserve_existing_local_terrain(rt, g_unaligned, old_grid, alignment_ok=False, shift_xy=(0.0, 0.0)) is False
+    assert g_unaligned.terrain is None
+
+    # 分辨率不同：拒绝复用
+    g_diff_res = _make_grid(res=8, pano_w=64, pano_h=64)
+    assert _preserve_existing_local_terrain(rt, g_diff_res, old_grid, alignment_ok=True, shift_xy=(0.0, 0.0)) is False
+    assert g_diff_res.terrain is None
+
+    # 平移超单格：拒绝复用
+    g_shifted = _make_grid()
+    assert _preserve_existing_local_terrain(rt, g_shifted, old_grid, alignment_ok=True, shift_xy=(16.0, 0.0)) is False
+    assert g_shifted.terrain is None
+
+    # 配准成功 + 同尺度 + 小偏移：复用并保留 coastal_dock_runs
+    g_ok = _make_grid()
+    assert _preserve_existing_local_terrain(rt, g_ok, old_grid, alignment_ok=True, shift_xy=(2.0, -1.0)) is True
+    assert g_ok.terrain is not None
+    assert np.allclose(g_ok.terrain.height, saved_h)
+    assert g_ok.meta.get("coastal_dock_runs") == [[1, 2]]
+
+
+def test_island_map_init_reuse_preserves_local_terrain_and_world_grid_meta(tmp_path: Path) -> None:
+    """run_island_map_init 在 allow_cache=False 复用旧岛并保留本地高程时，应同步保留 world_grid/game_cache 元数据与 coastal_dock_runs。"""
+    from contextlib import nullcontext
+    from maapetit.agent.action.island_map import run_island_map_init
+    from maapetit.agent.navigation.island_cache import IslandCacheStore
+    from maapetit.agent.navigation.jump_edges import HeightTerrain
+    from maapetit.agent.navigation.map_objects import MapObjectResult
+    from maapetit.agent.navigation.terrain_cost import TERRAIN_FLAT
+    from maapetit.agent.navigation.weighted_grid import WeightedTraversableGrid
+
+    rt_global_off = _OptInFakeRuntime(enabled=False)
+    rt_global_off.capture = lambda: np.zeros((720, 1280, 3), dtype=np.uint8)  # type: ignore[attr-defined]
+    rt_global_off.sleep = lambda _s: None  # type: ignore[attr-defined]
+
+    store = IslandCacheStore(tmp_path / "islands")
+    island_id = "home_init_reuse_keep"
+    pano = np.full((128, 128, 3), 140, dtype=np.uint8)
+    frame = np.full((720, 1280, 3), 140, dtype=np.uint8)
+    saved_height = np.full((8, 8), 1.8, dtype=np.float32)
+    saved_wg = {"gx_min": 0, "gz_min": 0, "width": 8, "height": 8, "meters_per_cell": 0.6}
+    saved_gc = {"root": str(tmp_path / "locallow"), "uid": "100000001", "scene": 2, "map_id": 10000040}
+    old_grid = WeightedTraversableGrid(
+        cost=np.ones((8, 8), dtype=np.float32),
+        jump_mask=np.zeros((8, 8), dtype=np.uint8),
+        terrain_code=np.full((8, 8), TERRAIN_FLAT, dtype=np.uint8),
+        resolution_px=16,
+        pano_w=128,
+        pano_h=128,
+        meta={"coastal_dock_runs": [[3, 4]]},
+        terrain=HeightTerrain(height=saved_height, cell_meters=0.6, jumps=None),
+    )
+    store.save_pano(island_id, pano)
+    store.save_grid(island_id, old_grid)
+    store.save_objects(island_id, MapObjectResult(detector="noop"))
+    store.save_meta(
+        island_id,
+        {
+            "island_id": island_id,
+            "planet_name": "home",
+            "grid_resolution_px": 16,
+            "world_grid": saved_wg,
+            "game_cache": saved_gc,
+        },
+    )
+
+    class _FakeSession:
+        def open(self, _rt):
+            return nullcontext(frame)
+
+    class _NoopDetector:
+        def detect(self, _img, meta=None):
+            return MapObjectResult(detector="noop", meta=meta or {})
+
+    def _fake_sweep(pano_cache, *_a, **_kw):
+        pano_cache.pano_bgr = pano.copy()
+        pano_cache.meta = {"tile_count": 1, "raw_tile_count": 1}
+        return True
+
+    with (
+        patch("maapetit.agent.navigation.game_cache_map._discover_distinct_cache_uids") as mock_discover,
+        patch("maapetit.agent.action.island_map.is_star_sea_island", return_value=False),
+        patch("maapetit.agent.action.island_map.read_planet_name", return_value="home"),
+        patch("maapetit.agent.action.island_map._zoom_out_to_min", return_value=frame),
+        patch("maapetit.agent.action.island_map._sweep_2d_rectified", side_effect=_fake_sweep),
+        patch("maapetit.agent.action.island_map._rectify_pano_by_chunk_grid", return_value=(pano.copy(), None, None)),
+        patch("maapetit.agent.navigation.game_cache_map.resolve_active_cache_uid", return_value="100000001"),
+        patch("maapetit.agent.action.island_map.match_existing_island_id", return_value=island_id),
+        patch("maapetit.agent.action.island_map._align_panorama_shift", return_value=(True, 0.0, 0.0, 1.0)),
+        patch(
+            "maapetit.agent.action.island_map.build_weighted_grid_from_panorama",
+            return_value=WeightedTraversableGrid(
+                cost=np.ones((8, 8), dtype=np.float32),
+                jump_mask=np.zeros((8, 8), dtype=np.uint8),
+                terrain_code=np.full((8, 8), TERRAIN_FLAT, dtype=np.uint8),
+                resolution_px=16,
+                pano_w=128,
+                pano_h=128,
+                terrain=None,
+            ),
+        ),
+    ):
+        res = run_island_map_init(
+            rt_global_off,
+            cache_root=tmp_path / "islands",
+            use_game_cache="off",
+            resolution_px=16,
+            detector=_NoopDetector(),  # type: ignore[arg-type]
+            map_session=_FakeSession(),  # type: ignore[arg-type]
+            export_diagnostic=False,
+        )
+
+    assert res.succeeded is True
+    assert res.island_id == island_id
+    mock_discover.assert_not_called()
+    reloaded_grid = store.load_grid(island_id)
+    reloaded_meta = store.load_meta(island_id) or {}
+    assert reloaded_grid is not None and reloaded_grid.terrain is not None
+    assert np.allclose(reloaded_grid.terrain.height, saved_height)
+    assert reloaded_grid.meta.get("coastal_dock_runs") == [[3, 4]]
+    assert reloaded_meta.get("world_grid") == saved_wg
+    assert reloaded_meta.get("game_cache") == saved_gc
+
+
 if __name__ == "__main__":
     unittest.main()
