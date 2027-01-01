@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAppBindings } from '@/hooks/app/useAppBindings';
 import { useAppStartup } from '@/hooks/app/useAppStartup';
+import { buildCurrentLegalConsent } from '@/constants/legalProtocols';
 import { useAppStore } from '@/stores/appStore';
 import type { AppSettings, MxuConfig } from '@/types/config';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
@@ -53,8 +54,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each([['without a flow', []], ['with one', [FLOW]]])('reports nothing for whoever has switched that off, with a file %s', async (_, instances) => {
+it.each([['without a flow', []], ['with one', [FLOW]]])('requires valid legal consent and explicit opt-in before reporting diagnostics, with a file %s', async (_, instances) => {
+  const validConsent = buildCurrentLegalConsent(1766900000000);
   expect(await start({ helpImproveSoftware: false }, instances)).toEqual([false]);
-  expect(await start({ helpImproveSoftware: true }, instances)).toEqual([true]);
-  expect(await start({}, instances)).toEqual([true]);
+  expect(await start({ helpImproveSoftware: true }, instances)).toEqual([false]);
+  expect(await start({}, instances)).toEqual([false]);
+  expect(await start({ legalConsent: validConsent, helpImproveSoftware: false }, instances)).toEqual([false]);
+  expect(await start({ legalConsent: validConsent }, instances)).toEqual([false]);
+  expect(await start({ legalConsent: validConsent, helpImproveSoftware: true }, instances)).toEqual([true]);
 });

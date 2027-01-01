@@ -34,18 +34,17 @@ pub fn check_entry(project: &AppConfigState, entry: &str, group: bool) -> Result
     Ok(())
 }
 
-/// Resolve `(usage_telemetry, coastal_samples)` with the same default-on rules as the frontend
-/// (`helpImproveCoastalSamples ?? true`, `helpImproveUsageTelemetry ?? helpImproveCoastalSamples ?? true`).
+/// Resolve `(usage_telemetry, coastal_samples)` with strict default-off and valid-consent gating.
 fn resolve_telemetry_switches(settings: &serde_json::Value, reports: bool) -> (bool, bool) {
-    if !reports {
+    if !reports || !maapetit_config::telemetry_consent_valid(settings) {
         return (false, false);
     }
     let coastal_samples = settings["helpImproveCoastalSamples"]
         .as_bool()
-        .unwrap_or(true);
+        .unwrap_or(false);
     let usage_telemetry = settings["helpImproveUsageTelemetry"]
         .as_bool()
-        .unwrap_or(coastal_samples);
+        .unwrap_or(false);
     (usage_telemetry, coastal_samples)
 }
 
@@ -354,38 +353,53 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_switches_default_enabled_and_respect_explicit_opt_out() {
-        // Missing keys (fresh install or legacy config before saving settings) default to enabled.
+    fn telemetry_switches_require_valid_consent_and_default_disabled() {
+        let valid_consent = serde_json::json!({
+            "confirmedAt": 1767000000000u64,
+            "telemetryConsentVersion": maapetit_config::REQUIRED_TELEMETRY_CONSENT_VERSION,
+            "userAgreement": {
+                "version": "1.0",
+                "revisedAt": "2026-12-22",
+            },
+            "riskDisclaimer": {
+                "version": "1.0",
+                "revisedAt": "2026-12-27",
+            },
+            "privacyPolicy": {
+                "version": "1.0",
+                "revisedAt": "2026-12-28",
+            },
+        });
+
+        // Missing keys or missing consent record always force both channels off.
         assert_eq!(
             resolve_telemetry_switches(&serde_json::json!({}), true),
-            (true, true)
+            (false, false)
         );
         assert_eq!(
             resolve_telemetry_switches(&serde_json::Value::Null, true),
-            (true, true)
-        );
-
-        // Legacy upgrade: usage telemetry inherits explicit coastal sample preference when unset.
-        assert_eq!(
-            resolve_telemetry_switches(
-                &serde_json::json!({ "helpImproveCoastalSamples": false }),
-                true,
-            ),
             (false, false)
         );
         assert_eq!(
             resolve_telemetry_switches(
-                &serde_json::json!({ "helpImproveCoastalSamples": true }),
+                &serde_json::json!({
+                    "helpImproveUsageTelemetry": true,
+                    "helpImproveCoastalSamples": true,
+                }),
                 true,
             ),
-            (true, true)
+            (false, false)
         );
 
-        // Independent toggles are respected when both or either are explicitly configured.
+        // With valid consent, both channels still default off and remain strictly independent.
+        assert_eq!(
+            resolve_telemetry_switches(&serde_json::json!({ "legalConsent": valid_consent }), true),
+            (false, false)
+        );
         assert_eq!(
             resolve_telemetry_switches(
                 &serde_json::json!({
-                    "helpImproveUsageTelemetry": false,
+                    "legalConsent": valid_consent,
                     "helpImproveCoastalSamples": true,
                 }),
                 true,
@@ -395,6 +409,7 @@ mod tests {
         assert_eq!(
             resolve_telemetry_switches(
                 &serde_json::json!({
+                    "legalConsent": valid_consent,
                     "helpImproveUsageTelemetry": true,
                     "helpImproveCoastalSamples": false,
                 }),
@@ -402,22 +417,12 @@ mod tests {
             ),
             (true, false)
         );
-        assert_eq!(
-            resolve_telemetry_switches(
-                &serde_json::json!({ "helpImproveUsageTelemetry": false }),
-                true,
-            ),
-            (false, true)
-        );
 
-        // Non-release builds force both off regardless of settings.
-        assert_eq!(
-            resolve_telemetry_switches(&serde_json::json!({}), false),
-            (false, false)
-        );
+        // Non-release builds force both off regardless of consent and toggles.
         assert_eq!(
             resolve_telemetry_switches(
                 &serde_json::json!({
+                    "legalConsent": valid_consent,
                     "helpImproveUsageTelemetry": true,
                     "helpImproveCoastalSamples": true,
                 }),

@@ -89,7 +89,14 @@ describe('in-app docs center entry points wiring', () => {
 
     const about = read('../src/features/settings/AboutSection.tsx');
     expect(about).toContain('data-testid="open-docs-from-about"');
+    expect(about).toContain('data-testid="open-privacy-policy-from-about"');
+    expect(about).toContain('data-testid="open-user-agreement-from-about"');
+    expect(about).toContain('data-testid="open-risk-disclaimer-from-about"');
     expect(about).toContain("buildDocsUrl('', language)");
+
+    const privacy = read('../src/features/settings/system/PrivacySection.tsx');
+    expect(privacy).toContain('data-testid="privacy-policy-docs-link"');
+    expect(privacy).toContain('data-testid="legal-consent-status"');
   });
 
   it('wires contextual tutorial links in task detail, resident assist, AI assistant, and feedback', () => {
