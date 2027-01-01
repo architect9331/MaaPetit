@@ -295,7 +295,7 @@ impl WgcCapturer {
             return Err(CaptureError::WindowUnavailable("WGC 目标尺寸为空"));
         }
 
-        // 4. 创建 双缓冲帧池，回调独占取帧
+        // 4. 创建双缓冲帧池，回调独占取帧
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &winrt_device,
             pixel_format(raw),
@@ -442,6 +442,9 @@ impl WgcCapturer {
         ensure_winrt_mta();
         self.set_streaming(true);
         let Some((stamp, frame)) = self.latest.read(Some(after), Duration::from_millis(200)) else {
+            // A removed D3D device can stop producing callbacks altogether.
+            unsafe { self.device.GetDeviceRemovedReason() }
+                .map_err(|e| CaptureError::DeviceLost(e.to_string()))?;
             return Ok(None);
         };
         let result = self.process_frame(&frame.0, geom, exposure, Output::Stream(size.target, out));

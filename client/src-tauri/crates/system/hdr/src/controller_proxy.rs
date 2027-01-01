@@ -240,7 +240,7 @@ impl DisplayState {
         &self,
         st: &mut CaptureState,
         frame_pool: bool,
-        read: impl FnOnce(&mut WgcCapturer, f32) -> Result<T, CaptureError>,
+        mut read: impl FnMut(&mut WgcCapturer, f32) -> Result<T, CaptureError>,
     ) -> Option<T> {
         let mode = global_config().mode();
         let info = self.refresh_hdr_info(st);
@@ -258,14 +258,12 @@ impl DisplayState {
             return None;
         }
         let exposure = compute_exposure_scale(info.white_nits, global_config().brightness());
-        let result = (|| {
-            let capturer = &mut st.capturer;
-            if capturer.is_none() {
-                *capturer = Some(WgcCapturer::new(self.hwnd as isize, !tonemap)?);
-                log::info!("WGC 帧池已就绪 (tonemap={tonemap}): hwnd=0x{:X}", self.hwnd);
-            }
-            read(capturer.as_mut().expect("initialized"), exposure)
-        })();
+        let result = read_with_recovery(
+            &mut st.capturer,
+            frame_pool,
+            || WgcCapturer::new(self.hwnd as isize, !tonemap),
+            |cap| read(cap, exposure),
+        );
         self.hdr_tonemap_active
             .store(tonemap && result.is_ok(), Ordering::Relaxed);
         match result {
@@ -282,6 +280,28 @@ impl DisplayState {
                 None
             }
         }
+    }
+}
+
+// FramePool has no second capture backend. Replace a lost device once in
+// the same request before applying the normal cooldown to repeated failures.
+// A quiet subscription is a successful read and never triggers a rebuild.
+fn read_with_recovery<C, T>(
+    current: &mut Option<C>,
+    frame_pool: bool,
+    mut open: impl FnMut() -> Result<C, CaptureError>,
+    mut read: impl FnMut(&mut C) -> Result<T, CaptureError>,
+) -> Result<T, CaptureError> {
+    if current.is_none() {
+        *current = Some(open()?);
+    }
+    match read(current.as_mut().expect("initialized")) {
+        Err(CaptureError::DeviceLost(_)) if frame_pool => {
+            *current = None;
+            let replacement = current.insert(open()?);
+            read(replacement)
+        }
+        result => result,
     }
 }
 
@@ -431,6 +451,39 @@ impl ProxyContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_stream_keeps_snapshot_and_device_loss_replaces_it_once() {
+        let mut source = Some(1);
+        let mut opens = 0;
+        let mut open = || {
+            opens += 1;
+            Ok(opens + 1)
+        };
+        let quiet = read_with_recovery(&mut source, true, &mut open, |_| Ok(None::<i64>));
+        assert_eq!(quiet.unwrap(), None);
+        assert_eq!(
+            read_with_recovery(&mut source, true, &mut open, |s| Ok(*s)).unwrap(),
+            1
+        );
+        let lost = || CaptureError::DeviceLost("test".into());
+        let frame = read_with_recovery(&mut source, true, &mut open, |s| {
+            if *s == 1 {
+                Err(lost())
+            } else {
+                Ok(*s)
+            }
+        });
+        assert_eq!(frame.unwrap(), 2);
+        assert_eq!(
+            read_with_recovery(&mut source, true, &mut open, |s| Ok(*s)).unwrap(),
+            2
+        );
+        assert!(
+            read_with_recovery(&mut source, true, &mut open, |_| Err::<(), _>(lost())).is_err()
+        );
+        assert_eq!(opens, 2);
+    }
 
     #[test]
     fn transient_keeps_capturer_until_threshold_and_resets_on_success() {
