@@ -975,7 +975,8 @@ def test_preselection_consumes_hover_once_and_discards_it_on_input_or_slot_chang
         assert view.before_selection(other) is not image
         assert view.before_selection(current) is not image
         view.hovered = (current, image)
-        view.after_input()
+        view.runtime.capture_horizontal_scale = view.runtime.capture_vertical_scale = 1
+        view.move(0, 0)
         assert view.before_selection(current) is not image
 
 
@@ -1219,3 +1220,38 @@ def test_clipped_badges_do_not_split_the_first_complete_inventory_row():
     with patch.object(vision.cv2, "filter2D", return_value=response):
         slots = vision.detect_grid_slots(frame)
     assert [(s.row, s.cx) for s in slots] == [(0, 1079), (0, 1149), (1, 922), (1, 1001), (1, 1078), (1, 1142)]
+
+@pytest.mark.parametrize("action", ["move", "click", "foreground", "scroll"])
+def test_input_watermark_excludes_frames_during_submission(action, monkeypatch):
+    from contextlib import contextmanager
+    from maapetit.agent.frame_stream import ReadFrame
+
+    clock = [100]
+    monkeypatch.setattr("time.perf_counter_ns", lambda: clock[0] * 100)
+    exchange = Mock(return_value=130)
+    pixels = np.zeros((2, 2, 3), np.uint8)
+    reader = ReadFrame(exchange, lambda: pixels)
+    runtime = Mock(capture_horizontal_scale=1, capture_vertical_scale=1)
+    view = ShopView(runtime, Mock(), reader=reader, hovered=(Mock(), pixels))
+
+    def submit(*args, **kwargs):
+        assert view.hovered is None
+        clock[0] = 120
+        return True
+
+    @contextmanager
+    def foreground(*args):
+        yield
+        submit()
+
+    runtime.foreground_click = foreground
+    runtime.click = runtime.move = runtime.scroll_hovered = submit
+    runtime.sleep.side_effect = lambda _: clock.__setitem__(0, 125)
+    if action == "move":
+        assert view.move(10, 20)
+    elif action == "scroll":
+        assert view.scroll(10, 20, -120)
+    else:
+        assert view.click(10, 20, post_delay=0 if action == "foreground" else 0.1)
+    assert reader.borrow() is pixels
+    exchange.assert_called_once_with(120)

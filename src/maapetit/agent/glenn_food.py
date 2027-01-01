@@ -67,8 +67,7 @@ def wheel(rt: ShopView, x: int, y: int, ticks: int) -> None:
     require(rt.move(x, y), "无法定位滚动区域")
     # Let Unity see the new pointer position before sending the wheel event.
     rt.capture()
-    rt.after_input()
-    require(rt.runtime.scroll_hovered(*rt.point(x, y), dy=120 * ticks), "滚动失败")
+    require(rt.scroll(x, y, dy=120 * ticks), "滚动失败")
 
 
 def picker_open(frame: Frame) -> bool:
@@ -321,8 +320,7 @@ def scan_prices(
             if keep:
                 wheel(rt, 641, 329, -3)
             else:
-                rt.after_input()
-                require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
+                require(rt.scroll(641, 329, dy=-360), "逐份列表滚动失败")
             # The next iteration reads this frame after the previous binding was deleted.
             frame = next_picker_page(rt, bounds, remaining - 14, read_only=not keep)  # noqa: F841
         prices = [price for page in pages for price in page.result()]

@@ -88,25 +88,29 @@ class ShopView:
             round(ay + (y - ay) * self.runtime.capture_vertical_scale),
         )
 
-    def after_input(self) -> None:
-        self.hovered = None
-        if self.reader:
+    def _submitted(self, succeeded: bool) -> bool:
+        if succeeded and self.reader:
             self.reader.after_input()
+        return succeeded
 
-    def click(self, x: int, y: int, *, post_delay: float):
-        self.after_input()
+    def click(self, x: int, y: int, *, post_delay: float) -> bool:
+        self.hovered = None
         if post_delay:
-            return self.runtime.click(*self.point(x, y), post_delay=post_delay)
-        with self.during_click(x, y):
-            return True
+            succeeded = self._submitted(self.runtime.click(*self.point(x, y), post_delay=0))
+            if succeeded:
+                self.runtime.sleep(post_delay)
+            return succeeded
+        with self.runtime.foreground_click(*self.point(*safe_point(x, y))):
+            pass
+        return self._submitted(True)
 
-    def during_click(self, x: int, y: int):
-        self.after_input()
-        return self.runtime.foreground_click(*self.point(*safe_point(x, y)))
+    def move(self, x: int, y: int) -> bool:
+        self.hovered = None
+        return self._submitted(self.runtime.move(*self.point(x, y)))
 
-    def move(self, x: int, y: int):
-        self.after_input()
-        return self.runtime.move(*self.point(x, y))
+    def scroll(self, x: int, y: int, dy: int) -> bool:
+        self.hovered = None
+        return self._submitted(self.runtime.scroll_hovered(*self.point(x, y), dy=dy))
 
     def ocr(self, *, roi: Sequence[int], frame: Frame | None = None) -> list[OCRHit]:
         source = self.capture() if frame is None else frame
