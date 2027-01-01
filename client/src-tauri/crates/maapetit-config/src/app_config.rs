@@ -473,6 +473,15 @@ impl AppConfigState {
         config: Value,
         degraded: bool,
     ) -> Result<CommitReceipt, CommitError> {
+        if let Some(consent) = config.get("settings").and_then(|s| s.get("legalConsent")) {
+            if !consent.is_null() && !crate::is_valid_legal_consent(consent) {
+                return Err(CommitError::Invalid("协议确认记录格式无效"));
+            }
+            let current_snapshot = self.snapshot();
+            if crate::legal_consent_is_downgrade(&current_snapshot.value["settings"], consent) {
+                return Err(CommitError::Invalid("协议确认记录版本过旧，请刷新页面后重试"));
+            }
+        }
         self.write_revision(revision, Desktop { config, degraded })
     }
 
