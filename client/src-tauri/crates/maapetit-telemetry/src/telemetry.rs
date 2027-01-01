@@ -6,7 +6,7 @@
 //! 设计要点：
 //! - DSN 仅来自 interface.json 的 `telemetry.sentry.dsn`；空 DSN 或未开启时不初始化、不上报。
 //! - 初始化发生在 Tauri `setup()`（早于前端），使 WebView 起来之前的崩溃也能覆盖。
-//! - 用户开关（帮助改进软件）与构建期闸门（调试 / 开发版本）都在本模块判定。
+//! - 用户同意与开关（帮助改进软件）及构建期闸门由 `maapetit-config::telemetry` 统一判定，本模块按其结果启停。
 //! - `send_default_pii = false`；结构化日志与截图附件均随现有“帮助改进软件”开关启停。
 //! - 网络：SDK 后台异步发送、队列有界，退出时单独限制整个遥测收尾的等待时间。
 //! - 事件模型：一次进程运行 = 一个 Session（Release Health），

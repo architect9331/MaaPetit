@@ -17,7 +17,6 @@ import { setAutoTaskLaunchPending, tryAutoInstallUpdate } from '@/services/silen
 import { taskStartService, type DesktopStartupQueue } from '@/services/taskStartService';
 import { initTelemetry } from '@/services/telemetryService';
 import {
-  hasValidTelemetryConsent,
   isTelemetryBlockedByBuild,
   resolveStoredTelemetryState,
 } from '@/stores/telemetrySwitch';
@@ -164,12 +163,13 @@ export function useAppStartup(
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
         Object.keys(config.globalOptionValues ?? {}).length > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];
+      const storedTelemetry = resolveStoredTelemetryState(config.settings, result.interface);
       // First-run profiles have a host-selected server but no workflows yet.
       if (!shouldImport) {
         const gameServer = parseGameServer(config.settings.gameServer) ?? serverForSource(config.settings.aggregatorSource);
         useAppStore.setState({
           gameServer,
-          ...resolveStoredTelemetryState(config.settings, result.interface),
+          ...storedTelemetry,
         });
       }
 
@@ -183,10 +183,8 @@ export function useAppStartup(
         const channel = config.settings.mirrorChyan?.channel ?? 'production';
         void initTelemetry({
           dsn: sentryCfg.dsn,
-          // 问文件，不问 store：严格 opt-in，必须同时存在当前隐私政策有效同意记录与显式 true
-          enabled:
-            hasValidTelemetryConsent(config.settings.telemetryConsent) &&
-            config.settings.helpImproveSoftware === true,
+          // 统一复用配置文件门控结果：必须同时满足非调试构建、当前隐私政策有效同意与显式 true
+          enabled: storedTelemetry.helpImproveSoftware,
           routeTelemetryEnabled: false,
           release: `MXU@${mxuVersion}+${appName}@${appVersion}`,
           environment: sentryCfg.environment ?? channel,

@@ -288,6 +288,11 @@ it('does not offer a one-click enable-all button for telemetry in Privacy', () =
     const onHtml = renderToStaticMarkup(createElement(PrivacySection));
     expect(onHtml).not.toContain('settings.helpImproveEnableAll');
     expect(onHtml).toContain('settings.helpImproveDisableAll');
+
+    // WebUI does not persist or reflect host telemetry switches, so the telemetry card is desktop-only.
+    platform.desktop = false;
+    const webHtml = renderToStaticMarkup(createElement(PrivacySection));
+    expect(webHtml).not.toContain('id="card-telemetry"');
   } finally {
     vi.unstubAllEnvs();
     Object.assign(telemetry, { software: false, usage: false, coastal: false });

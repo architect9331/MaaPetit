@@ -121,19 +121,20 @@ export function PrivacySection() {
         </div>
       )}
 
-      {/* 帮助改进软件（支持一键关闭全部，也可分项独立开关） */}
-      <div
-        id="card-telemetry"
-        hidden={
-          !show(
-            'settings.helpImproveSoftware',
-            'settings.helpImproveDiagnostics',
-            'settings.helpImproveUsageTelemetry',
-            'settings.helpImproveCoastalSamples',
-          )
-        }
-        className="mp-card"
-      >
+      {/* 帮助改进软件（仅桌面端可用，支持一键关闭全部，也可分项独立开关） */}
+      {tauriRuntime && (
+        <div
+          id="card-telemetry"
+          hidden={
+            !show(
+              'settings.helpImproveSoftware',
+              'settings.helpImproveDiagnostics',
+              'settings.helpImproveUsageTelemetry',
+              'settings.helpImproveCoastalSamples',
+            )
+          }
+          className="mp-card"
+        >
         <div className="mp-card-head flex items-center justify-between gap-3">
           <div className="inline-flex items-center gap-1 min-w-0">
             <h3 className="mp-card-title">{t('settings.helpImproveSoftware')}</h3>
@@ -222,7 +223,8 @@ export function PrivacySection() {
             />
           </div>
         </div>
-      </div>
+        </div>
+      )}
     </section>
   );
 }

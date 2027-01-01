@@ -70,7 +70,7 @@ export function resolveStoredTelemetryState(
 ): StoredTelemetryState {
   const telemetryConsent = normalizeTelemetryConsent(settings.telemetryConsent);
   const canReportTelemetry =
-    !isTelemetryBlockedByBuild(projectInterface) && hasValidTelemetryConsent(telemetryConsent);
+    !isTelemetryBlockedByBuild(projectInterface) && telemetryConsent !== undefined;
   return {
     telemetryConsent,
     helpImproveSoftware: canReportTelemetry && settings.helpImproveSoftware === true,
