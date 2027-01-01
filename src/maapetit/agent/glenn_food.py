@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Container, Generator, Iterator, Mapping
+from collections.abc import Callable, Container, Generator, Iterator, Mapping, Set
 from concurrent.futures import Executor, Future, wait
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
@@ -119,7 +119,7 @@ def read_price_row(rt: ImageOCR, patches: list[Frame]) -> list[int]:
     if len(patches) > 1:
         dot = np.full_like(patches[0][:, :12], patches[0][0, 0])
         cv2.putText(dot, ".", (0, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (60, 65, 71), 1, cv2.LINE_AA)
-        if prices := read_numbers(rt, patches, dot):
+        if (prices := read_numbers(rt, patches, dot)) is not None:
             return prices
     return [read_price(rt, patch) for patch in patches]
 
@@ -306,7 +306,7 @@ def scan_prices(
     worker: Executor,
     dismiss: Callable[[], None] | None = None,
     *,
-    keep: set[int] | None = None,
+    keep: Set[int] = frozenset(),
 ) -> list[int]:
     # The layout is needed for both input and recognition. Only send the
     # immutable price crops to the worker, never the entire picker image.
@@ -673,11 +673,11 @@ def badge_pair(frame: Frame) -> list[Frame] | None:
 
 
 def stack_numbers(rt: ImageOCR, stack: Stack) -> tuple[int | None, int]:
-    if patches := badge_pair(stack.panel):
+    if (patches := badge_pair(stack.panel)) is not None:
         dot = np.full((28, 10, 3), 255, np.uint8)
         cv2.putText(dot, ".", (1, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 2, cv2.LINE_AA)
         numbers = read_numbers(rt, patches, dot)
-        if numbers and numbers[0] <= 99:
+        if numbers is not None and numbers[0] <= 99:
             return numbers[0], numbers[1]
     return stack.quantity(rt), amount(rt, stack.panel)
 
