@@ -47,7 +47,7 @@ function mirrorChyanMetadata(status: CredentialStatus): Partial<MirrorChyanSetti
   };
 }
 
-function canPersistConfig(state: AppState): state is AppState & { projectInterface: ProjectInterface } {
+export function canPersistConfig(state: AppState): state is AppState & { projectInterface: ProjectInterface } {
   return Boolean(
     state.configPersistenceReady &&
       state.projectInterface?.name &&

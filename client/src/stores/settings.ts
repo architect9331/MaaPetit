@@ -27,7 +27,7 @@ import { loadExternalNotificationSettings, serializeExternalNotificationSettings
 import { DEFAULT_LOG_RETENTION_DAYS, resolveLogRetentionPolicy } from '@/utils/storagePolicy';
 import { clampBackgroundBlur } from '@/utils/wallpaper';
 import { patchWebUIAppearance, patchWebUILayout, type WebUIAppearance, type WebUILayout } from './appearanceStorage';
-import { hasValidTelemetryConsent, normalizeLegalConsent } from '@/utils/legalProtocols';
+import { getPendingLegalUpdates, normalizeLegalConsent } from '@/utils/legalProtocols';
 import { isTelemetryBlockedByBuild } from './telemetrySwitch';
 
 /** Each browser keeps these itself (`appearanceStorage.ts`), as it need not look like the program on the desktop. What the host has of them stays as it is */
@@ -143,9 +143,11 @@ const otherwise = <Kept, const Key extends keyof AppSettings>(setting: Otherwise
 const RETIRED_ACCENTS = new Set<string>([
   'emerald', 'lava', 'titanium', 'celadon', 'danxia', 'deepsea', 'cambrian', 'pearl', 'rosegold', 'gold', 'celeste', 'meadow', 'starsea', 'dream', 'slate', 'clover', 'lagoon', 'pebble',
 ]);
-const mayReport = ({ saved, now }: Reading) =>
+// 仅在非隐私/遥测范围变更（如仅用户协议或风险声明更新）时保留已存遥测偏好，供弹窗回显与延续；
+// 实际遥测上报仍由 useAppStartup / PrivacySection / preferencesSlice / Rust 严格按 hasValidTelemetryConsent 门控。
+const mayKeepTelemetryPreference = ({ saved, now }: Reading) =>
   !isTelemetryBlockedByBuild(now.projectInterface) &&
-  hasValidTelemetryConsent(normalizeLegalConsent(saved.legalConsent));
+  !getPendingLegalUpdates(normalizeLegalConsent(saved.legalConsent)).needsTelemetryReconfirm;
 const retention = ({ saved }: Reading) => resolveLogRetentionPolicy(saved.logRetentionDays, saved.logRetentionConfigured);
 
 /** The file has another name or another form for these, or they go by more than what was saved of them */
@@ -194,19 +196,19 @@ export const SAVED_OTHERWISE = {
   helpImproveSoftware: otherwise({
     keys: ['helpImproveSoftware'],
     first: false,
-    read: (reading) => mayReport(reading) && reading.saved.helpImproveSoftware === true,
+    read: (reading) => mayKeepTelemetryPreference(reading) && reading.saved.helpImproveSoftware === true,
     write: (helpImproveSoftware) => ({ helpImproveSoftware }),
   }),
   helpImproveUsageTelemetry: otherwise({
     keys: ['helpImproveUsageTelemetry'],
     first: false,
-    read: (reading) => mayReport(reading) && reading.saved.helpImproveUsageTelemetry === true,
+    read: (reading) => mayKeepTelemetryPreference(reading) && reading.saved.helpImproveUsageTelemetry === true,
     write: (helpImproveUsageTelemetry) => ({ helpImproveUsageTelemetry }),
   }),
   helpImproveCoastalSamples: otherwise({
     keys: ['helpImproveCoastalSamples'],
     first: false,
-    read: (reading) => mayReport(reading) && reading.saved.helpImproveCoastalSamples === true,
+    read: (reading) => mayKeepTelemetryPreference(reading) && reading.saved.helpImproveCoastalSamples === true,
     write: (helpImproveCoastalSamples) => ({ helpImproveCoastalSamples }),
   }),
   explorationSettings: otherwise({

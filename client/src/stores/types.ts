@@ -179,6 +179,8 @@ export interface AppState extends Settings {
   // 配置持久化保护（防止启动早期空状态覆盖用户配置）
   configPersistenceReady: boolean;
   setConfigPersistenceReady: (ready: boolean) => void;
+  /** 协议确认写盘期间保持弹窗挂载，避免失败回滚时卸载丢失用户输入 */
+  legalConsentSaving: boolean;
 
   // 多账户/便携目录降级模式：当前账户无法解密的 enc:v2: 敏感项元数据
   lockedSecrets: LockedSecretEntry[];
@@ -617,7 +619,7 @@ export interface AppState extends Settings {
   ctrlIdToName: Record<number, string>;
   ctrlIdToType: Record<number, 'device' | 'window'>;
   instanceCtrlIds: Record<string, number[]>;
-  resIdToName: Record<number, string>;
+  resIdToName: Record<string, string>;
   resBatchInfo: Record<number, { isFirst: boolean; isLast: boolean }>;
   taskIdToName: Record<number, string>;
   entryToTaskName: Record<string, string>;

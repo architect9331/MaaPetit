@@ -3,6 +3,7 @@ import { subscribeWithSelector } from 'zustand/middleware';
 import type { AppState } from './types';
 import { firstSettings } from './settings';
 import { createConfigPersistence } from './app/configPersistenceSlice';
+export { canPersistConfig } from './app/configPersistenceSlice';
 import { createPreferencesSlice } from './app/preferencesSlice';
 import { createTabsAndTasksSlice } from './app/tabsAndTasksSlice';
 import { createRuntimeConnectionSlice } from './app/runtimeConnectionSlice';

@@ -125,6 +125,7 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
       });
       setTelemetryEnabled(next, false);
     },
+    legalConsentSaving: false,
     confirmLegalConsent: ({ diagnostics, usageTelemetry, coastalSamples }) => {
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
       set({
