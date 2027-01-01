@@ -28,6 +28,7 @@ import { getInterfaceLangKey, resolveLanguagePreference } from '@/i18n';
 import { maaService } from '@/services/maaService';
 import { syncDisplayProfile } from '@/services/displayProfileService';
 import { buildDesktopWindowControllerConfig } from '@/services/controller';
+import { findSelectedWindow, toSelectedWindowInfo } from '@/utils/selectedWindow';
 import { isLinuxOS, isTauri } from '@/utils/paths';
 import {
   autoReconnectAttempted,
@@ -207,11 +208,23 @@ export function FirstRunSetup() {
         win32Controller?.win32?.window_regex,
         true,
       );
+      // 设置里手动选择的窗口（如 Moonlight）可能不符合游戏类名/标题，补充进候选。
+      const manual = useAppStore.getState().selectedWindow;
+      if (manual) {
+        const all = await maaService.findWin32Windows(undefined, undefined, true);
+        const matched = findSelectedWindow(all, manual);
+        if (matched && !windows.some((w) => w.handle === matched.handle)) {
+          windows.unshift(matched);
+        }
+      }
       setDetectedWindows(windows);
       setCachedWin32Windows(windows);
       if (windows.length > 0) {
+        const manualHandle = useAppStore.getState().selectedWindow?.handle;
         setSelectedHandle((prev) =>
-          prev && windows.some((w) => w.handle === prev) ? prev : windows[0].handle,
+          prev && windows.some((w) => w.handle === prev)
+            ? prev
+            : (windows.find((w) => w.handle === manualHandle)?.handle ?? windows[0].handle),
         );
       } else {
         setSelectedHandle(null);
@@ -365,6 +378,7 @@ export function FirstRunSetup() {
           ...instance.savedDevice,
           windowName: selectedWindow.window_name,
         });
+        state.setSelectedWindow(toSelectedWindowInfo(selectedWindow));
         state.setInstanceConnectionStatus(instance.id, 'Connected');
         finish(true);
       } else {

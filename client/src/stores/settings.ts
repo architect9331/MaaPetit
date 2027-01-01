@@ -99,6 +99,8 @@ export const SAVED_AS_IS = {
   hdrBrightness: { check: clampHdrBrightness },
   fishingOverlay: { check: normalizeFishingOverlaySettings },
   debugOverlay: { check: normalizeDebugOverlaySettings },
+  // 手动选择的游戏窗口（如 Moonlight 等串流窗口）；缺省时保持自动识别
+  selectedWindow: { fallback: undefined },
 } satisfies { [Key in Exclude<keyof AppSettings, (typeof SAVED_OTHERWISE)[keyof typeof SAVED_OTHERWISE]['keys'][number]>]-?: AsIs<Key> };
 
 /** What is at hand when a file is read */

@@ -3,6 +3,12 @@ mod pi;
 use maapetit_config::AppConfigState;
 use maapetit_maa::{AgentConfig, TaskStart};
 
+/// Publish only the manual window selection (cheap; no capture reconfiguration).
+pub fn apply_window_selection(project: &AppConfigState) {
+    let snapshot = project.snapshot();
+    maapetit_maa::apply_settings_window(&snapshot.value["settings"]);
+}
+
 /// Apply the host snapshot even when no WebView is present to initialize capture.
 pub fn apply_capture_settings(project: &AppConfigState) {
     let snapshot = project.snapshot();
@@ -15,6 +21,9 @@ pub fn apply_capture_settings(project: &AppConfigState) {
     if let Err(error) = maapetit_maa::set_hdr_capture_settings(mode, brightness) {
         log::warn!("Applying capture settings: {error}");
     }
+    // Publish the manual window so overlay anchoring, the UID cover and other
+    // in-process helpers follow the same window as discovery and connection.
+    maapetit_maa::apply_settings_window(settings);
 }
 
 /// Developer-only and game-launch tasks cannot be appended to an existing queue.
@@ -65,6 +74,8 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
                 | "PI_CONTROLLER"
                 | "PI_RESOURCE"
                 | "PI_VERSION"
+                | "PI_MAAPETIT_SELECTED_WINDOW"
+                | "PI_MAAPETIT_SELECTED_HWND"
         )
     });
     let reports =
@@ -84,6 +95,9 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
             .into(),
     );
     env.insert("PI_MAAPETIT_APP_VERSION".into(), version.into());
+    for (key, value) in maapetit_maa::selected_window_env(settings) {
+        env.insert(key, value);
+    }
 }
 
 /// One mid-queue launch segment executed after the preceding segment finishes.

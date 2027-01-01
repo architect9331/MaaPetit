@@ -62,6 +62,7 @@ import { starVisitBusy } from '@/services/starVisitService';
 import { isTauri } from '@/utils/paths';
 import { onStateChanged } from '@/services/wsService';
 import { buildPiEnvVars } from '@/utils/piEnv';
+import { findSelectedWindow } from '@/utils/selectedWindow';
 
 const log = loggers.task;
 const PRE_ACTION_CANCELLED_ERROR = 'MXU_PRE_ACTION_CANCELLED';
@@ -107,6 +108,7 @@ export function useToolbarTaskStart(
     tcpCompatMode,
     // MaaFramework 版本
     maaVersion,
+    selectedWindow,
   } = useAppStore(
     useShallow((state) => ({
       collapseAllTasks: state.collapseAllTasks,
@@ -131,6 +133,7 @@ export function useToolbarTaskStart(
       language: state.language,
       tcpCompatMode: state.tcpCompatMode,
       maaVersion: state.maaVersion,
+      selectedWindow: state.selectedWindow,
     })),
   );
 
@@ -679,11 +682,14 @@ export function useToolbarTaskStart(
               const isWindowType = isDesktopWindowControllerType(controllerType);
               log.info(`实例 ${targetInstance.name}: 等待${isWindowType ? '窗口' : '设备'}就绪...`);
               if (isWindowType) {
+                const selectedName = selectedWindow?.windowName;
                 addLog(targetId, {
                   type: 'info',
-                  message: savedDevice?.windowName
-                    ? t('action.waitingForWindowNamed', { name: savedDevice.windowName })
-                    : t('action.waitingForAnyWindow'),
+                  message: selectedName
+                    ? t('action.waitingForWindowNamed', { name: selectedName })
+                    : savedDevice?.windowName
+                      ? t('action.waitingForWindowNamed', { name: savedDevice.windowName })
+                      : t('action.waitingForAnyWindow'),
                 });
               } else {
                 addLog(targetId, {
@@ -708,12 +714,17 @@ export function useToolbarTaskStart(
                       deviceFound = devices.length > 0;
                     }
                   } else if (isDesktopWindowControllerType(controllerType)) {
-                    const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
-                    const windows = await maaService.findWin32Windows(classRegex, titleRegex);
-                    if (savedDevice?.windowName) {
-                      deviceFound = windows.some((w) => w.window_name === savedDevice.windowName);
+                    if (selectedWindow) {
+                      const allWindows = await maaService.findWin32Windows(undefined, undefined);
+                      deviceFound = !!findSelectedWindow(allWindows, selectedWindow);
                     } else {
-                      deviceFound = windows.length > 0;
+                      const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
+                      const windows = await maaService.findWin32Windows(classRegex, titleRegex);
+                      if (savedDevice?.windowName) {
+                        deviceFound = windows.some((w) => w.window_name === savedDevice.windowName);
+                      } else {
+                        deviceFound = windows.length > 0;
+                      }
                     }
                   } else if (controllerType === 'WlRoots') {
                     const sockets = await maaService.findWlrootsSockets();
@@ -762,15 +773,24 @@ export function useToolbarTaskStart(
                         });
                       }
                     } else if (isDesktopWindowControllerType(controllerType)) {
-                      const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
-                      const windows = await maaService.findWin32Windows(classRegex, titleRegex);
-                      if (windows.length > 0) {
+                      if (selectedWindow) {
                         addLog(targetId, {
                           type: 'info',
                           message: t('taskList.autoConnect.autoSelectedWindow', {
-                            name: windows[0].window_name || windows[0].class_name,
+                            name: selectedWindow.windowName || selectedWindow.className || '',
                           }),
                         });
+                      } else {
+                        const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
+                        const windows = await maaService.findWin32Windows(classRegex, titleRegex);
+                        if (windows.length > 0) {
+                          addLog(targetId, {
+                            type: 'info',
+                            message: t('taskList.autoConnect.autoSelectedWindow', {
+                              name: windows[0].window_name || windows[0].class_name,
+                            }),
+                          });
+                        }
                       }
                     } else if (controllerType === 'WlRoots') {
                       const sockets = await maaService.findWlrootsSockets();
@@ -854,7 +874,25 @@ export function useToolbarTaskStart(
           let deviceName = '';
           let targetType: 'device' | 'window' = 'device';
 
-          if (canUseSavedDevice && savedDevice && controllerType) {
+          if (isDesktopWindowControllerType(controllerType) && selectedWindow) {
+            // 手动选择的窗口优先于所有历史/自动识别结果，且不受游戏类名/标题限制。
+            log.info(`实例 ${targetInstance.name}: 连接手动选择的窗口...`);
+            onPhaseChange?.('searching');
+            const allWindows = await maaService.findWin32Windows(undefined, undefined);
+            const matchedWindow = findSelectedWindow(allWindows, selectedWindow);
+            if (!matchedWindow) {
+              return failStart(
+                t('settings.selectedWindowNotFound'),
+              );
+            }
+            const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
+            config = buildDesktopWindowControllerConfig(controller, matchedWindow.handle, {
+              mode: hdrCaptureMode,
+              brightness: hdrBrightness,
+            });
+            deviceName = matchedWindow.window_name || matchedWindow.class_name;
+            targetType = 'window';
+          } else if (canUseSavedDevice && savedDevice && controllerType) {
             // 有保存的设备配置，地址优先匹配，兼容旧配置按名称匹配
             log.info(`实例 ${targetInstance.name}: 自动连接已保存的设备...`);
             onPhaseChange?.('searching');
@@ -961,27 +999,43 @@ export function useToolbarTaskStart(
               deviceName = firstDevice.name || firstDevice.address;
               targetType = 'device';
             } else if (isDesktopWindowControllerType(controllerType)) {
-              const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
-              const windows = await maaService.findWin32Windows(classRegex, titleRegex);
-              if (windows.length === 0) {
-                return failStart(t('taskList.autoConnect.noWindowFound'));
+              if (selectedWindow) {
+                const allWindows = await maaService.findWin32Windows(undefined, undefined);
+                const matchedWindow = findSelectedWindow(allWindows, selectedWindow);
+                if (!matchedWindow) {
+                  return failStart(t('settings.selectedWindowNotFound'));
+                }
+                log.info(`实例 ${targetInstance.name}: 连接手动选择的窗口: ${matchedWindow.window_name}`);
+                const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
+                config = buildDesktopWindowControllerConfig(controller, matchedWindow.handle, {
+                  mode: hdrCaptureMode,
+                  brightness: hdrBrightness,
+                });
+                deviceName = matchedWindow.window_name || matchedWindow.class_name;
+                targetType = 'window';
+              } else {
+                const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
+                const windows = await maaService.findWin32Windows(classRegex, titleRegex);
+                if (windows.length === 0) {
+                  return failStart(t('taskList.autoConnect.noWindowFound'));
+                }
+                const firstWindow = windows[0];
+                log.info(`实例 ${targetInstance.name}: 自动选择窗口: ${firstWindow.window_name}`);
+                // 没有保存过设备，给出首次自动匹配提示
+                addLog(targetId, {
+                  type: 'info',
+                  message: t('taskList.autoConnect.autoSelectedWindow', {
+                    name: firstWindow.window_name || firstWindow.class_name,
+                  }),
+                });
+                const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
+                config = buildDesktopWindowControllerConfig(controller, firstWindow.handle, {
+                  mode: hdrCaptureMode,
+                  brightness: hdrBrightness,
+                });
+                deviceName = firstWindow.window_name || firstWindow.class_name;
+                targetType = 'window';
               }
-              const firstWindow = windows[0];
-              log.info(`实例 ${targetInstance.name}: 自动选择窗口: ${firstWindow.window_name}`);
-              // 没有保存过设备，给出首次自动匹配提示
-              addLog(targetId, {
-                type: 'info',
-                message: t('taskList.autoConnect.autoSelectedWindow', {
-                  name: firstWindow.window_name || firstWindow.class_name,
-                }),
-              });
-              const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
-              config = buildDesktopWindowControllerConfig(controller, firstWindow.handle, {
-                mode: hdrCaptureMode,
-                brightness: hdrBrightness,
-              });
-              deviceName = firstWindow.window_name || firstWindow.class_name;
-              targetType = 'window';
             } else if (controllerType === 'WlRoots') {
               const sockets = await maaService.findWlrootsSockets();
               if (sockets.length === 0) {
@@ -1370,6 +1424,7 @@ export function useToolbarTaskStart(
               translations,
               language,
               maaVersion,
+              selectedWindow: useAppStore.getState().selectedWindow,
             })
           : undefined;
 

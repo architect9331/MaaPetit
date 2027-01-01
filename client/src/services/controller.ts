@@ -1,6 +1,8 @@
 import type { ControllerItem, ControllerType, SavedDeviceInfo } from '@/types/interface';
 import type { AdbDevice, ControllerConfig, GamescopeInstance } from '@/types/maa';
 import { maaService } from '@/services/maaService';
+import { useAppStore } from '@/stores/appStore';
+import { findSelectedWindow } from '@/utils/selectedWindow';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
 import {
@@ -322,11 +324,23 @@ export async function connectPreferredController(
   controller: ControllerItem,
   savedDevice: SavedDeviceInfo | undefined,
   hdrOptions?: { mode?: 'auto' | 'force' | 'off'; brightness?: number },
-  options?: { quiet?: boolean },
+  options?: { quiet?: boolean; selectedWindow?: import('@/types/config').SelectedWindowInfo },
 ): Promise<PreferredControllerConnection | null> {
   if (isDesktopWindowControllerType(controller.type)) {
-    const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
-    const windows = await maaService.findWin32Windows(classRegex, titleRegex, options?.quiet);
+    const selectedWindow = options?.selectedWindow ?? useAppStore.getState().selectedWindow;
+    let windows;
+    if (selectedWindow) {
+      // The manually chosen window may be a streaming host such as Moonlight,
+      // so do not filter by the controller's game class/title regexes. If the
+      // selection is missing we wait for it instead of guessing another window.
+      const allWindows = await maaService.findWin32Windows(undefined, undefined, options?.quiet);
+      const matched = findSelectedWindow(allWindows, selectedWindow);
+      if (!matched) return null;
+      windows = [matched];
+    } else {
+      const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
+      windows = await maaService.findWin32Windows(classRegex, titleRegex, options?.quiet);
+    }
     if (!windows[0]) return null;
     const config = buildDesktopWindowControllerConfig(controller, windows[0].handle, hdrOptions);
     if (!config) return null;

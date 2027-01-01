@@ -78,6 +78,7 @@ export function DesktopSidebar() {
     activeInstanceId,
     instanceConnectionStatus,
     releaseWindowWhenIdle,
+    manualWindow,
     projectInterface,
     selectedController,
   } = useAppStore(
@@ -87,6 +88,7 @@ export function DesktopSidebar() {
       activeInstanceId: state.activeInstanceId,
       instanceConnectionStatus: state.instanceConnectionStatus,
       releaseWindowWhenIdle: state.releaseWindowWhenIdle,
+      manualWindow: state.selectedWindow,
       projectInterface: state.projectInterface,
       selectedController: state.selectedController,
     })),
@@ -115,6 +117,7 @@ export function DesktopSidebar() {
       : connectionStatus === 'Connecting' || assistStatus === 'starting'
         ? 'connecting'
         : releaseWindowWhenIdle &&
+            !manualWindow &&
             isWin32Instance(
               projectInterface,
               activeInstanceId ? selectedController[activeInstanceId] : undefined,

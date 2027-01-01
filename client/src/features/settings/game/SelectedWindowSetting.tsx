@@ -1,0 +1,187 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { RefreshCw } from 'lucide-react';
+import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
+import { maaService } from '@/services/maaService';
+import { SelectDropdown, type SelectDropdownOption } from '@/components/ui/SelectDropdown';
+import { HelpTip } from '@/components/ui/HelpTip';
+import { isWindowsOS, isTauri } from '@/utils/paths';
+import { findSelectedWindow, toSelectedWindowInfo } from '@/utils/selectedWindow';
+import type { Win32Window } from '@/types/maa';
+import type { SelectedWindowInfo } from '@/types/config';
+
+const AUTO_VALUE = '__auto__';
+
+/** 画面与窗口采集：手动选择要采集和控制的窗口（支持 Moonlight 等串流窗口）。 */
+export function SelectedWindowSetting() {
+  const { t } = useTranslation();
+  const {
+    selectedWindow,
+    setSelectedWindow,
+    backendOS,
+    cachedWin32Windows,
+    setCachedWin32Windows,
+  } = useAppStore(
+    useShallow((state) => ({
+      selectedWindow: state.selectedWindow,
+      setSelectedWindow: state.setSelectedWindow,
+      backendOS: state.backendOS,
+      cachedWin32Windows: state.cachedWin32Windows,
+      setCachedWin32Windows: state.setCachedWin32Windows,
+    })),
+  );
+  const [windows, setWindows] = useState<Win32Window[]>(() =>
+    Array.isArray(cachedWin32Windows) ? cachedWin32Windows : [],
+  );
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (!isTauri()) return;
+    setLoading(true);
+    setError(null);
+    try {
+      // 不加类名/标题过滤：Moonlight 等串流窗口的类和标题与游戏自身不同。
+      const found = await maaService.findWin32Windows(undefined, undefined, true);
+      setWindows(found);
+      setCachedWin32Windows(found);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [setCachedWin32Windows]);
+
+  useEffect(() => {
+    if (isWindowsOS(backendOS)) void refresh();
+  }, [backendOS, refresh]);
+
+  const matched = useMemo(
+    () => findSelectedWindow(windows, selectedWindow),
+    [windows, selectedWindow],
+  );
+
+  const options: SelectDropdownOption[] = useMemo(() => {
+    const list: SelectDropdownOption[] = [
+      {
+        value: AUTO_VALUE,
+        label: t('settings.selectedWindowAuto'),
+        description: t('settings.selectedWindowHint'),
+      },
+    ];
+    const seen = new Set<string>();
+    for (const window of Array.isArray(windows) ? windows : []) {
+      const key = `${window.handle}:${window.window_name}:${window.class_name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        value: key,
+        label: window.window_name || window.class_name || `#${window.handle}`,
+        description: `${window.class_name} · #${window.handle}`,
+      });
+    }
+    return list;
+  }, [windows, t]);
+
+  const value = selectedWindow
+    ? matched
+      ? `${matched.handle}:${matched.window_name}:${matched.class_name}`
+      : '__selected__'
+    : AUTO_VALUE;
+
+  const selectedLabel = selectedWindow
+    ? selectedWindow.windowName || selectedWindow.className || `#${selectedWindow.handle}`
+    : '';
+  // When the saved window is temporarily gone, keep showing its identity
+  // instead of an empty trigger so the user knows what is selected.
+  const optionsWithSelection = useMemo(
+    () =>
+      selectedWindow && !matched
+        ? [
+            ...options,
+            {
+              value: '__selected__',
+              label: selectedLabel,
+              description: t('settings.selectedWindowNotFound'),
+            },
+          ]
+        : options,
+    [options, selectedWindow, matched, selectedLabel, t],
+  );
+
+  const choose = async (next: string) => {
+    if (next === AUTO_VALUE) {
+      setSelectedWindow(undefined);
+      await flushSaveConfigAsync();
+      return;
+    }
+    if (next === '__selected__') return;
+    const window = windows.find(
+      (w) => `${w.handle}:${w.window_name}:${w.class_name}` === next,
+    );
+    if (!window) return;
+    let processPath = selectedWindow?.processPath;
+    if (selectedWindow?.handle !== window.handle) {
+      try {
+        processPath = await maaService.getProcessPathFromHwnd(window.handle);
+      } catch {
+        processPath = undefined;
+      }
+    }
+    const info: SelectedWindowInfo = toSelectedWindowInfo(window, processPath);
+    setSelectedWindow(info);
+    await flushSaveConfigAsync();
+  };
+
+  return (
+    <div className="mp-set-row @max-lg:flex-col @max-lg:items-stretch @max-lg:gap-2">
+      <div className="mp-set-row-left">
+        <div className="mp-set-row-label">
+          <span>{t('settings.selectedWindow')}</span>
+          <HelpTip
+            alwaysVisible
+            content={`${t('settings.selectedWindowHint')} ${t('settings.selectedWindowApplyHint')}`}
+          />
+        </div>
+      </div>
+      <div className="mp-set-row-right">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <SelectDropdown
+            ariaLabel={t('settings.selectedWindow')}
+            value={value}
+            options={optionsWithSelection}
+            onChange={choose}
+            placeholder={t('settings.selectedWindowPlaceholder')}
+            minMenuWidth={260}
+            disabled={loading}
+            className="w-[300px] @max-lg:w-full"
+          />
+          <button
+            type="button"
+            className="mp-btn mp-btn-sm mp-btn-ghost shrink-0"
+            onClick={() => void refresh()}
+            disabled={loading}
+            title={t('settings.selectedWindowScan')}
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+            <span>{t('settings.selectedWindowScan')}</span>
+          </button>
+        </div>
+        {selectedWindow && !matched && !loading ? (
+          <p className="mt-1 text-xs text-warning">{t('settings.selectedWindowNotFound')}</p>
+        ) : null}
+        {error ? <p className="mt-1 text-xs text-error">{error}</p> : null}
+        {selectedWindow ? (
+          <button
+            type="button"
+            className="mt-1 self-start text-xs text-text-tertiary underline underline-offset-2 hover:text-text-primary"
+            onClick={() => void choose(AUTO_VALUE)}
+          >
+            {t('settings.selectedWindowClear')}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}

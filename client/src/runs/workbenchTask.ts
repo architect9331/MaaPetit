@@ -127,7 +127,8 @@ export async function runWorkbenchTask({
     const override = JSON.parse(generateTaskPipelineOverride(task, definition, controller.name, resource.name, latest.globalOptionValues) || '[]');
     const envs = buildPiEnvVars({ projectInterface: pi, controllerName: controller.name, resourceName: resource.name,
       language: latest.language, maaVersion: latest.maaVersion,
-      translations: latest.interfaceTranslations[getInterfaceLangKey(latest.language)] });
+      translations: latest.interfaceTranslations[getInterfaceLangKey(latest.language)],
+      selectedWindow: latest.selectedWindow });
     latest.registerEntryTaskName(entry, label);
     await onSubmit?.(runId);
     check();

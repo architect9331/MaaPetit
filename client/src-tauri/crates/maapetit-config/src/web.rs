@@ -49,6 +49,7 @@ const SETTINGS: &[&str] = &[
     "hotkeys",
     "hdrCaptureMode",
     "hdrBrightness",
+    "selectedWindow",
     "maxLogsPerInstance",
     "preActionConnectDelaySec",
     "preflightAcks",

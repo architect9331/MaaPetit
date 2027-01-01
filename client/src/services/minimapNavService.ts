@@ -182,6 +182,7 @@ async function runMinimapNav(signal: AbortSignal): Promise<void> {
       language: latest.language,
       maaVersion: latest.maaVersion,
       translations: latest.interfaceTranslations[getInterfaceLangKey(latest.language)],
+      selectedWindow: latest.selectedWindow,
     });
     latest.registerEntryTaskName('MaaPetit_MinimapGoto', '小地图定点寻路测试');
     const baseOverrides = generateTaskPipelineOverride(

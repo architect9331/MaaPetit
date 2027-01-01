@@ -1,5 +1,7 @@
 import { getInterfaceLangKey } from '@/i18n';
 import type { ProjectInterface } from '@/types/interface';
+import type { SelectedWindowInfo } from '@/types/config';
+import { selectedWindowEnvVars } from '@/utils/selectedWindow';
 
 export interface PiEnvContext {
   projectInterface: ProjectInterface | null;
@@ -8,6 +10,8 @@ export interface PiEnvContext {
   translations: Record<string, string> | undefined;
   language: string;
   maaVersion: string | null;
+  /** 手动选择的游戏窗口；由 Agent 直接使用，不再自行猜测 */
+  selectedWindow?: SelectedWindowInfo;
 }
 
 /**
@@ -90,6 +94,8 @@ export function buildPiEnvVars(context: PiEnvContext): Record<string, string> {
     );
     envs.PI_RESOURCE = JSON.stringify(resolved);
   }
+
+  Object.assign(envs, selectedWindowEnvVars(context.selectedWindow));
 
   return envs;
 }

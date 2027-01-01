@@ -398,6 +398,7 @@ async function runOneClickStarVisit(
       language: latest.language,
       maaVersion: latest.maaVersion,
       translations: latest.interfaceTranslations[getInterfaceLangKey(latest.language)],
+      selectedWindow: latest.selectedWindow,
     });
 
     const taskLabel = i18n.t('aggregator.starVisit.taskName');

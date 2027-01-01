@@ -214,13 +214,23 @@ fn capture_via_existing_instance(state: &MaaState) -> Option<MaaImageBuffer> {
 }
 
 fn capture_via_win32_window() -> Result<MaaImageBuffer, String> {
-    let windows = catch_toolkit_ffi(Toolkit::find_desktop_windows)?
-        .map_err(|_| ERR_TOOLKIT_UNAVAILABLE.to_string())?;
-    let target = windows
-        .iter()
-        .find(|w| is_petit_planet_window(&w.window_name, &w.class_name))
-        .ok_or_else(|| ERR_WINDOW_NOT_FOUND.to_string())?;
-    let hwnd = target.hwnd;
+    // A manually selected window (e.g. Moonlight) wins over the game's own
+    // class/title, exactly as it does for discovery and connection. While a
+    // selection exists, do not fall back to guessing a different window.
+    let manual = super::window_selection::active_window();
+    let hwnd = if manual.is_some() {
+        super::window_selection::active_resolved_window()
+            .ok_or_else(|| ERR_WINDOW_NOT_FOUND.to_string())?
+            .handle as usize
+    } else {
+        let windows = catch_toolkit_ffi(Toolkit::find_desktop_windows)?
+            .map_err(|_| ERR_TOOLKIT_UNAVAILABLE.to_string())?;
+        let target = windows
+            .iter()
+            .find(|w| is_petit_planet_window(&w.window_name, &w.class_name))
+            .ok_or_else(|| ERR_WINDOW_NOT_FOUND.to_string())?;
+        target.hwnd
+    };
 
     let mut guard = runtime()
         .capture

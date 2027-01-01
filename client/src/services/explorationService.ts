@@ -280,6 +280,7 @@ async function reconcile() {
     projectInterface: latestPi, controllerName: controller.name, resourceName: resource.name,
     language: latest.language, maaVersion: latest.maaVersion,
     translations: latest.interfaceTranslations[getInterfaceLangKey(latest.language)],
+    selectedWindow: latest.selectedWindow,
   });
   const lockedBlocker = findLockedRunBlocker(
     { id: instanceId },

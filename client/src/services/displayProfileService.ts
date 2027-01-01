@@ -40,6 +40,15 @@ export function displayProfileFromFrameSize(
   if (Math.abs(dev - 1) <= RATIO_TOLERANCE) {
     return 'Windowed16x9';
   }
+  // Mirror `game_view.py` `_stream_client_viewport`: remote-desktop clients
+  // (Moonlight, UU Remote) include a chrome bar and black padding, so the raw
+  // frame is a bit narrower than 16:9 even though the game picture is 16:9.
+  // Only accept a small chrome fraction; a real 16:10 window (1152x720) loses
+  // 10% of the height and must stay Fullscreen16x10 instead.
+  const chromeHeight = height - (width * 9) / 16;
+  if (chromeHeight >= 8 && chromeHeight <= height * 0.08) {
+    return 'Windowed16x9';
+  }
   // Mirror game_view.py: accept only the 16:10 tolerance window. An unbounded
   // lower check would classify 4:3 or portrait windows as 16:10 fullscreen.
   if (Math.abs(dev - FULLSCREEN_RATIO_DEV) <= RATIO_TOLERANCE) {

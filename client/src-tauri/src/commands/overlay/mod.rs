@@ -817,24 +817,28 @@ mod win32_overlay {
             return 1;
         }
         let class = &class_buf[..class_len as usize];
-        let class_name = if class.iter().copied().eq("UnityWndClass".encode_utf16()) {
-            "UnityWndClass"
-        } else if class.iter().copied().eq("UnrealWindow".encode_utf16()) {
-            "UnrealWindow"
-        } else {
+        let class_name = String::from_utf16_lossy(class);
+        // A manually selected window (e.g. Moonlight with class SDL_app) is
+        // authoritative for overlays too; the game's class/title checks only
+        // apply to automatically detected windows.
+        let selected = maapetit_maa::active_window_handle()
+            .is_some_and(|handle| handle == hwnd as u64);
+        if !selected && !matches!(class_name.as_str(), "UnityWndClass" | "UnrealWindow") {
             return 1;
-        };
+        }
         let title_len = GetWindowTextLengthW(hwnd);
-        if title_len <= 0 || title_len > 256 {
+        // A manually selected window may have no title at all; only automatic
+        // detection requires a readable game title.
+        if title_len < 0 || (title_len == 0 && !selected) || title_len > 256 {
             return 1;
         }
         let mut title_buf = [0u16; 257];
         let copied = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
-        if copied <= 0 {
+        if copied < 0 || (copied == 0 && !selected) {
             return 1;
         }
-        let title = String::from_utf16_lossy(&title_buf[..copied as usize]);
-        if !matches_game_window(class_name, &title) {
+        let title: String = String::from_utf16_lossy(&title_buf[..copied.max(0) as usize]);
+        if !selected && !matches_game_window(&class_name, &title) {
             return 1;
         }
 
@@ -872,6 +876,18 @@ mod win32_overlay {
 
     pub(super) fn probe_game_window() -> Option<GameWindowAnchor> {
         let _dpi = PerMonitorDpiGuard::enter();
+        // The manually selected window always wins, even when another window
+        // happens to match the game's class/title or is enumerated first.
+        // While a selection exists, never silently anchor to a different window.
+        if maapetit_maa::active_window().is_some() {
+            let handle = maapetit_maa::active_window_handle()?;
+            let mut found: Option<GameWindowAnchor> = None;
+            find_game_window_cb_guarded(
+                handle as *mut c_void,
+                (&mut found as *mut Option<GameWindowAnchor>) as isize,
+            );
+            return found;
+        }
         let mut found: Option<GameWindowAnchor> = None;
         unsafe {
             EnumWindows(
