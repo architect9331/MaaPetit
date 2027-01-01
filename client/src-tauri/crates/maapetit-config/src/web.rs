@@ -37,9 +37,6 @@ const SETTINGS: &[&str] = &[
     "setupVersion",
     "onboardingCompleted",
     "welcomeShownHash",
-    "helpImproveSoftware",
-    "helpImproveUsageTelemetry",
-    "helpImproveCoastalSamples",
     "confirmBeforeDelete",
     "autoStartInstanceId",
     "autoRunOnLaunch",
@@ -394,6 +391,15 @@ impl AppConfigState {
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
         view["settings"]["gameServer"] = json!(crate::game_server(data));
+        if let Some(value) = data["settings"].get("helpImproveSoftware").filter(|v| v.is_boolean()) {
+            view["settings"]["helpImproveSoftware"] = value.clone();
+        }
+        if let Some(value) = data["settings"].get("helpImproveUsageTelemetry").filter(|v| v.is_boolean()) {
+            view["settings"]["helpImproveUsageTelemetry"] = value.clone();
+        }
+        if let Some(value) = data["settings"].get("helpImproveCoastalSamples").filter(|v| v.is_boolean()) {
+            view["settings"]["helpImproveCoastalSamples"] = value.clone();
+        }
         if let Some(consent) = data["settings"].get("legalConsent").filter(|v| !v.is_null()) {
             view["settings"]["legalConsent"] = consent.clone();
         }
@@ -543,10 +549,29 @@ impl ConfigChange {
             if !consent.is_null() && !crate::is_valid_legal_consent(consent) {
                 return Err(Invalid("协议确认记录格式无效"));
             }
+            if crate::legal_consent_is_downgrade(&previous_config["settings"], consent) {
+                return Err(Invalid("协议确认记录版本过旧，请刷新页面后重试"));
+            }
         }
         let mut config = previous_config.clone();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
+        // Older clients and exported configs may omit telemetry opt-in keys. Preserve host values when omitted.
+        for key in [
+            "helpImproveSoftware",
+            "helpImproveUsageTelemetry",
+            "helpImproveCoastalSamples",
+        ] {
+            if let Some(val) = incoming["settings"].get(key) {
+                if val.is_null() {
+                    if let Some(settings) = config["settings"].as_object_mut() {
+                        settings.remove(key);
+                    }
+                } else {
+                    config["settings"][key] = val.clone();
+                }
+            }
+        }
         // Older clients and exported configs omit legalConsent. Keep the host's existing confirmation in that case.
         if let Some(consent) = incoming["settings"].get("legalConsent") {
             if consent.is_null() {
@@ -1590,6 +1615,66 @@ mod tests {
             store.snapshot().value["settings"]["externalNotification"]["delivery"]["botCommands"],
             false
         );
+
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn omitted_telemetry_and_legal_consent_survive_legacy_web_save_and_reject_downgrade() {
+        let dir = temp_dir().join(format!(
+            "maapetit-legal-web-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        let current = crate::current_legal_consent_value(1_767_000_000_000);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "instances": [],
+                    "settings": {
+                        "helpImproveSoftware": true,
+                        "helpImproveUsageTelemetry": true,
+                        "helpImproveCoastalSamples": false,
+                        "legalConsent": current
+                    }
+                }),
+            )
+            .unwrap();
+
+        // Older browser or export omits helpImprove* and legalConsent -> host values preserved
+        let mut legacy = store.web_config()["config"].take();
+        let settings_obj = legacy["settings"].as_object_mut().unwrap();
+        settings_obj.remove("helpImproveSoftware");
+        settings_obj.remove("helpImproveUsageTelemetry");
+        settings_obj.remove("helpImproveCoastalSamples");
+        settings_obj.remove("legalConsent");
+        store
+            .apply_web(ConfigChange {
+                _locks: None,
+                revision: 1,
+                config: legacy,
+                change: None,
+            })
+            .unwrap();
+        let saved = &store.snapshot().value["settings"];
+        assert_eq!(saved["helpImproveSoftware"], true);
+        assert_eq!(saved["helpImproveUsageTelemetry"], true);
+        assert_eq!(saved["helpImproveCoastalSamples"], false);
+        assert!(crate::has_accepted_required_legal(saved));
+
+        // Stale legalConsent downgrade must be rejected
+        let mut stale = store.web_config()["config"].take();
+        stale["settings"]["legalConsent"]["privacyPolicy"]["version"] = json!("0.9");
+        let err = store.apply_web(ConfigChange {
+            _locks: None,
+            revision: 2,
+            config: stale,
+            change: None,
+        });
+        assert!(matches!(err, Err(Invalid(_))));
 
         remove_dir_all(dir).unwrap();
     }
