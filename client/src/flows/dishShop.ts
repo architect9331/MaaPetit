@@ -35,11 +35,12 @@ export async function restoreDishPlan() {
   const food = await readConfigFile('glenn-food.json').then(raw => parseDishScan(raw)).catch(() => null);
   const current = useDishShop.getState();
   if (current.food || useCookingRun.getState().active || current.draft !== previous.draft) return;
-  useDishShop.setState({ food, ...restoreDraft(current.draft, food) });
+  const { draft, foodElapsedMs } = restoreDraft(current.draft, food);
+  useDishShop.setState({ food, draft, foodElapsedMs });
 }
 
 useDishShop.subscribe(({ draft, food, foodElapsedMs }, previous) => {
-  if (food && (previous.draft !== draft || previous.foodElapsedMs !== foodElapsedMs)) saveDraft(draft, food, foodElapsedMs);
+  if (food && (previous.draft !== draft || previous.foodElapsedMs !== foodElapsedMs)) saveDraft(draft, food, foodElapsedMs, previous.food === food ? previous : undefined);
 });
 
 // The serving picker uses the Win32 foreground wheel under the pointer.
