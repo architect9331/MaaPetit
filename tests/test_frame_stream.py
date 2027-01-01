@@ -138,3 +138,19 @@ def test_event_handoff_exclusive_reader_and_reconnect():
         assert [roi[0, 0, 0] for roi in retained] == list(range(0, 102, 17)) * 2
     finally:
         k.CloseHandle(request)
+
+
+def test_only_snapshots_without_pending_input_may_fall_back(monkeypatch):
+    monkeypatch.setattr("time.perf_counter_ns", lambda: 1500)
+    exchange = Mock(side_effect=[0, 0, 21, 0, -1])
+    pixels = np.zeros((1, 1, 3), dtype=np.uint8)
+    read = ReadFrame(exchange, lambda: pixels)
+    assert read.borrow() is None
+    read.after_input()
+    with pytest.raises(TimeoutError):
+        read.borrow()
+    assert read.borrow() is pixels
+    assert read.borrow() is None
+    read.after_input()
+    with pytest.raises(OSError, match="断开"):
+        read.borrow()

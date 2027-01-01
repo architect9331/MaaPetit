@@ -49,6 +49,7 @@ class ReadFrame:
         self._exchange: Callable[[int], int] | None = exchange
         self._take: Callable[[], Frame] | None = take
         self._after = 0
+        self._awaiting_input_frame = False
 
     def close(self) -> None:
         self._exchange = self._take = None
@@ -56,6 +57,7 @@ class ReadFrame:
     def after_input(self) -> None:
         # WGC SystemRelativeTime uses 100 ns QPC ticks.
         self._after = max(self._after, time.perf_counter_ns() // 100)
+        self._awaiting_input_frame = True
 
     def borrow_new(self) -> Frame | StreamStatus:
         if self._exchange is None or self._take is None:
@@ -71,13 +73,22 @@ class ReadFrame:
             _log.warning("WGC subscription ended, reverting to controller: %s", error)
             return StreamStatus.DISCONNECTED
         self._after = stamp
+        self._awaiting_input_frame = False
         return self._take()
 
     def borrow(self) -> Frame | None:
         # Runtime.capture requires a snapshot even for a static window.
         # A quiet stream remains subscribed for the next request.
         result = self.borrow_new()
-        return None if isinstance(result, StreamStatus) else result
+        if isinstance(result, StreamStatus):
+            # Controller snapshots have no capture stamp. Never pass one off
+            # as evidence of an input that this subscription has yet to see.
+            if self._awaiting_input_frame:
+                if result is StreamStatus.QUIET:
+                    raise TimeoutError("输入后未收到新画面")
+                raise OSError("输入后截图订阅已断开")
+            return None
+        return result
 
 
 def _subscribe(
