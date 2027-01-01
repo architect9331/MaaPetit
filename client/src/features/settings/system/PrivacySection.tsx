@@ -1,6 +1,5 @@
 import { useSettingMatch } from '@/features/settings/settingFilter';
 import { useTranslation } from 'react-i18next';
-import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
@@ -24,7 +23,7 @@ export function PrivacySection() {
     setHelpImproveSoftware,
     setHelpImproveUsageTelemetry,
     setHelpImproveCoastalSamples,
-    setAllHelpImprove,
+    disableAllHelpImprove,
     projectInterface,
   } = useAppStore(
     useShallow((state) => ({
@@ -39,7 +38,7 @@ export function PrivacySection() {
       setHelpImproveSoftware: state.setHelpImproveSoftware,
       setHelpImproveUsageTelemetry: state.setHelpImproveUsageTelemetry,
       setHelpImproveCoastalSamples: state.setHelpImproveCoastalSamples,
-      setAllHelpImprove: state.setAllHelpImprove,
+      disableAllHelpImprove: state.disableAllHelpImprove,
       projectInterface: state.projectInterface,
     })),
   );
@@ -147,20 +146,13 @@ export function PrivacySection() {
               }
             />
           </div>
-          {!telemetryBlocked && (
+          {!telemetryBlocked && anyTelemetryEnabled && (
             <button
               type="button"
-              onClick={() => setAllHelpImprove(!anyTelemetryEnabled)}
-              className={clsx(
-                'mp-btn mp-btn-sm shrink-0',
-                anyTelemetryEnabled
-                  ? 'mp-btn-ghost text-text-secondary hover:text-error'
-                  : 'mp-btn-ghost text-accent',
-              )}
+              onClick={disableAllHelpImprove}
+              className="mp-btn mp-btn-sm mp-btn-ghost shrink-0 text-text-secondary hover:text-error"
             >
-              {anyTelemetryEnabled
-                ? t('settings.helpImproveDisableAll')
-                : t('settings.helpImproveEnableAll')}
+              {t('settings.helpImproveDisableAll')}
             </button>
           )}
         </div>

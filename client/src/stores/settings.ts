@@ -23,6 +23,7 @@ import { normalizeExplorationSettings } from '@/types/exploration';
 import type { OptionValue, ProjectInterface } from '@/types/interface';
 import { DEFAULT_MINIMAP_SETTINGS } from '@/types/minimap';
 import type { LockedSecretEntry } from '@/utils/lockedSecrets';
+import { hasValidTelemetryConsent, normalizeTelemetryConsent } from './telemetrySwitch';
 import { loadExternalNotificationSettings, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
 import { DEFAULT_LOG_RETENTION_DAYS, resolveLogRetentionPolicy } from '@/utils/storagePolicy';
 import { clampBackgroundBlur } from '@/utils/wallpaper';
@@ -182,23 +183,37 @@ export const SAVED_OTHERWISE = {
     read: (reading) => retention(reading).logRetentionConfigured,
     write: (logRetentionConfigured) => ({ logRetentionConfigured }),
   }),
+  telemetryConsent: otherwise<AppSettings['telemetryConsent'], 'telemetryConsent'>({
+    keys: ['telemetryConsent'],
+    first: undefined,
+    read: ({ saved }) => normalizeTelemetryConsent(saved.telemetryConsent),
+    write: (telemetryConsent) => ({ telemetryConsent }),
+  }),
   helpImproveSoftware: otherwise({
     keys: ['helpImproveSoftware'],
-    first: true,
-    read: (reading) => mayReport(reading) && (reading.saved.helpImproveSoftware ?? true),
+    first: false,
+    read: (reading) =>
+      mayReport(reading) &&
+      hasValidTelemetryConsent(reading.saved.telemetryConsent) &&
+      reading.saved.helpImproveSoftware === true,
     write: (helpImproveSoftware) => ({ helpImproveSoftware }),
   }),
-  // It had no switch of its own at first, and whoever had turned the other one off meant both
   helpImproveUsageTelemetry: otherwise({
     keys: ['helpImproveUsageTelemetry'],
-    first: true,
-    read: (reading) => mayReport(reading) && (reading.saved.helpImproveUsageTelemetry ?? reading.saved.helpImproveCoastalSamples ?? true),
+    first: false,
+    read: (reading) =>
+      mayReport(reading) &&
+      hasValidTelemetryConsent(reading.saved.telemetryConsent) &&
+      reading.saved.helpImproveUsageTelemetry === true,
     write: (helpImproveUsageTelemetry) => ({ helpImproveUsageTelemetry }),
   }),
   helpImproveCoastalSamples: otherwise({
     keys: ['helpImproveCoastalSamples'],
-    first: true,
-    read: (reading) => mayReport(reading) && (reading.saved.helpImproveCoastalSamples ?? true),
+    first: false,
+    read: (reading) =>
+      mayReport(reading) &&
+      hasValidTelemetryConsent(reading.saved.telemetryConsent) &&
+      reading.saved.helpImproveCoastalSamples === true,
     write: (helpImproveCoastalSamples) => ({ helpImproveCoastalSamples }),
   }),
   explorationSettings: otherwise({

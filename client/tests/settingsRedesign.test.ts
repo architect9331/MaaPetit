@@ -58,7 +58,7 @@ vi.mock('@/stores/appStore', () => ({
     setHelpImproveSoftware: () => {},
     setHelpImproveUsageTelemetry: () => {},
     setHelpImproveCoastalSamples: () => {},
-    setAllHelpImprove: () => {},
+    disableAllHelpImprove: () => {},
   }),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en-US' } }) }));
@@ -271,4 +271,11 @@ it('anchors the support navigation group to the bottom outside active search', (
   );
   expect(source).toContain("const pinSupportBottom = !matches && index > 0 && item.group === 'support';");
   expect(source).toContain("pinSupportBottom ? 'mt-auto' : index > 0 && 'mt-1'");
+});
+
+it('does not offer a one-click enable-all button for telemetry in Privacy', () => {
+  Object.assign(platform, { desktop: true, backendOS: 'windows', controllerName: 'petit_windows' });
+  const html = renderToStaticMarkup(createElement(PrivacySection));
+  expect(html).not.toContain('settings.helpImproveEnableAll');
+  expect(html).not.toContain('settings.helpImproveDisableAll');
 });

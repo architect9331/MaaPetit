@@ -53,8 +53,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each([['without a flow', []], ['with one', [FLOW]]])('reports nothing for whoever has switched that off, with a file %s', async (_, instances) => {
+it.each([['without a flow', []], ['with one', [FLOW]]])('reports nothing without explicit consent, with a file %s', async (_, instances) => {
+  const consent = { policyVersion: '1.0', confirmedAt: 1766000000002 };
+  expect(await start({}, instances)).toEqual([false]);
   expect(await start({ helpImproveSoftware: false }, instances)).toEqual([false]);
-  expect(await start({ helpImproveSoftware: true }, instances)).toEqual([true]);
-  expect(await start({}, instances)).toEqual([true]);
+  expect(await start({ helpImproveSoftware: true }, instances)).toEqual([false]);
+  expect(await start({ helpImproveSoftware: true, telemetryConsent: { policyVersion: '0.9', confirmedAt: 1766000000002 } }, instances)).toEqual([false]);
+  expect(await start({ helpImproveSoftware: true, telemetryConsent: consent }, instances)).toEqual([true]);
+  expect(await start({ helpImproveSoftware: false, telemetryConsent: consent }, instances)).toEqual([false]);
 });

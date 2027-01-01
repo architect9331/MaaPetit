@@ -16,7 +16,11 @@ import {
 import { setAutoTaskLaunchPending, tryAutoInstallUpdate } from '@/services/silentUpdater';
 import { taskStartService, type DesktopStartupQueue } from '@/services/taskStartService';
 import { initTelemetry } from '@/services/telemetryService';
-import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
+import {
+  hasValidTelemetryConsent,
+  isTelemetryBlockedByBuild,
+  normalizeTelemetryConsent,
+} from '@/stores/telemetrySwitch';
 import { invoke } from '@tauri-apps/api/core';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
 import { isDebugVersion } from '@/utils/version';
@@ -48,7 +52,7 @@ import {
 } from '@/types/config';
 import { serverForSource } from '@/catalog/aggregatorSource';
 import type { AppBindings } from './useAppBindings';
-import { SETUP_VERSION } from './useAppBindings';
+import { SETUP_VERSION_NOTICE } from './useAppBindings';
 
 import type { useStartupNotices } from './useStartupNotices';
 
@@ -163,7 +167,18 @@ export function useAppStartup(
       // First-run profiles have a host-selected server but no workflows yet.
       if (!shouldImport) {
         const gameServer = parseGameServer(config.settings.gameServer) ?? serverForSource(config.settings.aggregatorSource);
-        useAppStore.setState({ gameServer });
+        const telemetryConsent = normalizeTelemetryConsent(config.settings.telemetryConsent);
+        const canReportTelemetry =
+          !isTelemetryBlockedByBuild(result.interface) && hasValidTelemetryConsent(telemetryConsent);
+        useAppStore.setState({
+          gameServer,
+          telemetryConsent,
+          helpImproveSoftware: canReportTelemetry && config.settings.helpImproveSoftware === true,
+          helpImproveUsageTelemetry:
+            canReportTelemetry && config.settings.helpImproveUsageTelemetry === true,
+          helpImproveCoastalSamples:
+            canReportTelemetry && config.settings.helpImproveCoastalSamples === true,
+        });
       }
 
       // 初始化匿名遥测（仅当 interface 声明了 telemetry.sentry.dsn 且非调试 / 开发版本）
@@ -176,8 +191,10 @@ export function useAppStartup(
         const channel = config.settings.mirrorChyan?.channel ?? 'production';
         void initTelemetry({
           dsn: sentryCfg.dsn,
-          // 问文件，不问 store：没有自动流的文件不读进 store，玩家关掉了的在那里还是一开始的开着
-          enabled: config.settings.helpImproveSoftware ?? true,
+          // 问文件，不问 store：严格 opt-in，必须同时存在当前隐私政策有效同意记录与显式 true
+          enabled:
+            hasValidTelemetryConsent(config.settings.telemetryConsent) &&
+            config.settings.helpImproveSoftware === true,
           routeTelemetryEnabled: false,
           release: `MXU@${mxuVersion}+${appName}@${appVersion}`,
           environment: sentryCfg.environment ?? channel,
@@ -477,7 +494,7 @@ export function useAppStartup(
         const pi = storeState.projectInterface;
         const presets = pi?.preset;
         const waitingForFirstRunWizard =
-          storeState.setupVersion < SETUP_VERSION &&
+          storeState.setupVersion < SETUP_VERSION_NOTICE &&
           !storeState.onboardingCompleted &&
           currentInstances.length === 0;
 
