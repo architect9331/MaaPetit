@@ -16,6 +16,7 @@ export function searchable(label: string) {
 }
 
 const groupRows: Record<string, string[]> = {
+  'legal.cardTitle': ['legal.docs.privacyPolicy', 'legal.docs.userAgreement', 'legal.docs.riskDisclaimer'],
   'settings.cards.screenPrivacy': ['TaskUidMask', 'settings.overlayAntiCapture', 'settings.debugOverlayAntiCapture'],
   'settings.cards.logsManagement': [
     'debug.storageLogs', 'debug.exportLogs', 'debug.clearLogFiles',

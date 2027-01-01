@@ -19,7 +19,10 @@ export type DocsPagePath =
   | 'manual/features/workbenches/'
   | 'manual/settings/'
   | 'manual/ai-assistant/'
-  | 'manual/faq/';
+  | 'manual/faq/'
+  | 'manual/user-agreement/'
+  | 'manual/risk-disclaimer/'
+  | 'manual/privacy-policy/';
 
 function isChineseLanguage(language?: string): boolean {
   if (!language) return true;

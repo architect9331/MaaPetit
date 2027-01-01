@@ -22,9 +22,18 @@ export function isTelemetryBlockedByBuild(pi?: ProjectInterface | null): boolean
  * 运行时切换遥测开关（用户在设置里打开 / 关闭时调用）。
  * 界面立即更新，短时间内的操作只将最后一组开关状态发给后端。
  */
-export function setTelemetryEnabled(enabled: boolean, routeTelemetryEnabled?: boolean): void {
+export function setTelemetryEnabled(
+  enabled: boolean,
+  routeTelemetryEnabled?: boolean,
+  options?: { immediate?: boolean },
+): void {
   if (!isTauri()) return;
   clearTimeout(toggleTimer);
+  toggleTimer = undefined;
+  if (options?.immediate) {
+    void invokeTelemetryToggle(enabled, routeTelemetryEnabled);
+    return;
+  }
   toggleTimer = setTimeout(() => {
     toggleTimer = undefined;
     void invokeTelemetryToggle(enabled, routeTelemetryEnabled);

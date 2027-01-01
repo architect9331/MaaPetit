@@ -3,8 +3,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
-/** Keep in step with SETUP_VERSION in FirstRunSetup, which stays lazily loaded. */
-export const SETUP_VERSION = 1;
+export { SETUP_VERSION } from '@/constants/legalProtocols';
 
 type LoadingState = 'loading' | 'success' | 'error';
 
@@ -49,6 +48,7 @@ export function useAppBindings() {
       setRightPanelCollapsed: state.setRightPanelCollapsed,
       onboardingCompleted: state.onboardingCompleted,
       setupVersion: state.setupVersion,
+      legalConsent: state.legalConsent,
       backgroundImage: state.backgroundImage,
     })),
   );
