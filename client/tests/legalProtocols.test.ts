@@ -130,32 +130,50 @@ describe('legalProtocols consent model', () => {
   });
 
   it('stays in exact lockstep with zh-cn and en-us legal docs headers and Rust config crate', () => {
-    const docs: Array<{ id: keyof typeof LEGAL_PROTOCOLS; file: string }> = [
-      { id: 'userAgreement', file: 'user-agreement.md' },
-      { id: 'riskDisclaimer', file: 'risk-disclaimer.md' },
-      { id: 'privacyPolicy', file: 'privacy-policy.md' },
+    const docs: Array<{ id: keyof typeof LEGAL_PROTOCOLS; zhUrl: URL; enUrl: URL }> = [
+      {
+        id: 'userAgreement',
+        zhUrl: new URL('../../docs/zh-cn/manual/user-agreement.md', import.meta.url),
+        enUrl: new URL('../../docs/en-us/manual/user-agreement.md', import.meta.url),
+      },
+      {
+        id: 'riskDisclaimer',
+        zhUrl: new URL('../../docs/zh-cn/manual/risk-disclaimer.md', import.meta.url),
+        enUrl: new URL('../../docs/en-us/manual/risk-disclaimer.md', import.meta.url),
+      },
+      {
+        id: 'privacyPolicy',
+        zhUrl: new URL('../../docs/zh-cn/manual/privacy-policy.md', import.meta.url),
+        enUrl: new URL('../../docs/en-us/manual/privacy-policy.md', import.meta.url),
+      },
     ];
 
-    for (const { id, file } of docs) {
+    for (const { id, zhUrl, enUrl } of docs) {
       const spec = LEGAL_PROTOCOLS[id];
       expect(spec.version).toBe(legalProtocolsJson.documents[id].version);
       expect(spec.revisedAt).toBe(legalProtocolsJson.documents[id].revisedAt);
+      expect(
+        LEGAL_CHANGE_RELEASES.some(
+          (rel) => rel.docId === id && rel.version === spec.version && rel.revisedAt === spec.revisedAt,
+        ),
+        `LEGAL_CHANGE_RELEASES entry for ${id} ${spec.version}`,
+      ).toBe(true);
 
-      const zhContent = readFileSync(new URL(`../../docs/zh-cn/manual/${file}`, import.meta.url), 'utf8');
+      const zhContent = readFileSync(zhUrl, 'utf8');
       const zhMatch = zhContent.match(/文本版本\s+([0-9.]+)\s*｜\s*修订日期\s+(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
-      expect(zhMatch, `zh-cn/${file} header`).not.toBeNull();
+      expect(zhMatch, `zh-cn/${id} header`).not.toBeNull();
       const zhDate = `${zhMatch![2]}-${zhMatch![3].padStart(2, '0')}-${zhMatch![4].padStart(2, '0')}`;
-      expect(zhMatch![1], `zh-cn/${file} version`).toBe(spec.version);
-      expect(zhDate, `zh-cn/${file} revisedAt`).toBe(spec.revisedAt);
+      expect(zhMatch![1], `zh-cn/${id} version`).toBe(spec.version);
+      expect(zhDate, `zh-cn/${id} revisedAt`).toBe(spec.revisedAt);
 
-      const enContent = readFileSync(new URL(`../../docs/en-us/manual/${file}`, import.meta.url), 'utf8');
+      const enContent = readFileSync(enUrl, 'utf8');
       const enMatch = enContent.match(/Version\s+([0-9.]+)\s*\|\s*Revised\s+([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/);
-      expect(enMatch, `en-us/${file} header`).not.toBeNull();
+      expect(enMatch, `en-us/${id} header`).not.toBeNull();
       const enMonth = MONTH_MAP[enMatch![2]];
-      expect(enMonth, `en-us/${file} month`).toBeDefined();
+      expect(enMonth, `en-us/${id} month`).toBeDefined();
       const enDate = `${enMatch![4]}-${enMonth}-${enMatch![3].padStart(2, '0')}`;
-      expect(enMatch![1], `en-us/${file} version`).toBe(spec.version);
-      expect(enDate, `en-us/${file} revisedAt`).toBe(spec.revisedAt);
+      expect(enMatch![1], `en-us/${id} version`).toBe(spec.version);
+      expect(enDate, `en-us/${id} revisedAt`).toBe(spec.revisedAt);
     }
 
     const rustLib = readFileSync(

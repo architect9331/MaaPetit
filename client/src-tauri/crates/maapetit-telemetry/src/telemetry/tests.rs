@@ -52,6 +52,19 @@ fn startup_survives_missing_ca_certificates() {
 
     let root = std::env::current_dir().unwrap();
     let state = AppConfigState::open(&root, &root);
+    state
+        .commit(
+            0,
+            serde_json::json!({
+                "version": "1.0",
+                "settings": {
+                    "helpImproveSoftware": true,
+                    "legalConsent": maapetit_config::current_legal_consent_value(1766900000000)
+                },
+                "instances": []
+            }),
+        )
+        .unwrap();
     init_at_startup(&state);
     assert!(desired_telemetry_config().is_some());
     assert!(!is_active());

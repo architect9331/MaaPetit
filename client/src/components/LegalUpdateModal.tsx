@@ -23,17 +23,9 @@ export function LegalUpdateModal() {
 
   const [acceptedAgreements, setAcceptedAgreements] = useState(false);
   const [readPrivacyPolicy, setReadPrivacyPolicy] = useState(false);
-  const [telemetryChoices, setTelemetryChoices] = useState<TelemetryChoices>(() => {
-    if (pending.needsTelemetryReconfirm) {
-      return DEFAULT_TELEMETRY_CHOICES;
-    }
-    const state = useAppStore.getState();
-    return {
-      diagnostics: state.helpImproveSoftware,
-      usageTelemetry: state.helpImproveUsageTelemetry,
-      coastalSamples: state.helpImproveCoastalSamples,
-    };
-  });
+  const [telemetryChoices, setTelemetryChoices] = useState<TelemetryChoices>(
+    () => ({ ...DEFAULT_TELEMETRY_CHOICES }),
+  );
   const [submitting, setSubmitting] = useState(false);
 
   const canConfirm =
