@@ -10,6 +10,7 @@ import {
   DEFAULT_TELEMETRY_CHOICES,
   commitLegalConsentAndSync,
   exitApplicationOnLegalReject,
+  resolveCurrentWelcomeHash,
   type TelemetryChoices,
 } from '@/flows/legalConsentFlow';
 import { LegalConsentPanel } from './LegalConsentPanel';
@@ -52,7 +53,11 @@ export function LegalUpdateModal({ dismissible = false, onClose }: LegalUpdateMo
     if (!canConfirm) return;
     setSubmitting(true);
     try {
-      const saved = await commitLegalConsentAndSync(telemetryChoices);
+      const welcomeShownHash = dismissible ? undefined : await resolveCurrentWelcomeHash();
+      const saved = await commitLegalConsentAndSync(telemetryChoices, {
+        keepGlobalModal: !dismissible,
+        welcomeShownHash,
+      });
       if (!saved) {
         toast.error(t('common.deviceSaveFailed'));
       } else {
@@ -61,7 +66,7 @@ export function LegalUpdateModal({ dismissible = false, onClose }: LegalUpdateMo
     } finally {
       setSubmitting(false);
     }
-  }, [canConfirm, onClose, t, telemetryChoices]);
+  }, [canConfirm, dismissible, onClose, t, telemetryChoices]);
 
   const handleReject = useCallback(async () => {
     if (dismissible && onClose) {

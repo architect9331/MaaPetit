@@ -18,7 +18,7 @@ export default {
   acceptAgreementsLabel: '我已閱讀並同意《用戶協議》與《風險聲明與免責協議》，理解並自願承擔使用第三方自動化工具的相關風險。',
   readPrivacyPolicyLabel: '我已閱讀《隱私政策》，了解本機資料儲存及以下可選匿名資料收集說明。',
   optionalTelemetryTitle: '可選資料收集與改進計畫（預設全部關閉）',
-  optionalTelemetryDefaultOffHint: '可不勾選，隨時可在「設定 › 隱私」修改',
+  optionalTelemetryDefaultOffHint: '可不勾選，隨時可在「設定 › 隱私與保護」修改',
   telemetryDiagnosticsDetail: '自動回報當機與異常診斷資訊；任務執行失敗時可能附帶遊戲視窗截圖（自動遮擋常見 UID 區域，詳見隱私政策）。',
   telemetryUsageDetail: '匿名統計任務執行耗時、步驟成功率與功能使用情況，不包含帳號或個人身分資訊。',
   telemetryCoastalDetail: '任務觸發視覺取樣條件時，可能上傳經處理的局部遊戲場景截圖用於最佳化辨識模型。',

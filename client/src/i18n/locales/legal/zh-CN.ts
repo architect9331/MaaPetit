@@ -18,7 +18,7 @@ export default {
   acceptAgreementsLabel: '我已阅读并同意《用户协议》和《风险声明与免责协议》，理解并自愿承担使用第三方自动化工具的相关风险。',
   readPrivacyPolicyLabel: '我已阅读《隐私政策》，了解本地数据存储及以下可选匿名数据收集说明。',
   optionalTelemetryTitle: '可选数据收集与改进计划（默认全部关闭）',
-  optionalTelemetryDefaultOffHint: '可不勾选，随时可在「设置 › 隐私」修改',
+  optionalTelemetryDefaultOffHint: '可不勾选，随时可在「设置 › 隐私与保护」修改',
   telemetryDiagnosticsDetail: '自动上报崩溃与异常诊断信息；任务执行失败时可能附带游戏窗口截图（自动遮挡常见 UID 区域，详见隐私政策）。',
   telemetryUsageDetail: '匿名统计任务运行耗时、步骤成功率与功能使用情况，不包含账号或个人身份信息。',
   telemetryCoastalDetail: '任务触发视觉采样条件时，可能上传经过处理的局部游戏场景截图用于优化识别模型。',

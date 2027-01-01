@@ -18,7 +18,7 @@ export default {
   acceptAgreementsLabel: 'I have read and agree to the User Agreement and Risk Disclaimer, and I voluntarily assume all risks of using a third-party automation tool.',
   readPrivacyPolicyLabel: 'I have read the Privacy Policy and understand local data storage as well as the optional telemetry choices below.',
   optionalTelemetryTitle: 'Optional Data Collection (all off by default)',
-  optionalTelemetryDefaultOffHint: 'Optional — you can change these anytime in Settings › Privacy',
+  optionalTelemetryDefaultOffHint: 'Optional — you can change these anytime in Settings › Privacy & Protection',
   telemetryDiagnosticsDetail: 'Automatically reports crash and error diagnostics; failed tasks may attach a game-window screenshot (common UID areas are auto-masked; see the Privacy Policy for details).',
   telemetryUsageDetail: 'Collects anonymous task duration, step success rate, and feature usage statistics without account or personal identifiers.',
   telemetryCoastalDetail: 'When visual sampling conditions trigger, may upload cropped game-scene screenshots to improve recognition models.',

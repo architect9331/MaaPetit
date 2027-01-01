@@ -18,7 +18,7 @@ export default {
   acceptAgreementsLabel: '이용약관 및 위험 고지·면책 약관을 읽고 동의하며, 제3자 자동화 도구 사용에 따른 모든 위험을 스스로 부담합니다.',
   readPrivacyPolicyLabel: '개인정보처리방침을 읽었으며 로컬 저장 데이터 및 아래 선택적 데이터 수집 안내를 이해했습니다.',
   optionalTelemetryTitle: '선택적 데이터 수집 (기본값 모두 꺼짐)',
-  optionalTelemetryDefaultOffHint: '선택 사항이며, 설정 › 개인정보에서 언제든 변경할 수 있습니다',
+  optionalTelemetryDefaultOffHint: '선택 사항이며, 설정 › 개인정보 및 보호에서 언제든 변경할 수 있습니다',
   telemetryDiagnosticsDetail: '충돌 및 오류 진단 정보를 자동 보고합니다. 작업 실패 시 게임 창 스크린샷이 첨부될 수 있습니다(일반 UID 영역은 자동 가림 처리되며, 자세한 내용은 개인정보처리방침을 참고하세요).',
   telemetryUsageDetail: '계정이나 개인 식별 정보 없이 작업 소요 시간, 단계 성공률 및 기능 사용 통계를 익명으로 수집합니다.',
   telemetryCoastalDetail: '시각 샘플링 조건이 충족되면 인식 모델 개선을 위해 일부 게임 장면 스크린샷을 업로드할 수 있습니다.',

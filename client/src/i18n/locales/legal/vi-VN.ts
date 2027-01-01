@@ -18,7 +18,7 @@ export default {
   acceptAgreementsLabel: 'Tôi đã đọc và đồng ý với Thỏa thuận người dùng cùng Tuyên bố rủi ro & Miễn trừ, đồng thời tự nguyện chịu mọi rủi ro khi sử dụng công cụ tự động hóa bên thứ ba.',
   readPrivacyPolicyLabel: 'Tôi đã đọc Chính sách quyền riêng tư và hiểu rõ việc lưu trữ dữ liệu cục bộ cũng như các tùy chọn thu thập dữ liệu ẩn danh bên dưới.',
   optionalTelemetryTitle: 'Thu thập dữ liệu tùy chọn (mặc định tắt tất cả)',
-  optionalTelemetryDefaultOffHint: 'Không bắt buộc — có thể thay đổi bất cứ lúc nào tại Cài đặt › Quyền riêng tư',
+  optionalTelemetryDefaultOffHint: 'Không bắt buộc — có thể thay đổi bất cứ lúc nào tại Cài đặt › Quyền riêng tư & Bảo vệ',
   telemetryDiagnosticsDetail: 'Tự động gửi báo cáo sự cố và lỗi; khi tác vụ thất bại có thể đính kèm ảnh chụp cửa sổ game (tự động che các vùng UID phổ biến; xem chi tiết trong Chính sách quyền riêng tư).',
   telemetryUsageDetail: 'Thống kê ẩn danh thời lượng tác vụ, tỷ lệ thành công và mức độ sử dụng tính năng, không chứa thông tin tài khoản hay cá nhân.',
   telemetryCoastalDetail: 'Khi kích hoạt điều kiện lấy mẫu thị giác, có thể tải lên ảnh chụp một phần cảnh game đã xử lý để cải thiện mô hình nhận diện.',

@@ -18,7 +18,7 @@ export default {
   acceptAgreementsLabel: '利用規約およびリスク声明・免責規約を読み、同意したうえで、サードパーティ製自動化ツールの利用に伴うリスクを自己責任で負うことを承諾します。',
   readPrivacyPolicyLabel: 'プライバシーポリシーを読み、ローカル保存データおよび以下の任意データ収集の内容を理解しました。',
   optionalTelemetryTitle: '任意のデータ収集（すべて初期設定オフ）',
-  optionalTelemetryDefaultOffHint: '任意項目です。「設定 › プライバシー」からいつでも変更できます',
+  optionalTelemetryDefaultOffHint: '任意項目です。「設定 › プライバシーと保護」からいつでも変更できます',
   telemetryDiagnosticsDetail: 'クラッシュやエラーの診断情報を自動送信します。タスク失敗時にはゲームウィンドウのスクリーンショットが添付される場合があります（主な UID 領域は自動マスクされます。詳細はプライバシーポリシーをご確認ください）。',
   telemetryUsageDetail: 'アカウントや個人を特定しない形で、タスク所要時間・成功率・機能利用状況を匿名集計します。',
   telemetryCoastalDetail: '視覚サンプリング条件を満たした場合、認識精度向上のため加工済みのゲーム内シーン画像を送信する場合があります。',

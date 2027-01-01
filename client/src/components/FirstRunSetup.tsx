@@ -17,15 +17,15 @@ import { useAppStore } from '@/stores/appStore';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
 import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
-import { markdownToHtml, resolveContent } from '@/services/contentResolver';
+import { markdownToHtml } from '@/services/contentResolver';
 import { toast } from 'sonner';
 import { isTelemetryBlockedByBuild } from '@/stores/telemetrySwitch';
 import { SETUP_VERSION } from '@/utils/legalProtocols';
-import { computeWelcomeHash } from '@/utils/welcomeHash';
 import {
   DEFAULT_TELEMETRY_CHOICES,
   commitLegalConsentAndSync,
   exitApplicationOnLegalReject,
+  resolveCurrentWelcomeHash,
   type TelemetryChoices,
 } from '@/flows/legalConsentFlow';
 import { LegalConsentPanel } from './LegalConsentPanel';
@@ -93,9 +93,6 @@ function resolvePresetBundledIcon(preset: PresetItem): string {
 export function FirstRunSetup() {
   const { t } = useTranslation();
   const newUser = useAppStore((state) => !state.onboardingCompleted);
-  const setSetupVersion = useAppStore((state) => state.setSetupVersion);
-  const setWelcomeShownHash = useAppStore((state) => state.setWelcomeShownHash);
-  const basePath = useAppStore((state) => state.basePath);
   const projectInterface = useAppStore((state) => state.projectInterface);
   const interfaceTranslations = useAppStore((state) => state.interfaceTranslations);
   const language = useAppStore((state) => state.language);
@@ -296,41 +293,21 @@ export function FirstRunSetup() {
           ensureStarterInstances();
         }
         writePersistedWizardIds([]);
-        if (welcome) {
-          try {
-            const resolved = await resolveContent(welcome, {
-              translations: interfaceTranslations[langKey],
-              basePath,
-            });
-            if (resolved) {
-              setWelcomeShownHash(computeWelcomeHash(resolved));
-            }
-          } catch {
-            // 忽略欢迎说明加载失败，不阻断协议确认与初始化流程
-          }
-        }
-        const saved = await commitLegalConsentAndSync(telemetryChoices);
+        const welcomeShownHash = await resolveCurrentWelcomeHash();
+        const saved = await commitLegalConsentAndSync(telemetryChoices, {
+          keepGlobalModal: false,
+          welcomeShownHash,
+          setupVersion: SETUP_VERSION,
+        });
         if (!saved) {
           toast.error(t('common.deviceSaveFailed'));
           return;
         }
-        setSetupVersion(SETUP_VERSION);
       } finally {
         setFinishing(false);
       }
     },
-    [
-      basePath,
-      setWelcomeShownHash,
-      ensureStarterInstances,
-      finishing,
-      interfaceTranslations,
-      langKey,
-      setSetupVersion,
-      t,
-      telemetryChoices,
-      welcome,
-    ],
+    [ensureStarterInstances, finishing, t, telemetryChoices],
   );
 
   const handleRejectLegal = useCallback(async () => {

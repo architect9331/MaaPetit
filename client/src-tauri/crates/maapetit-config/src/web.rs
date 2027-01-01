@@ -559,19 +559,26 @@ impl ConfigChange {
         let mut config = previous_config.clone();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
-        // Older clients and exported configs may omit telemetry opt-in keys. Preserve host values when omitted.
-        for key in [
-            "helpImproveSoftware",
-            "helpImproveUsageTelemetry",
-            "helpImproveCoastalSamples",
-        ] {
-            if let Some(val) = incoming["settings"].get(key) {
-                if val.is_null() {
-                    if let Some(settings) = config["settings"].as_object_mut() {
-                        settings.remove(key);
+        // Older clients and exported configs may omit telemetry opt-in keys, while older cached
+        // WebUIs may still send legacy default `helpImprove* = true` without `legalConsent`.
+        // Only apply incoming telemetry switches when the payload carries a valid current `legalConsent`.
+        let incoming_has_current_consent = incoming["settings"]
+            .get("legalConsent")
+            .is_some_and(crate::legal_consent_is_current);
+        if incoming_has_current_consent {
+            for key in [
+                "helpImproveSoftware",
+                "helpImproveUsageTelemetry",
+                "helpImproveCoastalSamples",
+            ] {
+                if let Some(val) = incoming["settings"].get(key) {
+                    if val.is_null() {
+                        if let Some(settings) = config["settings"].as_object_mut() {
+                            settings.remove(key);
+                        }
+                    } else {
+                        config["settings"][key] = val.clone();
                     }
-                } else {
-                    config["settings"][key] = val.clone();
                 }
             }
         }
@@ -1706,6 +1713,71 @@ mod tests {
             change: None,
         });
         assert!(matches!(err, Err(Invalid(_))));
+
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_web_default_telemetry_true_without_legal_consent_preserves_host_opt_out() {
+        let dir = temp_dir().join(format!(
+            "maapetit-legacy-web-optout-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        let current = crate::current_legal_consent_value(1_767_000_000_000);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "instances": [],
+                    "settings": {
+                        "helpImproveSoftware": false,
+                        "helpImproveUsageTelemetry": false,
+                        "helpImproveCoastalSamples": false,
+                        "legalConsent": current.clone()
+                    }
+                }),
+            )
+            .unwrap();
+
+        // Older cached WebUI sends default helpImprove*=true without legalConsent -> must not flip host opt-out
+        let mut legacy = store.web_config()["config"].take();
+        let settings_obj = legacy["settings"].as_object_mut().unwrap();
+        settings_obj.remove("legalConsent");
+        settings_obj.insert("helpImproveSoftware".to_string(), json!(true));
+        settings_obj.insert("helpImproveUsageTelemetry".to_string(), json!(true));
+        settings_obj.insert("helpImproveCoastalSamples".to_string(), json!(true));
+        store
+            .apply_web(ConfigChange {
+                _locks: None,
+                revision: 1,
+                config: legacy,
+                change: None,
+            })
+            .unwrap();
+        let after_legacy = &store.snapshot().value["settings"];
+        assert_eq!(after_legacy["helpImproveSoftware"], false);
+        assert_eq!(after_legacy["helpImproveUsageTelemetry"], false);
+        assert_eq!(after_legacy["helpImproveCoastalSamples"], false);
+
+        // Modern WebUI with current legalConsent can explicitly opt in
+        let mut modern = store.web_config()["config"].take();
+        modern["settings"]["legalConsent"] = current;
+        modern["settings"]["helpImproveSoftware"] = json!(true);
+        store
+            .apply_web(ConfigChange {
+                _locks: None,
+                revision: 2,
+                config: modern,
+                change: None,
+            })
+            .unwrap();
+        let after_modern = &store.snapshot().value["settings"];
+        assert_eq!(after_modern["helpImproveSoftware"], true);
+        assert_eq!(after_modern["helpImproveUsageTelemetry"], false);
+        assert_eq!(after_modern["helpImproveCoastalSamples"], false);
 
         remove_dir_all(dir).unwrap();
     }
