@@ -17,7 +17,7 @@ def run_plan() -> dict[str, Any] | None:
 
 def standalone_entry() -> str | None:
     plan = run_plan()
-    entries = plan.get("entries") if plan else None
+    entries = plan.get("entries") if plan is not None else None
     if isinstance(entries, list) and len(entries) == 1 and isinstance(entries[0], str):
         return entries[0]
     return None
