@@ -23,7 +23,9 @@ from tests.test_layers_wiring import OnlyLogs
 ROOT = Path(__file__).resolve().parents[1]
 CASES = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "tests/fixtures/tasks").glob("*.json")}
 REPORTING = [name for name, case in CASES.items() if "runs" in case]
-WRITES_AS_IT_GOES = {"auto_cook", "value_cook"}  # what it made and used up is true after a stop as well, and the next round goes by it
+# Tasks that keep nothing for the host to store: the cooking ones write what they made and used up as they go (true after a stop as well,
+# and the next round goes by it); dye_furniture writes nothing at all, it only counts the rounds in its log.
+WITHOUT_REPORT = {"auto_cook", "value_cook", "dye_furniture"}
 # What the agent does in them
 PARTS = {path.stem: import_module(f"tests.task_cases.{path.stem}")
          for path in (ROOT / "tests/task_cases").glob("*.py") if path.stem != "__init__"}
@@ -49,7 +51,7 @@ def test_every_task_has_a_case_and_the_node_the_page_starts_runs_it():
 def test_every_task_reports_what_it_read_and_its_node_says_that_it_takes_a_session():
     """The host puts it into the record, for the next task of the queue as well as for a page. To a task that comes without a session, as
     out of the queue, it gives one when the node says so (``maapetit-maa/src/session.rs``), and else the task does not start."""
-    assert set(CASES) - set(REPORTING) == WRITES_AS_IT_GOES, (
+    assert set(CASES) - set(REPORTING) == WITHOUT_REPORT, (
         "what a task read goes into its report (AccountReport, KeptReport), and its case says so in runs")
     without = {CASES[name]["entry"] for name in REPORTING if "session" not in NODES[CASES[name]["entry"]].get("custom_action_param", {})}
     assert without == set(), 'in resource/pipeline: "custom_action_param": { "session": "" }'
