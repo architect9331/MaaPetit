@@ -56,9 +56,19 @@ async function dishNames() {
   const { RECIPES, getRecipeName } = await import('@/catalog/recipes');
   const { EN_RECIPE_NAMES } = await import('@/catalog/recipesEn');
   const { localizedPackName } = await import('@/catalog/gameNames');
-  return Object.fromEntries(RECIPES.map(recipe => [
+  const { MATERIAL_PRICES } = await import('@/catalog/materialPrices');
+  const materials = new Set<string>();
+  for (const { name } of MATERIAL_PRICES) {
+    materials.add(name);
+    for (const locale of ['en', 'zh-TW', i18n.language]) {
+      const translated = localizedPackName(name, locale);
+      if (translated) materials.add(translated);
+    }
+  }
+  const names = Object.fromEntries(RECIPES.map(recipe => [
     recipe.id, [EN_RECIPE_NAMES[recipe.name], localizedPackName(recipe.name, 'zh-TW'), getRecipeName(recipe)],
   ]));
+  return { names, materials: [...materials] };
 }
 
 async function readConfigFile(name: string): Promise<string> {
@@ -70,7 +80,7 @@ async function readConfigFile(name: string): Promise<string> {
 async function startShopRun(task: CookingTask, params: Record<string, unknown>, succeeded?: () => Promise<void>): Promise<void> {
   if (!dishScanAvailable()) return;
   await startCookingRun(task, async (perform) => {
-    const names = await dishNames();
+    const catalog = await dishNames();
     const request = crypto.randomUUID();
     let completed = false;
     const { maaService } = await import('@/services/maaService');
@@ -83,7 +93,7 @@ async function startShopRun(task: CookingTask, params: Record<string, unknown>, 
     }).catch(() => undefined);
     try {
       await perform({
-        params: { ...params, request, names },
+        params: { ...params, request, ...catalog },
         inference: 'cpu',
         failureDetail: async () => {
           try {

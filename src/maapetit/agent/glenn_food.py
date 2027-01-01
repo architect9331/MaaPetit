@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Container, Generator, Iterator
+from collections.abc import Callable, Container, Generator, Iterator, Mapping
 from concurrent.futures import Executor, Future, wait
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
+from enum import Enum, auto
 from functools import partial
 from math import sqrt
 from statistics import median
@@ -34,6 +35,13 @@ from maapetit.agent.glenn_sell_vision import (
 from maapetit.agent.image_ocr import ImageOCR, worker_ocr
 from maapetit.agent.img_types import F32Array, Frame, MaskBool
 from maapetit.agent.task_control import task_time
+
+
+class NonDish(Enum):
+    MATERIAL = auto()
+
+
+type ShopNames = Mapping[str, str | NonDish]
 
 
 class Unreadable(ValueError):
@@ -891,8 +899,8 @@ def confident_line(rt: ImageOCR, crop: Frame) -> str:
 
 
 def read_label(
-    rt: ImageOCR, frame: Frame, names: dict[str, str]
-) -> tuple[str, int] | None:
+    rt: ImageOCR, frame: Frame, names: ShopNames
+) -> tuple[str, int] | NonDish:
     def detect_title(source: Frame) -> str:
         hits = rt.ocr(frame=source[:60, 20:330].copy(), roi=(0, 0, 310, 60))
         return normalize("".join(hit.text for hit in hits))
@@ -900,7 +908,8 @@ def read_label(
     detected = None
     if (title := title_line(frame)) is not None:
         key = normalize(confident_line(rt, title))
-        if name := names.get(key):
+        name = names.get(key)
+        if isinstance(name, str):
             try:
                 # The shorter Chinese “增加 … 力气” line needs less padding.
                 # Use the displayed title, since the client and game locales can differ.
@@ -908,38 +917,40 @@ def read_label(
                 return name, read_stamina(confident_line(rt, strength.copy()))
             except Unreadable:
                 pass
-        elif key:
+        elif key and name is NonDish.MATERIAL:
             # Ingredients share the Food filter. Skip strength detection only
             # when a separate pass over the entire title agrees on the name.
             detected = detect_title(frame)
             if detected == key:
-                return None
+                return NonDish.MATERIAL
 
     hits = sorted(
         rt.ocr(frame=frame[:140, :322].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
     )
     label = "".join(h.text for h in hits if h.box[1] < 57)
     name = names.get(normalize(label))
-    if not name:
+    if not isinstance(name, str):
         # Short Chinese titles can merge with the divider in the larger crop.
         if detected is None:
             detected = detect_title(frame)
         name = names.get(detected)
-        if not name:
-            return None
+        if name is NonDish.MATERIAL and detected and detected == normalize(label):
+            return NonDish.MATERIAL
+        if not isinstance(name, str):
+            raise Unreadable("无法确认料理名称")
     stamina = read_stamina(" ".join(h.text for h in hits))
     return name, stamina
 
 
-def read_dish(frame: Frame, slot: GridSlot, names: dict[str, str]) -> Callable[[], tuple[str, int, int, int] | None]:
+def read_dish(frame: Frame, slot: GridSlot, names: ShopNames) -> Callable[[], tuple[str, int, int, int] | None]:
     """Freeze only the pixels the OCR worker needs before the next capture."""
     return partial(_read_details, label_crop(frame), Stack.capture(frame, slot), names)
 
 
-def _read_details(frame: Frame, stack: Stack, names: dict[str, str]) -> tuple[str, int, int, int] | None:
+def _read_details(frame: Frame, stack: Stack, names: ShopNames) -> tuple[str, int, int, int] | None:
     rt = worker_ocr()
     label = read_label(rt, frame, names)
-    if label is None:
+    if label is NonDish.MATERIAL:
         return None
     name, stamina = label
     count, total = stack_numbers(rt, stack)
@@ -1000,7 +1011,7 @@ def details_visible(frame: Frame) -> bool:
 
 
 def opening_details(
-    rt: ShopView, worker: Executor, frame: Frame, slot: GridSlot, names: dict[str, str]
+    rt: ShopView, worker: Executor, frame: Frame, slot: GridSlot, names: ShopNames
 ) -> tuple[str, int, int, int] | None:
     # The selected badge may arrive before the detail panel finishes sliding.
     # Retry recognition on a fresh frame without repeating the click.
@@ -1027,7 +1038,7 @@ def open_slot(rt: ShopView, slot: GridSlot, cursor: ScanCursor | None) -> tuple[
     return frame, buff, perfect
 
 
-def preselect(rt: ShopView, slot: GridSlot, names: dict[str, str], target: Selection) -> Dish | None:
+def preselect(rt: ShopView, slot: GridSlot, names: ShopNames, target: Selection) -> Dish | None:
     frame, buff, perfect = open_slot(rt, slot, None)
     if frame is None:
         return None
@@ -1146,7 +1157,7 @@ def inspect(
     rt: ShopView,
     index: int,
     slot: GridSlot,
-    names: dict[str, str],
+    names: ShopNames,
     operation: ScanCursor | Selection,
 ) -> Dish | None:
     if isinstance(operation, Selection):

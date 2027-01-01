@@ -17,6 +17,8 @@ from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.frame_stream import frame_stream
 from maapetit.agent.glenn_food import (
     Dish,
+    NonDish,
+    ShopNames,
     ScanCursor,
     Selection,
     Unreadable,
@@ -116,13 +118,16 @@ def run_shop(runtime: Runtime, params: dict[str, Any], prepared: OCRWorker | Non
     require(isinstance(token, str) and token, "缺少扫描编号")
     aliases = params.get("names", {})
     recipes = read_json(root / "resource/data/cuisine_recipes.json", [])
-    names = {
+    names: dict[str, str | NonDish] = {
         normalize(label): item["id"]
         for item in recipes
         for label in [item["name"], *aliases.get(item["id"], [])]
         if isinstance(label, str) and label
     }
     require(names, "未加载菜谱")
+    for material in params.get("materials", []):
+        if isinstance(material, str) and (key := normalize(material)):
+            names.setdefault(key, NonDish.MATERIAL)
     selecting = "sell" in params
     pool = ocr_worker(root / "resource") if prepared is None else nullcontext(prepared)
     with pool as (worker, ready), ExitStack() as stack:
@@ -169,7 +174,7 @@ def _scan(
     rt: ShopView,
     params: dict[str, Any],
     targets: dict[int, tuple[Dish, set[int]]],
-    names: dict[str, str],
+    names: ShopNames,
 ) -> tuple[list[dict[str, Any]], int]:
     runtime = rt.runtime
     selecting = "sell" in params

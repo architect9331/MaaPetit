@@ -639,7 +639,7 @@ def test_split_or_uncertain_label_falls_back_to_full_detail(wrapped):
 
 
 @pytest.mark.parametrize("detected", ["Apple", "Apple Pie"])
-def test_an_unlisted_name_only_skips_the_detail_when_both_title_reads_agree(detected):
+def test_a_known_material_only_skips_the_detail_when_both_title_reads_agree(detected):
     from maapetit.agent import glenn_food as food
 
     view = Mock()
@@ -648,9 +648,9 @@ def test_an_unlisted_name_only_skips_the_detail_when_both_title_reads_agree(dete
         [Mock(text="Apple Pie", box=(0, 21)), Mock(text="Strength +60", box=(0, 90))],
     ]
     with patch.object(food, "recognize_line", return_value=[("Apple", 0.99)]):
-        result = food.read_label(view, np.full((720, 1280, 3), 220, np.uint8), {"applepie": "pie"})
+        result = food.read_label(view, np.full((720, 1280, 3), 220, np.uint8), {"applepie": "pie", "apple": food.NonDish.MATERIAL})
     if detected == "Apple":
-        assert result is None
+        assert result is food.NonDish.MATERIAL
         assert view.ocr.call_count == 1
     else:
         assert result == ("pie", 60)
@@ -1255,3 +1255,29 @@ def test_input_watermark_excludes_frames_during_submission(action, monkeypatch):
         assert view.click(10, 20, post_delay=0 if action == "foreground" else 0.1)
     assert reader.borrow() is pixels
     exchange.assert_called_once_with(120)
+
+@pytest.mark.parametrize("titles", [("", ""), ("Unknown", "Unknown"), ("Apple", "Pear")])
+def test_inconclusive_titles_retry_and_abort_instead_of_skipping(titles):
+    from maapetit.agent import glenn_food as food
+    from maapetit.agent.action import glenn_food as action
+
+    view = ShopView(Mock(), Mock())
+    def inspect(*args):
+        reader = Mock()
+        reader.ocr.side_effect = [[Mock(text=text, box=(0, 21))] if text else [] for text in titles]
+        return food.read_label(reader, np.full((140, 330, 3), 220, np.uint8),
+                               {"apple": food.NonDish.MATERIAL, "pear": food.NonDish.MATERIAL})
+
+    with (
+        patch.object(food, "recognize_line", return_value=[]),
+        patch.object(action, "filter_food"),
+        patch.object(action, "grid", return_value=[(0, Mock(), None)]),
+        patch.object(action, "inspect", side_effect=inspect) as attempt,
+        patch.object(action, "picker_open", return_value=False),
+        patch.object(action, "is_glenn_sell_screen", return_value=True),
+        patch.object(action, "selected", return_value=False),
+        patch.object(ShopView, "capture"),
+        pytest.raises(Unreadable, match="料理名称"),
+    ):
+        action._scan(view, {}, {}, {})
+    assert attempt.call_count == 2
