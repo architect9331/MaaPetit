@@ -1341,3 +1341,13 @@ def test_tree_fruit_aliases_do_not_shadow_recipe_names():
     names = {"applepie": "pie"}
     add_material_names(names, ["苹果"], {"苹果": ["Apple", "蘋果", "Apple Pie"], "煮锅": ["Pot"]})
     assert names == {"applepie": "pie", "苹果": NonDish.MATERIAL, "apple": NonDish.MATERIAL, "蘋果": NonDish.MATERIAL}
+
+
+def test_invalid_material_lists_cannot_turn_single_letters_into_known_materials():
+    from maapetit.agent.action.glenn_food import add_material_names
+    from maapetit.agent.glenn_food import NonDish
+
+    names = {}
+    add_material_names(names, "Apple", {})
+    add_material_names(names, [None, "苹果", "梨"], {"苹果": "Apple", "梨": [1, "Pear"]})
+    assert names == {"苹果": NonDish.MATERIAL, "梨": NonDish.MATERIAL, "pear": NonDish.MATERIAL}

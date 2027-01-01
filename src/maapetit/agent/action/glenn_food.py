@@ -111,13 +111,18 @@ def shop_uid(rt: ShopView, first: Frame) -> str:
     raise Unreadable("未能确认当前游戏账号，请检查右下角 UID 是否可见")
 
 
-def add_material_names(names: dict[str, str | NonDish], materials: list[str], translations: dict[str, list[str]]) -> None:
+def _labels(raw: object) -> list[str]:
+    # A malformed JSON string must not become a list of single-character aliases.
+    return [label for label in raw if isinstance(label, str)] if isinstance(raw, list) else []
+
+
+def add_material_names(names: dict[str, str | NonDish], materials: object, translations: object) -> None:
     # Some tree fruits only have a translation in the cooking catalog.
-    for material in materials:
-        if isinstance(material, str):
-            for alias in (material, *translations.get(material, [])):
-                if isinstance(alias, str) and (key := normalize(alias)):
-                    names.setdefault(key, NonDish.MATERIAL)
+    for material in _labels(materials):
+        aliases = _labels(translations.get(material)) if isinstance(translations, dict) else []
+        for alias in (material, *aliases):
+            if key := normalize(alias):
+                names.setdefault(key, NonDish.MATERIAL)
 
 
 def run_shop(runtime: Runtime, params: dict[str, Any], prepared: OCRWorker | None = None) -> None:
