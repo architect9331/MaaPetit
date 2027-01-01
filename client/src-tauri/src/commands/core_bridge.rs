@@ -1028,13 +1028,34 @@ pub fn take_config_recovery_notice(
 }
 
 #[tauri::command]
-pub async fn telemetry_init(config: TelemetryInitConfig) {
+pub async fn telemetry_init(
+    state: State<'_, Arc<AppConfigState>>,
+    mut config: TelemetryInitConfig,
+) {
+    // 仅校验有效法务确认记录：前端切换开关时会先发 IPC 再防抖落盘，由宿主兜底法务门槛。
+    let consented = state
+        .snapshot()
+        .value
+        .get("settings")
+        .is_some_and(maapetit_config::telemetry_consent_valid);
+    config.enabled = config.enabled && consented;
+    config.route_telemetry_enabled = config.route_telemetry_enabled && consented;
     maapetit_telemetry::telemetry_init(config).await;
 }
 
 #[tauri::command]
-pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
-    maapetit_telemetry::telemetry_set_enabled(enabled, route_telemetry_enabled).await;
+pub async fn telemetry_set_enabled(
+    state: State<'_, Arc<AppConfigState>>,
+    enabled: bool,
+    route_telemetry_enabled: Option<bool>,
+) {
+    let consented = state
+        .snapshot()
+        .value
+        .get("settings")
+        .is_some_and(maapetit_config::telemetry_consent_valid);
+    let route_enabled = route_telemetry_enabled.map(|v| v && consented);
+    maapetit_telemetry::telemetry_set_enabled(enabled && consented, route_enabled).await;
 }
 
 /// Copy a desktop file into the managed background store.
@@ -1059,12 +1080,13 @@ pub fn read_background(
 
 /// Both transports parse imports as constrained business changes, including desktop imports.
 #[tauri::command]
-pub fn config_import(
+pub async fn config_import(
     state: State<'_, Arc<AppConfigState>>,
     events: State<'_, Arc<EventBus>>,
     payload: maapetit_config::ConfigChange,
 ) -> Result<u64, maapetit_config::CommitError> {
     let revision = state.apply_web(payload)?.revision;
+    maapetit_telemetry::sync_from_settings(&state).await;
     maapetit_maa::emit_config_changed(&events, revision, None);
     Ok(revision)
 }
