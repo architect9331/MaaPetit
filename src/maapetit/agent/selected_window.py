@@ -16,7 +16,7 @@ import json
 import os
 import sys
 from functools import lru_cache
-from typing import Any
+from typing import Any, cast
 
 ENV_KEY = "PI_MAAPETIT_SELECTED_WINDOW"
 
@@ -35,7 +35,7 @@ def _parse(raw: object) -> dict[str, Any] | None:
         return None
     if not (value.get("handle") or value.get("windowName") or value.get("className")):
         return None
-    return value
+    return cast(dict[str, Any], value)
 
 
 def _from_config() -> dict[str, Any] | None:
