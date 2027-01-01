@@ -17,7 +17,18 @@ import { useAppStore } from '@/stores/appStore';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
 import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
-import { markdownToHtml } from '@/services/contentResolver';
+import { markdownToHtml, resolveContent } from '@/services/contentResolver';
+import { toast } from 'sonner';
+import { SETUP_VERSION } from '@/constants/legalProtocols';
+import { computeWelcomeHash } from '@/utils/welcomeHash';
+import {
+  DEFAULT_TELEMETRY_CHOICES,
+  LegalConsentPanel,
+  commitLegalConsentAndSync,
+  exitApplicationOnLegalReject,
+  useIsTelemetryBlocked,
+  type TelemetryChoices,
+} from './LegalConsentPanel';
 import { lookupInterfaceI18n } from '@/stores/app/interfaceI18n';
 import { loggers } from '@/utils/logger';
 import './WelcomeDialog.css';
@@ -35,8 +46,7 @@ import {
 import type { Win32Window } from '@/types/maa';
 import type { PresetItem } from '@/types/interface';
 
-/** Raise this and the copy in App.tsx when the notice changes materially. */
-const SETUP_VERSION = 1;
+
 const REPO_URL = 'https://github.com/architect9331/MaaPetit';
 const WIZARD_TEMP_IDS_STORAGE_KEY = 'maapetit-first-run-wizard-ids';
 
@@ -84,9 +94,12 @@ export function FirstRunSetup() {
   const { t } = useTranslation();
   const newUser = useAppStore((state) => !state.onboardingCompleted);
   const setSetupVersion = useAppStore((state) => state.setSetupVersion);
+  const setWelcomeShownHash = useAppStore((state) => state.setWelcomeShownHash);
+  const basePath = useAppStore((state) => state.basePath);
   const projectInterface = useAppStore((state) => state.projectInterface);
   const interfaceTranslations = useAppStore((state) => state.interfaceTranslations);
   const language = useAppStore((state) => state.language);
+  const telemetryBlocked = useIsTelemetryBlocked();
   const resolveI18nText = useAppStore((state) => state.resolveI18nText);
   const cachedWin32Windows = useAppStore((state) => state.cachedWin32Windows) ?? EMPTY_WINDOWS;
   const setCachedWin32Windows = useAppStore((state) => state.setCachedWin32Windows);
@@ -115,7 +128,13 @@ export function FirstRunSetup() {
 
   const panelRef = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState<WizardStep>('notice');
-  const [accepted, setAccepted] = useState(false);
+  const [acceptedAgreements, setAcceptedAgreements] = useState(false);
+  const [readPrivacyPolicy, setReadPrivacyPolicy] = useState(false);
+  const [telemetryChoices, setTelemetryChoices] = useState<TelemetryChoices>(
+    DEFAULT_TELEMETRY_CHOICES,
+  );
+  const [finishing, setFinishing] = useState(false);
+  const canAcceptNotice = acceptedAgreements && readPrivacyPolicy;
   const [selectedPresets, setSelectedPresets] = useState<Record<string, boolean>>(() =>
     buildInitialPresetSelection(presets),
   );
@@ -269,22 +288,65 @@ export function FirstRunSetup() {
   }, [langKey, newUser, presets, selectedPresets, skipPresetSelection, t]);
 
   const finish = useCallback(
-    (applyPresets = true) => {
-      if (applyPresets) {
-        ensureStarterInstances();
+    async (applyPresets = true) => {
+      if (finishing) return;
+      setFinishing(true);
+      try {
+        if (applyPresets) {
+          ensureStarterInstances();
+        }
+        writePersistedWizardIds([]);
+        if (welcome) {
+          try {
+            const resolved = await resolveContent(welcome, {
+              translations: interfaceTranslations[langKey],
+              basePath,
+            });
+            if (resolved) {
+              setWelcomeShownHash(computeWelcomeHash(resolved));
+            }
+          } catch {
+            // 忽略欢迎说明加载失败，不阻断协议确认与初始化流程
+          }
+        }
+        const saved = await commitLegalConsentAndSync(telemetryChoices);
+        if (!saved) {
+          toast.error(t('common.saveFailed'));
+          return;
+        }
+        setSetupVersion(SETUP_VERSION);
+      } finally {
+        setFinishing(false);
       }
-      writePersistedWizardIds([]);
-      setSetupVersion(SETUP_VERSION);
     },
-    [ensureStarterInstances, setSetupVersion],
+    [
+      basePath,
+      setWelcomeShownHash,
+      ensureStarterInstances,
+      finishing,
+      interfaceTranslations,
+      langKey,
+      setSetupVersion,
+      t,
+      telemetryChoices,
+      welcome,
+    ],
   );
+
+  const handleRejectLegal = useCallback(async () => {
+    if (isTauri()) {
+      await exitApplicationOnLegalReject();
+      return;
+    }
+    toast.warning(t('legal.rejectWebHint'));
+  }, [t]);
 
   const handleConnectAndStart = useCallback(async () => {
     const instance = ensureStarterInstances();
     const state = useAppStore.getState();
 
     if (!selectedWindow || !instance || !win32Controller) {
-      finish(true);
+      await finish(true);
       return;
     }
 
@@ -323,7 +385,7 @@ export function FirstRunSetup() {
           windowName: selectedWindow.window_name,
         });
         state.setInstanceConnectionStatus(instance.id, 'Connected');
-        finish(true);
+        await finish(true);
       } else {
         state.setInstanceConnectionStatus(instance.id, 'Disconnected');
         setConnectError(t('controller.connectionFailed'));
@@ -524,6 +586,18 @@ export function FirstRunSetup() {
                     </div>
                   </div>
                 )}
+
+                <LegalConsentPanel
+                  mode="initial"
+                  language={language}
+                  telemetryBlocked={telemetryBlocked}
+                  acceptedAgreements={acceptedAgreements}
+                  onAcceptedAgreementsChange={setAcceptedAgreements}
+                  readPrivacyPolicy={readPrivacyPolicy}
+                  onReadPrivacyPolicyChange={setReadPrivacyPolicy}
+                  telemetryChoices={telemetryChoices}
+                  onTelemetryChoicesChange={setTelemetryChoices}
+                />
               </>
             )}
 
@@ -823,21 +897,22 @@ export function FirstRunSetup() {
           <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 border-t border-border bg-bg-primary">
             {step === 'notice' && (
               <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
-                <label className="inline-flex items-center gap-2 cursor-pointer text-reading text-text-primary select-none min-w-0">
-                  <input
-                    type="checkbox"
-                    checked={accepted}
-                    onChange={(e) => setAccepted(e.target.checked)}
-                    className="h-4 w-4 rounded cursor-pointer shrink-0"
-                  />
-                  <span>{t('firstRun.acceptNotice')}</span>
-                </label>
                 <button
                   type="button"
-                  disabled={!accepted}
+                  data-testid="first-run-reject-button"
+                  disabled={finishing}
+                  onClick={() => void handleRejectLegal()}
+                  className="mp-btn mp-btn-ghost text-text-secondary hover:text-error shrink-0"
+                >
+                  {isTauri() ? t('legal.rejectAndExit') : t('legal.rejectButton')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="first-run-accept-button"
+                  disabled={!canAcceptNotice || finishing}
                   onClick={() => {
                     if (!newUser) {
-                      finish(false);
+                      void finish(false);
                     } else {
                       setStep(presets.length > 0 ? 'presets' : 'connect');
                     }
@@ -898,7 +973,7 @@ export function FirstRunSetup() {
                     // Linux 无法在这一步完成连接，只有一个诚实的出口：进主界面自己连。
                     <button
                       type="button"
-                      onClick={() => finish(true)}
+                      onClick={() => void finish(true)}
                       className="mp-btn mp-btn-primary px-[22px]"
                     >
                       <span>{t('firstRun.goToMainLinux', '进入主界面，稍后连接')}</span>
@@ -908,7 +983,7 @@ export function FirstRunSetup() {
                       <button
                         type="button"
                         disabled={connecting}
-                        onClick={() => finish(true)}
+                        onClick={() => void finish(true)}
                         className="mp-btn mp-btn-ghost"
                       >
                         {t('firstRun.connectLater', '稍后连接')}
