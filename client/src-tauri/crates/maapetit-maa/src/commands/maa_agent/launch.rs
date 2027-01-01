@@ -636,8 +636,6 @@ pub(super) async fn start_single_agent(launch: AgentLaunch) -> Result<Agent, Str
             msg
         })?;
 
-        #[cfg(windows)]
-        job_object::assign_child(&child);
         let pid = child.id();
         let (mut process, stdout, stderr) = Process::attach(child);
 
