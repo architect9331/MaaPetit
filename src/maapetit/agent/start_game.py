@@ -105,7 +105,7 @@ def startup_step(record, stage):
         timer.cancel()
 
 
-def focus_window(hwnd, *, sleep=time.sleep):
+def focus_window(hwnd, *, sleep=time.sleep, timeout=3.0, settle=0.15, stopped=None):
     """Activate once at startup, then verify without repeatedly stealing focus."""
     if sys.platform == "darwin":
         from maapetit.agent.mac.window import focus_window as mac_focus
@@ -154,14 +154,18 @@ def focus_window(hwnd, *, sleep=time.sleep):
         for thread in reversed(attached):
             user32.AttachThreadInput(current_thread, thread, False)
 
-    deadline, stable_since = time.monotonic()+3, None
+    timeout = max(0.0, float(timeout))
+    settle = max(0.0, float(settle))
+    deadline, stable_since = time.monotonic()+timeout, None
     while time.monotonic() < deadline:
+        if stopped is not None and stopped():
+            return False
         if not user32.IsWindow(hwnd):
             return False
         now = time.monotonic()
         if user32.GetForegroundWindow() == hwnd and not user32.IsIconic(hwnd):
             stable_since = now if stable_since is None else stable_since
-            if now-stable_since >= .15:
+            if now-stable_since >= settle:
                 return True
         else:
             stable_since = None

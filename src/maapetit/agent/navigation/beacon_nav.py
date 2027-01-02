@@ -353,7 +353,7 @@ def _click_cancel_track_btn(runtime: Runtime, frame: Frame) -> bool:
     return True
 
 
-def start_map_tracking(
+def _start_map_tracking_impl(
     runtime: Runtime,
     target_name: str,
     *,
@@ -457,7 +457,28 @@ def start_map_tracking(
     return True
 
 
-def cancel_map_tracking(
+def start_map_tracking(
+    runtime: Runtime,
+    target_name: str,
+    *,
+    category: str = "友邻",
+    map_already_open: bool = False,
+    aliases: tuple[str, ...] = (),
+) -> bool:
+    """Select a map target in absolute mode, then leave relative after closing the map."""
+    from maapetit.agent import mouse_mode
+
+    with mouse_mode.absolute_for_map(runtime):
+        return _start_map_tracking_impl(
+            runtime,
+            target_name,
+            category=category,
+            map_already_open=map_already_open,
+            aliases=aliases,
+        )
+
+
+def _cancel_map_tracking_impl(
     runtime: Runtime,
     *,
     target_name: str | None = None,
@@ -504,6 +525,27 @@ def cancel_map_tracking(
         if not runtime.stopped:
             _close_map_safe(runtime)
     return canceled
+
+
+def cancel_map_tracking(
+    runtime: Runtime,
+    *,
+    target_name: str | None = None,
+    category: str = "友邻",
+    map_already_open: bool = False,
+    aliases: tuple[str, ...] = (),
+) -> bool:
+    """Cancel a map beacon in absolute mode, then leave relative after closing the map."""
+    from maapetit.agent import mouse_mode
+
+    with mouse_mode.absolute_for_map(runtime):
+        return _cancel_map_tracking_impl(
+            runtime,
+            target_name=target_name,
+            category=category,
+            map_already_open=map_already_open,
+            aliases=aliases,
+        )
 
 
 def _is_sprinting(
@@ -1343,19 +1385,23 @@ class BeaconNavigator:
 
 def travel_to_bazaar(runtime: Runtime, *, timeout_s: float = 70.0) -> bool:
     """Navigate to 艾莎莎尼 via Map beacon tracking, talk to her, and teleport to 星空街市."""
+    from maapetit.agent import mouse_mode
+
     frame = runtime.capture()
     if is_in_bazaar(runtime, frame):
         runtime.log("当前已在星空街市，无需重复传送。")
         return True
 
     runtime.log("开始自动寻路前往星空街市（地图追踪 → 艾莎莎尼 → 对话传送）……")
-    if not start_map_tracking(runtime, "艾莎莎尼", category="友邻"):
+    tracked = start_map_tracking(runtime, "艾莎莎尼", category="友邻")
+    if not tracked:
         return False
 
     nav = BeaconNavigator(runtime)
     if not nav.navigate_to("艾莎莎尼", timeout_s=timeout_s):
         runtime.log("自动寻路未能靠近艾莎莎尼，请检查是否被复杂地形阻挡。")
         return False
+    mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
 
     # Interact with 艾莎莎尼 and choose option 1 ("去星空街市，逛街！"), then advance dialogue to depart.
     runtime.press_key(VK_F, post_delay=0.95)

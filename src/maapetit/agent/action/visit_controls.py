@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent import mouse_mode
 from maapetit.agent.action import visit_menu
 from maapetit.agent.action import visit_matrix as matrix
 from maapetit.agent.action.visit_exit import return_to_hud
@@ -128,6 +129,7 @@ def click_verified(runtime, box, *, post_delay) -> bool | None:
     """None only before dispatch. Never retry on a pause during the post-click delay."""
     if visit_menu._stale_frame(runtime):
         return None
+    mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
     if isinstance(runtime, VisitRuntime):
         runtime._checking_click = True
     try:

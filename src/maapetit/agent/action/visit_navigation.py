@@ -14,7 +14,7 @@ from maapetit.agent.action.visit_map_status import read_card, sync_card
 from maapetit.agent.action import visit_matrix as matrix
 
 
-def _scan_neighbors(runtime, ledger=None, *, verified=None):
+def _scan_neighbors_impl(runtime, ledger=None, *, verified=None):
     aliases = {}
     for name in KNOWN_RESIDENT_NAMES:
         candidates = resident_name_candidates(name)
@@ -84,6 +84,13 @@ def _scan_neighbors(runtime, ledger=None, *, verified=None):
     if portraits and ledger and not runtime.stopped and ledger.valid():
         ledger.profiles(portraits)
     return targets
+
+
+def _scan_neighbors(runtime, ledger=None, *, verified=None):
+    from maapetit.agent import mouse_mode
+
+    with mouse_mode.absolute_for_map(runtime):
+        return _scan_neighbors_impl(runtime, ledger, verified=verified)
 
 
 def _portrait_matcher(image, vs, hs):

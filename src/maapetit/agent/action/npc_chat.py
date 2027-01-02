@@ -19,6 +19,7 @@ from typing import Any, Callable, Literal, Sequence
 from maa.custom_action import CustomAction
 
 from maapetit.agent import video_annotations
+from maapetit.agent import mouse_mode
 from maapetit.agent.action import visit_dialogue
 from maapetit.agent.action.dialogue_choices import (
     ChoiceItem, _FrameState, CHAT_CHOICE_KEYWORDS, REQUEST_OFFER,
@@ -788,6 +789,7 @@ def _try_open_nearby_dialogue(
             continue
         if state.in_dialogue:
             if visit_config is not None and _plain_dialogue(state):
+                mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
                 _advance_bubble(runtime, state)
                 # Allow the next option or interaction hint to fade in after a long greeting.
                 deadline = max(deadline, clock() + max(0.0, wait_s))
@@ -838,6 +840,7 @@ def _try_open_nearby_dialogue(
                 )
                 if runtime.stopped:
                     return "stopped"
+                mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
                 if runtime.click_box(choice.box, post_delay=CHOICE_CLICK_DELAY_S) is False:
                     raise visit_dialogue.NeedsUser("未能确认开场对话操作")
                 runtime.log(f"【友邻任务】{reason}")
@@ -850,6 +853,7 @@ def _try_open_nearby_dialogue(
             raise visit_dialogue.NeedsUser("出现文本输入框")
         if cancel_box is not None and modal_cancel_attempts < MAX_MODAL_CANCEL_RETRIES:
             modal_cancel_attempts += 1
+            mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
             runtime.click_box(cancel_box, post_delay=CHOICE_CLICK_DELAY_S)
             runtime.log("【自动找友邻聊天】检测到文本输入弹窗，点击「取消」跳过。")
             deadline = max(deadline, clock() + 1.8)
@@ -867,6 +871,7 @@ def _try_open_nearby_dialogue(
             if on_interact:
                 on_interact()
             # 立刻按交互键，再基于已截取的按前帧判定 HUD 状态并打同步日志（消除 ~425ms+100ms IPC 延迟）。
+            mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
             runtime.press_key("interact", post_delay=INTERACT_POST_DELAY_S)
             hud_before_interact = _is_main_hud_safe(runtime, frame)
             runtime.log(f"【自动找友邻聊天】检测到面前友邻「{matched}」，按交互键发起对话（第 {interact_attempts} 次）。")
@@ -894,6 +899,7 @@ def _advance_bubble(runtime, state, delay=SKIP_POST_DELAY_S):
     """Click inside plain dialogue, away from the right-hand menu."""
     if runtime.stopped or _stale_frame(runtime) or not _plain_dialogue(state):
         return
+    mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
     if runtime.click(640, 610, post_delay=delay) is False and not runtime.stopped:
         runtime.press_key("skip", post_delay=delay)
 
@@ -1126,6 +1132,8 @@ def _track_and_navigate_detail(
                 arrived = bool(navigator.navigate_to(matched_name, timeout_s=config.nav_timeout_s))
         else:
             arrived = bool(navigator.navigate_to(matched_name, timeout_s=config.nav_timeout_s))
+        if arrived:
+            mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
         if not arrived:
             raw_nav_reason = getattr(navigator, "last_failure_reason", None)
             if isinstance(raw_nav_reason, str) and raw_nav_reason:
@@ -1216,6 +1224,7 @@ def _run_dialogue_session(
     call_name: str = "",
 ) -> _SessionProgress:
     """推进单次对话会话（兼容情形 β 菜单直连多轮与情形 α 每轮退回主界面）。"""
+    mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
     prog = _SessionProgress(completed_rounds, consecutive_unavailable)
     # None retains the legacy standalone chat action. A visit always passes a string,
     # including "" for a resident without a configured nickname.
