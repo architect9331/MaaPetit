@@ -488,19 +488,87 @@ def test_desktop_clip_is_not_absolute_when_moonlight_lost_foreground_after_toggl
     assert rt.logs[-1].startswith("鼠标模式未能切换为绝对")
 
 
-def test_stopped_cleanup_does_not_focus_or_toggle(monkeypatch):
-    adapter = _Adapter((321, 160, 1601, 880))
+def test_stopped_cleanup_restores_relative_and_returns_previous_focus(monkeypatch):
+    desktop_clip = (-2560, 0, 3440, 1440)
+    adapter = _Adapter(desktop_clip)
+    adapter.user32.screen = (3440, 1440)
+    adapter.foreground_ok = False
+    rt = _Runtime(adapter)
+    rt.stopped = True
+    events = []
+
+    monkeypatch.setattr(mouse_mode, "_foreground_hwnd", lambda _adapter: 1234)
+
+    def fake_brief_focus(hwnd, *, timeout):
+        events.append(("focus", int(hwnd), round(timeout, 2)))
+        if int(hwnd) == adapter.hwnd:
+            adapter.foreground_ok = True
+            adapter.clip = desktop_clip
+        return True
+
+    def fake_toggle(user32):
+        events.append(("toggle",))
+        adapter.clip = (961, 520, 962, 521)
+
+    monkeypatch.setattr(mouse_mode, "_brief_focus", fake_brief_focus)
+    monkeypatch.setattr(mouse_mode, "_send_toggle", fake_toggle)
+    scope_token = mouse_mode._ACTION_SCOPE.set((True,))
+    mode_token = mouse_mode._KNOWN_MODE.set(ABSOLUTE)
+    try:
+        result = mouse_mode.leave_relative(rt, announce=True)
+        assert result.ok and result.changed and result.after == RELATIVE
+        assert adapter.clip == (961, 520, 962, 521)
+        assert events == [
+            ("focus", adapter.hwnd, round(mouse_mode.STOP_FOCUS_TIMEOUT_SEC, 2)),
+            ("toggle",),
+            ("focus", 1234, round(mouse_mode.STOP_RESTORE_TIMEOUT_SEC, 2)),
+        ]
+        assert any("相对" in line for line in rt.logs)
+    finally:
+        mouse_mode._ACTION_SCOPE.reset(scope_token)
+        mouse_mode._KNOWN_MODE.reset(mode_token)
+
+
+def test_stopped_cleanup_skips_when_last_known_mode_is_relative(monkeypatch):
+    adapter = _Adapter((961, 520, 962, 521))
     adapter.foreground_ok = False
     rt = _Runtime(adapter)
     rt.stopped = True
 
-    def fail_foreground(*_args, **_kwargs):
-        raise AssertionError("stopped cleanup must not focus Moonlight")
+    def fail(*_args, **_kwargs):
+        raise AssertionError("known-relative cleanup must not focus or probe")
 
-    monkeypatch.setattr(mouse_mode, "_ensure_foreground", fail_foreground)
-    result = mouse_mode.ensure_mode(rt, RELATIVE, announce=True, allow_stopped=True)
-    assert result.ok is False and result.detail == "任务已停止"
-    assert adapter.user32.toggles == 0 and rt.logs == []
+    monkeypatch.setattr(mouse_mode, "_brief_focus", fail)
+    monkeypatch.setattr(mouse_mode, "_foreground_hwnd", fail)
+    scope_token = mouse_mode._ACTION_SCOPE.set((True,))
+    mode_token = mouse_mode._KNOWN_MODE.set(RELATIVE)
+    try:
+        result = mouse_mode.leave_relative(rt, announce=True)
+        assert result.ok and not result.changed and result.after == RELATIVE
+        assert adapter.user32.toggles == 0 and rt.logs == []
+    finally:
+        mouse_mode._ACTION_SCOPE.reset(scope_token)
+        mouse_mode._KNOWN_MODE.reset(mode_token)
+
+
+def test_stopped_cleanup_gives_up_quickly_when_brief_focus_fails(monkeypatch):
+    adapter = _Adapter((-2560, 0, 3440, 1440))
+    adapter.user32.screen = (3440, 1440)
+    adapter.foreground_ok = False
+    rt = _Runtime(adapter)
+    rt.stopped = True
+
+    monkeypatch.setattr(mouse_mode, "_foreground_hwnd", lambda _adapter: 1234)
+    monkeypatch.setattr(mouse_mode, "_brief_focus", lambda _hwnd, *, timeout: False)
+    scope_token = mouse_mode._ACTION_SCOPE.set((True,))
+    mode_token = mouse_mode._KNOWN_MODE.set(ABSOLUTE)
+    try:
+        result = mouse_mode.leave_relative(rt, announce=True)
+        assert result.ok is False and result.detail == "任务已停止"
+        assert adapter.user32.toggles == 0 and rt.logs == []
+    finally:
+        mouse_mode._ACTION_SCOPE.reset(scope_token)
+        mouse_mode._KNOWN_MODE.reset(mode_token)
 
 
 def test_stop_during_wait_aborts_without_second_toggle_or_failure_log(monkeypatch):

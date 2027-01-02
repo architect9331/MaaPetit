@@ -42,6 +42,8 @@ MODE_CONFIRM_TIMEOUT_SEC = 2.0
 MODE_CONFIRM_POLL_SEC = 0.15
 MODE_READ_TIMEOUT_SEC = 0.5
 TOGGLE_ATTEMPTS = 2
+STOP_FOCUS_TIMEOUT_SEC = 0.35
+STOP_RESTORE_TIMEOUT_SEC = 0.25
 
 
 @dataclass
@@ -233,6 +235,65 @@ def _ensure_foreground(runtime: Any, adapter: Any) -> bool:
     return False
 
 
+def _foreground_hwnd(adapter: Any) -> int:
+    user32 = getattr(adapter, "user32", None)
+    if user32 is None:
+        return 0
+    try:
+        return int(user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
+def _brief_focus(hwnd: Any, *, timeout: float) -> bool:
+    if not hwnd:
+        return False
+    try:
+        from maapetit.agent.start_game import focus_window
+
+        return bool(focus_window(int(hwnd), sleep=time.sleep, timeout=timeout, settle=0.0))
+    except Exception:
+        return False
+
+
+def _restore_relative_after_stop(
+    runtime: Any,
+    adapter: Any,
+    want: str,
+    *,
+    announce: bool,
+) -> ModeSwitch:
+    """Best-effort relative restore after stop: brief focus, one toggle, no polling."""
+    if want != RELATIVE:
+        return ModeSwitch(ok=False, detail="任务已停止")
+    if _KNOWN_MODE.get() == RELATIVE:
+        return ModeSwitch(ok=True, before=RELATIVE, after=RELATIVE)
+    moon_hwnd = int(getattr(adapter, "hwnd", 0) or 0)
+    previous_fg = _foreground_hwnd(adapter)
+    changed_focus = False
+    try:
+        if not _is_foreground(adapter):
+            if not _brief_focus(moon_hwnd, timeout=STOP_FOCUS_TIMEOUT_SEC):
+                return ModeSwitch(ok=False, detail="任务已停止")
+            changed_focus = True
+        before = detect_mode(adapter)
+        if before == RELATIVE:
+            _KNOWN_MODE.set(RELATIVE)
+            return ModeSwitch(ok=True, before=RELATIVE, after=RELATIVE)
+        if before == ABSOLUTE or (before is None and _KNOWN_MODE.get() == ABSOLUTE):
+            _send_toggle(adapter.user32)
+            _KNOWN_MODE.set(RELATIVE)
+            if announce:
+                _log(runtime, f"鼠标模式已切换为{_MODE_LABEL[RELATIVE]}。")
+            return ModeSwitch(ok=True, before=before, after=RELATIVE, changed=True)
+        return ModeSwitch(ok=False, before=before, detail="任务已停止")
+    except Exception as error:
+        return ModeSwitch(ok=False, detail=str(error))
+    finally:
+        if changed_focus and previous_fg and previous_fg != moon_hwnd:
+            _brief_focus(previous_fg, timeout=STOP_RESTORE_TIMEOUT_SEC)
+
+
 def _send_toggle(user32: Any) -> None:
     """Moonlight's Ctrl+Alt+Shift+M combo: modifiers down, M tap, modifiers up."""
     for vk in (_VK_CONTROL, _VK_MENU, _VK_SHIFT):
@@ -323,13 +384,12 @@ def ensure_mode(
     def stop_requested() -> bool:
         return _runtime_stopped(runtime)
 
-    stopped_cleanup = allow_stopped and stop_requested()
+    if allow_stopped and stop_requested():
+        return _restore_relative_after_stop(runtime, adapter, want, announce=announce)
     # The clip read is only meaningful while Moonlight owns the cursor: in the
     # background Windows reports the whole desktop, which looks like absolute.
     # Bring the window forward first so the mode detection is trustworthy.
     if activate:
-        if stopped_cleanup and not _is_foreground(adapter):
-            return ModeSwitch(ok=False, detail="任务已停止")
         if not _ensure_foreground(runtime, adapter):
             if stop_requested():
                 return ModeSwitch(ok=False, detail="任务已停止")
@@ -341,18 +401,6 @@ def ensure_mode(
         if before == want:
             _KNOWN_MODE.set(want)
             return ModeSwitch(ok=True, before=before, after=before)
-        if (
-            stopped_cleanup
-            and want == RELATIVE
-            and _is_foreground(adapter)
-            and (_KNOWN_MODE.get() == ABSOLUTE or before == ABSOLUTE)
-        ):
-            try:
-                _send_toggle(adapter.user32)
-                _KNOWN_MODE.set(want)
-                return ModeSwitch(ok=True, before=before, after=want, changed=True)
-            except Exception:
-                pass
         return ModeSwitch(ok=False, before=before, detail="任务已停止")
     if (
         before is None
