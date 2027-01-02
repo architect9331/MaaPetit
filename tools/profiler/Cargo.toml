@@ -1,0 +1,11 @@
+[package]
+name="maapetit-profiler"
+version="0.1.0"
+edition="2021"
+publish=false
+
+[dependencies]
+serde_json="1"
+clap={version="4",features=["derive"]}
+windows-capture="1.5.0"
+windows-sys={version="0.61",features=["Win32_System_Performance","Win32_System_Diagnostics_Debug","Win32_System_Threading"]}
