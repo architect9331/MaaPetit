@@ -488,6 +488,36 @@ def test_desktop_clip_is_not_absolute_when_moonlight_lost_foreground_after_toggl
     assert rt.logs[-1].startswith("鼠标模式未能切换为绝对")
 
 
+def test_stopped_cleanup_does_not_focus_or_toggle(monkeypatch):
+    adapter = _Adapter((321, 160, 1601, 880))
+    adapter.foreground_ok = False
+    rt = _Runtime(adapter)
+    rt.stopped = True
+
+    def fail_foreground(*_args, **_kwargs):
+        raise AssertionError("stopped cleanup must not focus Moonlight")
+
+    monkeypatch.setattr(mouse_mode, "_ensure_foreground", fail_foreground)
+    result = mouse_mode.ensure_mode(rt, RELATIVE, announce=True, allow_stopped=True)
+    assert result.ok is False and result.detail == "任务已停止"
+    assert adapter.user32.toggles == 0 and rt.logs == []
+
+
+def test_stop_during_wait_aborts_without_second_toggle_or_failure_log(monkeypatch):
+    adapter = _Adapter((321, 160, 1601, 880))
+    rt = _Runtime(adapter)
+
+    def fake_toggle(user32):
+        user32.toggles += 1
+        rt.stopped = True
+
+    monkeypatch.setattr(mouse_mode, "_send_toggle", fake_toggle)
+    result = mouse_mode.ensure_mode(rt, RELATIVE, announce=True)
+    assert result.ok is False and result.detail == "任务已停止"
+    assert adapter.user32.toggles == 1
+    assert rt.logs == []
+
+
 def test_non_moonlight_window_is_left_alone():
     adapter = _Adapter((961, 520, 962, 521))
     rt = _Runtime(adapter)

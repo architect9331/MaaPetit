@@ -16,6 +16,7 @@ player needs relative mouse to turn the camera once automation is done.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -70,6 +71,13 @@ def _log(runtime: Any, text: str) -> None:
             log(text)
         except Exception:
             pass
+
+
+def _runtime_stopped(runtime: Any) -> bool:
+    try:
+        return bool(getattr(runtime, "stopped", False))
+    except Exception:
+        return False
 
 
 def _clip_covers_screen(
@@ -250,19 +258,29 @@ def _wait_for_mode(
     timeout: float | None = None,
     *,
     desktop_is_absolute: bool = False,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> str | None:
     timeout = MODE_CONFIRM_TIMEOUT_SEC if timeout is None else float(timeout)
     deadline = time.monotonic() + max(0.0, timeout)
     allow_desktop = desktop_is_absolute and _is_foreground(adapter)
     seen = detect_mode(adapter, desktop_is_absolute=allow_desktop)
-    while seen != want and time.monotonic() < deadline:
+    while (
+        seen != want
+        and time.monotonic() < deadline
+        and not (stop_requested is not None and stop_requested())
+    ):
         time.sleep(MODE_CONFIRM_POLL_SEC)
         allow_desktop = desktop_is_absolute and _is_foreground(adapter)
         seen = detect_mode(adapter, desktop_is_absolute=allow_desktop)
     return seen
 
 
-def _readable_mode(adapter: Any, timeout: float | None = None) -> str | None:
+def _readable_mode(
+    adapter: Any,
+    timeout: float | None = None,
+    *,
+    stop_requested: Callable[[], bool] | None = None,
+) -> str | None:
     """Wait briefly for the cursor clip to settle after the window is foregrounded.
 
     Right after foregrounding, Windows keeps reporting the desktop clip for a few
@@ -271,7 +289,11 @@ def _readable_mode(adapter: Any, timeout: float | None = None) -> str | None:
     timeout = MODE_READ_TIMEOUT_SEC if timeout is None else float(timeout)
     deadline = time.monotonic() + max(0.0, timeout)
     seen = detect_mode(adapter)
-    while seen is None and time.monotonic() < deadline:
+    while (
+        seen is None
+        and time.monotonic() < deadline
+        and not (stop_requested is not None and stop_requested())
+    ):
         time.sleep(MODE_CONFIRM_POLL_SEC)
         seen = detect_mode(adapter)
     return seen
@@ -297,15 +319,41 @@ def ensure_mode(
     adapter = _adapter(runtime)
     if adapter is None or not is_moonlight(adapter):
         return _SKIPPED
+
+    def stop_requested() -> bool:
+        return _runtime_stopped(runtime)
+
+    stopped_cleanup = allow_stopped and stop_requested()
     # The clip read is only meaningful while Moonlight owns the cursor: in the
     # background Windows reports the whole desktop, which looks like absolute.
     # Bring the window forward first so the mode detection is trustworthy.
     if activate:
+        if stopped_cleanup and not _is_foreground(adapter):
+            return ModeSwitch(ok=False, detail="任务已停止")
         if not _ensure_foreground(runtime, adapter):
+            if stop_requested():
+                return ModeSwitch(ok=False, detail="任务已停止")
             return ModeSwitch(ok=False, detail="Moonlight 窗口不在前台")
     elif not _is_foreground(adapter):
         return ModeSwitch(ok=False, detail="Moonlight 窗口不在前台")
-    before = _readable_mode(adapter)
+    before = _readable_mode(adapter, stop_requested=stop_requested)
+    if stop_requested():
+        if before == want:
+            _KNOWN_MODE.set(want)
+            return ModeSwitch(ok=True, before=before, after=before)
+        if (
+            stopped_cleanup
+            and want == RELATIVE
+            and _is_foreground(adapter)
+            and (_KNOWN_MODE.get() == ABSOLUTE or before == ABSOLUTE)
+        ):
+            try:
+                _send_toggle(adapter.user32)
+                _KNOWN_MODE.set(want)
+                return ModeSwitch(ok=True, before=before, after=want, changed=True)
+            except Exception:
+                pass
+        return ModeSwitch(ok=False, before=before, detail="任务已停止")
     if (
         before is None
         and want == ABSOLUTE
@@ -324,13 +372,22 @@ def ensure_mode(
     # desktop-wide clip is a valid confirmation; a second attempt undoes a wrong guess.
     after = before
     for _ in range(max(1, int(attempts))):
+        if stop_requested():
+            return ModeSwitch(ok=False, before=before, after=after, detail="任务已停止")
         _send_toggle(adapter.user32)
-        after = _wait_for_mode(adapter, want, desktop_is_absolute=want == ABSOLUTE)
+        after = _wait_for_mode(
+            adapter,
+            want,
+            desktop_is_absolute=want == ABSOLUTE,
+            stop_requested=stop_requested,
+        )
         if after == want:
             _KNOWN_MODE.set(want)
             if announce:
                 _log(runtime, f"鼠标模式已切换为{_MODE_LABEL[want]}。")
             return ModeSwitch(ok=True, before=before, after=after, changed=True)
+        if stop_requested():
+            return ModeSwitch(ok=False, before=before, after=after, detail="任务已停止")
     _KNOWN_MODE.set(None)
     if announce:
         _log(runtime, f"鼠标模式未能切换为{_MODE_LABEL[want]}，请在 Moonlight 中确认。")
