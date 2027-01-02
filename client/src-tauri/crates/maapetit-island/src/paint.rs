@@ -1077,14 +1077,15 @@ fn header(
             color(pick(0xf7faff, 0x152236), f.opacity),
             color(muted, 0.28),
         );
-        panel(
-            rect(14., 14., 16., 16.),
-            8.,
-            color(f.accent, 1.),
-            color(0, 0.),
-        );
         if f.chuxi && !f.danger {
             lantern(22., 21.)?;
+        } else {
+            panel(
+                rect(14., 14., 16., 16.),
+                8.,
+                color(f.accent, 1.),
+                color(0, 0.),
+            );
         }
         if let Some(assist) = &f.resident_assist {
             panel(

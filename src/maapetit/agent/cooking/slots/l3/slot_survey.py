@@ -12,13 +12,15 @@ from maapetit.agent.cooking.ingredients.l2.stack_list import StackList
 from maapetit.agent.cooking.ingredients.l3.stack_reader import StackReader
 from maapetit.agent.cooking.slots.l2.picker import ListCell
 from maapetit.agent.cooking.vision.batch import MAX_BATCH
+from maapetit.agent.cooking.vision.ingredient_grid import RING_RADIUS
 from maapetit.agent.layers.l2 import Observation
 from maapetit.agent.layers.l2.closed_loop import DetectionFailed
 from maapetit.agent.layers.l3.coverage import Coverage, Covered
+from maapetit.agent.shared.readings import Agreement
 
 from maapetit.agent.cooking.slots.l3.chosen_slot import SlotChoice
 from maapetit.agent.cooking.slots.l3.picker_list import ALL_TAB, OpenSlot, PageVisitor, PickerList, Point
-from maapetit.agent.cooking.stock.ledger import Badge, Survey
+from maapetit.agent.cooking.stock.ledger import Badge, Survey, stock_time
 from maapetit.agent.cooking.stock.units import Stack, StackKey
 
 _Found = dict[str, list[Stack]]  # stacks by ingredient
@@ -33,8 +35,8 @@ class _StackReading:
     margin: float  # px of the panel to the nearer edge of what the list shows
     thumb: tuple[int, int] | None
 
-    def clarity(self) -> tuple[bool, bool, float]:
-        return bool(self.cell.stars), self.cell.count is not None, self.margin
+    def clarity(self) -> tuple[bool, bool, bool, float]:
+        return self.margin >= RING_RADIUS, bool(self.cell.stars), self.cell.count is not None, self.margin
 
 
 class _Rings:
@@ -43,6 +45,7 @@ class _Rings:
     def __init__(self, stacks: StackList):
         self._stacks = stacks
         self._placed: dict[tuple[int, int], _StackReading] = {}
+        self._counts: dict[tuple[int, int], Agreement[int]] = {}
 
     @property
     def readings(self) -> list[_StackReading]:
@@ -51,15 +54,30 @@ class _Rings:
 
     def clear(self) -> None:
         self._placed.clear()
+        self._counts.clear()
 
     def add(self, pages: StackReader, cells: Sequence[ListCell]) -> None:
         """Match by the place in the list, never by quantity. Keep the reading away from the list edge."""
-        thumb, (top, bottom), (sx, sy) = self._stacks.thumb(pages.seen), self._stacks.layout.view, pages.seen.scales
+        thumb, (top, bottom) = self._stacks.thumb(pages.seen), self._stacks.layout.view
         for cell in cells:
-            x, y = cell.center[0] / sx, 360 + (cell.center[1] - 360) / sy
-            if (place := pages.place(x, y)) is None:
+            if (place := pages.place_in_frame(cell.center)) is None:
                 continue
+            y = 360 + (cell.center[1] - 360) / pages.seen.scales[1]
             new, old = _StackReading(cell, min(y - top, bottom - y), thumb), self._placed.get(place)
+            # A clipped rim can turn three stars into two. Prefer the complete view.
+            if new.margin >= RING_RADIUS:
+                # A better view of the stars may hide the number. Compare all complete
+                # readings, but never copy a number onto a different picture.
+                if place not in self._counts:
+                    self._counts[place] = Agreement(cell.count)
+                else:
+                    self._counts[place].add(cell.count)
+                if old is not None and old.margin >= RING_RADIUS:
+                    prior = old.cell
+                    if ((prior.name, prior.rank) != (cell.name, cell.rank)
+                            or (prior.stars and cell.stars and prior.stars != cell.stars)
+                            or self._counts[place].conflict):
+                        raise DetectionFailed("同一格食材在相邻两屏的读数不一致，未按此数量选料。")
             if old is None or new.clarity() > old.clarity():
                 self._placed[place] = new
 
@@ -280,6 +298,7 @@ class SlotSurveyor:
         after (``slot_fill``). Starts above where the stacks began last time, unless that page
         already shows one of them, and is over once all of those were met again: then it knows as
         much as the survey that found them."""
+        start = stock_time()
         walk = _IngredientWalk(self._page, choice, tab, badges=held is not None or choice.require_stars)
         hints = self._pages.hints
         walked = self._pages.survey(walk, hints.first(choice.name, tab)) or hints.walked(choice.name, tab)
@@ -290,7 +309,7 @@ class SlotSurveyor:
         hints.replace(choice.name, tab, tops, walked)
         stacks = tuple(Stack(_key(ring.cell), ring.cell.count) for ring in walk.rings.readings)
         hidden = choice.require_stars and any(not stack.key.stars for stack in stacks)
-        return walked.of(Survey(tab, stacks), unread=_hidden_stars(choice.name) if hidden else None)
+        return walked.of(Survey(tab, stacks, observed=(start, stock_time())), unread=_hidden_stars(choice.name) if hidden else None)
 
     def survey_selected(self, choices: Sequence[SlotChoice], wanted: set[str],
                         plain: Collection[str] = ()) -> dict[str, Covered[Survey]]:
@@ -312,6 +331,7 @@ class SlotSurveyor:
     def _survey_tab(self, choices: Sequence[SlotChoice], choice: SlotChoice, names: set[str],
                     tab: int, plain: Collection[str]) -> dict[str, Covered[Survey]]:
         """Read ``names`` under ``tab`` (or 全部) of the list that ``choice``'s slot opens."""
+        start = stock_time()
         with self._pages.opened(choice.index):
             if not self._pages.switch(tab):
                 tab = ALL_TAB
@@ -327,7 +347,8 @@ class SlotSurveyor:
             # Known pages from a partial survey could end the next walk before a hidden stack.
             for name in hidden:
                 self._pages.hints.forget(name, tab)
-        return {name: walked.of(Survey(tab, tuple(stacks), walk.badges.get(name)),
+        observed = start, stock_time()
+        return {name: walked.of(Survey(tab, tuple(stacks), walk.badges.get(name), observed),
                                 unread=_hidden_stars(name) if name in hidden else None)
                 for name, stacks in found.items()}
 

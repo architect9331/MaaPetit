@@ -38,6 +38,13 @@ export default {
       blessing2: 'A table full of delicacies: wishing you unlocked recipes and abundant ingredients.',
       blessing3: 'Warm steam rising on New Year’s Eve—may every meal bring joy and comfort.',
     },
+    footprints: {
+      badge: 'Lucky Trail',
+      title: 'Golden Footprints · Rising Steps',
+      blessing1: 'Every step into the new year leaves golden luck—may your footprint tiers climb effortlessly!',
+      blessing2: 'Small strides build grand milestones; wishing you smooth progress and festive milestone rewards.',
+      blessing3: 'A bright path ahead across the valley—here is to unlocking every tier in the new year!',
+    },
     neighbor: {
       badge: 'Red Envelope',
       title: 'Festive Red Envelope · Warm Friendships',

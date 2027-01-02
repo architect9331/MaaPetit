@@ -269,10 +269,21 @@ export function ChuxiOverlay({ wallpaper, animate }: { wallpaper: boolean; anima
       frame = requestAnimationFrame(tick);
     };
 
+    const themeObserver = new MutationObserver(() => {
+      if (!document.hidden && (!animate || reducedMotion.matches)) {
+        paintFrame(0, true);
+      }
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+
     document.addEventListener('visibilitychange', sync);
     reducedMotion.addEventListener('change', sync);
     sync();
     return () => {
+      themeObserver.disconnect();
       document.removeEventListener('visibilitychange', sync);
       reducedMotion.removeEventListener('change', sync);
       cancelAnimationFrame(frame);

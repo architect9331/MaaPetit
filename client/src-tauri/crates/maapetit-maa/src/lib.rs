@@ -37,7 +37,8 @@ pub use commands::library_path::maa_library_filename;
 #[cfg(windows)]
 pub use commands::maa_agent::child_process_job;
 pub use commands::maa_agent::{
-    resolve_agent_exec_path, stop_agent, terminate_agent_processes,
+    resolve_agent_exec_path, stop_agent, stop_agent_for_run, terminate_agent_processes,
+    terminate_agent_processes_for_run,
 };
 pub use commands::maa_core::{
     is_radiant_stopped,
@@ -47,13 +48,14 @@ pub use commands::maa_core::{
     instance_privileged_snapshot, is_resource_loaded, is_running, load_resource, matches_resource,
     override_pipeline, post_click, post_screencap, release_controller, request_stop, run_task,
     set_hdr_capture_settings, set_resource_dir, stop_scheduled_task, stop_task,
-    ReleaseControllerOutcome, StopOutcome,
+    InferenceDevice, ReleaseControllerOutcome, StopOutcome,
 };
 pub use commands::maa_library::{check_vcredist_missing, configure_logging};
 pub use commands::run::{
-    end_update_install, is_update_installing, reset_cast_aim_calibration,
-    reset_flick_calibration, try_begin_update_install, verify_update_restart, AdmissionError,
-    Reservation, SubmissionError, TaskGroup,
+    end_update_install, is_update_installing, reclaim_unresponsive_cleanup,
+    reset_cast_aim_calibration, reset_flick_calibration, try_begin_update_install,
+    verify_update_restart, AdmissionError, DetachedCleanupHandles, Reservation, SubmissionError,
+    TaskGroup,
 };
 pub use commands::state::{acquire_window_hold, release_window_hold};
 pub use commands::state::{

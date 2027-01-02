@@ -724,3 +724,76 @@ def test_every_thing_has_a_picture_like_no_other():
         cover = small[:, :, 3:] / 255
         image[33:67, 33:67] = small[:, :, :3] * cover + image[33:67, 33:67] * (1 - cover)
         assert vision._thing(image, 49.5, 49.5) == name
+
+
+def test_two_matches_separated_by_a_blank_frame_are_not_a_stable_profile(monkeypatch):
+    from types import SimpleNamespace
+    vision = NeighborVision(SimpleNamespace(stopped=False, observe=lambda: None, wait=lambda _: None), {})
+    profile = page.Profile("甲", {"like": (Mark(False, "白色"),)}, 20)
+    seen = iter([profile, None, profile])
+    monkeypatch.setattr(vision, "look", lambda _: next(seen))
+    monkeypatch.setattr(vision, "_header", lambda _: None)
+    read = vision.read(looks=3)
+    assert read and not read.marks
+
+
+def test_a_missing_header_is_not_read_twice_from_the_same_frame():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from maapetit.agent.layers.l1 import Observation
+
+    ops = SimpleNamespace(stopped=False, observe=lambda: Observation(np.zeros((720, 1280, 3), np.uint8)),
+                          wait=lambda _: None, read=Mock(return_value=[]))
+    assert NeighborVision(ops, {}).read(looks=2) is None
+    assert ops.read.call_count == 2
+
+
+def test_profile_progress_counts_neighbors_and_has_no_account_identifier(report):
+    from contextlib import nullcontext
+
+    game = Stars([Person(f"友{name}") for name in NAMES])
+    ops = RuntimeOps(game)
+    shown = []
+    ops.overlay = lambda: nullcontext(lambda text, images: shown.append(text))
+    assert scan(game, ops=ops)
+    assert f"已扫描 {len(NAMES)} 位" in shown[-1]
+    assert all("500000001" not in text for text in shown)
+    assert len(report()["results"]) == len(NAMES)
+
+
+def test_pending_preferences_start_a_separate_line_without_wrapping_the_unit():
+    from unittest.mock import Mock
+    from maapetit.agent.layers.l3.coverage import Whole
+
+    reading = neighbor_scan.NeighborReading("鹤玉", "n1", {"like": {str(i): True for i in range(32)}}, left_open=1)
+    macros = Mock()
+
+    def read_all(each):
+        each(reading)
+        return Whole([reading])
+
+    macros.read_all.side_effect = read_all
+    macros.not_seen.return_value = []
+    show = Mock()
+    neighbor_scan.scan_neighbors(macros, Mock(), show)
+    assert show.call_args.args[0].splitlines() == ["扫描友邻喜好 · 鹤玉", "已扫描 1 位 · 读出 32 条喜好", "待核对 1 条喜好"]
+
+
+def test_yunguo_fertilizer_uses_the_exact_profile_tag():
+    gifts = neighbor_gifts()["云果"].gifts["like"]
+    marks = [Mark(False, text) for text in ("农牧装饰", "绿色", "红色", "肥料", "竹制", "神秘菜肴")]
+    found, extra = found_out(marks, gifts)
+    assert not extra and len(found) == 6 and all(found.values())
+    assert found["#肥料"] and "#肥料袋" not in found
+    marks[3] = Mark(False, None)
+    assert found_out(marks, gifts)[0]["#肥料"] is False
+    marks[3] = Mark(False, "肥")
+    assert "#肥料" not in found_out(marks, gifts)[0]
+
+
+def test_sleepymoon_gift_is_the_garment_and_not_the_outfit_portrait():
+    # The gown flares out towards both sleeves. The outdated full-length portrait
+    # has a narrow lower body. Test the silhouette, not a private screenshot.
+    icon = gift_icons()["眠月睡袍"]
+    assert neighbor_gifts()["绵朵莉"].gifts["love"].key("眠月睡袍") == "1160515"
+    assert np.count_nonzero(icon[icon.shape[0] // 2, :, 3] > 127) > 0.65 * icon.shape[1]

@@ -9,7 +9,7 @@ import type { PageView } from './pages';
 const BLESSING_KEYS = ['blessing1', 'blessing2', 'blessing3'] as const;
 
 /**
- * Crisp bespoke Chinese New Year's Eve vector emblem for each of MaaPetit's 17 pages.
+ * Crisp bespoke Chinese New Year's Eve vector emblem for each of MaaPetit's 18 pages.
  * Every icon stays strictly in crimson & warm gold so it harmonizes across Dark and Light modes.
  */
 export function ChuxiPageMotif({ page, size = 16 }: { page: PageView; size?: number }) {
@@ -70,6 +70,20 @@ export function ChuxiPageMotif({ page, size = 16 }: { page: PageView; size?: num
           <path d="M8.5 6.8c0-1.2.9-1.8.9-2.8M12 6.4c0-1.2.9-1.8.9-2.8M15.5 6.8c0-1.2.9-1.8.9-2.8" stroke="#fbbf24" strokeWidth="1.5" strokeLinecap="round" />
           <path d="M4.5 10.5h15v2.2A6.5 6.5 0 0 1 13 19.2h-2a6.5 6.5 0 0 1-6.5-6.5v-2.2z" fill="#dc2626" stroke="#fbbf24" strokeWidth="1.3" />
           <path d="M3 10.5h18" stroke="#fde68a" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'footprints':
+      // 瑞雪鸿爪 — Festive stepping footprints
+      return (
+        <svg {...shared}>
+          <ellipse cx="8.8" cy="14.5" rx="2.6" ry="3.4" transform="rotate(-14 8.8 14.5)" fill="#dc2626" stroke="#fbbf24" strokeWidth="1.2" />
+          <circle cx="6.2" cy="9.7" r="1.0" fill="#fbbf24" />
+          <circle cx="8.5" cy="9.0" r="1.0" fill="#fbbf24" />
+          <circle cx="10.7" cy="9.8" r="1.0" fill="#fbbf24" />
+          <ellipse cx="15.8" cy="11.2" rx="2.6" ry="3.4" transform="rotate(14 15.8 11.2)" fill="#dc2626" stroke="#fbbf24" strokeWidth="1.2" />
+          <circle cx="14.0" cy="6.4" r="1.0" fill="#fbbf24" />
+          <circle cx="16.3" cy="5.8" r="1.0" fill="#fbbf24" />
+          <circle cx="18.4" cy="6.7" r="1.0" fill="#fbbf24" />
         </svg>
       );
     case 'neighbor':
@@ -199,6 +213,9 @@ export function ChuxiPageSurprise({ page }: { page: PageView }) {
   const popoverId = useId();
   const close = useCallback(() => {
     setOpen(false);
+  }, []);
+  const closeFromButton = useCallback(() => {
+    setOpen(false);
     triggerRef.current?.focus({ preventScroll: true });
   }, []);
 
@@ -237,7 +254,7 @@ export function ChuxiPageSurprise({ page }: { page: PageView }) {
         </div>
         <button
           type="button"
-          onClick={close}
+          onClick={closeFromButton}
           aria-label={t('common.close')}
           className="mp-chuxi-popover-close"
         >

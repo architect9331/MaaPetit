@@ -2,6 +2,16 @@
 
 本文说明 MaaPetit 的本地开发调试入口、Windows/Linux 构建环境准备、`scripts/build.ps1` 打包动作、锁定依赖与许可证打包规则。GitHub Actions 自动发版、增量补丁生成与多线路镜像同步流程见 [测试、CI 与发布](testing-and-ci.md)。
 
+### 智能体的库存库
+
+单独运行 Python 做菜任务或库存测试前，在仓库根目录执行以下命令。每次修改库存库后重新构建。如果设置了 `CARGO_TARGET_DIR`，构建与测试使用同一个绝对路径。
+
+```sh
+cargo build --manifest-path client/src-tauri/Cargo.toml --locked -p maapetit-inventory
+```
+
+桌面和后台主机直接链接该库。Python 通过 C ABI 加载同一次构建的动态库。Windows 和 Linux 包将动态库放在可执行文件旁，macOS 包放在 `Contents/Resources/runtime`。
+
 ## 本地开发调试（Windows / Linux 通用）
 
 仓库采用标准工具链约定，**无需拷贝文件或解压便携包**：
@@ -246,7 +256,7 @@ done | sort -rn | head -20
 
 根目录 `pyproject.toml` 与 `uv.lock` 作为全部 Python 依赖及 MaaFramework 原生动态库的单一真源（`[project].dependencies` 仅包含以下运行时依赖，`pillow` 等发版/开发辅助依赖隔离在 `[dependency-groups]` 中，不会进入运行包）：
 
-- `maafw==5.14.2`、`maaagentbinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`
+- `maafw==6.0.0`、`maaagentbinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`
 
 `scripts/release.py`（Windows）与 `scripts/package_linux.py`（Linux）在打包时执行 `uv export --frozen --no-default-groups` 并通过 `uv pip install --target --require-hashes --only-binary :all:` 安装锁定 wheel 与本地 `maapetit` 包，随后将 `site-packages/maa/bin` 与 `MaaAgentBinary` 直接移至运行包根目录的 `maafw/`（零重复下载、零重复副本）。升级 `maafw` 等依赖只需更新 `pyproject.toml` 并执行 `uv lock`；仅升级嵌入式 CPython 版本时需同步更新 `.python-version` 与 `build/runtime.lock.json`。
 

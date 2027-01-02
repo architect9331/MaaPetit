@@ -38,6 +38,13 @@ export default {
       blessing2: 'Mâm cỗ đủ đầy hương vị, chúc sớm mở khóa toàn bộ công thức và luôn dư dả nguyên liệu.',
       blessing3: 'Hơi ấm từ bữa cơm tất niên, chúc mỗi món ngon mang thêm niềm vui cho năm mới.',
     },
+    footprints: {
+      badge: 'Bước Bước Lên Cao',
+      title: 'Dấu Chân Xuân · Thăng Tiến Không Ngừng',
+      blessing1: 'Mỗi bước chân đầu năm đều gieo may mắn, chúc mốc dấu chân của bạn thăng hạng thật nhẹ nhàng!',
+      blessing2: 'Tích tiểu thành đại, chúc hành trình khám phá thung lũng liên tiếp mở khóa phần thưởng như ý.',
+      blessing3: 'Lối đi rực sắc vàng son, chúc năm mới thuận lợi hoàn thiện trọn vẹn tiến độ dấu chân!',
+    },
     neighbor: {
       badge: 'Lì Xì Đầu Xuân',
       title: 'Bao Lì Xì Đỏ · Gắn Kết Láng Giềng',

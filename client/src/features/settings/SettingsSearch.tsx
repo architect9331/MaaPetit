@@ -46,7 +46,7 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean, inC
       ] : []),
     ],
     'game-engine': [
-      'settings.cards.displayAndCapture', 'settings.cards.engineAndCompat', 'debug.tcpCompatMode',
+      'settings.cards.displayAndCapture', 'settings.cards.engineAndCompat', 'settings.scanMultiFrame', 'settings.scanOverlay', 'debug.tcpCompatMode',
       ...(windows ? ['settings.hdrCapture', 'settings.hdrBrightness', 'settings.win32CaptureCompatibility', 'settings.releaseWindowWhenIdle'] : []),
     ],
     'task-runtime': [],
@@ -71,8 +71,14 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean, inC
     privacy: [
       ...(windows ? ['settings.cards.screenPrivacy'] : []),
       ...(desktop && windows ? ['settings.overlayAntiCapture', 'settings.debugOverlayAntiCapture'] : []),
-      'settings.helpImproveSoftware',
-      'settings.helpImproveDiagnostics', 'settings.helpImproveUsageTelemetry', 'settings.helpImproveCoastalSamples',
+      ...(desktop
+        ? [
+            'settings.helpImproveSoftware',
+            'settings.helpImproveDiagnostics',
+            'settings.helpImproveUsageTelemetry',
+            'settings.helpImproveCoastalSamples',
+          ]
+        : []),
     ],
     logs: [
       'settings.cards.logsManagement', 'settings.cards.cacheCleanup', 'debug.storageLogs', 'debug.storageCache', 'debug.exportLogs',

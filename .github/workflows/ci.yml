@@ -65,6 +65,7 @@ jobs:
               - 'client/package.json'
               - 'client/src-tauri/crates/maapetit-maa/src/commands/uid_mask.rs'
               - 'client/src-tauri/crates/maapetit-account/src/**'
+              - 'client/src-tauri/crates/maapetit-inventory/**'
               - 'client/src-tauri/crates/system/storage/src/**'
               - 'client/src-tauri/Cargo.toml'
               - 'client/src-tauri/crates/**/Cargo.toml'
@@ -113,6 +114,7 @@ jobs:
               - 'resource/data/cuisine_recipes.json'
               - 'resource/data/cuisine_renamed.json'
               - 'resource/data/diagnostic_images.json'
+              - 'resource/data/footprints.json'
               - 'resource/data/ingredient_kinds.json'
               - 'resource/data/item_places.json'
               - 'resource/data/living_items.json'
@@ -184,7 +186,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       PYTHONUTF8: '1'
     steps:
@@ -212,6 +214,8 @@ jobs:
             $count = ($report | Select-String -SimpleMatch "warning[$rule]").Count
             "- **$rule** · $count" >> $env:GITHUB_STEP_SUMMARY
           }
+      - name: Build the inventory library for the agent
+        run: cargo build --manifest-path client/src-tauri/Cargo.toml --locked -p maapetit-inventory
       - name: Run Python unit tests
         run: uv run --frozen pytest -n auto --dist worksteal --durations=20 -v
 

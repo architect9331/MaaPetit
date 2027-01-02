@@ -35,6 +35,8 @@ from maapetit.agent.layers.l2.closed_loop import DetectionFailed, StaleBudget
 from maapetit.agent.layers.l2.paging import Move, RowList, Settled, Way, push, until_still
 from maapetit.agent.layers.task import Task
 from maapetit.agent.shared import item_cell
+from maapetit.agent.shared.readings import agreed, read_views
+from maapetit.agent.shared.scan_views import record
 from maapetit.agent.shared.backpack_grid import (
     REST_FOOT,
     REST_TOP,
@@ -86,6 +88,10 @@ _SELECTED_EARED = np.where((_angle > 80) & (_angle < 100), np.abs(_off - 26) < 1
 _SELECTED_EARED &= (_angle > 340) | (_angle < 48) | (_angle > 80) & (_angle < 100) | (_angle > 132) & (_angle < 200)
 
 
+class TabChanged(DetectionFailed):
+    """The list being scanned has gone away. Even a selected card may belong to another tab."""
+
+
 class BackpackPanel(RowList[BackpackRow]):
     """The panel, whose open tab is a list that shows a page at a time. Holds only an L1 ``BasicOps``.
 
@@ -97,7 +103,8 @@ class BackpackPanel(RowList[BackpackRow]):
         self._ops = ops
         self.task: Task = ops
         self._name, self._does = task, does
-        self._tab: BackpackTab | None = None  # the open one
+        self._tab: BackpackTab | None = None
+        self._card_seen: Observation | None = None  # last verified read, for continuing on the same page
         self._wheel = False  # the wheel moved the list when a drag did not
 
     def check(self) -> None:
@@ -114,31 +121,34 @@ class BackpackPanel(RowList[BackpackRow]):
 
     def _refuse_other_page(self, observation: Observation) -> None:
         """Raise when the panel is not the backpack's. Asked when it is open, before every click and move on it."""
-        if (page := other_page(observation.frame, observation.scales, self._ops.read)) is not None:
+        if (page := other_page(observation.frame, observation.scales, observation.ocr(self._ops))) is not None:
             raise DetectionFailed(f"现在打开的是{page}，不能在这里{self._does}。请关掉它，回到能走动的主界面，再重试。")
 
     def is_open(self, observation: Observation) -> bool:
-        if panel_tab(observation.frame, observation.scales, self._ops.read) is None:
+        if panel_tab(observation.frame, observation.scales, observation.ocr(self._ops)) is None:
             return False
         self._refuse_other_page(observation)
         return True
 
     def on_main_screen(self, observation: Observation) -> bool:
-        return shows_world(observation.frame, observation.scales, self._ops.read)
+        return shows_world(observation.frame, observation.scales, observation.ocr(self._ops))
 
     def shows(self, observation: Observation, tab: BackpackTab) -> bool:
-        return panel_tab(observation.frame, observation.scales, self._ops.read) is tab
+        return panel_tab(observation.frame, observation.scales, observation.ocr(self._ops)) is tab
 
     def count(self, cell: Frame, views: Sequence[Frame] = ()) -> int | None:
         """How many the cell says there are, or None when that is not certain. ``views``, all pictures
         taken of the cell, have to agree. One that shows a number counts more than one that shows
         none, where the cursor may cover it; two must show none for a single item, or ``cell`` itself."""
         own = self._number(cell)
-        said = [own] if not views else [number for number in map(self._number, views) if number is not None]
-        numbers = {number for number in said if number is not None and number > 1}
-        if numbers:
-            return numbers.pop() if len(numbers) == 1 else None
-        return 1 if own == 1 or len(said) > 1 else None
+        # BackpackCells picks the representative from views, not necessarily the first one.
+        readings = read_views(views, lambda view: own if view is cell else self._number(view))
+        said = [own] if not views else [number for number in readings if number is not None]
+        numbers = [number for number in said if number is not None and number > 1]
+        result = agreed(numbers) if numbers else (1 if own == 1 or len(said) > 1 else None)
+        record("bag.count", initial=own == result, resolved=result is not None, conflict=bool(numbers) and result is None,
+               rechecked=any(view is not cell for view in views))
+        return result
 
     def _number(self, cell: Frame) -> int | None:
         def read(picture: Frame, part: tuple[int, int, int, int]) -> tuple[str, float]:
@@ -163,7 +173,7 @@ class BackpackPanel(RowList[BackpackRow]):
         x, y, w, h = CARD_ROI
         (left, top), (right, bottom) = self._aim(observation, x, y), self._aim(observation, x + w, y + h)
         # The picture is squeezed: L1 undoes the width of ultrawide screens itself, not the height of 16:10.
-        hits = self._ops.read(observation.frame, (left, top, right - left, bottom - top), zoom=zoom,
+        hits = observation.ocr(self._ops).read((left, top, right - left, bottom - top), zoom=zoom,
                               width_scale=observation.scales[1], min_score=0.3)
         placed = sorted((hit.box[1], text) for hit in hits
                         if hit.box is not None and (text := normalize_zh_ocr(hit.text).strip()))
@@ -171,6 +181,25 @@ class BackpackPanel(RowList[BackpackRow]):
         return ("", *texts) if placed and placed[0][0] >= self._aim(observation, x, CARD_KIND)[1] else texts
 
     # ── closed-loop actions ─────────────────────────────────────────────
+    def _check_tab(self, seen: Observation) -> None:
+        if self._tab is not None and not self.shows(seen, self._tab):
+            raise TabChanged(f"背包已经不在「{self._tab.title}」，请不要操作游戏，重新{self._does}。")
+
+    def _target(self, observation: Observation, centre: tuple[int, int], cell: Frame) -> bool:
+        """Check even a selected cell, both before input and on the picture that supplied the title."""
+        self._check_tab(observation)
+        self._refuse_other_page(observation)
+        return self._same_cell(observation, centre, cell, check_count=True)
+
+    @staticmethod
+    def _same_cell(observation: Observation, centre: tuple[int, int], cell: Frame, *, check_count: bool = False) -> bool:
+        x, y = centre
+        half = CELL // 2
+        now = observation.uniform()[y - half:y + half, x - half:x + half]
+        if now.shape != cell.shape or cell_difference(now, cell) > SAME_CELL:
+            return False
+        return not check_count or not item_cell.count_conflicts(cell, now)
+
     def read_card(self, centre: tuple[int, int], cell: Frame, zoom: float = 2.0) -> tuple[str, ...]:
         """Select the cell at ``centre`` of the uniform picture and read its card (``card``). One
         that is selected is only read.
@@ -178,19 +207,21 @@ class BackpackPanel(RowList[BackpackRow]):
         Empty when ``cell`` is not what is there now, or its card did not show. Two looks in a row
         must read the same with the ring round the cell, more of them when it is what the card
         said before."""
+        self._card_seen = None
         looks = StaleBudget(self._ops, "点开背包里的物品")
-        half = CELL // 2
         observation = self._ops.observe()
-        before = () if self.is_selected(observation, centre) else self.card(observation, zoom)
+        if self.is_selected(observation, centre):
+            if not self._target(observation, centre, cell):
+                return ()
+            before = ()
+        else:
+            before = self.card(observation, zoom)
         for _ in range(CARD_TRIES):
             while not self.is_selected(observation, centre):
                 self.check()
-                picture = observation.uniform()
                 x, y = centre
-                now = picture[y - half:y + half, x - half:x + half]
-                if now.shape != cell.shape or cell_difference(now, cell) > SAME_CELL:
+                if not self._target(observation, centre, cell):
                     return ()
-                self._refuse_other_page(observation)
                 if not self._ops.click(*observation.uniform_point(x, y), post_delay=0.2, basis=observation).stale:
                     break
                 observation = looks.look_again()
@@ -201,10 +232,31 @@ class BackpackPanel(RowList[BackpackRow]):
                 texts = self.card(observation, zoom) if self.is_selected(observation, centre) else ()
                 same = same + 1 if texts and texts == last else 0
                 if same >= (3 if texts == before else 1):
+                    if not self._target(observation, centre, cell):
+                        return ()
+                    self._card_seen = observation
                     return texts
                 last = texts
                 self._ops.wait(0.12)
+        self._check_tab(observation)
+        self._refuse_other_page(observation)
         return ()
+
+    def after_cards(self, page: Sequence[BackpackRow]) -> Observation:
+        """Resume scrolling on a fresh basis without replacing the evidence from before the click.
+        A selection ring can hide an entire single-item row from the disc detector. Check the
+        visible cells at their original centres instead of re-numbering the remaining rows."""
+        seen, self._card_seen = self._card_seen, None
+        if seen is None or not self._ops.is_current(seen):
+            seen = self.settle().latest
+        self.check()
+        self._check_tab(seen)
+        self._refuse_other_page(seen)
+        for row in page:
+            for column, centre in row.centres.items():
+                if not self._same_cell(seen, centre, row.cells[column]):
+                    raise DetectionFailed("点开物品后背包列表的位置变了，请不要操作游戏，重新扫描。")
+        return seen
 
     def open(self) -> Observation:
         """Open the backpack from the main screen, or go on with an open one."""
@@ -231,7 +283,7 @@ class BackpackPanel(RowList[BackpackRow]):
 
     def _press_entry(self, observation: Observation, *, by_key: bool) -> None:
         """The backpack key, or its button on the main screen when the key did nothing."""
-        if not by_key and (place := world_buttons(observation.frame, observation.scales, self._ops.read).get(ENTRY)) is not None:
+        if not by_key and (place := world_buttons(observation.frame, observation.scales, observation.ocr(self._ops)).get(ENTRY)) is not None:
             self._ops.click(*place, post_delay=0.8, basis=observation)
             return  # sent, uncertain or stale: the next look decides
         self._ops.press("backpack", post_delay=0.8)
@@ -253,6 +305,7 @@ class BackpackPanel(RowList[BackpackRow]):
                 continue
             tries += 1
             observation = self._ops.observe()
+        self._card_seen = None
         self._tab = tab
         return self.settle().latest, tries > 0
 
@@ -302,8 +355,7 @@ class BackpackPanel(RowList[BackpackRow]):
         return stands_still(before, after)
 
     def page(self, seen: Observation) -> Sequence[BackpackRow]:
-        if self._tab is not None and not self.shows(seen, self._tab):
-            raise DetectionFailed(f"背包已经不在「{self._tab.title}」，请不要操作游戏，重新{self._does}。")
+        self._check_tab(seen)
         return backpack_rows(seen.uniform())
 
     def against(self, one: BackpackRow, other: BackpackRow) -> list[int]:

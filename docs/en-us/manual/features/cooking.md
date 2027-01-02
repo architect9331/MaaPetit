@@ -117,6 +117,8 @@ Free cooking reuses local records for each account. The initial scan records bot
 
 ## Scan Cooking Inventory
 
+A stack visible on overlapping pages counts once. A known quantity with unreadable stars remains unresolved and is not assigned to a level. Recipe scans can recover missing proficiency from the same card on another page. Conflicting readings do not replace a known proficiency.
+
 **Scan Cooking Inventory** in the **Experimental Tasks** group reads your ingredient inventory from the game into the current account's cooking record. The Inventory tab and the **In stock** filter of the Cooking Recipe Workbench use this record.
 
 1. Open the recipe list or Free Cook at the stove and keep the game in the foreground.
@@ -201,6 +203,8 @@ When the selected dish is cooked (no recipe list, or an empty one), the game fil
 
 After each round the task takes what each slot used off the account's inventory record. A chosen slot filled from one stack comes off that stack's star level; anything else comes off the lowest levels first. A slot that cannot be told, or a round whose batch did not read, is left out and said in the log. With several accounts on this computer and the UID at the bottom right of the game not read, it is not certain whose game it is, so the ingredients used and the dishes learned are written to no account at first. Once the UID is read, all of it is written to that account; if it is not read before the task ends, nothing is written, the log says so, and you can scan the inventory again. When a portion was started and its end not seen (the task was stopped, or the wait for the result ran out), the record is no longer sure of the ingredients it may have used, until the next inventory scan or the next time their list is read.
 
+Enter the amount you have now. If cooking used three fish and you enter the remaining six, a late report for that round leaves six. Using one more then leaves five. Edits, deletions and fresh scans replace only the affected levels. If the order or the affected level is unclear, the task keeps the new balance and asks you to check it.
+
 Each row of the editor shows the stock of each star level and how many can still be used, worked out as you edit from the row's counts and ∞ and the counts read into the current account's inventory record; without an inventory record it shows **No inventory record** and estimates nothing. When a level keeps more than its stock, or nothing is left to use, the row turns red and says that a dish with this ingredient chosen will stop. The stock estimate takes the reserve off by the same rule.
 
 A reserve saved in the old format (one number for every star level together) still reads: the agent keeps it as before, and the editor marks the row **Old format** with the total. Changing anything in the row switches it to per star level, and the total is not split between the levels for you. When the task's **Keep per ingredient** cannot be read, the task cooks nothing and says so in the log.
@@ -252,6 +256,6 @@ Each row represents one stack. Expand it to adjust quantities at each price. Non
 
 - **Strength / Dough** keeps servings at or above the threshold, using the unrounded ratio.
 - **Reserve** counts protected and manually retained servings first, then keeps the highest ratios until the target is met. Whole servings can put you over the target.
-- Protect buffs or perfect dishes, or edit sale quantities per price. Edits override the policy until reset.
+- Protect buff dishes or the Miracle Feast series, or edit sale quantities per price. Edits override the policy until reset.
 
 **Select for sale** rechecks the target stacks and selects individual servings. Review the selection and confirm the sale yourself. The tool never sells or eats anything. Check for remaining selections after a stop or error. Rescan after changing accounts, inventory or sort order.

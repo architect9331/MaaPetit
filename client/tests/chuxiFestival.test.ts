@@ -19,6 +19,7 @@ import {
   type ModeTheme,
 } from '../src/themes/index';
 import { PAGES, type PageView } from '@/components/shell/pages';
+import { ChuxiOverlay } from '@/components/ChuxiOverlay';
 import { ChuxiPageSurprise } from '@/components/shell/ChuxiPageSurprise';
 import { setLanguage } from '@/i18n';
 import zhCN from '@/i18n/locales/chuxi/zh-CN';
@@ -27,7 +28,7 @@ import enUS from '@/i18n/locales/chuxi/en-US';
 import jaJP from '@/i18n/locales/chuxi/ja-JP';
 import koKR from '@/i18n/locales/chuxi/ko-KR';
 import viVN from '@/i18n/locales/chuxi/vi-VN';
-import { makeWorkbenchDom } from './stubs/workbenchDom';
+import { makeWorkbenchDom, WorkbenchEvent } from './stubs/workbenchDom';
 
 // The workbench DOM has no layout engine or ResizeObserver.
 vi.mock('@floating-ui/dom', async (original) => ({
@@ -110,7 +111,7 @@ describe('Chuxi Direction M-A accent preset & visibility', () => {
   });
 });
 
-describe('Per-page Chuxi surprises across all 17 MaaPetit pages', () => {
+describe('Per-page Chuxi surprises across all 18 MaaPetit pages', () => {
   const allPages = Object.keys(PAGES) as PageView[];
 
   it('defines bespoke Chuxi badge, title, and 3 blessings for every single page in all 6 languages', () => {
@@ -181,6 +182,146 @@ describe('Per-page Chuxi surprises across all 17 MaaPetit pages', () => {
       });
       expect(dom.document.activeElement).toBe(trigger);
       expect(dom.document.body.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+
+      // Re-open and click the explicit close button: focus returns to the trigger.
+      await act(async () => {
+        trigger.click();
+      });
+      const closeBtn = dom.document.body.querySelectorAll('.mp-chuxi-popover-close')[0];
+      expect(closeBtn).toBeDefined();
+      await act(async () => {
+        closeBtn.click();
+      });
+      expect(dom.document.activeElement).toBe(trigger);
+      expect(dom.document.body.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+
+      // Re-open and click an outside element: popover closes without stealing focus back to the trigger.
+      const outsideBtn = dom.document.body.appendChild(dom.document.createElement('button'));
+      await act(async () => {
+        trigger.click();
+      });
+      expect(dom.document.body.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+      await act(async () => {
+        outsideBtn.focus();
+        outsideBtn.dispatchEvent(new WorkbenchEvent('mousedown'));
+      });
+      expect(dom.document.body.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+      expect(dom.document.activeElement).toBe(outsideBtn);
+
+      // Re-open and trigger window blur: popover closes without pulling focus back to the trigger.
+      await act(async () => {
+        trigger.click();
+      });
+      expect(dom.document.body.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+      await act(async () => {
+        outsideBtn.focus();
+        dom.document.defaultView.dispatchEvent(new Event('blur'));
+      });
+      expect(dom.document.body.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+      expect(dom.document.activeElement).toBe(outsideBtn);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('repaints the static ChuxiOverlay canvas when html.dark toggles in reduced-motion mode', async () => {
+    const dom = makeWorkbenchDom();
+    const fillStyles: string[] = [];
+    const clearRect = vi.fn();
+    const fakeCtx = {
+      setTransform: vi.fn(),
+      clearRect,
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      beginPath: vi.fn(),
+      arc: vi.fn(),
+      ellipse: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      globalAlpha: 1,
+      lineWidth: 1,
+      lineCap: 'round',
+      strokeStyle: '',
+      get fillStyle() {
+        return fillStyles[fillStyles.length - 1] ?? '';
+      },
+      set fillStyle(val: string) {
+        fillStyles.push(String(val));
+      },
+    };
+    const mutationCallbacks: Array<() => void> = [];
+    class FakeMutationObserver {
+      constructor(private cb: () => void) {
+        mutationCallbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    class FakeResizeObserver {
+      observe() {}
+      disconnect() {}
+    }
+
+    const classes = new Set<string>();
+    Object.assign(dom.document.documentElement, {
+      classList: {
+        contains: (c: string) => classes.has(c),
+        add: (c: string) => classes.add(c),
+        remove: (c: string) => classes.delete(c),
+      },
+    });
+    vi.stubGlobal('React', React);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('document', dom.document);
+    vi.stubGlobal('window', {
+      ...dom.document.defaultView,
+      devicePixelRatio: 1,
+      matchMedia: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+    });
+    vi.stubGlobal('MutationObserver', FakeMutationObserver);
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    vi.stubGlobal('requestAnimationFrame', dom.scheduleFrame);
+    vi.stubGlobal('cancelAnimationFrame', dom.cancelFrame);
+
+    const origCreateElement = dom.document.createElement.bind(dom.document);
+    vi.spyOn(dom.document, 'createElement').mockImplementation((tag: string) => {
+      const el = origCreateElement(tag);
+      if (tag === 'canvas') {
+        Object.assign(el, {
+          getContext: () => fakeCtx,
+          getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+        });
+      }
+      return el;
+    });
+
+    const { act } = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    const mount = dom.document.body.appendChild(dom.document.createElement('div')) as unknown as HTMLElement;
+    const root = createRoot(mount);
+
+    try {
+      await act(async () => {
+        root.render(React.createElement(ChuxiOverlay, { animate: false }));
+      });
+      const initialCalls = clearRect.mock.calls.length;
+      expect(initialCalls).toBeGreaterThanOrEqual(1);
+      expect(fillStyles).toContain('#dc2626'); // light palette ember
+
+      fillStyles.length = 0;
+      classes.add('dark');
+      for (const cb of mutationCallbacks) cb();
+
+      expect(clearRect.mock.calls.length).toBeGreaterThan(initialCalls);
+      expect(fillStyles).toContain('#fde68a'); // dark palette ember
     } finally {
       await act(async () => {
         root.unmount();

@@ -3,22 +3,33 @@
  * game it was, before anybody hears that the task has ended, whichever page is open or none
  * (`maapetit-account/src/scan_reports.rs`). A page only shows the log, and in the end what the host says of it.
  */
+import { useAppStore } from '@/stores/appStore';
 import type { Reading, Saved } from '@/records/reading';
 import { createReportRun, inOneLine, reportReader, type ReportPage, type TaskReport } from './reportRun';
 import { notifyToast } from '@/utils/notifyToast';
 
 type ScanReport = TaskReport & Reading;
 
+/** Read both options at launch. Only scans that understand extra frame checks receive that field. */
+export function scanOptions({ multiFrame = false }: { multiFrame?: boolean } = {}) {
+  const settings = useAppStore.getState();
+  return {
+    scan_overlay: settings.scanOverlay !== false,
+    ...(multiFrame && { multi_frame: settings.scanMultiFrame !== false }),
+  };
+}
+
 /** The section of the texts also has `saved`, `otherAccount`, `saveFailed`, `unsure` and, where the host can tell, `mismatch`
  *  and `unsaved`, with a text for each part that can be missing. */
 interface ScanTask extends ReportPage {
+  multiFrame?: boolean;
   /** The name of the report. */
   report: string;
   /** A line about what else came of it, if anything did. */
   more?: (saved: Saved) => string | undefined;
 }
 
-export function createScanRun({ report: name, more, ...task }: ScanTask) {
+export function createScanRun({ report: name, more, multiFrame, ...task }: ScanTask) {
   const { start, resume, stop, running, addLine, text } = createReportRun<ScanReport>({
     ...task, read: reportReader(name), foundFor: ({ kept }) => (kept?.outcome === 'saved' ? kept : null),
   });
@@ -54,7 +65,8 @@ export function createScanRun({ report: name, more, ...task }: ScanTask) {
     stop,
     running,
     /** `before` comes first, and has nothing to do with the game. */
-    start: (params?: Record<string, unknown>, before?: () => Promise<unknown>): Promise<void> => start({ params, before, succeeded, failed }),
+    start: (params?: Record<string, unknown>, before?: () => Promise<unknown>): Promise<void> =>
+      start({ params: { ...params, ...scanOptions({ multiFrame }) }, before, succeeded, failed }),
     resume: (): Promise<void> => resume(async (report) => {
       if (report.status === 'succeeded') await succeeded(report);
       else for (const line of await failed(report)) addLine(line);

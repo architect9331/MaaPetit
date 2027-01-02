@@ -26,6 +26,7 @@ from maapetit.agent.img_types import OCRHit
 from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
 from maapetit.agent.layers.l4 import task_report
 from maapetit.agent.shared import current_account
+from maapetit.agent.shared.l4 import reading
 from maapetit.agent.stats_accounts import compute_uid_ocr_roi
 from maapetit.agent.task_control import TaskStopped
 from tests.blank import blank
@@ -262,6 +263,7 @@ def test_the_queue_is_made_in_order_and_reported(view, report):
     assert states(result) == [("家具辛五", 4, "done"), ("家具甲二", 3, "short"), ("家具辛六", 0, "short"),
                               ("家具乙一", 1, "done")]
     assert table.made == {"家具辛五": 4, "家具甲二": 3, "家具乙一": 1}
+    assert result["batches"][1]["materials"] == [["碎木", 5, 40], ["树胶", 3, 9]]
     assert result["queue"][1]["lacking"] == {"树胶": 6}  # 碎木 was enough for the two others
     assert result["queue"][2]["lacking"] == {"月石": 1}
     assert result["lines"][-1] == "家具制作结束：共做了 8 件，2 种全部做完，2 种没做完。"
@@ -272,6 +274,28 @@ def test_more_than_the_game_makes_at_once_takes_several_rounds(report):
     done, result = run(table, report, ("家具甲一", 210))
     assert done and states(result) == [("家具甲一", 210, "done")]
     assert table.confirms == 3 and table.made == {"家具甲一": 210}
+    assert [batch["made"] for batch in result["batches"]] == [99, 99, 12]
+    assert [batch["materials"] for batch in result["batches"]] == [
+        [["碎木", 5, 1250]], [["碎木", 5, 755]], [["碎木", 5, 260]],
+    ]
+    assert all(0 < batch["start_us"] <= batch["end_us"] for batch in result["batches"])
+
+
+def test_the_host_hears_of_every_round_when_the_report_has_it(report, monkeypatch):
+    told = []
+
+    def grown(session: str) -> None:
+        so_far = json.loads(report.read_text(encoding="utf-8"))
+        told.append((session, so_far["status"], so_far["kept"], [batch["made"] for batch in so_far["batches"]]))
+
+    monkeypatch.setattr(reading, "emit_report_grown", grown)
+    run(Table({"碎木": 5 * 210}), report, ("家具甲一", 210))
+    assert told == [(SESSION, "running", None, made) for made in ([99], [99, 99], [99, 99, 12])]
+
+
+def test_the_host_is_told_in_a_line_of_its_own(report, capsys):
+    run(Table({"碎木": 5}), report, ("家具甲一", 1))
+    assert capsys.readouterr().out.splitlines() == ["__MAAPETIT_REPORT_V1__" + SESSION]
 
 
 @pytest.mark.parametrize("want, enough, rounds", [(200, 150, 2), (105, 102, 2), (200, 250, 3), (99, 99, 1), (100, 99, 1)])
@@ -473,6 +497,7 @@ def test_a_stop_during_the_animation_leaves_the_line_open(report):
         run(table, report, ("家具甲一", 2))
     result = json.loads(report.read_text(encoding="utf-8"))
     assert result["status"] == "stopped" and states(result) == [("家具甲一", 0, "unknown")]
+    assert result["batches"] == []
 
 
 @pytest.mark.parametrize("want, made, state", [(3, 3, "done"), (101, 99, "failed")])
@@ -487,7 +512,9 @@ def test_a_stop_on_the_way_back_leaves_a_finished_piece_finished(want, made, sta
     table.click = click_and_stop
     with pytest.raises(TaskStopped):
         run(table, report, ("家具甲一", want))
-    assert states(json.loads(report.read_text(encoding="utf-8"))) == [("家具甲一", made, state)]
+    result = json.loads(report.read_text(encoding="utf-8"))
+    assert states(result) == [("家具甲一", made, state)]
+    assert sum(batch["made"] for batch in result["batches"]) == made
 
 
 def test_another_piece_than_the_wanted_one_is_not_made(report):

@@ -636,8 +636,6 @@ pub(super) async fn start_single_agent(launch: AgentLaunch) -> Result<Agent, Str
             msg
         })?;
 
-        #[cfg(windows)]
-        job_object::assign_child(&child);
         let pid = child.id();
         let (mut process, stdout, stderr) = Process::attach(child);
 
@@ -672,11 +670,13 @@ pub(super) async fn start_single_agent(launch: AgentLaunch) -> Result<Agent, Str
                                 continue;
                             }
                             // Consume even malformed private messages before logging or forwarding stdout.
-                            if crate::harvest_events::consume(clean_line, &harvest, &event_bus)
+                            if consume_progress(clean_line, &event_bus, &event_instance_id)
+                                || crate::harvest_events::consume(clean_line, &harvest, &event_bus)
                                 || crate::tree_count::consume(clean_line, &tree_counts)
                                 || crate::no_catch::consume(clean_line, &timeouts)
                                 || event_bus.consume_fertilizer(clean_line, &event_instance_id)
                                 || event_bus.consume_records_written(clean_line)
+                                || event_bus.consume_report_grown(clean_line)
                             {
                                 continue;
                             }

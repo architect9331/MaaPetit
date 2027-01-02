@@ -8,6 +8,7 @@ real ones are told apart was measured on recordings, which are not part of the r
 from __future__ import annotations
 
 from dataclasses import replace
+import errno
 import importlib.util
 from itertools import product
 import json
@@ -756,14 +757,18 @@ def test_a_shimmering_disc_has_no_ears():
 
 def test_a_scan_counts_even_when_its_pictures_cannot_be_kept(kept, monkeypatch):
     def full(*_):
-        raise OSError("disk full")
+        raise OSError(errno.ENOSPC, "private-user", "private-user/100000001.npz")
 
+    messages = []
     monkeypatch.setattr(bag_scan, "save_pictures", full)
+    monkeypatch.setattr(bag_scan, "write_message", lambda text, _: messages.append(text))
     game = Bag({"家具": [(seed, 1) for seed in range(100, 112)]})  # not among the furniture that has icons
     monkeypatch.setitem(ITEMS, "furniture", bare(range(100, 112)))
     assert scan(game, ["furniture"]) is True
     assert game.opened
     assert kept.report()["results"]["furniture"]["unknown"] == 0
+    assert "磁盘空间不足" in "".join(messages)
+    assert "private-user" not in str(messages) and "100000001" not in str(messages)
 
 
 def test_a_number_on_a_kept_cell_is_not_part_of_the_item(kept):
@@ -996,6 +1001,21 @@ def test_creatures_are_reported_with_their_stars(kept):
     assert scan(game, ["creatures"], goods(GOODS, without=(7,))) is True
     found = [(item["name"], item["count"], item["stars"]) for item in kept.report()["results"]["creatures"]["items"]]
     assert found == [(name(seed), count, stars) for seed, count, _, stars in cells] and game.opened == [name(7)]
+
+
+def test_story_grass_carp_cannot_name_an_ordinary_carp_from_its_icon_or_a_saved_cell(kept):
+    ordinary, story = "草鱼", "吃护身符的草鱼"
+    rows = {number: (label, shared) for number, label, _, shared in item_lists.listed_items(item_lists.BAG_LIST)}
+    assert rows[41002] == (ordinary, 0) and rows[48001] == (story, 1)
+    # Only the story icon is installed. Even a perfect match and a matching old cache must yield to the card.
+    goods_list = replace(goods((0, 5), without=(0,))["creatures"], names=(ordinary, story),
+                         shared=frozenset({story}), ids=(41002, 48001))
+    save_pictures(kept_pictures.cards_file("creatures"), [(story, cell_picture(draw_cell(5)))], 1)
+    game = Bag({"生物": [(5, 2, 0, 3)]})
+    game.card_says = lambda _: (ordinary, "生物")
+    assert scan(game, ["creatures"], {"creatures": goods_list}) is True
+    assert game.opened and kept.report()["results"]["creatures"]["items"] == [
+        {"name": ordinary, "id": 41002, "stars": 3, "count": 2}]
 
 
 def test_items_that_share_a_picture_are_opened_every_time_and_never_kept(kept):
@@ -1331,6 +1351,31 @@ def test_artwork_beside_a_number_does_not_join_it():
     ghost = np.roll(draw_cell(3, 13), -4, axis=0)
     cell[30:50, 41:49] = ghost[30:50, 41:49]
     assert count(cell) == 3
+
+
+def test_each_view_is_read_only_once_even_when_the_chosen_cell_is_in_the_middle(monkeypatch):
+    a, b, c = (draw_cell(3, n) for n in (36, 36, 8))
+    calls = []
+    vision = BackpackVision(Reader())  # type: ignore[arg-type]
+
+    def read(frame):
+        calls.append(id(frame))
+        return 8 if frame is c else 36
+
+    monkeypatch.setattr(vision, "_number", read)
+    assert vision.count(b, [a, b, c]) is None
+    assert sorted(calls) == sorted(map(id, [a, b, c]))
+
+
+def test_creature_stars_ignore_unreadable_frames_but_never_vote_away_disagreement():
+    selected = draw_cell(7, 5, 0, 1)
+    selected[(FAR >= 29) & (FAR < 34)] = backpack.RING_COLOUR
+    clear = draw_cell(7, 5, 0, 3)
+    hidden = draw_cell(7, 5)
+    assert item_cell.stars_across([selected, hidden]) == 0
+    assert item_cell.stars_across([selected, clear, hidden]) == 3
+    assert item_cell.stars_across([clear, draw_cell(7, 5, 0, 2), clear.copy()]) == 0
+    assert item_cell.stars_across([clear]) == 3
 
 
 def test_other_pictures_of_a_cell_settle_a_number_one_does_not_show():
@@ -1794,3 +1839,280 @@ def test_dark_artwork_is_not_a_number():
     dark = icon(1)
     cv2.rectangle(dark, (110, 100), (150, 150), (30, 35, 40, 255), -1)
     assert count(icon_picture(dark).on(DISC_COLOURS[0]).astype(np.uint8), ("7", 0.6), ("7", 0.6)) == 1
+
+
+def test_recheck_only_uses_unambiguous_creature_views_and_respects_opt_out():
+    plan = {"session": SESSION, "tabs": ["creatures"]}
+    assert BackpackPlan.parse(plan).multi_frame
+    assert not BackpackPlan.parse({**plan, "multi_frame": False}).multi_frame
+    from maapetit.agent.shared.item_matching import Match
+    from unittest.mock import Mock
+
+    items = goods(GOODS)["creatures"]
+    known = BackpackNames(items, {}, [], stacks=True)
+    first, second = draw_cell(0, 5, 0, 2), draw_cell(0, 5, 0, 2)
+    match = Match(name(0), .8, .2, False)
+    known._matcher = Mock()
+    known._matcher.name.return_value = [replace(match, sure=True)]
+    assert known._confirmed(first, match, [first, second], lambda: None)
+    known._matcher.name.return_value = [replace(match, name=name(5), sure=True)]
+    assert not known._confirmed(first, match, [first, second], lambda: None)
+    assert not known._confirmed(first, match, [first], lambda: None)
+
+
+def test_repeated_reference_to_an_alternate_does_not_repeat_a_digit_read(monkeypatch):
+    first, other = draw_cell(0, 5), draw_cell(0, 5)
+    calls = []
+    panel = BackpackVision(Reader())  # type: ignore[arg-type]
+    monkeypatch.setattr(panel, "_number", lambda image: calls.append(id(image)) or 5)
+    assert panel.count(first, [other, first, other]) == 5
+    assert calls == [id(first), id(other)]
+
+
+def test_corroboration_needs_distinct_views_and_no_close_rival():
+    first = draw_cell(0, 5, 0, 2)
+    second = np.roll(first, 1, axis=0)
+    pictures = [(name(0), cell_picture(cell)) for cell in [first, second]]
+    assert SeenCells(pictures).corroborates(first, second, name(0))
+    assert not SeenCells(pictures).corroborates(first, first.copy(), name(0))
+    assert not SeenCells(pictures[:1] * 2).corroborates(first, second, name(0))
+    assert not SeenCells([*pictures, (name(5), cell_picture(second))]).corroborates(first, second, name(0))
+
+
+def test_scan_overlay_removes_resolved_cards_without_changing_clicks(kept):
+    from contextlib import nullcontext
+    from itertools import count
+
+    items = lacking(range(9), (0, 3))
+    game = Bag({"家具": [(seed, 1) for seed in range(9)]})
+    task = macros(game, items)
+    calls = []
+    task.task.overlay = lambda: nullcontext(lambda text, images: calls.append((text, len(images))))
+    task.task.now = count().__next__
+    assert backpack_scan_task(task, {"session": SESSION, "tabs": ["furniture"]})
+    assert any("待核对 2 格" in text and pictures == 2 for text, pictures in calls)
+    assert any("待核对 1 格" in text and pictures == 1 for text, pictures in calls)
+    assert calls[-1][1] == 0 and "待核对" not in calls[-1][0]
+    assert game.opened == [name(0), name(3)]
+    assert kept.report()["results"]["furniture"]["unknown"] == 0
+
+
+# ── reading cards on the way down ────────────────────────────────────
+@pytest.mark.parametrize("tab,title", [("planting", "种植及材料"), ("consumables", "消耗品"),
+                                       ("others", "其他"), ("creatures", "生物")])
+@pytest.mark.parametrize("multi", [False, True])
+def test_page_cards_are_opened_in_place_and_keep_clean_counts_and_stars(kept, tab, title, multi):
+    seeds = [i for i in range(100) if quality_of(i) != item_pictures.SHIMMER][:70]
+    missing = [seeds[i] for i in (0, 35, 69)]
+    stacks = [(seed, i % 9 + 1, 0, (i % 3 + 1 if tab == "creatures" else 0)) for i, seed in enumerate(seeds)]
+    game = Bag({title: stacks})
+    game.tab = "家具"  # always open the requested tab afresh, without probing for its top
+    positions = []
+    game.on_move = lambda: positions.append(game.y)
+    assert backpack_scan_task(macros(game, goods(seeds, missing)), {"session": SESSION, "tabs": [tab], "multi_frame": multi})
+    result = kept.report()["results"][tab]
+    assert (result["cells"], result["unknown"]) == (len(stacks), 0)
+    assert [(entry["name"], entry["count"], entry.get("stars", 0)) for entry in result["items"]] == [
+        (name(seed), amount, stars) for seed, amount, _, stars in stacks]
+    assert game.opened == list(map(name, missing))
+    assert positions == sorted(positions)
+
+
+@pytest.mark.parametrize("when", ["selected", "click", "reading"])
+def test_a_tab_change_cannot_attach_another_cards_title_to_the_old_position(kept, monkeypatch, when):
+    game = Bag({"种植及材料": [(i, 1) for i in range(4)], "其他": [(i, 1) for i in range(5, 9)]})
+    task = macros(game, goods(GOODS, without=(0,)))
+    original = task._bag.read_card
+
+    def switch(*args):
+        if when == "reading":
+            game.card_says = lambda seed: (setattr(game, "tab", "其他") or name(seed), "摆件·其他")
+        else:
+            game.tab = "其他"
+            game.selected = 0 if when == "selected" else None
+        return original(*args)
+
+    monkeypatch.setattr(task._bag, "read_card", switch)
+    assert not backpack_scan_task(task, {"session": SESSION, "tabs": ["planting"]})
+    assert kept.report()["results"] == {} and not kept.opened("planting")
+    assert game.for_sale == []
+
+
+def test_a_selected_cell_must_still_be_the_target(kept):
+    game = Bag({"种植及材料": [(seed, 1) for seed in range(12)]}, page="bag")
+    game.tab, game.selected = "种植及材料", 0
+    panel = BackpackVision(RuntimeOps(game))
+    row = panel.page(panel.settle().latest)[0]
+    assert panel.read_card(row.centres[0], row.cells[2]) == ()
+    assert not game.clicks
+
+
+def test_four_different_unread_cards_stop_opening_across_pages(kept):
+    seeds = [i for i in range(90) if quality_of(i) != item_pictures.SHIMMER][:60]
+    missing = [seeds[i] for i in (0, 1, 33, 34, 35, 36, 58, 59)]
+    game = Bag({"种植及材料": [(seed, 1) for seed in seeds]})
+    game.card_says = lambda seed: ()
+    assert scan(game, ["planting"], goods(seeds, missing))
+    assert game.opened == list(map(name, missing[:4]))
+    assert kept.report()["results"]["planting"]["unknown"] == len(missing)
+    assert not kept.opened("planting")
+
+
+def test_bad_join_does_not_publish_a_partial_tab_as_a_new_scan(kept, monkeypatch):
+    from maapetit.agent.layers.l2.paging import Gap
+
+    def gap(*args):
+        raise Gap("测试拼接失败")
+
+    monkeypatch.setattr(JoinedRows, "add", gap)
+    game = Bag({"种植及材料": [(seed, 2) for seed in GOODS * 3]})
+    assert not scan(game, ["planting"], goods(GOODS))
+    assert "测试拼接失败" in kept.report()["lines"][-1]
+    assert kept.report()["results"] == {} and not kept.opened("planting")
+
+
+@pytest.mark.parametrize("title,key,ordered", [("种植及材料", "planting", False), ("家具", "furniture", True)])
+def test_a_missing_row_keeps_its_place_on_the_way_down_and_back(kept, monkeypatch, title, key, ordered):
+    seeds = GOODS[:12]
+    items = lacking(range(12), (9,)) if ordered else goods(seeds, without=(seeds[9],))
+    game = Bag({title: [(i, 3) for i in (range(12) if ordered else seeds)]})
+    original = BackpackVision.page
+
+    def miss_middle(self, seen):
+        page = original(self, seen)
+        return [page[0], page[2]] if len(page) == 3 else page
+
+    monkeypatch.setattr(BackpackVision, "page", miss_middle)
+    assert scan(game, [key], items)
+    result = kept.report()["results"][key]
+    assert result["cells"] is None and result["unknown"] == 0 and len(result["items"]) == 8
+    assert game.opened == [name(9 if ordered else seeds[9])]
+
+
+@pytest.mark.parametrize("destination", ["sell", "gift"])
+def test_goods_do_not_click_a_selling_or_gifting_panel(kept, monkeypatch, destination):
+    game = Bag({"种植及材料": [(0, 1), (1, 1)]})
+    task = macros(game, goods(GOODS, without=(0,)))
+    original = task._bag.read_card
+
+    def leave(*args):
+        game.page = destination
+        return original(*args)
+
+    monkeypatch.setattr(task._bag, "read_card", leave)
+    assert not backpack_scan_task(task, {"session": SESSION, "tabs": ["planting"]})
+    assert not game.for_sale and not game.opened and not kept.report()["results"]
+
+
+def test_a_move_while_reading_a_card_does_not_replace_the_original_grid(kept):
+    game = Bag({"种植及材料": [(i, 5) for i in GOODS * 3]})
+
+    def move_list(seed):
+        game.y = bag_grid.ROW_PITCH
+        return name(seed), "材料"
+
+    game.card_says = move_list
+    assert not scan(game, ["planting"], goods(GOODS, without=(2,)))
+    assert not kept.report()["results"] and not kept.opened("planting")
+
+
+def test_stop_midway_through_inline_cards_keeps_only_tabs_already_read(kept):
+    game = Bag({"消耗品": [(0, 5)], "种植及材料": [(1, 5), (2, 5), (3, 5)]})
+
+    def stop(seed):
+        game.stopped = True
+        return name(seed), "材料"
+
+    game.card_says = stop
+    with pytest.raises(TaskStopped):
+        scan(game, ["consumables", "planting"], goods(GOODS, without=(1, 2)))
+    assert kept.report()["status"] == "stopped"
+    assert set(kept.report()["results"]) == {"consumables"} and not kept.opened("planting")
+
+
+def test_creature_rechecks_wait_for_overlap_or_return_to_a_missed_card(kept, monkeypatch):
+    from maapetit.agent.shared.item_matching import Match
+
+    seeds = [i for i in range(100) if quality_of(i) != item_pictures.SHIMMER][:70]
+    first, overlapping = seeds[0], seeds[20]
+    game = Bag({"生物": [(seed, 2, 0, 3) for seed in seeds]})
+    original = ItemMatcher.name
+    count = {name(first): 0, name(overlapping): 0}
+
+    def uncertain(self, looks):
+        matches = original(self, looks)
+        for i, match in enumerate(matches):
+            if match and match.name in count:
+                count[match.name] += 1
+                if count[match.name] == 1:
+                    matches[i] = Match(match.name, .8, .2, False)
+        return matches
+
+    monkeypatch.setattr(ItemMatcher, "name", uncertain)
+    assert scan(game, ["creatures"], goods(seeds))
+    result = kept.report()["results"]["creatures"]
+    assert count[name(overlapping)] >= 2
+    assert game.opened == [name(first)]
+    assert [item["name"] for item in result["items"]] == list(map(name, seeds))
+    assert all(item["stars"] == 3 and item["count"] == 2 for item in result["items"])
+
+
+def test_late_ambiguity_removes_early_card_evidence_and_learned_pictures(kept, monkeypatch):
+    entries = [(i, 3) for i in GOODS[:8]]
+    game = Bag({"种植及材料": entries})
+    previous = JoinedRows.loose
+    monkeypatch.setattr(JoinedRows, "loose", property(lambda rows: frozenset({0}) if game.opened else previous.fget(rows)))
+    assert scan(game, ["planting"], goods(GOODS, without=(0,)))
+    result = kept.report()["results"]["planting"]
+    assert game.opened == [name(0)] and not kept.opened("planting")
+    assert result["unknown"] == 1 and result["cells"] is None
+    assert all(entry["count"] is None for entry in result["items"][:3])
+    assert all(entry["count"] == 3 for entry in result["items"][3:])
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_inline_progress_shows_no_total_before_the_end_and_is_optional(kept, monkeypatch, ambiguous):
+    from contextlib import nullcontext
+    from itertools import count
+
+    monkeypatch.setattr(bag_scan, "load_pictures", lambda _: [])
+    snapshots = []
+    for enabled in (True, False):
+        seeds = GOODS * 2 if ambiguous else [i for i in range(80) if quality_of(i) != item_pictures.SHIMMER][:52]
+        game = Bag({"种植及材料": [(i, 2) for i in seeds]})
+        task = macros(game, goods(tuple(dict.fromkeys(seeds)), without=(2, 7)))
+        lines = []
+        task.task.overlay = lambda: nullcontext(lambda text, images: lines.append(text))
+        task.task.now = count().__next__
+        assert backpack_scan_task(task, {"session": SESSION, "tabs": ["planting"], "scan_overlay": enabled})
+        if enabled:
+            first = next(line for line in lines if "已检查" in line)
+            assert "/" not in first
+            assert ("/" not in lines[-1]) is ambiguous
+            assert (kept.report()["results"]["planting"]["cells"] is None) is ambiguous
+        else:
+            assert not lines
+        snapshots.append((kept.report()["results"], game.opened, game.moves, game.wheels))
+    assert snapshots[0] == snapshots[1]
+
+
+def test_an_already_selected_stack_with_the_same_art_but_different_digits_is_not_trusted():
+    game = Bag({"种植及材料": [(3, 36), (3, 85)]}, page="bag")
+    game.tab = "种植及材料"
+    panel = BackpackVision(RuntimeOps(game))
+    row = panel.page(panel.settle().latest)[0]
+    game.selected = 0
+    assert panel.read_card(row.centres[0], row.cells[1]) == ()
+    assert not game.clicks
+
+
+def test_overlapping_cells_emit_only_one_name_result_per_position(kept, monkeypatch):
+    import maapetit.agent.backpack.names as naming
+
+    seeds = [i for i in range(80) if quality_of(i) != item_pictures.SHIMMER][:52]
+    game = Bag({"种植及材料": [(i, 2) for i in seeds]})
+    calls = []
+    monkeypatch.setattr(naming, "record", lambda field, **kw: calls.append(field))
+    assert scan(game, ["planting"], goods(seeds, without=(1, 22)))
+    assert calls == ["bag.name"] * len(seeds)
+    assert game.opened == [name(1), name(22)]

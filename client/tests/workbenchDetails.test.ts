@@ -28,7 +28,7 @@ import { showAccount } from '@/records/account/shownAccount';
 import { FLOWER_INVENTORY_KEY, readFlowers } from './stubs/flowers';
 import { freshMarks } from './stubs/marks';
 import { marksHost } from './stubs/marksHost';
-import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';
+import { makeWorkbenchDom, WorkbenchEvent, WorkbenchElement } from './stubs/workbenchDom';
 
 vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 vi.mock('@/utils/hostClient', async (original) => (await import('./stubs/marksHost')).withMarks(await original<object>()));
@@ -374,12 +374,15 @@ describe('workbench detail navigation', () => {
 
   it.each([
     ['crop', () => React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }), 'markPlanted', null],
+    ['crop list', () => React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }), 'markPlanted', 'list'],
     ['neighbor', () => React.createElement(NeighborWorkbenchModal, { open: true, onClose }), 'markMet', null],
+    ['neighbor list', () => React.createElement(NeighborWorkbenchModal, { open: true, onClose }), 'markMet', 'list'],
     ['creature', () => React.createElement(CreatureWorkbenchModal, { open: true, onClose }), 'markOwned', null],
     ['creature page', () => React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }), 'markOwned', null],
     ['starsea', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose }), 'markVisited', 'grid'],
     ['starsea list', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose }), 'markVisited', 'list'],
     ['starsea page', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page' }), 'markVisited', 'grid'],
+    ['starsea page list', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page' }), 'markVisited', 'list'],
   ] as const)('marks a %s card by clicking its icon, with no corner checkmark', async (_name, element, mark, view) => {
     await render(element());
     if (view) await click(buttons().find((entry) => entry.getAttribute('aria-label') === i18n.t(`handbook.${view}`))!);
@@ -400,6 +403,11 @@ describe('workbench detail navigation', () => {
     let holder: WorkbenchElement = icon();
     while (!around.has(holder.parentNode)) holder = holder.parentNode as WorkbenchElement;
     expect(holder.elements('button').filter((entry) => entry.getAttribute('data-collect-icon') !== null).length).toBeGreaterThan(1);
+    // Neither grid nor narrow list needs room for the old overhanging checkmark.
+    for (let node = holder.elements('article')[0].parentNode; node instanceof WorkbenchElement && node !== holder.parentNode; node = node.parentNode) {
+      expect(node.className.split(/\s+/)).not.toContain('pr-2');
+      expect(node.className.split(/\s+/)).not.toContain('pt-2');
+    }
   });
 
   it('renders legal 2+1 king, empty-4th-tile radiant, and alternating-row alien formations', async () => {
@@ -509,6 +517,13 @@ describe('workbench detail navigation', () => {
     await escape();
     expectBackCount(0);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('opens the recipe peek without enlarging a copy of the gift button text', async () => {
+    const recipe = RECIPES.find(({ name }) => name === '云朵小饼干')!;
+    await render(React.createElement(RecipePeekCard, { recipeId: recipe.id, onClose }));
+    const peek = dom.document.body.elements('div').find(el => el.getAttribute('role') === 'dialog');
+    expect(peek?.getAttribute('data-mp-expand')).toBe('surface');
   });
 
   it('names things only in the language of the interface', async () => {
@@ -1609,7 +1624,7 @@ describe('neighbor gift tags', () => {
     const samples = card.elements('span').find((span) => span.getAttribute('data-gift-tag-samples') !== null)!;
     await click(samples);
     const peek = dom.document.body.elements('div').find((entry) => entry.getAttribute('data-gift-tag-peek') === '拖鞋');
-    expect(peek?.getAttribute('data-mp-expand')).toBe('');
+    expect(peek?.getAttribute('data-mp-expand')).toBe('surface');
     await escape();
     expect(dom.document.activeElement).toBe(title);
     expect(onClose).not.toHaveBeenCalled();

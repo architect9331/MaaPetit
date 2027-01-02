@@ -17,7 +17,7 @@ comparing several pictures of a cell (``BackpackPanel.count`` of ``l2.backpack_p
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import re
 
@@ -25,6 +25,8 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame, MaskBool
+from maapetit.agent.shared.readings import Agreement, read_views
+from maapetit.agent.shared.scan_views import record
 
 CELL = 64  # a cell's picture, its disc's centre in the middle
 
@@ -192,6 +194,19 @@ def _fits(text: str, line: list[Digit]) -> bool:
     return len(text) == len(line) and all(seen.digit == read or seen.score < CLEAR for seen, read in zip(line, text))
 
 
+def count_conflicts(before: Frame, now: Frame) -> bool:
+    """Two copies of the same icon may differ only in count. A selection ring can
+    obscure one digit, but a clear disagreement on the other still rules out the stack."""
+    expected = plain_number(before)
+    if expected is None or expected == 1:
+        return False
+    seen = digits(now)
+    if (known := _placed(seen)) is not None:
+        return known != expected
+    text = str(expected)
+    return len(seen) == len(text) and any(d.plain and d.digit != char for d, char in zip(seen, text))
+
+
 def read_number(cell: Frame, read: Callable[[Frame, tuple[int, int, int, int]], tuple[str, float]]) -> int | None:
     """How many the cell says there are; None when that is not certain. ``read`` is OCR on a part of a
     picture: the text there and its score."""
@@ -257,3 +272,16 @@ def stars(cell: Frame) -> int:
         if shown < MIN_STAR:
             return count
     return len(STARS)
+
+
+def stars_across(views: Sequence[Frame]) -> int:
+    """One cell, several looks. A ring or hidden stars say nothing. Conflicting counts stay unknown."""
+    values = read_views(views, stars)
+    result = Agreement(next(values, 0) or None)
+    for value in values:
+        result.add(value or None)
+        if result.conflict:
+            break
+    record("bag.stars", initial=result.initial is not None, resolved=result.value is not None,
+           conflict=result.conflict, rechecked=result.repeated)
+    return result.value or 0
