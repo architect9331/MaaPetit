@@ -72,6 +72,20 @@ def _log(runtime: Any, text: str) -> None:
             pass
 
 
+def _clip_covers_screen(
+    rect: tuple[int, int, int, int],
+    screen: tuple[int, int] | None,
+) -> bool:
+    if screen is None:
+        return False
+    try:
+        left, top, right, bottom = (int(v) for v in rect)
+        sw, sh = (int(v) for v in screen)
+    except (TypeError, ValueError):
+        return False
+    return sw > 0 and sh > 0 and left <= 0 and top <= 0 and right >= sw and bottom >= sh
+
+
 def classify_clip(
     rect: tuple[int, int, int, int] | None,
     screen: tuple[int, int] | None = None,
@@ -84,17 +98,12 @@ def classify_clip(
     """
     if rect is None:
         return None
+    if _clip_covers_screen(rect, screen):
+        return None
     try:
         left, top, right, bottom = (int(v) for v in rect)
     except (TypeError, ValueError):
         return None
-    if screen is not None:
-        try:
-            sw, sh = (int(v) for v in screen)
-        except (TypeError, ValueError):
-            sw = sh = 0
-        if sw > 0 and sh > 0 and left <= 0 and top <= 0 and right >= sw and bottom >= sh:
-            return None
     width, height = right - left, bottom - top
     if width <= 1 and height <= 1:
         return RELATIVE
@@ -160,13 +169,21 @@ def _read_clip_rect(adapter: Any) -> tuple[int, int, int, int] | None:
         return None
 
 
-def detect_mode(adapter: Any) -> str | None:
-    """The current mouse mode by the cursor clip; None when it cannot be read."""
+def detect_mode(adapter: Any, *, desktop_is_absolute: bool = False) -> str | None:
+    """The current mouse mode by the cursor clip; None when it cannot be read.
+
+    Moonlight V+ in windowed absolute mode may leave Windows' desktop-wide default
+    clip instead of confining the pointer to the video. After a toggle, while
+    Moonlight is known to be foreground, that clip is a valid absolute-mode result.
+    """
     rect = _read_clip_rect(adapter)
     if rect is None:
         return None
     screen = _screen_size(getattr(adapter, "user32", None))
-    return classify_clip(rect, screen)
+    mode = classify_clip(rect, screen)
+    if mode is None and desktop_is_absolute and _clip_covers_screen(rect, screen):
+        return ABSOLUTE
+    return mode
 
 
 def _adapter(runtime: Any) -> Any | None:
@@ -213,21 +230,29 @@ def _send_toggle(user32: Any) -> None:
         user32.keybd_event(vk, 0, _KEYEVENTF_KEYUP, 0)
 
 
-def _wait_for_mode(adapter: Any, want: str, timeout: float | None = None) -> str | None:
-    timeout = MODE_CONFIRM_TIMEOUT_SEC if timeout is None else float(timeout)
-    deadline = time.monotonic() + max(0.0, timeout)
-    seen = detect_mode(adapter)
-    while seen != want and time.monotonic() < deadline:
-        time.sleep(MODE_CONFIRM_POLL_SEC)
-        seen = detect_mode(adapter)
-    return seen
-
-
 def _is_foreground(adapter: Any) -> bool:
     try:
         return bool(adapter.foreground())
     except Exception:
         return False
+
+
+def _wait_for_mode(
+    adapter: Any,
+    want: str,
+    timeout: float | None = None,
+    *,
+    desktop_is_absolute: bool = False,
+) -> str | None:
+    timeout = MODE_CONFIRM_TIMEOUT_SEC if timeout is None else float(timeout)
+    deadline = time.monotonic() + max(0.0, timeout)
+    allow_desktop = desktop_is_absolute and _is_foreground(adapter)
+    seen = detect_mode(adapter, desktop_is_absolute=allow_desktop)
+    while seen != want and time.monotonic() < deadline:
+        time.sleep(MODE_CONFIRM_POLL_SEC)
+        allow_desktop = desktop_is_absolute and _is_foreground(adapter)
+        seen = detect_mode(adapter, desktop_is_absolute=allow_desktop)
+    return seen
 
 
 def _readable_mode(adapter: Any, timeout: float | None = None) -> str | None:
@@ -276,14 +301,14 @@ def ensure_mode(
     before = _readable_mode(adapter)
     if before == want:
         return ModeSwitch(ok=True, before=before, after=before)
-    # ``before`` may be None: with no capture active Windows reports the whole
-    # desktop and the mode cannot be read. Toggle anyway: a readable result after
-    # the toggle tells us which mode we came from, and a second attempt can undo
-    # a wrong guess.
+    # ``before`` may be None: windowed V+ absolute mode can leave the desktop-wide
+    # clip, and relative mode before capture settles reports the same thing. Toggle
+    # anyway: after a toggle to absolute while Moonlight is foreground, the
+    # desktop-wide clip is a valid confirmation; a second attempt undoes a wrong guess.
     after = before
     for _ in range(max(1, int(attempts))):
         _send_toggle(adapter.user32)
-        after = _wait_for_mode(adapter, want)
+        after = _wait_for_mode(adapter, want, desktop_is_absolute=want == ABSOLUTE)
         if after == want:
             if announce:
                 _log(runtime, f"鼠标模式已切换为{_MODE_LABEL[want]}。")

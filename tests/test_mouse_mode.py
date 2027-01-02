@@ -213,6 +213,73 @@ def test_ensure_mode_is_noop_in_requested_mode():
     assert rt.logs == []
 
 
+def test_windowed_vplus_absolute_desktop_clip_is_confirmed_and_restored(monkeypatch):
+    # Moonlight V+ 6.6.2 in windowed absolute mode leaves Windows' desktop-wide
+    # clip when pointer region lock is off; GetClipCursor sees the full virtual desktop.
+    desktop_clip = (-2560, 0, 3440, 1440)
+    adapter = _Adapter((961, 520, 962, 521))
+    adapter.user32.screen = (3440, 1440)
+    rt = _Runtime(adapter)
+    toggles = []
+
+    def fake_toggle(user32):
+        toggles.append(1)
+        adapter.clip = desktop_clip if adapter.clip != desktop_clip else (961, 520, 962, 521)
+
+    monkeypatch.setattr(mouse_mode, "_send_toggle", fake_toggle)
+    result = ensure_mode(rt, ABSOLUTE)
+    assert result.ok and result.changed
+    assert result.before == RELATIVE and result.after == ABSOLUTE
+    assert adapter.clip == desktop_clip
+    assert any("绝对" in line for line in rt.logs)
+
+    restored = leave_relative(rt, announce=True)
+    assert restored.ok and restored.changed and restored.after == RELATIVE
+    assert adapter.clip == (961, 520, 962, 521)
+    assert len(toggles) == 2
+
+
+def test_windowed_absolute_starting_on_desktop_clip_recovers_after_toggles(monkeypatch):
+    desktop_clip = (-2560, 0, 3440, 1440)
+    adapter = _Adapter(desktop_clip)
+    adapter.user32.screen = (3440, 1440)
+    rt = _Runtime(adapter)
+    toggles = []
+
+    def fake_toggle(user32):
+        toggles.append(1)
+        adapter.clip = (961, 520, 962, 521) if adapter.clip == desktop_clip else desktop_clip
+
+    monkeypatch.setattr(mouse_mode, "_send_toggle", fake_toggle)
+    monkeypatch.setattr(mouse_mode, "MODE_READ_TIMEOUT_SEC", 0.05)
+    monkeypatch.setattr(mouse_mode, "MODE_CONFIRM_TIMEOUT_SEC", 0.05)
+    result = ensure_mode(rt, ABSOLUTE)
+    assert result.ok and result.changed
+    assert result.before is None and result.after == ABSOLUTE
+    assert adapter.clip == desktop_clip
+    assert len(toggles) == 2
+
+
+def test_desktop_clip_is_not_absolute_when_moonlight_lost_foreground_after_toggle(monkeypatch):
+    desktop_clip = (-2560, 0, 3440, 1440)
+    adapter = _Adapter((961, 520, 962, 521))
+    adapter.user32.screen = (3440, 1440)
+    rt = _Runtime(adapter)
+    toggles = []
+
+    def fake_toggle(user32):
+        toggles.append(1)
+        adapter.clip = desktop_clip
+        adapter.foreground_ok = False
+
+    monkeypatch.setattr(mouse_mode, "_send_toggle", fake_toggle)
+    monkeypatch.setattr(mouse_mode, "MODE_CONFIRM_TIMEOUT_SEC", 0.05)
+    result = ensure_mode(rt, ABSOLUTE)
+    assert not result.ok
+    assert len(toggles) == 2
+    assert rt.logs[-1].startswith("鼠标模式未能切换为绝对")
+
+
 def test_non_moonlight_window_is_left_alone():
     adapter = _Adapter((961, 520, 962, 521))
     rt = _Runtime(adapter)
