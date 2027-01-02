@@ -409,7 +409,7 @@ class TestDisplayProfiles(unittest.TestCase):
         # (with tabs and window buttons) above a 16:9 game picture. The crop
         # only applies to a manually selected streaming window.
         selected = {"handle": 42, "windowName": "PetitPlanet - Moonlight", "className": "SDL_app"}
-        with patch("maapetit.agent.selected_window.selected_window", return_value=selected):
+        with patch("maapetit.agent.game_view.selected_window", return_value=selected):
             for width, bar, pad in ((1221, 33, 0), (1202, 37, 5)):
                 height = 720
                 game_h = height - bar - pad
@@ -443,7 +443,7 @@ class TestDisplayProfiles(unittest.TestCase):
         capture[bar:bar + height - bar - pad] = rng.integers(40, 200, size=(height - bar - pad, width, 3), dtype=np.uint8)
         capture[:bar] = 222
         capture[6:20, 80:180] = 120
-        with patch("maapetit.agent.selected_window.selected_window", return_value=None):
+        with patch("maapetit.agent.game_view.selected_window", return_value=None):
             viewport, _ = parse_game_frame(capture, DisplayProfile.WINDOWED)
         self.assertEqual(viewport.top, 0)
         self.assertEqual(viewport.height, height)

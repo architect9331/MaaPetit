@@ -654,7 +654,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
         };
         deviceName = selectedAdbDevice.name || selectedAdbDevice.address;
         targetType = 'device';
-      } else if (supportsManualWindowSelection(controllerType) && selectedWindow) {
+      } else if (isDesktopWindowController && selectedWindow) {
         const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
         const desktopConfig = buildDesktopWindowControllerConfig(
           currentController,

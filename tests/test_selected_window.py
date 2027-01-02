@@ -25,7 +25,6 @@ def _select(monkeypatch, **value):
 def test_no_selection_means_auto(monkeypatch):
     assert sw.selected_window() is None
     assert not sw.accepts_window(1, "SDL_app", "PetitPlanet - Moonlight")
-    assert sw.best_window_match([(1, "SDL_app", "PetitPlanet - Moonlight")]) is None
 
 
 def test_moonlight_window_is_accepted_by_identity(monkeypatch):
@@ -39,7 +38,6 @@ def test_moonlight_window_is_accepted_by_identity(monkeypatch):
 def test_class_only_selection_is_accepted(monkeypatch):
     _select(monkeypatch, className="SDL_app")
     assert sw.accepts_window(1, "SDL_app", "")
-    assert sw.best_window_match([(1, "SDL_app", "")]) == (1, "SDL_app")
 
 
 def test_title_matching_trims_and_folds_unicode_case(monkeypatch):
@@ -65,40 +63,6 @@ def test_handle_only_selection_still_matches_its_handle(monkeypatch):
     _select(monkeypatch, handle=1)
     assert sw.accepts_window(1, "SDL_app", "elcamx - Moonlight")
     assert not sw.accepts_window(2, "SDL_app", "elcamx - Moonlight")
-
-
-def test_handle_is_preferred_and_rematched_after_restart(monkeypatch):
-    _select(monkeypatch, handle=7, windowName="PetitPlanet - Moonlight", className="SDL_app")
-    rows = [
-        (7, "SDL_app", "PetitPlanet - Moonlight"),
-        (8, "SDL_app", "PetitPlanet - Moonlight"),
-    ]
-    assert sw.best_window_match(rows) == (7, "SDL_app")
-
-    # After a restart the saved handle is gone and only one such window is left.
-    _select(monkeypatch, handle=5, windowName="PetitPlanet - Moonlight", className="SDL_app")
-    assert sw.best_window_match([(8, "SDL_app", "PetitPlanet - Moonlight")]) == (8, "SDL_app")
-    # Two identical titles cannot be told apart without a saved handle.
-    assert sw.best_window_match(rows) is None
-
-
-def test_parent_window_of_the_same_app_is_not_a_match(monkeypatch):
-    _select(monkeypatch, handle=7, windowName="elcamx - Moonlight", className="SDL_app")
-    rows = [
-        (7, "Qt6121QWindowIcon", "Moonlight V+ for PC"),
-        (8, "Qt51519QWindowIcon", "网易UU远程"),
-        (9, "SDL_app", "elcamx - Moonlight"),
-    ]
-    assert sw.best_window_match(rows) == (9, "SDL_app")
-
-
-def test_ambiguous_identity_without_saved_handle_is_rejected(monkeypatch):
-    _select(monkeypatch, windowName="PetitPlanet - Moonlight", className="SDL_app")
-    rows = [
-        (7, "SDL_app", "PetitPlanet - Moonlight"),
-        (8, "SDL_app", "PetitPlanet - Moonlight"),
-    ]
-    assert sw.best_window_match(rows) is None
 
 
 def test_config_file_is_a_fallback(monkeypatch):

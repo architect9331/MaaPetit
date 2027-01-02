@@ -418,7 +418,9 @@ export function useDeviceDiscovery({
         const selectedWindow = manualSelectionSupported
           ? useAppStore.getState().selectedWindow
           : undefined;
-        const windows = await maaService.findWin32Windows(undefined, undefined);
+        const windows = selectedWindow
+          ? await maaService.findWin32Windows(undefined, undefined)
+          : await maaService.findWin32Windows(desktopWindowClassRegex, desktopWindowTitleRegex);
         setCachedWin32Windows(windows);
         if (!isActiveInstance(instanceId)) return;
 

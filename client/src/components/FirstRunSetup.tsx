@@ -210,9 +210,11 @@ export function FirstRunSetup() {
       );
       // 设置里手动选择的窗口（如 Moonlight）可能不符合游戏类名/标题，补充进候选。
       const manual = useAppStore.getState().selectedWindow;
+      let manualHandle: number | undefined;
       if (manual) {
         const all = await maaService.findWin32Windows(undefined, undefined, true);
         const matched = findSelectedWindow(all, manual);
+        manualHandle = matched?.handle;
         if (matched && !windows.some((w) => w.handle === matched.handle)) {
           windows.unshift(matched);
         }
@@ -220,7 +222,6 @@ export function FirstRunSetup() {
       setDetectedWindows(windows);
       setCachedWin32Windows(windows);
       if (windows.length > 0) {
-        const manualHandle = useAppStore.getState().selectedWindow?.handle;
         setSelectedHandle((prev) =>
           prev && windows.some((w) => w.handle === prev)
             ? prev

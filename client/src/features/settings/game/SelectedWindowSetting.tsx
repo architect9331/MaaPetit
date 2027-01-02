@@ -126,10 +126,18 @@ export function SelectedWindowSetting() {
           clearedName && saved.windowName?.trim().toLowerCase() === clearedName,
         );
         if (!staleWindow && !saved.connectedProgramPath) continue;
+        const clearProgramPath =
+          staleWindow || previous?.processPath === saved.connectedProgramPath;
         const nextSaved = { ...saved };
         if (staleWindow) delete nextSaved.windowName;
-        if (staleWindow || previous?.processPath === saved.connectedProgramPath) {
+        if (clearProgramPath) {
           delete nextSaved.connectedProgramPath;
+        }
+        if (
+          nextSaved.windowName === saved.windowName &&
+          nextSaved.connectedProgramPath === saved.connectedProgramPath
+        ) {
+          continue;
         }
         state.setInstanceSavedDevice(instance.id, nextSaved);
       }

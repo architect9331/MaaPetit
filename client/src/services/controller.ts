@@ -332,7 +332,9 @@ export async function connectPreferredController(
   options?: { quiet?: boolean; selectedWindow?: import('@/types/config').SelectedWindowInfo },
 ): Promise<PreferredControllerConnection | null> {
   if (isDesktopWindowControllerType(controller.type)) {
-    const selectedWindow = options?.selectedWindow ?? useAppStore.getState().selectedWindow;
+    const selectedWindow = supportsManualWindowSelection(controller.type)
+      ? (options?.selectedWindow ?? useAppStore.getState().selectedWindow)
+      : undefined;
     let windows;
     if (selectedWindow) {
       // The manually chosen window may be a streaming host such as Moonlight,

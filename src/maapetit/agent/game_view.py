@@ -51,6 +51,7 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.navigation.models import NavigationError
+from maapetit.agent.selected_window import selected_window
 
 
 DISPLAY_PROFILE_NODE = "MaaPetit_DisplayProfile"
@@ -579,8 +580,6 @@ def parse_game_frame(
     # Only a manually selected window can be a streaming client. In automatic
     # mode the frame is the game's own window, where a bright band over a black
     # bar is a letterbox covered by another window, not client chrome.
-    from maapetit.agent.selected_window import selected_window
-
     if selected_window() is not None:
         stream_viewport = _stream_client_viewport(frame, left, right)
         if stream_viewport is not None:

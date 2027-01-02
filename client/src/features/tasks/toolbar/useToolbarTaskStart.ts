@@ -1002,43 +1002,27 @@ export function useToolbarTaskStart(
               deviceName = firstDevice.name || firstDevice.address;
               targetType = 'device';
             } else if (isDesktopWindowControllerType(controllerType)) {
-              if (supportsManualWindowSelection(controllerType) && selectedWindow) {
-                const allWindows = await maaService.findWin32Windows(undefined, undefined);
-                const matchedWindow = findSelectedWindow(allWindows, selectedWindow);
-                if (!matchedWindow) {
-                  return failStart(t('settings.selectedWindowNotFound'));
-                }
-                log.info(`实例 ${targetInstance.name}: 连接手动选择的窗口: ${matchedWindow.window_name}`);
-                const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
-                config = buildDesktopWindowControllerConfig(controller, matchedWindow.handle, {
-                  mode: hdrCaptureMode,
-                  brightness: hdrBrightness,
-                });
-                deviceName = matchedWindow.window_name || matchedWindow.class_name;
-                targetType = 'window';
-              } else {
-                const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
-                const windows = await maaService.findWin32Windows(classRegex, titleRegex);
-                if (windows.length === 0) {
-                  return failStart(t('taskList.autoConnect.noWindowFound'));
-                }
-                const firstWindow = windows[0];
-                log.info(`实例 ${targetInstance.name}: 自动选择窗口: ${firstWindow.window_name}`);
-                // 没有保存过设备，给出首次自动匹配提示
-                addLog(targetId, {
-                  type: 'info',
-                  message: t('taskList.autoConnect.autoSelectedWindow', {
-                    name: firstWindow.window_name || firstWindow.class_name,
-                  }),
-                });
-                const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
-                config = buildDesktopWindowControllerConfig(controller, firstWindow.handle, {
-                  mode: hdrCaptureMode,
-                  brightness: hdrBrightness,
-                });
-                deviceName = firstWindow.window_name || firstWindow.class_name;
-                targetType = 'window';
+              const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
+              const windows = await maaService.findWin32Windows(classRegex, titleRegex);
+              if (windows.length === 0) {
+                return failStart(t('taskList.autoConnect.noWindowFound'));
               }
+              const firstWindow = windows[0];
+              log.info(`实例 ${targetInstance.name}: 自动选择窗口: ${firstWindow.window_name}`);
+              // 没有保存过设备，给出首次自动匹配提示
+              addLog(targetId, {
+                type: 'info',
+                message: t('taskList.autoConnect.autoSelectedWindow', {
+                  name: firstWindow.window_name || firstWindow.class_name,
+                }),
+              });
+              const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
+              config = buildDesktopWindowControllerConfig(controller, firstWindow.handle, {
+                mode: hdrCaptureMode,
+                brightness: hdrBrightness,
+              });
+              deviceName = firstWindow.window_name || firstWindow.class_name;
+              targetType = 'window';
             } else if (controllerType === 'WlRoots') {
               const sockets = await maaService.findWlrootsSockets();
               if (sockets.length === 0) {

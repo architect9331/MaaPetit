@@ -794,17 +794,21 @@ mod win32_overlay {
     }
 
     unsafe extern "system" fn find_game_window_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
-        find_game_window_cb_guarded(hwnd, lparam)
+        find_game_window_cb_guarded(hwnd, lparam, false)
     }
 
-    fn find_game_window_cb_guarded(hwnd: *mut c_void, lparam: isize) -> i32 {
+    fn find_game_window_cb_guarded(hwnd: *mut c_void, lparam: isize, selected: bool) -> i32 {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-            find_game_window_cb_inner(hwnd, lparam)
+            find_game_window_cb_inner(hwnd, lparam, selected)
         }))
         .unwrap_or(1)
     }
 
-    unsafe fn find_game_window_cb_inner(hwnd: *mut c_void, lparam: isize) -> i32 {
+    unsafe fn find_game_window_cb_inner(
+        hwnd: *mut c_void,
+        lparam: isize,
+        selected: bool,
+    ) -> i32 {
         if hwnd.is_null() || lparam == 0 {
             return 1;
         }
@@ -818,11 +822,6 @@ mod win32_overlay {
         }
         let class = &class_buf[..class_len as usize];
         let class_name = String::from_utf16_lossy(class);
-        // A manually selected window (e.g. Moonlight with class SDL_app) is
-        // authoritative for overlays too; the game's class/title checks only
-        // apply to automatically detected windows.
-        let selected = maapetit_maa::active_window_handle()
-            .is_some_and(|handle| handle == hwnd as u64);
         if !selected && !matches!(class_name.as_str(), "UnityWndClass" | "UnrealWindow") {
             return 1;
         }
@@ -885,6 +884,7 @@ mod win32_overlay {
             find_game_window_cb_guarded(
                 handle as *mut c_void,
                 (&mut found as *mut Option<GameWindowAnchor>) as isize,
+                true,
             );
             return found;
         }
@@ -902,9 +902,14 @@ mod win32_overlay {
         let _dpi = PerMonitorDpiGuard::enter();
         let mut found: Option<GameWindowAnchor> = None;
         let foreground = unsafe { GetForegroundWindow() };
+        // The manually selected window is authoritative for overlays too; the
+        // callback is told once instead of taking the selection lock per window.
+        let selected = maapetit_maa::active_window().is_some()
+            && maapetit_maa::active_window_handle() == Some(foreground as usize as u64);
         find_game_window_cb_guarded(
             foreground,
             (&mut found as *mut Option<GameWindowAnchor>) as isize,
+            selected,
         );
         found
             .filter(|game| !game.minimized && game.is_foreground)

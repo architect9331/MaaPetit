@@ -13,6 +13,7 @@ import time as wall_time
 from typing import Protocol, TypedDict, TypeVar, cast
 from maapetit.agent import video_annotations
 from maapetit.agent.task_control import task_time as time
+from maapetit.agent.selected_window import accepts_window
 
 from .models import GameWindowClosed, NavigationError
 from maapetit.agent.game_keys import Binding, GameKeys
@@ -822,7 +823,6 @@ class Win32ForegroundInput(ForegroundInput):
         # exactly that HWND, so the game's own class/title checks do not apply.
         # A class-only selection may legitimately have no title, so the manual
         # check runs before the title requirement.
-        from maapetit.agent.selected_window import accepts_window
         if not accepts_window(self.hwnd, class_name_value, title_value):
             if title is None:
                 raise NavigationError("无法确认连接窗口的标题，导航已停止。")
@@ -2187,6 +2187,5 @@ def scroll_controller(
                 return False
 
     return not is_stopped() and bool(is_ready())
-
 
 
