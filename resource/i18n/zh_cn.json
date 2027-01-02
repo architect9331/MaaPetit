@@ -989,5 +989,10 @@
   "option.SixCalibration_Debug.label": "调试日志（Debug）",
   "option.SixCalibration_Debug.description": "在日志栏显示转角、落点线型、目标和实测位置、复核误差以及样本舍弃原因。默认关闭。",
   "option.SixCalibration_Debug.case.Yes.label": "开启",
-  "option.SixCalibration_Debug.case.No.label": "关闭"
+  "option.SixCalibration_Debug.case.No.label": "关闭",
+  "task.dye_furniture.label": "家具染色（刷络米足迹任务）",
+  "task.dye_furniture.description": "在背包的家具页签中选中一件家具（下方出现亮起的「染色」按钮）后启动，可反复给同一件家具染色来累计染色次数。每轮自动换一种颜色并确认应用，跳过过场动画后点「收下」，再重新选中开始时选中的那件家具继续下一轮，直到达到设定次数；结束后停在背包家具页。请保持游戏在前台，并准备足够的染色币（每次消耗 2 个）。若染色币不足，任务会立即停止并提示已完成次数。",
+  "option.DyeFurniture_Count.label": "染色次数",
+  "option.DyeFurniture_Count.description": "连续染色的次数（1–999）。每完成一次染色计 1 次，达到次数后任务结束。",
+  "option.DyeFurniture_Count.error": "请输入 1 到 999 之间的整数。"
 }

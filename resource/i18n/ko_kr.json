@@ -891,5 +891,10 @@
   "option.Beachcombing_RechaseConfidence.description": "기본값은 18%입니다. 포획 시도 후 근처의 같은 대상을 다시 추적하는 기준입니다. 낮추면 놓치는 경우가 줄지만 다른 대상을 쫓을 수 있습니다. 최초 감지와 별개입니다.",
   "option.Beachcombing_RechaseConfidence.input.rechase_confidence_percent.label": "포획 시도 후 재추적 신뢰도 (%)",
   "option.Beachcombing_Debug.label": "추가 진단 스크린샷 저장",
-  "option.Beachcombing_Debug.description": "종료 시 UID를 가린 마지막 화면을 항상 debug/beachcombing에 저장합니다. 켜면 대상을 놓쳤을 때의 화면과 추적 세부 기록도 저장합니다. 오류 보고를 켜면 진단 화면이 함께 전송될 수 있습니다."
+  "option.Beachcombing_Debug.description": "종료 시 UID를 가린 마지막 화면을 항상 debug/beachcombing에 저장합니다. 켜면 대상을 놓쳤을 때의 화면과 추적 세부 기록도 저장합니다. 오류 보고를 켜면 진단 화면이 함께 전송될 수 있습니다.",
+  "task.dye_furniture.label": "가구 염색 (루미 발자취 임무)",
+  "task.dye_furniture.description": "가방의 가구 탭에서 가구를 선택해 아래에 켜진 염색 버튼이 보이는 상태에서 시작하면, 같은 가구를 반복 염색해 염색 횟수를 쌓습니다. 매 회차마다 다른 색을 골라 확인과 적용을 거치고, 컷신을 건너뛴 뒤 성공 화면에서 보상 받기 버튼을 누른 다음, 다시 처음 선택한 같은 가구를 선택해 다음 회차를 이어갑니다. 설정한 횟수에 도달하면 종료되며 가방 가구 화면에 머뭅니다. 게임을 항상 앞에 두고 염색 코인(1회당 2개)을 충분히 준비하세요.염색 코인이 부족하면 즉시 중단하고 완료한 횟수를 알려줍니다.",
+  "option.DyeFurniture_Count.label": "염색 횟수",
+  "option.DyeFurniture_Count.description": "연속으로 염색할 횟수(1-999)입니다. 한 번 완료할 때마다 1회로 세며, 횟수에 도달하면 작업이 끝납니다.",
+  "option.DyeFurniture_Count.error": "1에서 999 사이의 정수를 입력하세요."
 }

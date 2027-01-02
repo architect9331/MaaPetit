@@ -208,6 +208,12 @@ const ORDINARY: &[BuiltinTask] = &[
         zh: "海岸巡逻自动赶海",
         en: "Coastal Patrol Auto-Beachcombing",
     },
+    BuiltinTask {
+        key: "dye_furniture",
+        entry: "MaaPetit_DyeFurniture",
+        zh: "家具染色（刷络米足迹任务）",
+        en: "Furniture Dyeing (Loomix Footprints Task)",
+    },
 ];
 
 impl BuiltinTask {

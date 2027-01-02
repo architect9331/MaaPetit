@@ -989,5 +989,10 @@
   "option.SixCalibration_Debug.label": "Debug logging",
   "option.SixCalibration_Debug.description": "Show turns, landing markers, expected and actual positions, residual errors and rejected samples. Off by default.",
   "option.SixCalibration_Debug.case.Yes.label": "On",
-  "option.SixCalibration_Debug.case.No.label": "Off"
+  "option.SixCalibration_Debug.case.No.label": "Off",
+  "task.dye_furniture.label": "Furniture Dyeing (Loomix Footprints Task)",
+  "task.dye_furniture.description": "Start with the furniture tab of the backpack open and one furniture selected (the dye button below it is lit). The task dyes the same furniture again and again to run up its dye count. Each round it picks a different colour, confirms and applies it, skips the cutscene, clicks the collect button on the success page, then selects the same furniture card again for the next round, until the set count is reached. It stops on the backpack furniture page. Keep the game in the foreground and make sure you have enough dye coins (2 per dyeing). If the dye coins run out, the task stops at once and tells you how many dyeings were done.",
+  "option.DyeFurniture_Count.label": "Dyeing Count",
+  "option.DyeFurniture_Count.description": "How many times to dye in a row (1-999). Each dyeing seen through to the success page counts as one; the task ends when the count is reached.",
+  "option.DyeFurniture_Count.error": "Enter a whole number from 1 to 999."
 }

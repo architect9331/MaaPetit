@@ -367,6 +367,13 @@
     "custom_action_param": { "session": "" },
     "timeout": 7200000
   },
+  "MaaPetit_DyeFurniture": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.dye_furniture",
+    "custom_action_param": { "count": 1 },
+    "timeout": 7200000
+  },
   "MaaPetit_CookingInventoryScanNext": {
     "recognition": "DirectHit",
     "action": "Custom",

@@ -183,7 +183,8 @@
     "tasks/Navigation.json",
     "tasks/Presets.json",
     "tasks/AutoRecovery.json",
-    "tasks/CustomMovement.json"
+    "tasks/CustomMovement.json",
+    "tasks/DyeFurniture.json"
   ],
   "task": []
 }

@@ -61,6 +61,14 @@ Select **Add Task → Experimental Tasks → Custom Movement** and expand the ta
 
 The task replays the configured movement and wait keys in order without screen recognition or game interaction, like a key macro. It is useful for fixed key sequences between other tasks. Like other queued tasks, it automatically pauses Resident Assist while running and resumes it afterward.
 
+## Furniture Dyeing (Loomix Footprints Task)
+
+Select **Add Task → Daily Claims → Furniture Dyeing (Loomix Footprints Task)** and expand it to set **Dyeing Count** (`1` to `999`, default `10`). In the game, open the furniture tab of the backpack and choose a furniture so the lit dye button shows below it, then start the task (starting on the dye screen does not work; go back to the backpack and choose the furniture first).
+
+Each round enters the dye screen with the dye button, picks a colour different from the current one, confirms, applies in the confirmation card, skips the cutscene, and clicks collect on the success page. Back in the backpack it chooses the same furniture as at the start (by its place in the grid) for the next round. The count follows the collect clicks on the success page, and the task stops on the backpack furniture page once done. Apart from reading the wording of the out-of-coins toast, the flow only looks at panels, colour blocks and buttons on screen, so it needs no particular game language.
+
+Each dyeing costs 2 dye coins (paint cans). When they run out the game shows a “当前色彩罐头数量不足” toast; the task stops as soon as it sees the toast and reports how many dyeings were completed, without clicking confirm again.
+
 ## Adding Tasks & Special Actions
 
 Click **Add Task** on the bottom bar to append tasks from four feature groups (**Daily Claims**, **Game Control**, **Fishing, Cooking & Chopping**, and **Experimental Tasks**) or **Special Tasks**:
