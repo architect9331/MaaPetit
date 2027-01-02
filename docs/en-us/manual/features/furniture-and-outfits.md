@@ -13,6 +13,8 @@ On the outfit page, **Neighbor outfits** shows only clothes with a version for N
 
 To fill the gaps in your collection, click **Uncollected only** in the filter bar of the aggregator's Glenn's Goods channel. Only furniture and outfits on sale that are not yet marked as collected in the handbooks stay listed. Like the other filters, it covers only the most recent listings, and you can add a keyword to narrow them down. Seeds, groceries, and items that are in neither handbook are hidden.
 
+If the Chinese interface treats a nickname or star code as pinyin, choose **Search nicknames/star codes on the server**. Pressing Enter keeps that choice for the same query. Editing the query lets the community market detect pinyin again.
+
 The background of an icon is the quality: grey for Common, blue for Uncommon, purple for Rare, gold for Stellar, and a color gradient for Miracle. Point at the icon to see its name. The type and the set are in the details; a card names only the few types whose place the picture does not tell, such as ceiling decor and back accessories.
 
 Cards have their own buttons. **Want** adds the item to the wishlist; click it again to remove the item. **Community market**, on items Glenn's Goods sells, searches for whose shop has the item. Furniture you can craft also has **+ Auto-Craft**, which adds it to the crafting queue described below; click it again to take it out. It adds as many as the wishlist asks for, or one.
@@ -33,11 +35,17 @@ Both pages have a **Wishlist** tab. Even on an empty list, search at the top by 
 - Both **Add to Auto-Craft** in the crafting section and **Add from wishlist** in Auto-Craft open a preview. Uncheck items to skip them. Use the plus and minus buttons or enter a quantity (1–999). Only checked items count toward the total.
 - The preview starts with the full wishlist quantities. You can subtract finished items with confirmed counts. The preview remembers edits separately for each mode until you close it. Cancel discards all edits. Review the queue before starting. The wishlist stays unchanged.
 - Pieces marked as collected stay on the list, since you may want a second one. **Remove collected** takes them all off at once; **Undo** in the message that appears puts them back.
-- You can buy at most 5 items a day from other players' Glenn's Goods, counted over all shops. **Find shops to visit** under the Glenn's Goods title picks the fewest shops for them: it looks up in the aggregator who sells each piece, takes furniture and outfits together, and lists the star code of each shop with what to buy there. The more the wishlist holds, the more pieces one shop can cover.
+- You can buy up to 5 pieces of furniture and clothing combined per day across all other players' Glenn's Goods shops. **Find shops to visit** under the Glenn's Goods title picks the fewest shops for them: it looks up in the aggregator who sells each piece, takes furniture and outfits together, and lists the star code of each shop with what to buy there. The more the wishlist holds, the more pieces one shop can cover.
   - Click a star code to copy it, or the visit button beside it to go to that planet. As in the aggregator, visiting works only in the desktop client. If you cannot get into a shop, **Another shop** chooses again without a new search.
   - After buying, click **Bought** to take the pieces off the wishlist and off **Can still buy today**. If you already bought something elsewhere today, lower that number first.
   - Shops do not run out, but they change every day at 06:00 (UTC+8), and you have to search again after that. Up to 50 shops are checked for each piece, and up to 30 kinds at a time. Only the mainland China server is supported for now.
 - The wishlist is saved per game account and shared by the desktop client and the LAN web page. Until a game account is known it is kept on its own, and the first account that is known takes it over.
+
+In **Community market → Shopping list**, use **Find shops to visit** to check today's sellers on the current server. Each query covers the first 30 products you want. Changing quantities or the remaining allowance recalculates the route. Search again after adding new items. Each stop shows a star code, items and quantities. Skip a shop to try another one. The list distinguishes unchecked products, failed searches, missing sellers and purchases beyond the daily allowance.
+
+- Items with only a reminder are excluded until you add them to the cart. Previously saved quantities are kept.
+- The shopping list is stored on this device. After buying in the game, click **Bought** for that shop. This removes the purchased quantities from the shopping list and keeps reminders and wishlist quantities intact. Only furniture and outfits count toward the daily limit of 5 shared with the wishlist and gifts. You can still plan purchases of seeds and sundries with no allowance left. Check the game for separate product limits.
+- You can undo the latest stop before leaving the shopping list. Switching accounts, servers or game days requires a new search. Undo will not overwrite a changed list or allowance.
 
 The second tab of the furniture page, **Materials**, is like the cooking inventory, but lists only the materials that furniture is crafted from:
 

@@ -43,7 +43,7 @@
 
 `records/` 里一个文件夹是一个模块，文件都放在说的是它的那个模块里，不直接放在 `records/` 下；哪个模块的事都不是，就自成一个。`flows/` 在 `records/` 和 `runs/` 前面问，因为接起来的一件事，只看其中一半都像是那一半的：扫描背包既要跑任务，又要动背包的记录。
 
-筛选和计算也照这几问放，哪怕只有一个页面在用。条件只说东西是什么样的，在 `catalog/`，例如 `catalog/recipes.ts` 的 `searchRecipes`；要看玩家学会没有、食材够不够的，在 `records/`，例如 `records/recipeFilters/recipeFilters.ts`。还要用到任务扫到的、网上查到的也一样：查在 `services/`，算在 `records/`，例如 `records/wishlist/wishShops.ts`。拿不准是 `components/items/` 还是页面自己的，先放页面，第二个页面要用时再搬下来。
+筛选和计算也照这几问放，哪怕只有一个页面在用。条件只说东西是什么样的，在 `catalog/`，例如 `catalog/recipes.ts` 的 `searchRecipes`；要看玩家学会没有、食材够不够的，在 `records/`，例如 `records/recipeFilters/recipeFilters.ts`。还要用到任务扫到的、网上查到的也一样：查在 `services/`，算在 `records/`，例如 `records/purchases/shopStops.ts`。拿不准是 `components/items/` 还是页面自己的，先放页面，第二个页面要用时再搬下来。
 
 `records/` 的一个模块，别处只走它的两个口子：`index` 是给它值、它给答案的，和类型；`store` 是读和存的，引用了它，一眼看得出会动存档。`tasks/`、`runs/` 和 `catalog/flowerLayout/` 各是一个模块，只有 `index` 一个口子。这个 `tasks/` 在 `client/src/` 里，不是仓库根目录写任务清单的那个。模块之间只往一个方向用，绕过第三个也不行。会写的口子自己说清三样：改成什么，再叫一次会怎样，没存下时留下什么；看名字就知道的不用写。改的都从现在存着的改起，只说怎么改，不把页面上拿着的整份存回去：别的页面刚改的，这一页可能还没看到，一存就盖掉了。
 
@@ -137,7 +137,7 @@
 | 一格物品的件数和星级 | `agent/shared/item_cell.py` | 评审人 |
 | 随程序带的图标 | `agent/shared/item_icons.py` | `tests/test_layers.py`：别的模块打开图片文件会报 |
 | 游戏里有哪些物品，编号、品质和图标 | `agent/shared/item_lists.py` 的 `ListedItems` | `tests/test_layers.py`：别的模块打开图片文件会报 |
-| 读到的名字是哪样东西 | `agent/shared/item_names.py`，编号是 `ListedItems` 的 `number`；万象收藏的名字在客户端换成编号：`records/album/albumSync.ts` 的 `resolveAlbumItemId`；菜谱和灶台上的食材：`cooking/names.py` | 评审人 |
+| 读到的名字是哪样东西 | `agent/shared/item_names.py`，编号是 `ListedItems` 的 `number`；客户端 `records/album/albumSync.ts` 用 `nameLookup` 匹配万象收藏的扫描结果，手动填写和历史更正共用 `albumReviewChecker` 按页签核对名称、编号和重复项；菜谱和灶台上的食材：`cooking/names.py` | 评审人 |
 | 没有名字的格子里是哪样东西 | `agent/shared/item_matching.py` 的 `ItemMatcher`，按图标认；点开读过名字的下次按样子认：`agent/shared/seen_cells.py` | 评审人 |
 | 一份要翻页的清单长什么样、怎么翻、一次翻多远 | 按行排的填 `layers/l2/paging.py` 的 `RowList`，旁边有滚动条的再填 `part_shown`，到头时就不用多翻几下；别的填 `PagedList`；`tests/drawn_lists/` 里放一个画它的假游戏 | `tests/test_layers_paged_lists.py`：没有画它的假游戏，或者没到头却说到头了，会报 |
 | 翻页，接上各屏，看全了没有 | `layers/l3/coverage.py` 的 `ListReader`：整份读下来用 `read`，每一屏上都有事要做用 `pages`；交出 `Whole` 或 `Part`。每一行有名字、自己说得出是哪一行的清单用 `Walk` 就够：两头看到没有记在它的 `Coverage` 里，由 `Coverage.of` 说是哪一种 | 类型检查：`Whole` 和 `Part` 不分开处理通不过，也都不能当成「是」或「不是」。`tests/test_layers_coverage.py`：自己翻清单、自己说看到底了会报 |
@@ -208,7 +208,7 @@
 | 食材够不够做一份菜，够做哪些菜 | 客户端 `records/recipeStatus/recipeStatus.ts` 的 `ingredientsFor`，`records/recipeStatus/dishesFromStock.ts` | 评审人 |
 | 材料够做几件家具，还差什么 | 客户端 `records/crafts/craftsFromStock.ts` 的 `checkCrafts`，制作队列、礼物推荐都问它，愿望单要写也问它。前面的说不准做得了几件时，后面的也按最少、最多说。灶台有一叠没认出来时，和做菜一样答说不准，不说不够（`heldFor`） | 客户端 `craftsFromStock.test.ts`：不管没数清的到底有几个，真做得了几件都在它说的范围里。另算一遍，`layers.test.ts` 的 `OWNERS` 会提醒 |
 | 做完家具，用掉的材料和多出来的成品怎么记进背包（还没有做） | 加的时候走这一条：智能体的报告写明每种做成几件；主机端在 `scan_reports.rs` 给 `CraftQueue` 一个收下它的函数；存在 `backpack.rs`，材料减掉和成品加上写在同一次，用报告的编号认出收过的。不能只减材料：礼物推荐里「自己做」的，现在是标「已送」时才扣材料（`records/giftPlan/giftPlan.ts` 的 `takenBy`），那样会扣两遍。成品记进了背包，推荐就从背包里拿，送出去只扣成品，撤销也只还成品 | 评审人 |
-| 今天在别人的格连商店里还能买几件 | 客户端 `records/purchases/purchasesStore.ts`：愿望单里买的和买来送友邻的一起算，愿望单和礼物推荐都问它；友邻记录还没读到时不知道，是 null | 客户端 `wishShops.test.ts`、`giftPlanPanel.test.ts`。另算一遍，评审人才看得出 |
+| 今天在别人的格连商店里还能买几件 | 客户端 `records/purchases/purchasesStore.ts`：只有家具和服饰共用购物清单、愿望单与送礼的每日额度。购物清单选店和购买共用 `catalog/shopCatalog.ts` 的 `usesVisitAllowance`，撤销按原扣额返还；友邻记录还没读到时不知道，是 null | 客户端 `wishShops.test.ts`、`giftPlanPanel.test.ts`。另算一遍，评审人才看得出 |
 
 ### 图鉴和收集
 
@@ -288,6 +288,7 @@
 | 任务怎么开始、停下、收尾，页面刷新后怎么接着看，怎么边跑边读报告 | 客户端 `runs/`。哪种任务用哪一个，写在 `runs/index.ts` 开头 | 客户端 `layers.test.ts`：绕过 `runs/index.ts` 的不过，自己又拼一遍的提醒（`OWNERS`） |
 | 照着玩家的一份清单做的任务，做好的什么时候从清单里去掉；刷新、停下、读不到报告时各怎么办 | 客户端 `runs/checklistRun.ts`。没读到最后的报告时先不收尾，玩家再点一次仍读不到、而主机端已经停了，才收尾。从来一共减了多少、最近一次减了多少，和清单存在同一份记录里，开始了哪一次、那以前一共减了多少另存一个键，由它自己减：`records/craftQueue/craftQueueStore.ts` | 客户端 `craftQueueRun.test.ts`：刷新、两页一起看、停下、连不上主机端、智能体中途断了，各一个故事 |
 | 智能体的任务怎么开始、怎么报告进度、停下和失败各怎么说，有不认识的参数怎么办 | `layers/l4/task_report.py` 的 `run_task` 和 `TaskReport`；结果属于一个账号的用 `agent/shared/l4/reading.py` 的 `AccountReport`，还要主机端存的用 `KeptReport`。参数在 `layers/l4/task_params.py` | `tests/test_task_cases.py`：参数和报告的格式按用例跑。别的要评审人看 |
+| 任务报告、图标缓存或林区记录写入失败时怎么说 | 智能体 `file_io.py` 的 `file_error_reason` 给出不带路径的原因。普通 JSON 记录用 `save_stored`。任务报告和图标缓存各自决定哪些写入失败可以继续 | `tests/test_task_report.py`、`tests/test_album_scan.py`、`tests/test_backpack_scan.py` 和 `tests/test_orchard.py` 检查失败消息、任务结果和停止信号 |
 | 读到的一份说了什么：是谁的，游戏里有没有显示，收下没有、为什么没收 | 前一半由智能体的 `agent/shared/l4/reading.py` 写，后一半由主机端的 `reading.rs` 写（`Kept`）；客户端是 `records/reading/reading.ts`，页面、`flows/` 和 `runs/scanRun.ts` 都问它 | 用例 `tests/fixtures/tasks/`：只改一边会报 |
 | 扫描读到的什么时候存进记录、存给谁，停下、读到一半、不是同一个账号各怎么办 | 主机端 `scan_reports.rs`：任务一结束就存，队列里的下一个任务等它存完，和有没有页面无关；这次该不该存、存过没有、存给谁，由 `reading.rs` 说（`Found::open`、`Opened::put`）；读到的说明什么，由那份记录自己的模块说（背包的 `keep_scan`、`keep_ingredients`，料理的 `keep_recipes`，友邻的 `keep_scan`）。没有成功的扫描，读到的那一部分存不存，由 `scan_reports!` 里那一行写（`Counts`）：背包读完哪几栏就存哪几栏，友邻喜好只有成功才存。没读到 UID 的，没扫完，或者这里知道几个账号时，说不准是谁的，不存。页面用 `runs/scanRun.ts`，只显示主机端说的结果；加进自动流跑的没有页面，没存成的原因、没存下的那一部分，都写进这次运行的日志。同步万象收藏和自动制作还由页面存，做菜用掉的、学会的由智能体边做边写，因为停下来也算数；说不准是谁的时和扫描一样不写 | 用例 `tests/fixtures/tasks/`：页面、主机端和智能体照着同一份跑；`tests/test_task_end_order.py` 看着「存完才开始下一个」。类型检查：存它要的锁和收据只有 `reading.rs` 给得出，绕过去的编译不过 |
 | 一份报告是哪一次的：编号（`session`）谁给 | 页面开始的，页面给（`runs/reportRun.ts`）。加进自动流、定时跑的，由主机端在开始任务的那一处给：`maapetit-maa` 的 `maapetit-maa/src/session.rs`，只给节点写明了要编号的（`resource/pipeline/` 里 `"custom_action_param": { "session": "" }`）。没有编号的任务不开始 | `tests/test_task_cases.py`：节点没写会报；`tests/test_task_end_order.py` 问真的框架这样写认不认得 |
@@ -314,7 +315,7 @@
 | 停在哪个频道，搜什么、筛什么；换频道、换区服、从别的页面带着一个名字跳来时，哪些从头来 | 客户端 `features/aggregator/useAggregatorChannel.ts`。换区服当场就清，第一次提问不会带着上一个区服的词。商店的标签在 `useAggregatorShopFilters.ts`，它们同样跟着区服清 | 客户端 `aggregatorModule.test.ts` |
 | 问聚合站什么，告诉它什么，用哪些词 | 客户端 `services/aggregatorService.ts`，用的词在 `services/aggregatorContract.ts`，和主机端的 `maapetit-aggregator` 一样。在它上面的：一份列表的每一页（`aggregatorPages.ts`），谁在卖一样东西（`shopSellersService.ts`），商店里有没有叫这个名字的（`shopCatalogCheck.ts`），玩家自己发的（`aggregatorPosts.ts`） | 类型检查；客户端 `aggregatorService.test.ts` 和主机端的测试。只改了一种语言，评审人看 |
 | 发一条、下架、点赞、说要帮忙 | 页面自己，`features/aggregator/`：填好的表单发成什么在 `publishRequests.ts`，对别人的一条做什么在 `useAggregatorActions.ts`。用 `aggregatorMutate` 发出去，结果记在 `records/aggregator/`。下一次再加一件「发出去又要记下来」的事，就该在 `flows/` 里做成一个文件，把这几件一起带过去 | 评审人 |
-| 想从别人那里买什么，各买几件，什么时候提醒 | 客户端 `records/shoppingList/`。一样东西按名字认，不管谁在卖。设了提醒的也算在清单里 | 客户端 `layers.test.ts` 的 `OWNERS` 看存的地方；`twoPages.test.ts`、`shoppingList.test.ts` |
+| 想从别人那里买什么，各买几件，什么时候提醒 | 客户端 `records/shoppingList/`。一样东西按名字认，不管谁在卖。仅设提醒的显示在清单里，不参与选店。购物清单和愿望单都用 `records/purchases/shopStops.ts` 的 `chooseShops`。查卖家归 `services/shopOffersService.ts`，购物清单的缺额归 `records/purchases/shoppingPlan.ts`，购买和撤销由 `flows/shoppingStops.ts` 协调 | 客户端 `layers.test.ts` 的 `OWNERS` 看存的地方；`twoPages.test.ts`、`shoppingList.test.ts`、`shoppingStops.test.ts` |
 | 哪种作物到什么价告诉玩家，哪一段菜价已经说过 | 客户端 `records/priceAlerts/`：一种作物一条，两次换价之间只说一次，各区服分开算 | 同上，和 `priceAlerts.test.ts` |
 | 多久去聚合站看一次有没有玩家在等的，查到的什么时候不算数了，一条消息只发一次 | 客户端 `flows/subscriptionChecks.ts`，几种提醒都一样。各自查什么、说什么，各有一个文件：`flows/shoppingReminders.ts`、`flows/priceAlerts.ts`。再加一种就照这两个写，从 `hooks/app/useRuntimeMonitors.ts` 开始 | 客户端 `subscriptionChecks.test.ts`，两种都走一遍 |
 | 玩家用哪个身份发，写了一半的是什么，点过谁的赞，说过要帮谁，要看卡片还是列表，读商店用哪个键 | 客户端 `records/aggregator/`，一样一个文件，它们互不相干。浏览器什么都不让存时不提示：页面照手上的接着用 | 和购物清单一样，另外各有一个测试 |
@@ -335,6 +336,7 @@
 | 改之前先问一句；别的弹窗 | `components/ui/ConfirmDialog.tsx`；`components/ui/DialogFrame.tsx` |
 | 图鉴页头进度、分组明细和图标说明 | `components/items/HandbookProgress.tsx` 共用页头入口和明细弹窗，`components/items/CollectIcon.tsx` 提供图标说明。页面传入本册标记、总数和分组，`records/marks` 按编号计数，`components/ui/Progress.tsx` 的 `progressState` 和 `ProgressBar` 统一比例和完成颜色。 |
 | 图鉴进度的批量操作与撤销 | `records/marks` 的 `changedMarkIds` 计算收集标记差异。`markDishes` 和 `useEditableMarks` 只返回实际保存的编号。友邻喜好由 `flows/neighborPreferences.ts` 提供跨记录撤销。`components/items/ProgressBatch.tsx` 按账号和分组管理原位撤销，`HandbookProgress.tsx` 提供整本与分组入口。 |
+| 点卡片标题、示例图或数值打开同一详情 | 文字按钮用 `mp-detail-link`，整卡保留边框反馈。卡片上需要独立提示的区域用 `hooks/useDetailTrigger.ts` 复用标题按钮。弹窗用 `DialogFrame` 或 `PeekDialog`，自定义小卡在 `useModalFocusTrap` 的面板上标 `data-mp-expand`，由 `utils/dialogMotion.ts` 统一处理。单行标题按钮用 `data-mp-title-trigger` 保留文字样式，入口宽度贴合标题。截断的标题和标注 `data-mp-expand="surface"` 的小卡只过渡外框。 |
 | 开关；填数的框 | `components/ui/FormControls.tsx` 的 `SwitchButton`；`NumberInput` |
 | 写出是什么时候；写一串名字 | `utils/uiText.ts` 的 `timeText`；`nameList` |
 | 是不是客户端现在的账号；主机端有没有这个账号 | `records/account/accountRecord.ts` 的 `isActive`；`isKnown` |

@@ -20,6 +20,7 @@ import {
   HandbookChoice,
   HandbookLayoutToggle,
   HandbookModal,
+  HandbookEmpty,
   HandbookSearch,
   HandbookViewButton,
   handbookControl,
@@ -226,7 +227,7 @@ export function StarseaWorkbenchModal({
               />
             ) : visible.length ? (
               effectiveView === 'grid' ? (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 pr-2 items-stretch" data-starsea-grid="true">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 items-stretch" data-starsea-grid="true">
                   {visible.map((item) => {
                     const displayName = handbookName(item.names, locale);
                     const iconName = starItems[item.specialties[0]?.itemId]?.['zh-CN'] ?? item.names['zh-CN'];
@@ -358,7 +359,7 @@ export function StarseaWorkbenchModal({
                     <span className="text-right">{t('handbook.creatures')}</span>
                     <span className="text-right">{t('handbook.starseaColStatus')}</span>
                   </div>
-                  <div className="flex flex-col gap-3.5 @[940px]:gap-2 pt-2 pr-2 @[940px]:pt-0 @[940px]:pr-0">
+                  <div className="flex flex-col gap-3.5 @[940px]:gap-2">
                     {visible.map((item) => {
                       const displayName = handbookName(item.names, locale);
                       const iconName = starItems[item.specialties[0]?.itemId]?.['zh-CN'] ?? item.names['zh-CN'];
@@ -500,9 +501,7 @@ export function StarseaWorkbenchModal({
                 </div>
               )
             ) : (
-              <div className="flex-1 min-h-[200px] flex items-center justify-center rounded-md border border-dashed border-border bg-bg-elevated text-sm text-text-secondary">
-                {t('handbook.noResults')}
-              </div>
+              <HandbookEmpty />
             )}
           </div>
 
@@ -714,7 +713,7 @@ export function StarseaWorkbenchModal({
             </>
           ))}
         {!detailMode && !visible.length && (
-          <p className="text-sm text-text-secondary">{t('handbook.noResults')}</p>
+          <HandbookEmpty />
         )}
         {islet && (
           <div id={detailSectionId}>

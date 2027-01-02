@@ -337,6 +337,8 @@
     "recognition": "DirectHit",
     "action": "Custom",
     "custom_action": "maapetit.glenn_food",
+    "pre_delay": 0,
+    "post_delay": 0,
     "timeout": 900000
   },
   "MaaPetit_AlbumScanNext": {
@@ -500,7 +502,7 @@
     "custom_action": "maapetit.minimap_goto",
     "custom_action_param": {
       "standby_sec": 25.0,
-      "use_game_cache": true
+      "use_game_cache": "inherit"
     },
     "timeout": 900000
   },

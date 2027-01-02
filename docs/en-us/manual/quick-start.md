@@ -29,7 +29,7 @@ For Star Order reminders, the notice applies only to reading orders while fishin
 ## First-Launch Checklist
 
 1. Launch `MaaPetit.exe`. If Windows prompts that the Visual C++ runtime is missing or outdated, finish the guided installation and restart if asked.
-2. Read the **Free & Open-Source Statement** and usage notice on the first-run wizard, then click through to open the main window.
+2. Read the **Free & Open-Source Statement**, usage notice, and optional telemetry privacy preferences (all off by default) on the first-run wizard, then click through to open the main window.
 3. To switch the client interface to English, open **Settings** (top-right gear icon) -> **Appearance & UI** -> **Language** -> **English**.
 4. Open **Settings → Display & Engine** and verify **Game Display Profile** matches your game (`16:9 Windowed (default)`, `16:10 Fullscreen`, or `21:9 Ultrawide`). The option is also detected and synced when you connect the game window and at each automated flow start.
 5. Check the dialogue advance key in **Settings → Runtime & Hotkeys → Game Keybinds & Dialogue Assist**. Check other custom keys in tasks that expose them.
@@ -38,4 +38,4 @@ For Star Order reminders, the notice applies only to reading orders while fishin
 ![First-run notice dialog](../../images/first-run-notice-en.png)
 
 > [!NOTE]
-> MaaPetit is an unofficial open-source project unaffiliated with the game developer. It operates strictly via window screenshots and simulated keyboard/mouse input without modifying game files or reading/writing process memory. Third-party automation may still conflict with game terms of service; please evaluate the risk before use.
+> MaaPetit is an unofficial open-source project unaffiliated with the game developer. By default, it operates strictly via window screenshots and simulated keyboard/mouse input without modifying game files, reading/writing process memory, or reading local game caches (advanced mapping/navigation features only read local map caches in read-only mode if you explicitly enable the optional "Allow Reading Local Game Cache" setting). Third-party automation may still conflict with game terms of service; please evaluate the risk before use.

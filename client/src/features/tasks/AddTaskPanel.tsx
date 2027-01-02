@@ -978,12 +978,9 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     );
 
     return (
-      <FloatingScroll
-        id="add-task-panel"
-        className="flex-1 min-h-0 flex flex-col px-5 pb-5 lg:px-8 lg:pb-6 mp-pane-scroll"
-      >
-        <div className="mp-flow-content w-full shrink-0 flex flex-col gap-1">
-          <div className="mp-pane-heading flex items-center justify-between gap-3 pt-5 lg:pt-6 pb-3">
+      <div id="add-task-panel" className="flex-1 min-h-0 flex flex-col">
+        <header className="shrink-0 px-5 lg:px-8 pt-5 lg:pt-6 pb-3 border-b border-border">
+          <div className="mp-flow-content flex items-center justify-between gap-3">
             <h2 className="text-title font-semibold text-text-primary shrink-0">
               {loop ? t('taskLoop.into') + ' × ' + loop.rounds : t('taskList.addTask')}
             </h2>
@@ -1003,12 +1000,14 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
               {t('common.done', '完成')}
             </button>
           </div>
+        </header>
 
-          {instance && !instance.isRunning && !loop && matchesPinyinQuery(searchQuery, 'loop', t('taskLoop.label')) && (
-            <LoopCatalog onCreate={next => { setSearchQuery(''); openLoop(next); }} />
-          )}
-          {full && <p className="text-body text-warning">{t('taskLoop.invalid')}</p>}
-          <div className="pr-1 space-y-3">
+        <FloatingScroll className="mp-pane-scroll px-5 lg:px-8 pt-1 pb-5 lg:pb-6">
+          <div className="mp-flow-content pr-1 space-y-3">
+            {instance && !instance.isRunning && !loop && matchesPinyinQuery(searchQuery, 'loop', t('taskLoop.label')) && (
+              <LoopCatalog onCreate={next => { setSearchQuery(''); openLoop(next); }} />
+            )}
+            {full && <p className="text-body text-warning">{t('taskLoop.invalid')}</p>}
             {hasGroups ? (
               <>
                 {sortedGroups.map((group) => {
@@ -1086,8 +1085,8 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
               </div>
             )}
           </div>
-        </div>
-      </FloatingScroll>
+        </FloatingScroll>
+      </div>
     );
   }
 
