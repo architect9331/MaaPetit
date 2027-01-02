@@ -63,7 +63,8 @@ export function SelectedWindowSetting() {
   const selectedKey = selectedWindow
     ? JSON.stringify([
         selectedWindow.handle ?? null,
-        selectedWindow.windowName ?? selectedWindow.className ?? '',
+        selectedWindow.windowName ?? '',
+        selectedWindow.className ?? '',
       ])
     : null;
   useEffect(() => {
