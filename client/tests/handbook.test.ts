@@ -109,7 +109,7 @@ describe('handbook catalog integration', () => {
     ]);
     expect(getFamilyRecipes('petunia').map((r) => [r.parentA, r.parentB, r.result])).toEqual([
       ['white', 'red', 'morning_glory'],
-      ['purple', 'purple', 'light_purple'],
+      ['white', 'purple', 'light_purple'],
       ['morning_glory', 'light_purple', 'light_blue'],
     ]);
     expect(FLOWER_RECIPES.filter((recipe) => recipe.family === 'petunia')).toHaveLength(3);

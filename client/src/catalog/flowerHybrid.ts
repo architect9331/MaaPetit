@@ -283,7 +283,7 @@ const RAW_RECIPES: ReadonlyArray<[FlowerFamilyId, FlowerColorId, FlowerColorId, 
   ['winter_adonis', 'white', 'sky_blue', 'frostwhite'],
 
   ['petunia', 'white', 'red', 'morning_glory'],
-  ['petunia', 'purple', 'purple', 'light_purple'],
+  ['petunia', 'white', 'purple', 'light_purple'],
   ['petunia', 'morning_glory', 'light_purple', 'light_blue'],
 ];
 
