@@ -38,6 +38,9 @@ SLOT_PATCH_RADIUS = 36
 SLOT_NMS_MIN_DY = 70
 SLOT_RIM_MIN_RATIO = 0.62
 SLOT_RIM_MIN_CONTRAST = 24.0
+# How much more cream the rim shows than the disc inside it. Snow is as pale as the rim, but it goes on inside (#1956).
+# The palest of all ingredient icons covers 0.21 of the disc next to the rim, which leaves a slot 0.79.
+SLOT_RIM_MIN_LEAD = 0.6
 
 SLOT_SWATCH_NORMAL_BGR = np.array((198.0, 203.0, 203.0), dtype=np.float32)
 SLOT_SWATCH_BLUE_BGR = np.array((187.0, 181.0, 132.0), dtype=np.float32)
@@ -47,6 +50,11 @@ SLOT_SWATCH_GOLD_BGR = np.array((60.0, 166.0, 207.0), dtype=np.float32)
 SLOT_NORMAL_MIN_RATIO = 0.45
 SLOT_RARE_BLOCK_RATIO = 0.20
 SLOT_RARE_CONTAMINATION_MAX = 0.08
+
+
+def _cream(pixels: Frame) -> float:
+    """The share of these pixels that are as pale as the rim of a slot."""
+    return float(((pixels[:, 0] > 200.0) & (pixels[:, 1] > 220.0) & (pixels[:, 2] > 225.0)).mean())
 
 
 class _SlotShape(NamedTuple):
@@ -62,13 +70,14 @@ class _SlotShape(NamedTuple):
         return picture[cy - self.half_height : cy + self.half_height + 1, cx - self.half_width : cx + self.half_width + 1]
 
     def rim_score(self, picture: Frame, cx: int, cy: int) -> float:
-        """How much of the rim of a slot centred there shows; 0 when that is too little to be one."""
+        """How much of the rim of a slot centred there shows; 0 when that is too little to be one, or when it does not
+        stand out from the disc inside it."""
         patch = self.around(picture, cx, cy)
-        rim = patch[self.rim]
-        shown = float(((rim[:, 0] > 200.0) & (rim[:, 1] > 220.0) & (rim[:, 2] > 225.0)).mean())
-        if shown < SLOT_RIM_MIN_RATIO:
+        rim, disc = patch[self.rim], patch[self.background]
+        shown = _cream(rim)
+        if shown < SLOT_RIM_MIN_RATIO or shown - _cream(disc) < SLOT_RIM_MIN_LEAD:
             return 0.0
-        contrast = float(np.linalg.norm(rim.mean(axis=0) - patch[self.background].mean(axis=0)))
+        contrast = float(np.linalg.norm(rim.mean(axis=0) - disc.mean(axis=0)))
         return shown if contrast >= SLOT_RIM_MIN_CONTRAST else 0.0
 
 

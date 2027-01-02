@@ -1136,6 +1136,47 @@ class TestIngredientSlotsOnUltrawide(unittest.TestCase):
         self.assertEqual(CookingVision().inspect_slots(self._make_frame([normal, blue])).blocked_reason, "no_slots")
 
 
+class TestIngredientSlotsInSnow(unittest.TestCase):
+    """Snow is as pale as the rim of a slot, and a house above it darkens part of a ring that is none (#1956)."""
+
+    SNOW, HOUSE, RIM = (206, 234, 236), (110, 100, 80), (220, 250, 254)
+
+    def _make_frame(self, sx: float, sy: float, rows: tuple[int, ...], house: int, icon: np.ndarray | None = None) -> np.ndarray:
+        """Snow with the dark front of a house down to the line ``house``, and slots in the ``rows``."""
+        from maapetit.agent.game_view import hud_x
+
+        frame = np.full((720, 1280, 3), self.SNOW, dtype=np.uint8)
+        frame[:house] = self.HOUSE
+        cx = hud_x(1204, sx)
+        for cy in rows:
+            for radius, color in ((36, self.RIM), (31, tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR))):
+                cv2.ellipse(frame, (cx, cy), (round(radius * sx), round(radius * sy)), 0, 0, 360, color, -1)
+            if icon is not None:
+                seen = cv2.resize(icon, (round(54 * sx), round(54 * sy)), interpolation=cv2.INTER_AREA)
+                _paste_rgba(frame, seen, cx - seen.shape[1] // 2, cy - seen.shape[0] // 2)
+        return frame
+
+    def test_the_snow_above_the_slots_is_not_one_more(self) -> None:
+        for sx, sy in ((1.0, 1.0), (0.75, 1.0), (1.0, 0.9)):
+            vision = CookingVision(horizontal_scale_fn=lambda sx=sx: sx, vertical_scale_fn=lambda sy=sy: sy)
+            for house in range(150, 260, 6):
+                with self.subTest(sx=sx, sy=sy, house=house):
+                    report = vision.inspect_slots(self._make_frame(sx, sy, (322, 414), house), max_quality="white")
+                    self.assertEqual([(round(slot.center[1], -1), slot.rarity) for slot in report.slots], [(320, "normal"), (410, "normal")])
+                    self.assertTrue(report.allowed, report.blocked_reason)
+                    self.assertEqual(vision.inspect_slots(self._make_frame(sx, sy, (), house)).blocked_reason, "no_slots")
+
+    def test_a_slot_in_the_snow_is_found_with_the_palest_ingredients(self) -> None:
+        pictures = np.load(ROOT / "resource" / "data" / "cuisine_ingredient_icons.npz")
+        icons = dict(zip(pictures["names"].tolist(), pictures["icons"]))
+        for sx, sy in ((1.0, 1.0), (0.75, 1.0), (1.0, 0.9)):
+            vision = CookingVision(horizontal_scale_fn=lambda sx=sx: sx, vertical_scale_fn=lambda sy=sy: sy)
+            for name in ("女神鸟尾蛤", "淡粉向日葵", "骷髅熊猫海鞘", "角鳎"):
+                with self.subTest(sx=sx, sy=sy, name=name):
+                    report = vision.inspect_slots(self._make_frame(sx, sy, (322, 414), 180, icons[name]), max_quality="gold")
+                    self.assertEqual([round(slot.center[1], -1) for slot in report.slots], [320, 410])
+
+
 class TestQuantityPlusOnUltrawide(unittest.TestCase):
     """Quantity `+` detection across 16:9, 21:9, 32:9, and 16:10 display scales."""
 
