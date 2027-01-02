@@ -35,7 +35,7 @@ describe('buildFamilyTree', () => {
     expect(getFamilyRecipes('petunia').map((r) => [r.parentA, r.parentB, r.result])).toEqual([
       ['white', 'red', 'morning_glory'],
       ['white', 'purple', 'light_purple'],
-      ['morning_glory', 'light_purple', 'light_blue'],
+      ['light_purple', 'light_purple', 'light_blue'],
     ]);
     const petuniaTree = buildFamilyTree('petunia');
     expect(petuniaTree.edges).toHaveLength(6);

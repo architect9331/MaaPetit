@@ -284,7 +284,7 @@ const RAW_RECIPES: ReadonlyArray<[FlowerFamilyId, FlowerColorId, FlowerColorId, 
 
   ['petunia', 'white', 'red', 'morning_glory'],
   ['petunia', 'white', 'purple', 'light_purple'],
-  ['petunia', 'morning_glory', 'light_purple', 'light_blue'],
+  ['petunia', 'light_purple', 'light_purple', 'light_blue'],
 ];
 
 export const FLOWER_RECIPES: readonly FlowerRecipe[] = RAW_RECIPES.map(
