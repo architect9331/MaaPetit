@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { maaService } from '@/services/maaService';
 import { queueWindowWork } from '@/services/explorationService';
+import { releaseIdleWin32Connections } from '@/services/manualWindowConnections';
 import { syncDisplayProfile } from '@/services/displayProfileService';
 import { useAppStore } from '@/stores/appStore';
 import { isControllerAllowed } from '@/tasks';
@@ -667,6 +668,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
     // 否则「恢复自动识别」后仍会被当成手动选窗。
     if (manual && controllerType === 'Win32') {
       useAppStore.getState().setSelectedWindow(toSelectedWindowInfo(win, manualProcessPath(win)));
+      void releaseIdleWin32Connections();
     }
     const prevSaved = useAppStore.getState().instances.find((i) => i.id === instanceId)
       ?.savedDevice;
@@ -1030,6 +1032,7 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
       }
       if (manual && controllerType === 'Win32') {
         useAppStore.getState().setSelectedWindow(toSelectedWindowInfo(win, manualProcessPath(win)));
+        void releaseIdleWin32Connections();
       }
       const prevSaved = useAppStore.getState().instances.find((i) => i.id === instanceId)
         ?.savedDevice;

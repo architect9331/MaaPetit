@@ -4,6 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { maaService } from '@/services/maaService';
+import { releaseIdleWin32Connections } from '@/services/manualWindowConnections';
 import { SelectDropdown, type SelectDropdownOption } from '@/components/ui/SelectDropdown';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { isWindowsOS } from '@/utils/paths';
@@ -161,6 +162,7 @@ export function SelectedWindowSetting() {
         state.setInstanceSavedDevice(instance.id, nextSaved);
       }
       await flushSaveConfigAsync();
+      await releaseIdleWin32Connections();
       return;
     }
     if (next === '__selected__') return;
@@ -177,8 +179,13 @@ export function SelectedWindowSetting() {
       }
     }
     const info: SelectedWindowInfo = toSelectedWindowInfo(window, processPath);
+    const selectionChanged =
+      selectedWindow?.handle !== info.handle ||
+      selectedWindow?.windowName !== info.windowName ||
+      selectedWindow?.className !== info.className;
     setSelectedWindow(info);
     await flushSaveConfigAsync();
+    if (selectionChanged) await releaseIdleWin32Connections();
   };
 
   return (
