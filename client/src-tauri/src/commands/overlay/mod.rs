@@ -793,6 +793,12 @@ mod win32_overlay {
         pub client_rect: Option<ScreenRect>,
     }
 
+    fn is_auto_game_class(class: &[u16]) -> bool {
+        ["UnityWndClass", "UnrealWindow"]
+            .iter()
+            .any(|name| class.iter().copied().eq(name.encode_utf16()))
+    }
+
     unsafe extern "system" fn find_game_window_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
         find_game_window_cb_guarded(hwnd, lparam, false)
     }
@@ -821,10 +827,10 @@ mod win32_overlay {
             return 1;
         }
         let class = &class_buf[..class_len as usize];
-        let class_name = String::from_utf16_lossy(class);
-        if !selected && !matches!(class_name.as_str(), "UnityWndClass" | "UnrealWindow") {
+        if !selected && !is_auto_game_class(class) {
             return 1;
         }
+        let class_name = String::from_utf16_lossy(class);
         let title_len = GetWindowTextLengthW(hwnd);
         // A manually selected window may have no title at all; only automatic
         // detection requires a readable game title.
@@ -904,13 +910,22 @@ mod win32_overlay {
         let foreground = unsafe { GetForegroundWindow() };
         // The manually selected window is authoritative for overlays too; the
         // callback is told once instead of taking the selection lock per window.
-        let selected = maapetit_maa::active_window().is_some()
-            && maapetit_maa::active_window_handle() == Some(foreground as usize as u64);
-        find_game_window_cb_guarded(
-            foreground,
-            (&mut found as *mut Option<GameWindowAnchor>) as isize,
-            selected,
-        );
+        if maapetit_maa::active_window().is_some() {
+            if maapetit_maa::active_window_handle() != Some(foreground as usize as u64) {
+                return None;
+            }
+            find_game_window_cb_guarded(
+                foreground,
+                (&mut found as *mut Option<GameWindowAnchor>) as isize,
+                true,
+            );
+        } else {
+            find_game_window_cb_guarded(
+                foreground,
+                (&mut found as *mut Option<GameWindowAnchor>) as isize,
+                false,
+            );
+        }
         found
             .filter(|game| !game.minimized && game.is_foreground)
             .and_then(|game| game.client_rect)

@@ -158,6 +158,7 @@ export function FirstRunSetup() {
   // Track instances created by this wizard (persisted across failed-connect restarts until setup finishes)
   const wizardCreatedIdsRef = useRef<string[]>(readPersistedWizardIds());
   const appliedSelectionSigRef = useRef<string | null>(null);
+  const windowScanStartedRef = useRef(false);
 
   useModalFocusTrap({ containerRef: panelRef, initialFocusRef: panelRef, onEscape: () => {} });
 
@@ -210,22 +211,27 @@ export function FirstRunSetup() {
       );
       // 设置里手动选择的窗口（如 Moonlight）可能不符合游戏类名/标题，补充进候选。
       const manual = useAppStore.getState().selectedWindow;
-      let manualHandle: number | undefined;
+      let cached = windows;
+      let available = windows;
       if (manual) {
         const all = await maaService.findWin32Windows(undefined, undefined, true);
         const matched = findSelectedWindow(all, manual);
-        manualHandle = matched?.handle;
         if (matched && !windows.some((w) => w.handle === matched.handle)) {
-          windows.unshift(matched);
+          cached = [matched, ...windows];
         }
+        // 手动选择是权威目标：只列出这个窗口；缺失时不能回退到自动识别的游戏窗口。
+        available = matched ? [matched] : [];
+        setConnectError(matched ? null : t('settings.selectedWindowNotFound'));
       }
-      setDetectedWindows(windows);
-      setCachedWin32Windows(windows);
-      if (windows.length > 0) {
+      setDetectedWindows(available);
+      setCachedWin32Windows(cached);
+      if (manual) {
+        setSelectedHandle(available[0]?.handle ?? null);
+      } else if (available.length > 0) {
         setSelectedHandle((prev) =>
-          prev && windows.some((w) => w.handle === prev)
+          prev && available.some((w) => w.handle === prev)
             ? prev
-            : (windows.find((w) => w.handle === manualHandle)?.handle ?? windows[0].handle),
+            : available[0].handle,
         );
       } else {
         setSelectedHandle(null);
@@ -235,12 +241,15 @@ export function FirstRunSetup() {
     } finally {
       setScanning(false);
     }
-  }, [setCachedWin32Windows, win32Controller]);
+  }, [setCachedWin32Windows, t, win32Controller]);
 
   useEffect(() => {
     // Linux 上没有 Win32 窗口可扫，触发扫描只会拿到空列表并刷一条无意义请求。
-    if (linuxConnectStep) return;
-    if (activeStep === 'connect' && detectedWindows.length === 0) {
+    if (linuxConnectStep || windowScanStartedRef.current) return;
+    if (activeStep === 'connect') {
+      // 缓存非空时保持旧行为不主动重扫；但手动选窗需要重新解析，不能用旧缓存。
+      if (detectedWindows.length > 0 && !useAppStore.getState().selectedWindow) return;
+      windowScanStartedRef.current = true;
       void scanWindows();
     }
   }, [activeStep, detectedWindows.length, scanWindows, linuxConnectStep]);
@@ -340,6 +349,14 @@ export function FirstRunSetup() {
     const instance = ensureStarterInstances();
     const state = useAppStore.getState();
 
+    const manual = state.selectedWindow;
+    if (manual && !selectedWindow) {
+      // 已手动选窗但当前没找到：刷新并提示，不把自动识别的窗口当作所选窗口。
+      setConnectError(t('settings.selectedWindowNotFound'));
+      void scanWindows();
+      return;
+    }
+
     if (!selectedWindow || !instance || !win32Controller) {
       finish(true);
       return;
@@ -374,7 +391,11 @@ export function FirstRunSetup() {
       state.registerCtrlIdName(instance.id, ctrlId, deviceName, 'window');
       const result = await waitForCtrlResult(ctrlId);
       if (result === 'succeeded') {
-        await syncDisplayProfile(instance.id);
+        await syncDisplayProfile(
+          instance.id,
+          undefined,
+          Boolean(useAppStore.getState().selectedWindow),
+        );
         state.setInstanceSavedDevice(instance.id, {
           ...instance.savedDevice,
           windowName: selectedWindow.window_name,
@@ -391,7 +412,16 @@ export function FirstRunSetup() {
     } finally {
       setConnecting(false);
     }
-  }, [ensureStarterInstances, finish, hdrBrightness, hdrCaptureMode, selectedWindow, t, win32Controller]);
+  }, [
+    ensureStarterInstances,
+    finish,
+    hdrBrightness,
+    hdrCaptureMode,
+    scanWindows,
+    selectedWindow,
+    t,
+    win32Controller,
+  ]);
 
   const openExternalUrl = (url: string) => {
     void import('@tauri-apps/plugin-opener')

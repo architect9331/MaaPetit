@@ -41,3 +41,10 @@ it('reuses the one startup capture and leaves a missing frame blank on retry', a
   expect(capture).toHaveBeenCalledTimes(2);
   expect(record).toHaveBeenCalledTimes(1);
 });
+
+it('only applies the stream-chrome profile when the caller marks a manual window', async () => {
+  capture.mockResolvedValueOnce({ width: 1221, height: 720 });
+  expect(await syncDisplayProfile('demo', undefined, true)).toBe('Windowed16x9');
+  capture.mockResolvedValueOnce({ width: 1221, height: 720 });
+  expect(await syncDisplayProfile('demo', undefined, false)).toBeNull();
+});

@@ -76,13 +76,17 @@ function profileLabel(profile: DisplayProfileCase): string {
 export async function syncDisplayProfile(
   instanceId: string,
   onFrameSize?: (size: string) => void,
+  manualWindowSelection = false,
 ): Promise<DisplayProfileCase | null> {
   try {
     const size = await maaService.captureFrameSize(instanceId);
     if (!size) return null;
     if (size.width > 0 && size.height > 0) onFrameSize?.(`${size.width}×${size.height}`);
-    const manualSelection = Boolean(useAppStore.getState().selectedWindow);
-    const profile = displayProfileFromFrameSize(size.width, size.height, manualSelection);
+    const profile = displayProfileFromFrameSize(
+      size.width,
+      size.height,
+      manualWindowSelection,
+    );
     if (!profile) {
       log.warn(`画面尺寸 ${size.width}×${size.height} 不在支持的显示配置内，保留当前设置。`);
       return null;

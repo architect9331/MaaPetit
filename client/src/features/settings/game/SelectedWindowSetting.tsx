@@ -8,7 +8,6 @@ import { SelectDropdown, type SelectDropdownOption } from '@/components/ui/Selec
 import { HelpTip } from '@/components/ui/HelpTip';
 import { isWindowsOS } from '@/utils/paths';
 import { findSelectedWindow, toSelectedWindowInfo } from '@/utils/selectedWindow';
-import type { Win32Window } from '@/types/maa';
 import type { SelectedWindowInfo } from '@/types/config';
 
 const AUTO_VALUE = '__auto__';
@@ -31,8 +30,9 @@ export function SelectedWindowSetting() {
       setCachedWin32Windows: state.setCachedWin32Windows,
     })),
   );
-  const [windows, setWindows] = useState<Win32Window[]>(() =>
-    Array.isArray(cachedWin32Windows) ? cachedWin32Windows : [],
+  const windows = useMemo(
+    () => (Array.isArray(cachedWin32Windows) ? cachedWin32Windows : []),
+    [cachedWin32Windows],
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +43,6 @@ export function SelectedWindowSetting() {
     try {
       // 不加类名/标题过滤：Moonlight 等串流窗口的类和标题与游戏自身不同。
       const found = await maaService.findWin32Windows(undefined, undefined, true);
-      setWindows(found);
       setCachedWin32Windows(found);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

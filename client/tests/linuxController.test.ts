@@ -255,6 +255,21 @@ describe('connectPreferredController', () => {
     );
   });
 
+  it('does not fall back to another window when the manual selection is missing', async () => {
+    mocks.findWin32Windows.mockResolvedValue([
+      { handle: 9, class_name: 'UnityWndClass', window_name: '星布谷地' },
+    ]);
+    await expect(
+      connectPreferredController(win32, undefined, undefined, {
+        selectedWindow: {
+          handle: 7,
+          windowName: 'PetitPlanet - Moonlight',
+          className: 'SDL_app',
+        },
+      }),
+    ).rejects.toThrow();
+  });
+
   it('uses Linux discovery for Linux controllers', async () => {
     mocks.findGamescopeInstances.mockResolvedValue([
       { display_no: 0, pipewire_node_id: 5, eis_socket_path: '/run/eis-0' },

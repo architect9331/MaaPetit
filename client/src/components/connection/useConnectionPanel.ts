@@ -380,9 +380,13 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
       setSelectedAdbDevice(null);
     }
 
-    // 全局手动选择的窗口优先于实例保存的窗口名称。
+    // 全局手动选择的窗口仅对 Win32 生效，并优先于实例保存的窗口名称。
     const manualSelection = useAppStore.getState().selectedWindow;
-    if (manualSelection && cachedWin32Windows.length > 0) {
+    if (
+      supportsManualWindowSelection(controllerType) &&
+      manualSelection &&
+      cachedWin32Windows.length > 0
+    ) {
       setSelectedWindow(findSelectedWindow(cachedWin32Windows, manualSelection) || null);
     } else if (savedDevice?.windowName && cachedWin32Windows.length > 0) {
       // 从缓存中找到匹配的窗口
@@ -434,7 +438,18 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
   useEffect(() => {
     const previous = manualWindowRef.current;
     manualWindowRef.current = manualWindow;
-    if (!supportsManualWindowSelection(controllerType)) return;
+    if (!supportsManualWindowSelection(controllerType)) {
+      // 其他控制器只使用它们自己保存的本地窗口，不能被全局手动选窗覆盖。
+      const state = useAppStore.getState();
+      const savedName = state.instances.find((item) => item.id === instanceId)?.savedDevice
+        ?.windowName;
+      setSelectedWindow(
+        savedName
+          ? (state.cachedWin32Windows.find((window) => window.window_name === savedName) ?? null)
+          : null,
+      );
+      return;
+    }
     if (previous === manualWindow) return;
     if (!manualWindow) {
       setSelectedWindow(null);
@@ -490,7 +505,11 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
 
     if (result === 'succeeded') {
       // 连接到游戏窗口后立即识别画面比例，并把结果写回应用设置。
-      await syncDisplayProfile(instanceId);
+      await syncDisplayProfile(
+        instanceId,
+        undefined,
+        controllerType === 'Win32' && Boolean(useAppStore.getState().selectedWindow),
+      );
       if (stillActive) {
         setIsConnected(true);
         setIsConnecting(false);
@@ -655,17 +674,34 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
         deviceName = selectedAdbDevice.name || selectedAdbDevice.address;
         targetType = 'device';
       } else if (isDesktopWindowController && selectedWindow) {
+        let window = selectedWindow;
+        if (controllerType === 'Win32') {
+          const manualSelection = useAppStore.getState().selectedWindow;
+          if (manualSelection) {
+            // 连接前重新解析手动选择：窗口可能已经关闭，或 HWND 已被重新创建。
+            // 不重新解析就可能连接到缓存中的旧句柄，甚至一个复用了句柄的其他窗口。
+            const allWindows = await maaService.findWin32Windows(undefined, undefined);
+            const matched = findSelectedWindow(allWindows, manualSelection);
+            if (!matched) {
+              throw new Error(t('settings.selectedWindowNotFound'));
+            }
+            window = matched;
+            if (isActiveInstance(instanceId)) {
+              setSelectedWindow(matched);
+            }
+          }
+        }
         const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
         const desktopConfig = buildDesktopWindowControllerConfig(
           currentController,
-          selectedWindow.handle,
+          window.handle,
           { mode: hdrCaptureMode, brightness: hdrBrightness },
         );
         if (!desktopConfig) {
           throw new Error(t('controller.selectWindow'));
         }
         config = desktopConfig;
-        deviceName = selectedWindow.window_name || selectedWindow.class_name;
+        deviceName = window.window_name || window.class_name;
         targetType = 'window';
       } else if (controllerType === 'WlRoots' && selectedWlrootsSocket) {
         config = {

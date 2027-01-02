@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import sys
 
 import pytest
 
@@ -12,6 +11,7 @@ from maapetit.agent import selected_window as sw
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     monkeypatch.delenv(sw.ENV_KEY, raising=False)
+    monkeypatch.setenv("PI_CONTROLLER", json.dumps({"name": "petit_windows", "type": "Win32"}))
     monkeypatch.setattr(sw, "_from_config", lambda: None)
     sw._cached_config_selection.cache_clear()
     yield
@@ -25,6 +25,19 @@ def _select(monkeypatch, **value):
 def test_no_selection_means_auto(monkeypatch):
     assert sw.selected_window() is None
     assert not sw.accepts_window(1, "SDL_app", "PetitPlanet - Moonlight")
+
+
+def test_non_win32_controller_ignores_a_stale_selection(monkeypatch):
+    _select(monkeypatch, handle=1, windowName="PetitPlanet - Moonlight", className="SDL_app")
+    monkeypatch.setenv("PI_CONTROLLER", json.dumps({"name": "petit_adb", "type": "Adb"}))
+    assert sw.selected_window() is None
+    assert not sw.accepts_window(1, "SDL_app", "PetitPlanet - Moonlight")
+
+
+def test_blank_identity_is_not_a_valid_selection(monkeypatch):
+    _select(monkeypatch, handle=1, windowName="  ", className="")
+    assert sw.selected_window() is not None
+    assert not sw.matches_selected_class_title("SDL_app", "")
 
 
 def test_moonlight_window_is_accepted_by_identity(monkeypatch):

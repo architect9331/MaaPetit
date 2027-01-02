@@ -62,6 +62,10 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
     let settings = &snapshot.value["settings"];
     let pi = project.project();
     let version = pi.as_ref().and_then(|p| p.version).unwrap_or_default();
+    let selected_window_env = maapetit_maa::selected_window_env(
+        request.controller_info.as_ref().and_then(|info| info.type_name.as_deref()),
+        settings,
+    );
     let env = request.pi_envs.get_or_insert_with(Default::default);
     env.retain(|key, _| {
         matches!(
@@ -74,7 +78,6 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
                 | "PI_CONTROLLER"
                 | "PI_RESOURCE"
                 | "PI_VERSION"
-                | "PI_MAAPETIT_SELECTED_WINDOW"
         )
     });
     let reports =
@@ -94,7 +97,7 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
             .into(),
     );
     env.insert("PI_MAAPETIT_APP_VERSION".into(), version.into());
-    for (key, value) in maapetit_maa::selected_window_env(settings) {
+    for (key, value) in selected_window_env {
         env.insert(key, value);
     }
 }

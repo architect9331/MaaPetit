@@ -63,11 +63,3 @@ export function toSelectedWindowInfo(
     ...(processPath ? { processPath } : {}),
   };
 }
-
-/** 发送给 Python Agent 的 PI_* 环境变量。 */
-export function selectedWindowEnvVars(
-  selected: SelectedWindowInfo | undefined,
-): Record<string, string> {
-  if (!selected || (!selected.handle && !hasIdentity(selected))) return {};
-  return { PI_MAAPETIT_SELECTED_WINDOW: JSON.stringify(selected) };
-}

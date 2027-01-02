@@ -327,7 +327,16 @@ pub fn resolve_settings_window(settings: &Value) -> Result<Option<Win32Window>, 
 /// `PI_*` environment entries that tell the Python agent which window the user
 /// manually selected. The agent treats a matching window as trusted even when
 /// its class/title are not the game's own (e.g. Moonlight's `SDL_app`).
-pub fn selected_window_env(settings: &Value) -> Vec<(String, String)> {
+///
+/// Manual window selection is a Win32-only feature; other controllers must not
+/// inherit a stale selection from an earlier Win32 session.
+pub fn selected_window_env(
+    controller_type: Option<&str>,
+    settings: &Value,
+) -> Vec<(String, String)> {
+    if controller_type != Some("Win32") {
+        return Vec::new();
+    }
     let Some(selected) = selected_window_from_settings(settings) else {
         return Vec::new();
     };
@@ -485,5 +494,21 @@ mod tests {
         assert!(resolve_selected_window_from(&[candidate(8, "SDL_app", "elcamx - Moonlight")], &selected)
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn selected_window_env_is_win32_only() {
+        let settings = json!({
+            "selectedWindow": {
+                "handle": 7,
+                "windowName": "PetitPlanet - Moonlight",
+                "className": "SDL_app"
+            }
+        });
+        let win32 = selected_window_env(Some("Win32"), &settings);
+        assert_eq!(win32.len(), 1);
+        assert_eq!(win32[0].0, "PI_MAAPETIT_SELECTED_WINDOW");
+        assert!(selected_window_env(Some("Adb"), &settings).is_empty());
+        assert!(selected_window_env(None, &settings).is_empty());
     }
 }

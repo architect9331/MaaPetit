@@ -336,7 +336,11 @@ async function runOneClickStarVisit(
     if (await waitForCtrlResult(ctrlId) !== 'succeeded') {
       throw new Error(i18n.t('aggregator.starVisit.connectFailed'));
     }
-    await syncDisplayProfile(STAR_VISIT_INSTANCE_ID);
+    await syncDisplayProfile(
+      STAR_VISIT_INSTANCE_ID,
+      undefined,
+      controller.type === 'Win32' && Boolean(useAppStore.getState().selectedWindow),
+    );
     checkAborted();
 
     // Re-read store after init() and syncDisplayProfile() so updated display profile
@@ -398,7 +402,6 @@ async function runOneClickStarVisit(
       language: latest.language,
       maaVersion: latest.maaVersion,
       translations: latest.interfaceTranslations[getInterfaceLangKey(latest.language)],
-      selectedWindow: latest.selectedWindow,
     });
 
     const taskLabel = i18n.t('aggregator.starVisit.taskName');

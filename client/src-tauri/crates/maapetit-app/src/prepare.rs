@@ -317,7 +317,10 @@ impl<'a> Saved<'a> {
             self.options.resource,
             self.options.project.version,
         )?;
-        for (key, value) in maapetit_maa::selected_window_env(&self.snapshot.value["settings"]) {
+        for (key, value) in maapetit_maa::selected_window_env(
+            self.options.controller["type"].as_str(),
+            &self.snapshot.value["settings"],
+        ) {
             env.insert(key, value);
         }
         Ok(env)

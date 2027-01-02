@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  findSelectedWindow,
-  selectedWindowEnvVars,
-  toSelectedWindowInfo,
-} from '@/utils/selectedWindow';
+import { findSelectedWindow, toSelectedWindowInfo } from '@/utils/selectedWindow';
 import type { Win32Window } from '@/types/maa';
 
 const window = (handle: number, window_name: string, class_name: string): Win32Window => ({
@@ -97,29 +93,19 @@ describe('selectedWindow', () => {
       findSelectedWindow([window(5, 'Été - Moonlight', 'SDL_app')], { windowName: 'été - moonlight' })
         ?.handle,
     ).toBe(5);
-    expect(selectedWindowEnvVars({ className: 'SDL_app' })).toHaveProperty(
-      'PI_MAAPETIT_SELECTED_WINDOW',
-    );
   });
 
   it('means automatic detection when nothing is selected', () => {
     expect(findSelectedWindow([window(1, '星布谷地', 'UnityWndClass')], undefined)).toBeUndefined();
-    expect(selectedWindowEnvVars(undefined)).toEqual({});
   });
 
-  it('passes the selection to the Agent through PI_* variables', () => {
+  it('converts the matched window into saved selection metadata', () => {
     const info = toSelectedWindowInfo(window(42, 'PetitPlanet - Moonlight', 'SDL_app'), 'C:\\moonlight.exe');
     expect(info).toEqual({
       handle: 42,
       windowName: 'PetitPlanet - Moonlight',
       className: 'SDL_app',
       processPath: 'C:\\moonlight.exe',
-    });
-    const env = selectedWindowEnvVars(info);
-    expect(Object.keys(env)).toEqual(['PI_MAAPETIT_SELECTED_WINDOW']);
-    expect(JSON.parse(env.PI_MAAPETIT_SELECTED_WINDOW)).toMatchObject({
-      windowName: 'PetitPlanet - Moonlight',
-      className: 'SDL_app',
     });
   });
 });

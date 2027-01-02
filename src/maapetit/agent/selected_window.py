@@ -14,11 +14,22 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from functools import lru_cache
 from typing import Any, cast
 
+from maapetit.agent.client_config import mxu_config
+from maapetit.paths import app_root
+
 ENV_KEY = "PI_MAAPETIT_SELECTED_WINDOW"
+
+
+def _has_identity(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    return any(
+        isinstance(item, str) and item.strip()
+        for item in (value.get("windowName"), value.get("className"))
+    )
 
 
 def _parse(raw: object) -> dict[str, Any] | None:
@@ -33,19 +44,16 @@ def _parse(raw: object) -> dict[str, Any] | None:
         return None
     if not isinstance(value, dict):
         return None
-    if not (value.get("handle") or value.get("windowName") or value.get("className")):
+    if not (value.get("handle") or _has_identity(value)):
         return None
     return cast(dict[str, Any], value)
 
 
 def _from_config() -> dict[str, Any] | None:
     try:
-        from maapetit.agent.client_config import mxu_config
-        from maapetit.paths import app_root
-
         config = mxu_config(app_root()) or {}
         return _parse((config.get("settings") or {}).get("selectedWindow"))
-    except (OSError, ValueError, TypeError, AttributeError, ImportError):
+    except (OSError, ValueError, TypeError, AttributeError):
         return None
 
 
@@ -61,16 +69,31 @@ def _cached_config_selection() -> dict[str, Any] | None:
     return _from_config()
 
 
+def _manual_window_supported() -> bool:
+    """Whether this Agent process belongs to a Win32 controller."""
+    raw = os.environ.get("PI_CONTROLLER")
+    if not raw:
+        return os.name == "nt"
+    try:
+        controller = json.loads(raw)
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(controller, dict):
+        return False
+    controller_type = controller.get("type")
+    return isinstance(controller_type, str) and controller_type == "Win32"
+
+
 def selected_window() -> dict[str, Any] | None:
     """Return the manually selected window identity, or ``None`` for auto mode."""
+    # Manual window selection is a Win32-only feature. A stale selection left
+    # in the settings must not change capture/navigation for other controllers.
+    if not _manual_window_supported():
+        return None
     value = _parse(os.environ.get(ENV_KEY))
     if value is not None:
         return value
-    # The setting is Windows-only (Win32 discovery/connection); a macOS install
-    # that imported a config with a stale selection must stay in auto mode.
-    if os.name == "nt":
-        return _cached_config_selection()
-    return None
+    return _cached_config_selection()
 
 
 def _normalize_title(title: object) -> str:
@@ -93,8 +116,6 @@ def matches_selected_class_title(class_name: object, title: object) -> bool:
         if _normalize_title(saved_title) != _normalize_title(title):
             return False
     if isinstance(saved_class, str) and saved_class.strip():
-        if sys.platform == "win32" and not str(class_name or "").strip():
-            return False
         if saved_class.strip().lower() != str(class_name or "").strip().lower():
             return False
     return bool(
@@ -118,12 +139,3 @@ def accepts_window(hwnd: object, class_name: object, title: object) -> bool:
         saved_handle = value.get("handle")
         return type(hwnd) is int and type(saved_handle) is int and hwnd == saved_handle
     return matches_selected_class_title(class_name, title)
-
-
-def _has_identity(value: dict[str, Any]) -> bool:
-    saved_title = value.get("windowName")
-    saved_class = value.get("className")
-    return bool(
-        (isinstance(saved_title, str) and saved_title.strip())
-        or (isinstance(saved_class, str) and saved_class.strip())
-    )

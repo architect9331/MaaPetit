@@ -5,6 +5,7 @@ import { useAppStore } from '@/stores/appStore';
 import { findSelectedWindow } from '@/utils/selectedWindow';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
+import i18n from '@/i18n';
 import {
   LinuxInputMethod,
   LinuxScreencapMethod,
@@ -17,6 +18,14 @@ import {
 } from '@/types/maa';
 
 export type DesktopWindowControllerType = Extract<ControllerType, 'Win32' | 'MacOS' | 'Gamepad'>;
+
+/** 手动选中的窗口当前不存在；调用方应提示用户，而不是回退到其他窗口。 */
+export class SelectedWindowNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SelectedWindowNotFoundError';
+  }
+}
 
 /**
  * 选择快捷服务使用的控制器：优先当前实例所选，其次 Win32，最后首个 Linux。
@@ -339,10 +348,12 @@ export async function connectPreferredController(
     if (selectedWindow) {
       // The manually chosen window may be a streaming host such as Moonlight,
       // so do not filter by the controller's game class/title regexes. If the
-      // selection is missing we wait for it instead of guessing another window.
+      // selection is missing, fail with an explicit error instead of guessing.
       const allWindows = await maaService.findWin32Windows(undefined, undefined, options?.quiet);
       const matched = findSelectedWindow(allWindows, selectedWindow);
-      if (!matched) return null;
+      if (!matched) {
+        throw new SelectedWindowNotFoundError(i18n.t('settings.selectedWindowNotFound'));
+      }
       windows = [matched];
     } else {
       const { classRegex, titleRegex } = getDesktopWindowFilters(controller);

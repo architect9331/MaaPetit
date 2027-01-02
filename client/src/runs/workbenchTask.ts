@@ -108,7 +108,11 @@ export async function runWorkbenchTask({
     const ctrlId = await maaService.connectController(instanceId, connection.config, runId);
     state.registerCtrlIdName(instanceId, ctrlId, connection.deviceName, connection.targetType);
     if (await waitForCtrlResult(ctrlId) !== 'succeeded') throw new Error('连接游戏窗口失败。');
-    await syncDisplayProfile(instanceId);
+    await syncDisplayProfile(
+      instanceId,
+      undefined,
+      controller.type === 'Win32' && Boolean(useAppStore.getState().selectedWindow),
+    );
     check();
     // Re-read store after init() and syncDisplayProfile() so updated display profile
     // globalOptionValues and maaVersion are never lost to an earlier snapshot.
@@ -127,8 +131,7 @@ export async function runWorkbenchTask({
     const override = JSON.parse(generateTaskPipelineOverride(task, definition, controller.name, resource.name, latest.globalOptionValues) || '[]');
     const envs = buildPiEnvVars({ projectInterface: pi, controllerName: controller.name, resourceName: resource.name,
       language: latest.language, maaVersion: latest.maaVersion,
-      translations: latest.interfaceTranslations[getInterfaceLangKey(latest.language)],
-      selectedWindow: latest.selectedWindow });
+      translations: latest.interfaceTranslations[getInterfaceLangKey(latest.language)] });
     latest.registerEntryTaskName(entry, label);
     await onSubmit?.(runId);
     check();

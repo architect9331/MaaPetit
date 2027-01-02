@@ -1122,7 +1122,11 @@ export function useToolbarTaskStart(
                 unlistenCb?.();
                 unlistenState?.();
                 setInstanceConnectionStatus(targetId, 'Connected');
-                void syncDisplayProfile(targetId);
+                void syncDisplayProfile(
+                  targetId,
+                  undefined,
+                  controllerType === 'Win32' && Boolean(selectedWindow),
+                );
                 resolve(true);
               };
 
@@ -1361,7 +1365,11 @@ export function useToolbarTaskStart(
         // 每个自动流开始时识别一次画面比例并写入设置；下面的 pipeline override
         // 会读取更新后的设置，Agent 侧只读取不再反复回写配置。
         let runFrameSize: string | undefined;
-        await syncDisplayProfile(targetId, (size) => { runFrameSize = size; });
+        await syncDisplayProfile(
+          targetId,
+          (size) => { runFrameSize = size; },
+          supportsManualWindowSelection(controller?.type) && Boolean(selectedWindow),
+        );
         const hasMidQueueStartGame = runnableTasks
           .slice(1)
           .some((item) => isStartGameTaskName(item.taskName));
@@ -1411,7 +1419,6 @@ export function useToolbarTaskStart(
               translations,
               language,
               maaVersion,
-              selectedWindow: useAppStore.getState().selectedWindow,
             })
           : undefined;
 
