@@ -6,7 +6,7 @@ class ``SDL_app`` and title ``PetitPlanet - Moonlight``) rather than the game's
 own ``UnityWndClass`` window. Class/title safety checks must accept it.
 
 Source order:
-1. ``PI_MAAPETIT_SELECTED_WINDOW`` (JSON injected by the client, authoritative);
+1. ``PI_MAAPETIT_SELECTED_WINDOW`` (JSON injected by the host, authoritative);
 2. ``settings.selectedWindow`` in ``config/mxu-*.json`` (fallback for launches
    that did not pass the environment, e.g. start_game bootstrap).
 """
@@ -44,7 +44,19 @@ def _parse(raw: object) -> dict[str, Any] | None:
         return None
     if not isinstance(value, dict):
         return None
-    if not (value.get("handle") or _has_identity(value)):
+    handle = value.get("handle")
+    if handle is not None and (type(handle) is not int or handle < 0):
+        return None
+    for key in ("windowName", "className", "processPath"):
+        field = value.get(key)
+        if field is not None and not isinstance(field, str):
+            return None
+    process_id = value.get("processId")
+    if process_id is not None and (
+        type(process_id) is not int or not 0 <= process_id <= 0xFFFFFFFF
+    ):
+        return None
+    if not ((isinstance(handle, int) and handle > 0) or _has_identity(value)):
         return None
     return cast(dict[str, Any], value)
 
@@ -69,11 +81,12 @@ def _cached_config_selection() -> dict[str, Any] | None:
     return _from_config()
 
 
+@lru_cache(maxsize=1)
 def _manual_window_supported() -> bool:
     """Whether this Agent process belongs to a Win32 controller."""
     raw = os.environ.get("PI_CONTROLLER")
     if not raw:
-        return os.name == "nt"
+        return False
     try:
         controller = json.loads(raw)
     except (ValueError, TypeError):

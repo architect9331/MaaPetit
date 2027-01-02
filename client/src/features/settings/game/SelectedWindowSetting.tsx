@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw } from 'lucide-react';
 import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
@@ -8,6 +8,7 @@ import { SelectDropdown, type SelectDropdownOption } from '@/components/ui/Selec
 import { HelpTip } from '@/components/ui/HelpTip';
 import { isWindowsOS } from '@/utils/paths';
 import { findSelectedWindow, toSelectedWindowInfo } from '@/utils/selectedWindow';
+import type { Win32Window } from '@/types/maa';
 import type { SelectedWindowInfo } from '@/types/config';
 
 const AUTO_VALUE = '__auto__';
@@ -30,9 +31,8 @@ export function SelectedWindowSetting() {
       setCachedWin32Windows: state.setCachedWin32Windows,
     })),
   );
-  const windows = useMemo(
-    () => (Array.isArray(cachedWin32Windows) ? cachedWin32Windows : []),
-    [cachedWin32Windows],
+  const [windows, setWindows] = useState<Win32Window[]>(() =>
+    Array.isArray(cachedWin32Windows) ? cachedWin32Windows : [],
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +43,7 @@ export function SelectedWindowSetting() {
     try {
       // 不加类名/标题过滤：Moonlight 等串流窗口的类和标题与游戏自身不同。
       const found = await maaService.findWin32Windows(undefined, undefined, true);
+      setWindows(found);
       setCachedWin32Windows(found);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -54,6 +55,25 @@ export function SelectedWindowSetting() {
   useEffect(() => {
     if (isWindowsOS(backendOS)) void refresh();
   }, [backendOS, refresh]);
+
+  // 设置页常驻时，别的入口（如连接面板）可能新选中了不在本地列表里的窗口。
+  // 只在选中的身份变化时补一次刷新，避免列表过期后误报“未找到”。
+  const checkedSelectionRef = useRef<string | null>(null);
+  const selectedKey = selectedWindow
+    ? JSON.stringify([
+        selectedWindow.handle ?? null,
+        selectedWindow.windowName ?? selectedWindow.className ?? '',
+      ])
+    : null;
+  useEffect(() => {
+    if (!selectedWindow) {
+      checkedSelectionRef.current = null;
+      return;
+    }
+    if (!isWindowsOS(backendOS) || loading || checkedSelectionRef.current === selectedKey) return;
+    checkedSelectionRef.current = selectedKey;
+    if (!findSelectedWindow(windows, selectedWindow)) void refresh();
+  }, [backendOS, loading, refresh, selectedKey, selectedWindow, windows]);
 
   const matched = useMemo(
     () => findSelectedWindow(windows, selectedWindow),

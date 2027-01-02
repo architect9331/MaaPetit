@@ -62,10 +62,20 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
     let settings = &snapshot.value["settings"];
     let pi = project.project();
     let version = pi.as_ref().and_then(|p| p.version).unwrap_or_default();
-    let selected_window_env = maapetit_maa::selected_window_env(
-        request.controller_info.as_ref().and_then(|info| info.type_name.as_deref()),
-        settings,
-    );
+    let controller_type = request
+        .pi_envs
+        .as_ref()
+        .and_then(|env| env.get("PI_CONTROLLER"))
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .or_else(|| request.controller_info.as_ref().and_then(|info| info.type_name.clone()));
+    let selected_window_env =
+        maapetit_maa::selected_window_env(controller_type.as_deref(), settings);
     let env = request.pi_envs.get_or_insert_with(Default::default);
     env.retain(|key, _| {
         matches!(

@@ -581,6 +581,35 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
     return true;
   };
 
+  // 已连接到旧窗口时切换手动选择（或恢复自动识别）：空闲连接先释放，
+  // 下一次开始任务会按最新选择重新连接，不能让任务继续使用旧窗口。
+  const connectedManualWindowRef = useRef(manualWindow);
+  useEffect(() => {
+    const previous = connectedManualWindowRef.current;
+    if (!supportsManualWindowSelection(controllerType) || previous === manualWindow) {
+      connectedManualWindowRef.current = manualWindow;
+      return;
+    }
+    const target = useAppStore.getState().instances.find((item) => item.id === instanceId);
+    if (!isConnected) {
+      connectedManualWindowRef.current = manualWindow;
+      return;
+    }
+    // 任务运行中不能打断；保留旧选择，等任务结束后的重渲染再释放旧连接。
+    if (target?.isRunning) return;
+    connectedManualWindowRef.current = manualWindow;
+    const selectionChanged =
+      previous?.handle !== manualWindow?.handle ||
+      previous?.windowName !== manualWindow?.windowName ||
+      previous?.className !== manualWindow?.className;
+    if (!selectionChanged) return;
+    void releaseWindow().catch((err) => {
+      if (isActiveInstance(instanceId)) {
+        setDeviceError(err instanceof Error ? err.message : String(err));
+      }
+    });
+  }, [manualWindow, controllerType, instanceId, isConnected, releaseWindow]);
+
   // 手动断开：任务没在跑时才显示按钮
   const handleDisconnect = async () => {
     setIsDisconnecting(true);

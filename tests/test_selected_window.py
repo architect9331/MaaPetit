@@ -14,8 +14,10 @@ def _clean_env(monkeypatch):
     monkeypatch.setenv("PI_CONTROLLER", json.dumps({"name": "petit_windows", "type": "Win32"}))
     monkeypatch.setattr(sw, "_from_config", lambda: None)
     sw._cached_config_selection.cache_clear()
+    sw._manual_window_supported.cache_clear()
     yield
     sw._cached_config_selection.cache_clear()
+    sw._manual_window_supported.cache_clear()
 
 
 def _select(monkeypatch, **value):

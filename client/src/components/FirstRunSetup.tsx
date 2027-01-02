@@ -238,6 +238,12 @@ export function FirstRunSetup() {
       }
     } catch {
       // Keep cached or empty list when backend is unavailable (e.g. Web preview)
+      if (useAppStore.getState().selectedWindow) {
+        // 手动窗口解析失败时也不能留下旧候选，避免“开始”连接到不是所选的窗口。
+        setDetectedWindows([]);
+        setSelectedHandle(null);
+        setConnectError(t('settings.selectedWindowNotFound'));
+      }
     } finally {
       setScanning(false);
     }
@@ -245,6 +251,10 @@ export function FirstRunSetup() {
 
   useEffect(() => {
     // Linux 上没有 Win32 窗口可扫，触发扫描只会拿到空列表并刷一条无意义请求。
+    if (activeStep !== 'connect') {
+      windowScanStartedRef.current = false;
+      return;
+    }
     if (linuxConnectStep || windowScanStartedRef.current) return;
     if (activeStep === 'connect') {
       // 缓存非空时保持旧行为不主动重扫；但手动选窗需要重新解析，不能用旧缓存。

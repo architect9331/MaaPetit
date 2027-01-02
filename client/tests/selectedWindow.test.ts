@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { findSelectedWindow, toSelectedWindowInfo } from '@/utils/selectedWindow';
+import {
+  findSelectedWindow,
+  normalizeSelectedWindow,
+  toSelectedWindowInfo,
+} from '@/utils/selectedWindow';
 import type { Win32Window } from '@/types/maa';
 
 const window = (handle: number, window_name: string, class_name: string): Win32Window => ({
@@ -106,6 +110,30 @@ describe('selectedWindow', () => {
       windowName: 'PetitPlanet - Moonlight',
       className: 'SDL_app',
       processPath: 'C:\\moonlight.exe',
+    });
+  });
+
+  it('treats malformed saved selections like the host does', () => {
+    expect(normalizeSelectedWindow({ windowName: 123 })).toBeUndefined();
+    expect(normalizeSelectedWindow({ className: ['SDL_app'] })).toBeUndefined();
+    expect(normalizeSelectedWindow({ handle: '7' })).toBeUndefined();
+    expect(normalizeSelectedWindow({ handle: 0, windowName: '  ' })).toBeUndefined();
+    expect(normalizeSelectedWindow({ windowName: 'Moonlight', processId: 1.5 })).toBeUndefined();
+    expect(normalizeSelectedWindow('Moonlight')).toBeUndefined();
+    expect(
+      normalizeSelectedWindow({
+        handle: 7,
+        windowName: 'Moonlight',
+        className: 'SDL_app',
+        processPath: 'C:\\moonlight.exe',
+        processId: 42,
+      }),
+    ).toEqual({
+      handle: 7,
+      windowName: 'Moonlight',
+      className: 'SDL_app',
+      processPath: 'C:\\moonlight.exe',
+      processId: 42,
     });
   });
 });

@@ -26,6 +26,38 @@ function hasIdentity(selected: SelectedWindowInfo): boolean {
   return !!(selected.windowName?.trim() || selected.className?.trim());
 }
 
+/** 只接受与宿主配置一致的已保存身份；畸形值按自动识别处理。 */
+export function normalizeSelectedWindow(raw: unknown): SelectedWindowInfo | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const value = raw as Record<string, unknown>;
+  const info: SelectedWindowInfo = {};
+
+  if (value.handle !== undefined && value.handle !== null) {
+    if (typeof value.handle !== 'number' || !Number.isSafeInteger(value.handle) || value.handle < 0) {
+      return undefined;
+    }
+    if (value.handle > 0) info.handle = value.handle;
+  }
+  for (const key of ['windowName', 'className', 'processPath'] as const) {
+    const field = value[key];
+    if (field === undefined || field === null) continue;
+    if (typeof field !== 'string') return undefined;
+    info[key] = field;
+  }
+  if (value.processId !== undefined && value.processId !== null) {
+    if (
+      typeof value.processId !== 'number' ||
+      !Number.isInteger(value.processId) ||
+      value.processId < 0 ||
+      value.processId > 0xffffffff
+    ) {
+      return undefined;
+    }
+    info.processId = value.processId;
+  }
+  return info.handle || hasIdentity(info) ? info : undefined;
+}
+
 /** 从窗口列表中选出与保存的选择最匹配的窗口（优先保存的 HWND）。 */
 export function findSelectedWindow(
   windows: readonly Win32Window[],
