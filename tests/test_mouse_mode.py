@@ -101,7 +101,6 @@ def test_whole_desktop_clip_is_not_guessed_as_absolute():
 
 
 CAMERA_ACTIONS = {
-    "maapetit.auto_navigate",
     "maapetit.auto_recovery",
     "maapetit.bazaar_bridge_fishing",
     "maapetit.beachcombing",
@@ -122,6 +121,7 @@ CAMERA_ACTIONS = {
 
 ABSOLUTE_ACTION_NAMES = {
     "DailyRoutineAction",
+    "maapetit.auto_navigate",
     "maapetit.claim_encyclopedia",
     "maapetit.claim_events",
     "maapetit.claim_footprints",
@@ -167,8 +167,8 @@ SKIP_ACTION_NAMES = {
 def test_action_mode_classification_covers_every_registered_action():
     all_actions = CAMERA_ACTIONS | ABSOLUTE_ACTION_NAMES | SKIP_ACTION_NAMES
     assert len(all_actions) == 54
-    assert len(CAMERA_ACTIONS) == 17
-    assert len(ABSOLUTE_ACTION_NAMES) == 28
+    assert len(CAMERA_ACTIONS) == 16
+    assert len(ABSOLUTE_ACTION_NAMES) == 29
     assert len(SKIP_ACTION_NAMES) == 9
 
     assert mouse_mode.ABSOLUTE_ACTIONS == ABSOLUTE_ACTION_NAMES
@@ -181,6 +181,122 @@ def test_action_mode_classification_covers_every_registered_action():
     for name in SKIP_ACTION_NAMES:
         assert name in mouse_mode._SKIP_ACTIONS, name
         assert name not in mouse_mode.ABSOLUTE_ACTIONS, name
+
+
+def test_auto_navigate_uses_absolute_for_map_then_relative_before_3d_nav(monkeypatch):
+    from maapetit.agent import telemetry
+    from maapetit.agent.action import claim_tasks
+    from maapetit.agent.navigation import beacon_nav
+
+    events = []
+
+    class StubRuntime:
+        stopped = False
+
+        def log(self, _text, **_kwargs):
+            pass
+
+    monkeypatch.setattr(claim_tasks, "Runtime", lambda *_a, **_k: StubRuntime())
+    monkeypatch.setattr(claim_tasks, "parse_custom_param", lambda *_a, **_k: {"mode": "aisashani"})
+
+    def fake_ensure(_runtime, want, **_kwargs):
+        events.append(("mode", want))
+        return mouse_mode.ModeSwitch(ok=True)
+
+    def fake_leave(_runtime, **kwargs):
+        events.append(("leave", kwargs.get("announce")))
+        return mouse_mode.ModeSwitch(ok=True)
+
+    monkeypatch.setattr(mouse_mode, "ensure_mode", fake_ensure)
+    monkeypatch.setattr(mouse_mode, "leave_relative", fake_leave)
+
+    def fake_track(_runtime, target_name, **_kwargs):
+        events.append(("map", target_name))
+        return True
+
+    monkeypatch.setattr(beacon_nav, "start_map_tracking", fake_track)
+
+    class FakeNav:
+        def __init__(self, _runtime):
+            pass
+
+        def navigate_to(self, target_name, **_kwargs):
+            events.append(("navigate", target_name))
+            return True
+
+    monkeypatch.setattr(beacon_nav, "BeaconNavigator", FakeNav)
+    monkeypatch.setattr(telemetry, "emit_event", lambda *_a, **_k: None)
+    monkeypatch.setattr(telemetry, "record_task_metrics", lambda *_a, **_k: None)
+
+    action = claim_tasks.AutoNavigateAction()
+    result = action.run.__wrapped__(action, object(), SimpleNamespace(custom_action_param="{}"))
+
+    assert result is True
+    assert events == [
+        ("mode", ABSOLUTE),
+        ("map", "艾莎莎尼"),
+        ("leave", True),
+        ("navigate", "艾莎莎尼"),
+    ]
+
+
+def test_travel_to_bazaar_switches_relative_after_map_before_navigation(monkeypatch):
+    from maapetit.agent.navigation import beacon_nav
+
+    events = []
+
+    class StubRuntime:
+        stopped = False
+
+        def capture(self):
+            return None
+
+        def log(self, _text, **_kwargs):
+            pass
+
+        def press_key(self, *_args, **_kwargs):
+            pass
+
+    def fake_ensure(_runtime, want, **_kwargs):
+        events.append(("mode", want))
+        return mouse_mode.ModeSwitch(ok=True)
+
+    def fake_leave(_runtime, **kwargs):
+        events.append(("leave", kwargs.get("announce")))
+        return mouse_mode.ModeSwitch(ok=True)
+
+    monkeypatch.setattr(mouse_mode, "ensure_mode", fake_ensure)
+    monkeypatch.setattr(mouse_mode, "leave_relative", fake_leave)
+
+    checks = []
+
+    def fake_in_bazaar(_runtime, _frame):
+        checks.append(1)
+        return len(checks) >= 2
+
+    monkeypatch.setattr(beacon_nav, "is_in_bazaar", fake_in_bazaar)
+    monkeypatch.setattr(
+        beacon_nav, "start_map_tracking",
+        lambda _runtime, *_a, **_k: events.append(("map",)) or True,
+    )
+
+    class FakeNav:
+        def __init__(self, _runtime):
+            pass
+
+        def navigate_to(self, target_name, **_kwargs):
+            events.append(("navigate", target_name))
+            return True
+
+    monkeypatch.setattr(beacon_nav, "BeaconNavigator", FakeNav)
+
+    assert beacon_nav.travel_to_bazaar(StubRuntime()) is True
+    assert events[:4] == [
+        ("mode", ABSOLUTE),
+        ("map",),
+        ("leave", True),
+        ("navigate", "艾莎莎尼"),
+    ]
 
 
 def test_relative_action_in_absolute_mode_toggles_to_relative():

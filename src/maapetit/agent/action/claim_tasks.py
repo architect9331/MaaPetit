@@ -1207,6 +1207,7 @@ class AutoNavigateAction(CustomAction):
     """3D beacon auto-navigation: travel to 星空街市 via 艾莎莎尼 or find any villager on the map."""
 
     def run(self, context, argv):
+        from maapetit.agent import mouse_mode
         from maapetit.agent.navigation.beacon_nav import BeaconNavigator, start_map_tracking, travel_to_bazaar
         from maapetit.agent.telemetry import emit_event, record_task_metrics
 
@@ -1231,7 +1232,9 @@ class AutoNavigateAction(CustomAction):
 
         target_name = "艾莎莎尼" if mode == "aisashani" else (custom_npc or "艾莎莎尼")
         runtime.log(f"开始自动寻路寻找友邻「{target_name}」……")
-        if not start_map_tracking(runtime, target_name, category="友邻"):
+        with mouse_mode.absolute_for_map(runtime):
+            tracked = start_map_tracking(runtime, target_name, category="友邻")
+        if not tracked:
             record_task_metrics(mode=mode, stage="map_track_failed")
             emit_event(
                 "navigate_route",

@@ -1343,13 +1343,17 @@ class BeaconNavigator:
 
 def travel_to_bazaar(runtime: Runtime, *, timeout_s: float = 70.0) -> bool:
     """Navigate to 艾莎莎尼 via Map beacon tracking, talk to her, and teleport to 星空街市."""
+    from maapetit.agent import mouse_mode
+
     frame = runtime.capture()
     if is_in_bazaar(runtime, frame):
         runtime.log("当前已在星空街市，无需重复传送。")
         return True
 
     runtime.log("开始自动寻路前往星空街市（地图追踪 → 艾莎莎尼 → 对话传送）……")
-    if not start_map_tracking(runtime, "艾莎莎尼", category="友邻"):
+    with mouse_mode.absolute_for_map(runtime):
+        tracked = start_map_tracking(runtime, "艾莎莎尼", category="友邻")
+    if not tracked:
         return False
 
     nav = BeaconNavigator(runtime)

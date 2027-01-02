@@ -344,6 +344,7 @@ def restore_mode(runtime: Any, switch: ModeSwitch | None) -> None:
 ABSOLUTE_ACTIONS = frozenset(
     {
         "DailyRoutineAction",
+        "maapetit.auto_navigate",
         "maapetit.claim_encyclopedia",
         "maapetit.claim_events",
         "maapetit.claim_footprints",
@@ -463,3 +464,16 @@ def hold_mode(runtime: Any, want: str):
         yield switch
     finally:
         leave_relative(runtime, announce=False)
+
+
+@contextmanager
+def absolute_for_map(runtime: Any):
+    """Hold absolute mode for map UI, then restore relative before 3D navigation."""
+    try:
+        ensure_mode(runtime, ABSOLUTE, announce=True)
+    except Exception:
+        pass
+    try:
+        yield
+    finally:
+        leave_relative(runtime, announce=True)
