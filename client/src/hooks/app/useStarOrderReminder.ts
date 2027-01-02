@@ -4,8 +4,11 @@ import { listen } from '@tauri-apps/api/event';
 import i18n from '@/i18n';
 import { useExplorationStore } from '@/services/explorationService';
 import { useAppStore } from '@/stores/appStore';
+import { isStarOrdersCompletedToday } from '@/records/dailyChecklist';
+import { useDailyChecklistStore, useStarOrdersCompletedToday } from '@/records/dailyChecklist/store';
 import { canRemindStarOrder, defaultStarOrderOptions } from '@/types/exploration';
 import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
+import { nextGameDay } from '@/catalog/gameClock';
 import { localizedPackName } from '@/catalog/gameNames';
 import { loggers } from '@/utils/logger';
 
@@ -38,13 +41,25 @@ export function quoteText(quote: Quote) {
   ].join('\n\n');
 }
 
+function isDailyStarOrdersDone(at: number) {
+  const server = useAppStore.getState().gameServer ?? 'cn';
+  return isStarOrdersCompletedToday(
+    useDailyChecklistStore.getState().progressByBucket,
+    server,
+    at,
+  );
+}
+
 function canSend(hour: number) {
-  const ageMs = Date.now() - hour * 3_600_000;
+  const now = Date.now();
+  const hourMs = hour * 3_600_000;
+  const ageMs = now - hourMs;
   const state = useAppStore.getState();
   // The native timer already crossed the hour; WebView2's clock may lag slightly.
   return Number.isInteger(hour) && ageMs >= -5_000 && ageMs < 60_000 &&
     useExplorationStore.getState().enabled && state.explorationSettings.AssistStarOrder &&
-    state.externalNotification.delivery.enable;
+    state.externalNotification.delivery.enable &&
+    !isDailyStarOrdersDone(Math.max(now, hourMs));
 }
 
 // The F9 preference stays enabled while a task temporarily owns the game window.
@@ -52,8 +67,13 @@ export function useStarOrderReminder() {
   const master = useExplorationStore(s => s.enabled);
   const selected = useAppStore(s => s.explorationSettings.AssistStarOrder);
   const muted = useAppStore(s => !!s.explorationSettings.starOrderMuted);
+  const server = useAppStore(s => s.gameServer) ?? 'cn';
   const settings = useAppStore(s => s.explorationSettings.starOrderOptions) ?? defaultStarOrderOptions;
   const enabled = master && !!selected;
+  const completedToday = useStarOrdersCompletedToday(server, canRemindStarOrder && enabled);
+  const pausedUntilHour = completedToday
+    ? Math.floor(nextGameDay(Date.now(), server) / 3_600_000)
+    : null;
 
   useEffect(() => {
     if (!canRemindStarOrder) return;
@@ -95,7 +115,7 @@ export function useStarOrderReminder() {
 
   useEffect(() => {
     if (!canRemindStarOrder) return;
-    void invoke('sync_star_order_reminder', { enabled, muted, settings })
+    void invoke('sync_star_order_reminder', { enabled, muted, settings, pausedUntilHour })
       .catch(error => loggers.app.warn('StarDash timer', error));
-  }, [enabled, muted, settings]);
+  }, [enabled, muted, settings, pausedUntilHour]);
 }
