@@ -77,7 +77,7 @@ export function validStep([direction, seconds]: MovementStep): boolean {
   if (isRoomAction(direction)) return seconds === 'any' || /^[一-鿿]{1,12}$/.test(seconds);
   if (isAlignment(direction)) return alignmentLevels.some(level => level.value === seconds);
   if (direction === 'switch_tool') return toolNames.some(name => name === seconds);
-  if (direction === 'fish_forward' || isDoor(direction)) return seconds === '0';
+  if (direction === 'fish_forward' || isDoor(direction)) return seconds === '0' || seconds === '0.0';
   if (isChair(direction)) return /^2(?:[.]0{1,3})?$/.test(seconds.trim());
   if (isTurn(direction)) return /^[1-9][0-9]{0,2}(?:[.][0-9]{1,3})?$/.test(seconds.trim()) &&
     Number(seconds) <= 360;

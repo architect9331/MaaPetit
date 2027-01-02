@@ -44,7 +44,8 @@ import { LogsPanel } from './LogsPanel';
 import { EmptyInstanceGuide, TaskList } from './TaskList';
 import { useFlowHistory } from './useFlowHistory';
 import { LoopContext } from './TaskLoop';
-import type { LoopTarget } from '@/utils/taskLoop';
+import { loopRunProgress } from '@/utils/taskLoop';
+import { useTaskLoops } from './useTaskLoops';
 import { CheckboxMark } from '@/components/ui/TriStateCheckbox';
 import { TaskDetailPanel } from './task-item/TaskDetailPanel';
 import { ContextMenu, useContextMenu, type MenuItem } from '@/components/ui/ContextMenu';
@@ -761,28 +762,24 @@ export function TasksPage() {
   );
   const storedSelectedId = getSelectedTaskId(activeInstance?.id);
 
-  // Resolve and validate desktop focus per instance; fall back to running task or first task
-  const resolvedSelectedTask = useMemo(() => {
-    if (!activeInstance || tasks.length === 0) return null;
-    if (storedSelectedId) {
-      const exact = tasks.find((task) => task.id === storedSelectedId);
-      if (exact) return exact;
-    }
-    const statusMap = instanceTaskRunStatus[activeInstance.id];
-    if (statusMap) {
-      const running = tasks.find((task) => statusMap[task.id] === 'running');
-      if (running) return running;
-    }
-    return tasks[0] ?? null;
-  }, [activeInstance, tasks, storedSelectedId, instanceTaskRunStatus]);
+  const statusMap = activeInstance ? instanceTaskRunStatus[activeInstance.id] : undefined;
+  const runProgress = useMemo(() => activeInstance?.isRunning
+    ? loopRunProgress(tasks, statusMap) : null, [activeInstance?.isRunning, statusMap, tasks]);
+  const runningId = runProgress?.runningId;
+  const resolvedSelectedTask = tasks.find(task => task.id === storedSelectedId)
+    ?? tasks.find(task => task.id === runningId) ?? tasks[0] ?? null;
 
+  // Follow each change of running row once. The player can still inspect
+  // another row while that step is running.
+  const focusInstanceId = activeInstance?.id;
   useEffect(() => {
-    if (!activeInstance) return;
+    if (focusInstanceId && runningId) setSelectedTaskId(focusInstanceId, runningId);
+  }, [focusInstanceId, runningId, setSelectedTaskId]);
+  useEffect(() => {
+    if (!focusInstanceId || runningId) return;
     const targetId = resolvedSelectedTask?.id ?? null;
-    if (storedSelectedId !== targetId) {
-      setSelectedTaskId(activeInstance.id, targetId);
-    }
-  }, [activeInstance, resolvedSelectedTask, storedSelectedId, setSelectedTaskId]);
+    if (storedSelectedId !== targetId) setSelectedTaskId(focusInstanceId, targetId);
+  }, [focusInstanceId, runningId, resolvedSelectedTask, storedSelectedId, setSelectedTaskId]);
 
   const isRunning = Boolean(activeInstance?.isRunning);
   const prevRunningRef = useRef(isRunning);
@@ -836,25 +833,12 @@ export function TasksPage() {
 
   const someEnabled = enabledCount > 0 && !allEnabled;
 
-  const statusMap = activeInstance ? instanceTaskRunStatus[activeInstance.id] : undefined;
-  const runProgress = useMemo(() => {
-    if (!isRunning) return null;
-    const map = statusMap ?? {};
-    const activeTasks = tasks.filter((task) => task.enabled || task.runOnce || map[task.id]);
-    const total = Math.max(activeTasks.length, 1);
-    const completed = activeTasks.filter(
-      (task) => map[task.id] === 'succeeded' || map[task.id] === 'failed',
-    ).length;
-    const currentIndex = Math.min(completed + 1, total);
-    return { currentIndex, completed, total };
-  }, [isRunning, statusMap, tasks]);
-
   const presets = projectInterface?.preset ?? [];
-  const [draftLoops, setDraftLoops] = useState<(LoopTarget & { instanceId: string })[]>([]);
-  const [destination, setDestination] = useState<string | null>(null);
-  const drafts = useMemo(() => draftLoops.filter(loop => loop.instanceId === instanceId &&
-    !activeInstance?.selectedTasks.some(task => task.loop?.id === loop.id)),
-  [draftLoops, instanceId, activeInstance?.selectedTasks]);
+  const { context, restoreDrafts } = useTaskLoops(instanceId, tasks, showAddTaskPanel && !isRunning, () => {
+    setShowAddTaskPanel(true);
+    if (isNarrowSplit) setNarrowPane('detail');
+  });
+  const { target, openLoop, drafts } = context;
   const edit = useMemo(() => ({
     selectedTasks: activeInstance?.selectedTasks ?? [],
     preActions: activeInstance?.preActions,
@@ -866,40 +850,11 @@ export function TasksPage() {
     edit,
     next => {
       setShowAddTaskPanel(false);
-      setDestination(null);
-      setDraftLoops(prev => [
-        ...prev.filter(loop => loop.instanceId !== instanceId),
-        ...next.drafts.map(loop => ({ ...loop, instanceId })),
-      ]);
+      restoreDrafts(next.drafts);
       setSelectedTaskId(instanceId, next.selectedId);
       updateInstance(instanceId, { selectedTasks: next.selectedTasks, preActions: next.preActions });
     },
   );
-  const target = showAddTaskPanel && !isRunning && destination
-    ? tasks.find(task => task.loop?.id === destination)?.loop ?? drafts.find(d => d.id === destination) ?? null
-    : null;
-  useEffect(() => {
-    if (!showAddTaskPanel || isRunning) setDestination(null);
-  }, [showAddTaskPanel, isRunning]);
-  useEffect(() => {
-    setDraftLoops(prev => {
-      const next = prev.filter(d => !tasks.some(task => task.loop?.id === d.id));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [tasks]);
-  const editDraft = (loop: LoopTarget) => {
-    if (!activeInstance) return;
-    setDraftLoops(prev => loop.rounds === 1 ? prev.filter(d => d.id !== loop.id)
-      : prev.some(d => d.id === loop.id) ? prev.map(d => d.id === loop.id ? { ...d, rounds: loop.rounds } : d)
-      : [...prev, { ...loop, instanceId: activeInstance.id }]);
-  };
-  const openLoop = (loop: LoopTarget | null) => {
-    if (!activeInstance) return;
-    if (loop && !tasks.some(task => task.loop?.id === loop.id)) editDraft(loop);
-    setDestination(loop?.id ?? null);
-    setShowAddTaskPanel(true);
-    if (isNarrowSplit) setNarrowPane('detail');
-  };
   const hasQueue = drafts.length > 0 || tasks.length > 0 || Boolean(activeInstance?.preActions?.length);
   const editActions = (
     <div className="flex items-center gap-0.5">
@@ -961,7 +916,7 @@ export function TasksPage() {
   );
 
   return (
-    <LoopContext.Provider value={{ target, openLoop, drafts, editDraft }}>
+    <LoopContext.Provider value={context}>
     <PageFrame
       key="main-view"
       split

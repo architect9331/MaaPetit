@@ -12,16 +12,29 @@ from maapetit.agent.action.movement_steps import run_movement_steps
 @pytest.fixture(autouse=True)
 def isolated_diagnostics(tmp_path, monkeypatch):
     monkeypatch.setenv("MAAPETIT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PI_MAAPETIT_DEV_MODE", "1")
+
+
+def test_production_does_not_save_or_log_turn_views(tmp_path, monkeypatch):
+    monkeypatch.delenv("PI_MAAPETIT_DEV_MODE")
+    runtime = Mock()
+    with patch.object(exit_turn.diagnostics, "save_image") as save:
+        for name in ("origin", "landing", "final"):
+            exit_turn._save_view(runtime, name, np.zeros((720, 1280, 3), np.uint8))
+    save.assert_not_called()
+    runtime.log.assert_not_called()
+    assert not (tmp_path / "debug").exists()
 
 
 @pytest.mark.parametrize("height", [720, 800])
 def test_reference_masks_both_uids_and_preserves_input(tmp_path, height):
     frame = np.full((height, 1280, 3), 255, np.uint8)
     exit_turn._save_view(Mock(), "origin", frame)
-    path = tmp_path / "debug/vision/exit_turn/origin.png"
+    path = tmp_path / "debug/vision/exit_turn_origin.png"
     image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
     assert image.shape == frame.shape and frame.min() == 255
-    assert not image[155:193, 100:275].any()
+    for x, y, w, h in exit_turn.diagnostics.uid_boxes(1280, height):
+        assert not image[y:y+h, x:x+w].any()
     assert not image[-20:, -140:].any()
     assert image[360, 640].min() == 255
 
@@ -58,7 +71,7 @@ def test_exit_waits_four_seconds_before_reference(tmp_path):
         assert not exit_turn.turn_from_exit(runtime, lambda: False, 16)
     assert events == [4.0, "capture"]
     move.assert_called_once()
-    assert (tmp_path / "debug/vision/exit_turn/origin.png").exists()
+    assert (tmp_path / "debug/vision/exit_turn_origin.png").exists()
 
 
 def test_stop_during_exit_wait():
@@ -120,7 +133,7 @@ def test_direct_exit_uses_visible_axis_without_orbit(kind, tmp_path):
             patch.object(exit_turn, "paving_angle", side_effect=skew):
         assert exit_turn.turn_from_exit(runtime, lambda: False, 1680 / 90)
     assert abs(skew()) <= (0.1 if kind == "白线" else 1)
-    assert {p.stem for p in (tmp_path / "debug/vision/exit_turn").glob("*.png")} == {"origin", "landing", "final"}
+    assert {p.stem.removeprefix("exit_turn_") for p in (tmp_path / "debug/vision").glob("*.png")} == {"origin", "landing", "final"}
 
 
 def test_missing_ground_reference_does_not_continue_exit():

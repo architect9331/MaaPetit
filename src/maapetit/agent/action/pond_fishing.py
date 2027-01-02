@@ -203,6 +203,10 @@ class PondFishing(ABC):
             controller=getattr(rt, "controller", None),
         )
 
+    def skip_out_of_range(self, fish):
+        until = lake.task_time.monotonic() + lake.SKIP_ZONE_OUT_OF_RANGE_TTL_S
+        self.skip.append((fish.cx, fish.cy, until))
+
     def equip(self):
         if (
             lake._ensure_inland_rod_ready(self.rt, self.adapter, self.fv, self.count)
@@ -614,14 +618,7 @@ class PondFishing(ABC):
             else:
                 failures += 1
                 if result.status == "retry_route":
-                    self.skip.append(
-                        (
-                            fish.cx,
-                            fish.cy,
-                            lake.task_time.monotonic()
-                            + lake.SKIP_ZONE_OUT_OF_RANGE_TTL_S,
-                        )
-                    )
+                    self.skip_out_of_range(fish)
                 self.rt.sleep(0.19)
             if pond_limit_reached(self):
                 return True

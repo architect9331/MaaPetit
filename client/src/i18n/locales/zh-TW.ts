@@ -15,6 +15,7 @@ export default {
     noActivity: "暫無",
   },
   taskLoop: {
+    saveFailed: '循環設定儲存失敗。若任務含受保護的密碼或路徑，請解除循環或在主機原帳戶下編輯。',
     into: '加入循環',
     label: '循環',
     rounds: '總輪數',

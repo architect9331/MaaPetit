@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import math
+import os
 
 import cv2
 import numpy as np
@@ -18,19 +19,15 @@ from maapetit.paths import app_root
 
 
 def _save_view(runtime: Runtime, name: str, frame: Frame) -> None:
-    folder = data_directory(app_root()) / "debug" / "vision" / "exit_turn"
-    # Older portable builds only mask the corner UID. Cover the phone header
-    # as well, without changing the image used for registration.
-    safe = frame.copy()
-    h, w = safe.shape[:2]
-    safe[h * 15 // 100:h * 32 // 100, :w // 3] = 0
-    safe[h * 94 // 100:, w * 85 // 100:] = 0
+    if os.environ.get("PI_MAAPETIT_DEV_MODE", "").strip() != "1":
+        return
+    path = data_directory(app_root()) / "debug" / "vision" / f"exit_turn_{name}.png"
     try:
-        diagnostics.save_image(folder / f"{name}.png", safe, full_frame=True)
+        diagnostics.save_image(path, frame, full_frame=True)
     except OSError as error:
-        runtime.log(f"转身诊断图 {name} 保存失败：{error}")
+        runtime.log(f"转身诊断图 {name} 保存失败：{error}", detail=True)
     else:
-        runtime.log(f"已保存转身诊断图 debug/vision/exit_turn/{name}.png。")
+        runtime.log(f"已保存转身诊断图 debug/vision/{path.name}。", detail=True)
 
 
 def _axis(frame: Frame, kind: str = "") -> tuple[str, float] | None:

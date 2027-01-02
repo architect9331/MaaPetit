@@ -275,3 +275,26 @@ def test_plain_visit_stays_inside():
     with patch("maapetit.agent.action.movement_steps.travel_to_room", return_value=True):
         assert run_movement_steps(runtime, (("neighbor_room", "any"),))
     assert events == []
+
+
+def test_unreadable_last_portrait_stops_after_two_unchanged_scrolls(phone):
+    with (
+        patch.object(building, "_open_decor", return_value=True),
+        patch.object(building, "_panel_view", return_value=_page()),
+        patch.object(building, "_heading", return_value=(True, "")),
+        patch.object(building, "_ordered_portraits", return_value=[(136, _page())]),
+        patch.object(building, "_scroll_down", return_value=True) as scroll,
+    ):
+        assert not building.travel_to_room(phone, "云果", lambda: False)
+    phone.click.assert_called_once()
+    assert scroll.call_count == 2
+
+
+def test_accept_target_alias_and_stop_during_last_read(phone):
+    phone.ocr.return_value = [title, hit("自定义")]
+    assert building._heading(phone, _page(), ("自定义",)) == (True, "自定义")
+    phone.ocr.return_value = [title]
+    with patch.object(building, "_panel_view", return_value=_page()):
+        assert building._select_portrait(phone, 136, lambda: phone.sleep.call_count >= 3, ()) is None
+    assert phone.sleep.call_count == 3
+    phone.log.assert_not_called()

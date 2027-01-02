@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, call, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import cv2
 import numpy as np
@@ -131,9 +131,12 @@ def test_equipped_rod_skips_second_capture_and_active_cast_skips_tab():
         switch.assert_called_once_with(session.rt, "rod", session.route.expired)
         assert verify.call_count == 2
         switch.return_value = False
+        session.equip()
+        assert verify.call_count == 3
+        session.route.expired.return_value = True
         with pytest.raises(PondAborted):
             session.equip()
-        assert verify.call_count == 2
+        assert verify.call_count == 3
 
 
 def test_unknown_action_never_reaches_keyboard():
@@ -209,3 +212,44 @@ def test_missing_water_failed_cast_and_stop_are_not_empty_scans():
         session.cast.return_value.status = "stopped"
         with pytest.raises(TaskStopped):
             session.run_session()
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_hold_mode_releases_tab_without_clicking(stop):
+    runtime = MagicMock(stopped=False)
+    slots = {"rod": (640, 191)}
+    if stop:
+        runtime.move.side_effect = TaskStopped("停止")
+    with patch.object(movement_tools, "wheel_slots", side_effect=[{}] * 5 + [slots, {}]):
+        if stop:
+            with pytest.raises(TaskStopped):
+                movement_tools.switch_tool(runtime, "rod", lambda: False)
+        else:
+            assert movement_tools.switch_tool(runtime, "rod", lambda: False)
+            runtime.sleep.assert_called_with(0.5)
+    runtime.pressed_keys.assert_called_once_with(["tool_ring"])
+    runtime.pressed_keys.return_value.__exit__.assert_called_once()
+    runtime.move.assert_called_once_with(640, 191)
+    runtime.click.assert_not_called()
+
+
+def test_stuck_wheel_closes_and_fails():
+    runtime = Mock(stopped=False)
+    with patch.object(movement_tools, "wheel_slots", return_value={"rod": (640, 191)}):
+        assert not movement_tools.switch_tool(runtime, "rod", lambda: False)
+    runtime.click.assert_called_once()
+    assert runtime.press_key.call_args_list == [
+        call("tool_ring", post_delay=0.32), call("tool_ring", post_delay=0.2),
+    ]
+
+
+def test_unreachable_fish_is_temporarily_skipped():
+    session = session_with([True, False, False, False])
+    session.skip = []
+    session.cast.return_value.status = "retry_route"
+    session.confirm.side_effect = [(SimpleNamespace(cx=540, cy=260), FRAME), None, None, None]
+    session.observed_water = np.ones((720, 1280), np.uint8)
+    with patch.object(forward_fishing, "pitch_to_top_down"):
+        assert session.run_session()
+    assert len(session.skip) == 1 and session.skip[0][:2] == (540, 260)
+    session.cast.assert_called_once()

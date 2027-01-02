@@ -15,6 +15,7 @@ export default {
     noActivity: "없음",
   },
   taskLoop: {
+    saveFailed: '반복 설정을 저장하지 못했습니다. 보호된 비밀번호나 경로가 있으면 반복을 해제하거나 호스트의 원래 계정으로 편집하세요.',
     into: '반복에 추가',
     label: '반복',
     rounds: '횟수',

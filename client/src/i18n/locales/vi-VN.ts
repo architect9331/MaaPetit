@@ -18,6 +18,7 @@ export default {
     noActivity: "Chưa có",
   },
   taskLoop: {
+    saveFailed: 'Không thể lưu vòng lặp. Nếu mật khẩu hoặc đường dẫn được bảo vệ, hãy bỏ nhóm hoặc chỉnh sửa bằng tài khoản gốc trên máy chủ.',
     into: 'Thêm vào vòng lặp',
     label: 'Lặp',
     rounds: 'Số vòng',

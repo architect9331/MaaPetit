@@ -1,4 +1,4 @@
-import { insertTask, moveLoopRows } from '@/utils/taskLoop';
+import { insertTask, moveLoopRows, validRounds } from '@/utils/taskLoop';
 import i18n, { getInterfaceLangKey } from '@/i18n';
 import { toast } from 'sonner';
 import {
@@ -578,6 +578,11 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
       if (taskIndex === -1) return;
 
       const originalTask = instance.selectedTasks[taskIndex];
+      const loop = originalTask.loop;
+      if (loop) {
+        const size = instance.selectedTasks.filter(row => row.loop?.id === loop.id).length;
+        if (!validRounds(loop.rounds, size + 1)) return false;
+      }
 
       // 计算新任务的显示名称
       const copySuffix = i18n.t('common.copySuffix');

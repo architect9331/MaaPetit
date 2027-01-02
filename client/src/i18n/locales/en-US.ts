@@ -15,6 +15,7 @@ export default {
     noActivity: "None",
   },
   taskLoop: {
+    saveFailed: 'Could not save the loop. For protected passwords or paths, ungroup the tasks or edit on the host with the original account.',
     into: 'Add to loop',
     label: 'Loop',
     rounds: 'Rounds',

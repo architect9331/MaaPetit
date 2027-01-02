@@ -15,6 +15,7 @@ export default {
     noActivity: "暂无",
   },
   taskLoop: {
+    saveFailed: '循环配置保存失败。若任务含受保护的密码或路径，请解除循环或在宿主原账户下编辑。',
     into: '添加到循环',
     label: '循环',
     rounds: '总轮数',

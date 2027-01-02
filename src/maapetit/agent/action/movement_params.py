@@ -50,7 +50,7 @@ def _step_value(direction: str, value: str | int | float, index: int) -> float |
             raise ValueError(f"第 {index} 步校准精度无效。")
         return raw
     if direction in DOORS or direction == "fish_forward":
-        if raw != "0":
+        if raw not in ("0", "0.0"):
             action = "前方区域钓鱼" if direction == "fish_forward" else "进出建筑"
             raise ValueError(f"第 {index} 步{action}无需填写时长。")
         return 0.0

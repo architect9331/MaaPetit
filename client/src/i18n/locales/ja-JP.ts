@@ -15,6 +15,7 @@ export default {
     noActivity: "なし",
   },
   taskLoop: {
+    saveFailed: 'ループを保存できません。保護されたパスワードやパスがある場合は、ループを解除するか、ホストの元のアカウントで編集してください。',
     into: '繰り返しに追加',
     label: '繰り返し',
     rounds: '回数',

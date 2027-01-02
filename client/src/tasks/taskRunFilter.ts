@@ -23,14 +23,15 @@ export function filterTasksForRun(
     return task ? [task] : [];
   }
 
+  const queue = materializeLoops(tasks).filter(task => !task.loopSource || !task.runOnce);
   let startIndex = 0;
   if (options?.startFromTaskId) {
-    const idx = tasks.findIndex((t) => t.id === options.startFromTaskId);
+    const idx = queue.findIndex((t) => t.id === options.startFromTaskId);
     if (idx < 0) return [];
     startIndex = idx;
   }
 
-  const sliced = materializeLoops(tasks.slice(startIndex)).filter(task => !task.loopSource || !task.runOnce);
+  const sliced = queue.slice(startIndex);
   if (sliced.length === 0) return [];
 
   if (options?.startFromTaskId) {

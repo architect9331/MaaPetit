@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { insertTask, loopStatus, setLoop, dropInQueue, materializeLoops, restoreLoopRows, moveLoopRows } from '../src/utils/taskLoop';
+import { loopRunProgress, validLoopGroups, insertTask, loopStatus, setLoop, dropInQueue, materializeLoops, restoreLoopRows, moveLoopRows } from '../src/utils/taskLoop';
 import { filterTasksForRun } from '../src/tasks/taskRunFilter';
 import type { SelectedTask } from '../src/types/interface';
 
@@ -17,7 +17,7 @@ it('stores a distinct ID per execution and restores just the indented originals'
   expect(restoreLoopRows(JSON.parse(JSON.stringify(saved)))).toEqual(rows);
   expect(filterTasksForRun(rows).map(t => t.id)).toEqual(saved.map(t => t.id));
   expect(names(filterTasksForRun(rows, {singleTaskId:'B'}))).toBe('B');
-  expect(names(filterTasksForRun(rows, {startFromTaskId:'C'}))).toBe('CCCD');
+  expect(names(filterTasksForRun(rows, {startFromTaskId:'C'}))).toBe('CBCBCD');
 });
 
 it('applies edits once, respects run-once and disabled states, and keeps tasks when ungrouped', () => {
@@ -74,4 +74,44 @@ it('inserts tasks into an empty loop, then appends inside it before later tasks'
   expect(names(materializeLoops(next))).toBe('BCBCBCD');
   expect(next[2].loop).toBeUndefined();
   expect(insertTask(next, tasks[0], {id:'full',rounds:202})).toBe(next);
+});
+
+
+it('preserves edited and incomplete rounds as independent tasks', () => {
+  const queue = materializeLoops(rows);
+  // Removing only the unrelated trailing D still leaves a complete group.
+  expect(restoreLoopRows(queue.slice(0, 7))).toEqual(rows.slice(0, 3));
+  const changes = [
+    { optionValues: { mode: { type: 'switch' as const, value: true } } },
+    { enabledByController: { win: false } },
+    { loopSource: 'wrong' },
+  ];
+  for (const saved of [
+    ...changes.map(change => queue.map(t => t.id === 'C~loop3' ? { ...t, ...change } : t)),
+    ...[3, 4, 5, 6].map(end => queue.slice(0, end)),
+    queue.filter(row => row.id !== 'C~loop2'),
+    queue.filter(row => row.id !== 'B~loop3'),
+  ]) {
+    const restored = restoreLoopRows(saved);
+    expect(validLoopGroups(restored)).toBe(true);
+    expect(restored).toEqual(saved.map(({loop, loopSource, ...plain}) => plain));
+  }
+});
+
+it('compares controller states and nested input values independently of key order', () => {
+  const saved = materializeLoops(rows).map((row, i) => ({
+    ...row, enabledByController: i < 3 ? { x: true, y: false } : { y: false, x: true },
+    optionValues: { form: { type: 'input' as const, values: i < 3 ? { a: 'a', b: 'b' } : { b: 'b', a: 'a' } } },
+  }));
+  expect(restoreLoopRows(saved).map(row => row.id)).toEqual(['A', 'B', 'C', 'D']);
+});
+
+it('counts submitted occurrences and maps focus back to the original row', () => {
+  expect(loopRunProgress(rows).total).toBe(8);
+  const statuses = { B: 'succeeded', C: 'succeeded', 'B~loop2': 'running', 'C~loop2': 'pending' } as const;
+  expect(loopRunProgress(rows, statuses)).toEqual({
+    runningId: 'B', currentIndex: 3, total: 4, completed: 2,
+  });
+  expect(loopRunProgress(rows, { C: 'running' }).total).toBe(1);
+  expect(loopRunProgress(rows.map(t => ({ ...t, runOnce: t.id === 'B' }))).total).toBe(6);
 });

@@ -118,31 +118,48 @@ def switch_tool(runtime: Runtime, name: str, expired: Callable[[], bool]) -> boo
         frame = runtime.capture()
         return wheel_slots(frame, runtime.capture_horizontal_scale, runtime.capture_vertical_scale)
 
+    def find_slots() -> dict[str, tuple[int, int]]:
+        slots = {}
+        for attempt in range(5):
+            if stopped():
+                break
+            slots = read()
+            if name in slots or attempt == 4:
+                break
+            runtime.sleep(0.15)
+        return slots
+
+    def hover(slots: dict[str, tuple[int, int]]) -> bool:
+        if name not in slots:
+            runtime.log("切换工具失败：未在工具环中确认目标图标。")
+            return False
+        if stopped() or not runtime.move(*slots[name]):
+            return False
+        runtime.sleep(0.12)
+        return not stopped()
+
     if name not in TOOLS or stopped() or not runtime.press_key("tool_ring", post_delay=0.32):
         return False
-    slots = {}
-    for attempt in range(5):
-        if stopped():
+    slots = find_slots()
+    if stopped():
+        return False
+    if slots:
+        selected = hover(slots) and runtime.click(*slots[name], post_delay=0.5)
+    else:
+        # In hold mode releasing Tab selects the hovered slot. Never click the world.
+        with runtime.pressed_keys(["tool_ring"]):
+            runtime.sleep(0.32)
+            slots = find_slots()
+            selected = not stopped() and hover(slots)
+        if stopped() or not slots:
             return False
-        slots = read()
-        if name in slots:
-            break
-        if attempt < 4:
-            runtime.sleep(0.15)
-    if name not in slots:
-        runtime.log("切换工具失败：未在工具环中确认目标图标。")
-        if slots and not stopped():
-            runtime.press_key("tool_ring", post_delay=0.2)
-        return False
-    point = slots[name]
-    if stopped() or not runtime.move(*point):
-        return False
-    runtime.sleep(0.12)
-    if stopped() or not runtime.click(*point, post_delay=0.5):
-        return False
+        runtime.sleep(0.5)
     if stopped():
         return False
     if read():
-        runtime.log("点击后工具环仍未关闭，停止行动。")
+        if not stopped():
+            runtime.press_key("tool_ring", post_delay=0.2)
+        if selected:
+            runtime.log("选择后工具环仍未关闭，停止行动。")
         return False
-    return not stopped()
+    return selected and not stopped()

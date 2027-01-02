@@ -45,9 +45,9 @@ Each task row offers inline controls on the right and additional actions in its 
 
 ## Loops and flow editing
 
-For `A → (B, C) × 3 → D`, add A and create a loop from the task picker. Drag B and C into the indented area or add them from inside the loop. Type 3 for the total rounds, then put D outside the loop. The execution order is `A → B → C → B → C → B → C → D`.
+For `A → (B, C) × 3 → D`, add A and create a loop from the task picker. Drag B and C into the indented area or add them from inside the loop. Type 3 for the total rounds, then put D outside the loop. The execution order is `A → B → C → B → C → B → C → D`. Starting from C runs `C → B → C → B → C → D`.
 
-- **Edit a loop.** Type the total or use the plus and minus buttons. The total includes the first round. Each group permits up to 200 additional task entries. Drag the header to move the group. Ungrouping retains the tasks. Empty loops are temporary drafts.
+- **Edit a loop.** Type the total or use the plus and minus buttons. The total includes the first round. Each group permits up to 200 additional task entries. Drag the header to move the group. Ungrouping retains the tasks. Empty loops are temporary drafts. If a new round cannot retain a protected password or path, the web client cannot save the edit. Ungroup the tasks or edit on the host with the original account.
 - **Undo and redo.** Use the arrows above the queue, `Ctrl+Z` to undo, and `Ctrl+Shift+Z` or `Ctrl+Y` to redo. The editor keeps up to 50 changes. Text fields keep native shortcuts. Changing the flow, controller or resource, starting a run or leaving the page clears the history.
 - **Share a flow.** Export a TXT file from the queue toolbar. Importing it creates a new flow with the task order, loop groups and total rounds intact. Schedules are omitted. The sharing rules filter sensitive fields such as passwords and local paths. Review the parameters before running an imported flow.
 
@@ -85,7 +85,7 @@ Add a step and choose an action. Drag its left handle to reorder it or use the b
 
 ### Switch tools and fish ahead
 
-Place the desired tool on the wheel. **Switch tool** taps the wheel shortcut (Tab by default), identifies the icon, moves the pointer to it, clicks and waits 0.5 seconds. Choose empty hands, fishing rod, bug net, beach tongs, pickaxe, shovel, watering can or paint roller. An unconfirmed icon stops the task.
+Place the desired tool on the wheel. **Switch tool** taps the wheel shortcut (Tab by default), identifies the icon, moves the pointer to it and clicks. If the wheel does not appear after a tap, it tries holding the shortcut and releasing it over the icon. Both modes wait 0.5 seconds after selection. Choose empty hands, fishing rod, bug net, beach tongs, pickaxe, shovel, watering can or paint roller. An unconfirmed icon stops the task.
 
 **Fish ahead** equips the rod automatically. Stand on the bank facing the water. The character stays in place and fishes within reach. The sequence advances after three consecutive scans with water in the forward casting area and no reachable target. Finding a target resets the count. If water appears only behind the character or at the top of the screen, move closer to the bank and face the water. The task stops if the camera adjustment fails, three consecutive scans cannot confirm water ahead, or fishing fails repeatedly. This action does not patrol or eat automatically.
 
@@ -105,7 +105,7 @@ Align camera with character compares the symmetry of the back across a small hor
 
 Walk up to the door until the enter or leave prompt appears. The phone key (Esc by default) opens the phone. The task scrolls down the app list to find Home Decor, waits one second after opening it and checks portraits on the left for the first or a named neighbor. It verifies the name at the top left and only clicks the bottom-right Visit Neighbor button. If that button is missing it exits the app and stops. Movement stops if the target or scene change cannot be confirmed.
 
-Position via Home Decor continues after the visit. It holds Backward (S by default) until the exit prompt appears, releases the key, rechecks the prompt and interacts (F by default). Once outdoors, the action waits 4 seconds, turns right about 180° and aligns to white markings or paving. Use markings parallel or perpendicular to the doorway. Keep the character and mouse still. The action stops if alignment cannot be verified. The latest pre-turn reference is saved to `debug/vision/exit_turn/origin.png`, replacing the previous image. The sequence stops if no exit is found within ten seconds or loading cannot be confirmed. Use the original room visit action to stay inside.
+Position via Home Decor continues after the visit. It holds Backward (S by default) until the exit prompt appears, releases the key, rechecks the prompt and interacts (F by default). Once outdoors, the action waits 4 seconds, turns right about 180° and aligns to white markings or paving. Use markings parallel or perpendicular to the doorway. Keep the character and mouse still. The action stops if alignment cannot be verified. Only developer mode saves masked images of the latest turn in `debug/vision/` (`exit_turn_origin.png`, `exit_turn_landing.png` and `exit_turn_final.png`). The sequence stops if no exit is found within ten seconds or loading cannot be confirmed. Use the original room visit action to stay inside.
 
 Keep the game window size and aspect ratio stable during a run. Tool and phone selections depend on their on-screen positions. Test icon and text recognition on their own when using an ultrawide screen, display scaling or HDR. Home Decor currently relies on Chinese UI text.
 

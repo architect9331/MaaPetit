@@ -8,6 +8,7 @@ import {
 } from '@/stores/accountStateStore';
 import { useRedeemCodesStore } from '@/stores/redeemCodesStore';
 import { maskUidInText } from '@/utils/uid';
+import { toast } from 'sonner';
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSortable } from '@dnd-kit/sortable';
@@ -134,7 +135,7 @@ export function useTaskRow({
     removeTaskFromInstance,
     confirmBeforeDelete,
     renameTask,
-    duplicateTask,
+    duplicateTask: duplicate,
     moveTaskUp,
     moveTaskDown,
     moveTaskToTop,
@@ -589,6 +590,10 @@ export function useTaskRow({
       showMenu,
     ],
   );
+
+  const duplicateTask = useCallback((instanceId: string, taskId: string) => {
+    if (duplicate(instanceId, taskId) === false) toast.info(t('taskLoop.invalid'));
+  }, [duplicate, t]);
 
   const handleRunFromHere = useCallback(async () => {
     if (!instance || isRunBlocked) return;

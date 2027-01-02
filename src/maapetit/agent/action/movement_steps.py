@@ -19,7 +19,7 @@ from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.navigation.controller import relative_camera
 from maapetit.agent.navigation.motion import pitch_to_top_down
 
-# Approximate quarter turn from the outdoor run (near the starting view at 6,660 counts).
+# Fallback quarter turn when no saved camera calibration is available.
 _TURN_PX_PER_DEG = 1680 / 90
 
 

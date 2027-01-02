@@ -41,7 +41,7 @@ class _Station:
         return self.rt.capture()
 
     def event(self, text):
-        self.rt.log(text)
+        self.rt.log(text, detail=True)
 
 
 class ForwardFishing(PondFishing):
@@ -67,8 +67,13 @@ class ForwardFishing(PondFishing):
         if self.fv.is_fishing_rod_equipped(frame):
             return
         # Tab is disabled while aiming. Let the pond engine reset an active cast.
-        if not self.fv.is_fishing_rod_active(frame) and not switch_tool(self.rt, "rod", self.route.expired):
-            raise PondAborted("未能通过工具环切换钓竿")
+        if not self.fv.is_fishing_rod_active(frame):
+            switch_tool(self.rt, "rod", self.route.expired)
+            if self.rt.stopped:
+                raise TaskStopped("手动停止")
+            if self.route.expired():
+                raise PondAborted("行动已超时")
+        # Verify the rod and let the pond engine clear popups or retry equipping.
         super().equip()
 
     def school_water(self, frame):
@@ -127,6 +132,8 @@ class ForwardFishing(PondFishing):
                 failures = 0
             else:
                 failures += 1
+                if result.status == "retry_route":
+                    self.skip_out_of_range(fish)
                 if failures >= _FAILURE_LIMIT:
                     raise PondAborted(f"连续 {_FAILURE_LIMIT} 次未能完成抛竿或收竿")
                 if result.status == "network_recovered":

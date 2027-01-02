@@ -133,17 +133,17 @@ def _selected(frame: Frame, y: int) -> bool:
     return cv2.countNonZero(cv2.inRange(border, np.array([20, 155, 200]), np.array([150, 245, 255]))) >= 45
 
 
-def _heading(runtime: Runtime, frame: Frame) -> tuple[bool, str]:
+def _heading(runtime: Runtime, frame: Frame, aliases: tuple[str, ...] = ()) -> tuple[bool, str]:
     for top, middle, bottom in ((12, 38, 64), (46, 70, 94)):
         if _bright_label(frame[top:middle, 82:163]) in _APP:
             name = _bright_label(frame[middle:bottom, 82:201])
-            if name in KNOWN_RESIDENT_NAMES:
+            if name in KNOWN_RESIDENT_NAMES or name in aliases:
                 return True, name
     hits = runtime.ocr(frame=frame, roi=(65, 4, 150, 110), anchor="natural")
     labels = [_text(hit.text) for hit in hits]
     if not any(label in _APP for label in labels):
         return False, ""
-    return True, next((name for name in labels if name in KNOWN_RESIDENT_NAMES), "")
+    return True, next((name for name in labels if name in KNOWN_RESIDENT_NAMES or name in aliases), "")
 
 
 def _visit_button(runtime: Runtime, frame: Frame) -> tuple[int, int] | None:
@@ -235,7 +235,9 @@ def _ordered_portraits(frame: Frame, aliases: tuple[str, ...], current: str) -> 
     return rows
 
 
-def _select_portrait(runtime: Runtime, y: int, expired: Callable[[], bool]) -> tuple[str, Frame] | None:
+def _select_portrait(
+    runtime: Runtime, y: int, expired: Callable[[], bool], aliases: tuple[str, ...]
+) -> tuple[str, Frame] | None:
     """An unreadable name skips this row. Losing the selection stops the search."""
     if runtime.stopped or expired() or not runtime.click(*panel_point(runtime, 73, y), post_delay=0.45):
         return None
@@ -243,11 +245,13 @@ def _select_portrait(runtime: Runtime, y: int, expired: Callable[[], bool]) -> t
         if runtime.stopped or expired():
             return None
         active = _panel_view(runtime, runtime.capture())
-        opened, name = _heading(runtime, active)
+        opened, name = _heading(runtime, active, aliases)
         selected = opened and _selected(active, y)
         if selected and name:
             return name, active
         runtime.sleep(0.22)
+    if runtime.stopped or expired():
+        return None
     if selected:
         runtime.log("当前头像名字未读清，跳过此头像。")
         return "", active
@@ -277,7 +281,7 @@ def travel_to_room(runtime: Runtime, target: str, expired: Callable[[], bool]) -
         if runtime.stopped or expired():
             return False
         frame = _panel_view(runtime, runtime.capture())
-        opened, current = _heading(runtime, frame)
+        opened, current = _heading(runtime, frame, aliases)
         if not opened:
             runtime.log("未确认米友家装页面，停止传送。")
             return False
@@ -290,14 +294,14 @@ def travel_to_room(runtime: Runtime, target: str, expired: Callable[[], bool]) -
             if any(_distance(signature, old) < 8 for old in seen):
                 continue
             found_new = True
-            selected = _select_portrait(runtime, y, expired)
+            selected = _select_portrait(runtime, y, expired, aliases)
             if selected is None:
                 return False
+            seen.append(signature)
             name, active = selected
             if not name:
                 continue
             _PORTRAITS[name] = signature
-            seen.append(signature)
             if target == "any" or name in aliases:
                 return _visit_selected(runtime, name, active, expired)
         # A small wheel displacement may leave only previously seen complete

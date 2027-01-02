@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from 'react';
 import type { Instance } from '@/types/interface';
 import type { LoopTarget } from '@/utils/taskLoop';
 
@@ -68,6 +68,7 @@ export function useFlowHistory(scope: string, edit: FlowEdit, restore: (target: 
     if (next) restore(next);
   }
 
+  const moveFromKey = useEffectEvent(move);
   useEffect(() => {
     if (!scope) return;
     function handleKey(event: KeyboardEvent) {
@@ -82,10 +83,10 @@ export function useFlowHistory(scope: string, edit: FlowEdit, restore: (target: 
       const redo = key === 'y' || event.shiftKey;
       if (!(redo ? history.canRedo : history.canUndo)) return;
       event.preventDefault();
-      move(redo);
+      moveFromKey(redo);
     }
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  });
+  }, [scope, history]);
   return { undo: () => move(), redo: () => move(true), canUndo, canRedo };
 }

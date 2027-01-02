@@ -307,7 +307,7 @@ export interface AppState extends Settings {
   renameTask: (instanceId: string, taskId: string, newName: string) => void;
 
   // 任务右键菜单操作
-  duplicateTask: (instanceId: string, taskId: string) => void;
+  duplicateTask: (instanceId: string, taskId: string) => false | void;
   moveTaskUp: (instanceId: string, taskId: string) => void;
   moveTaskDown: (instanceId: string, taskId: string) => void;
   moveTaskToTop: (instanceId: string, taskId: string) => void;

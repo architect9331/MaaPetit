@@ -6,7 +6,7 @@ import {
   resetLockedConfigSecrets as resetLockedConfigSecretsApi,
   saveConfig,
 } from '@/stores/configFile';
-import { remapLegacyChannelIds, stripLockedSecretsFromTask } from '@/utils/lockedSecrets';
+import { findLockedRunBlocker, remapLegacyChannelIds, stripLockedSecretsFromTask } from '@/utils/lockedSecrets';
 import {
   deleteCredential,
   getCredentialStatus,
@@ -341,6 +341,17 @@ export function createConfigPersistence(getState: AppStore['getState']) {
     } satisfies Partial<AppState>;
   }
 
+  // A new occurrence cannot recover another ID's locked fields. Guard the
+  // regular save, unload beacon and explicit snapshot before stripping anything.
+  function hasLockedLoop(state: AppState) {
+    return state.instances.some(inst => {
+      const members = inst.selectedTasks.filter(task => task.loop);
+      if (!members.length) return false;
+      const blocker = findLockedRunBlocker(inst, members, [], state.lockedSecrets, null);
+      return blocker?.kind === 'passwordOption' || blocker?.kind === 'specialTask';
+    });
+  }
+
   // 生成配置用于保存
   function generateConfig(): MxuConfig {
     const state = getState();
@@ -431,6 +442,10 @@ export function createConfigPersistence(getState: AppStore['getState']) {
       if (!canPersistConfig(state)) {
         break;
       }
+      if (hasLockedLoop(state)) {
+        toast.error(i18n.t('taskLoop.saveFailed'));
+        return false;
+      }
       const config = generateConfig();
       if (queuedMute) {
         const { fertilizer, automatic } = queuedMute;
@@ -497,6 +512,9 @@ export function createConfigPersistence(getState: AppStore['getState']) {
             }
           }
           return false;
+        }
+        if (!isTauri() && config.instances.some(inst => inst.tasks.some(task => task.loopSource))) {
+          toast.error(i18n.t('taskLoop.saveFailed'));
         }
         // 若在途期间已有新修改/立即刷盘排队，继续循环排空最新快照；
         // 同一份失败快照会由上方的 `serialized === lastFailedSnapshot` 拦住，避免无限死循环重试。
@@ -688,7 +706,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
       saveTimeout = null;
     }
     const state = getState();
-    if (!canPersistConfig(state)) return null;
+    if (!canPersistConfig(state) || hasLockedLoop(state)) return null;
     const config = generateConfig();
     const serialized = JSON.stringify(config);
     if (serialized === _lastPersistedConfigJson) return null;
@@ -704,7 +722,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
   function flushConfig(): MxuConfig | null {
     const state = getState();
     if (!state.configPersistenceReady) return null;
-    if (!state.projectInterface?.name) return null;
+    if (!state.projectInterface?.name || hasLockedLoop(state)) return null;
     return generateConfig();
   }
 
