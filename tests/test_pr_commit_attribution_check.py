@@ -110,6 +110,71 @@ class EvaluatePrAttributionTests(unittest.TestCase):
         self.assertEqual(len(result.findings), 1)
         self.assertEqual(result.findings[0].location, "PR description")
 
+    def test_rejects_crlf_and_cr_coauthor_lines_in_pr_body_and_commit_message(self) -> None:
+        commits = [
+            _make_commit(
+                "ababababab1234",
+                "fix(ci): handle windows line endings\r\n\r\n"
+                "Co-Authored-By: Claude Sonnet <noreply@anthropic.com>\r\n",
+            ),
+            _make_commit(
+                "cdcdcdcdcd5678",
+                "fix(ci): handle legacy cr line endings\r\r"
+                "Co-Authored-By: Anthropic Claude <bot@example.com>\r",
+            ),
+        ]
+        pr_body = (
+            "## Summary\r\n\r\n"
+            "Submitted from GitHub web UI.\r\n\r\n"
+            "Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>\r\n"
+        )
+        result = mod.evaluate_pr(commits=commits, pr_body=pr_body)
+        self.assertFalse(result.passed)
+        self.assertEqual(len(result.findings), 3)
+        self.assertEqual(
+            [f.location for f in result.findings],
+            ["commit `ababababa`", "commit `cdcdcdcdc`", "PR description"],
+        )
+
+    def test_ignores_crlf_and_mixed_newline_fenced_code_blocks_in_pr_body(self) -> None:
+        commits = [_make_commit("eeeeeeeee12345", "docs(ci): explain attribution rule")]
+        pr_body = (
+            "## Example\r\n\r\n"
+            "```text\r\n"
+            "Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>\r\n"
+            "```\r\n\r\n"
+            "~~~text\r\n"
+            "Co-Authored-By: Claude Sonnet <noreply@anthropic.com>\n"
+            "~~~\r\n"
+        )
+        result = mod.evaluate_pr(commits=commits, pr_body=pr_body)
+        self.assertTrue(result.passed)
+        self.assertEqual(result.findings, ())
+
+    def test_hyphenated_name_allowed_in_coauthor_while_anthropic_claude_rejected(self) -> None:
+        allowed_commits = [
+            _make_commit(
+                "121212121abcdef",
+                "feat(ui): tweak layout\n\n"
+                "Co-Authored-By: Jean-Claude <jc@example.com>\n",
+            )
+        ]
+        allowed_result = mod.evaluate_pr(commits=allowed_commits)
+        self.assertTrue(allowed_result.passed)
+        self.assertEqual(allowed_result.findings, ())
+
+        rejected_commits = [
+            _make_commit(
+                "343434343abcdef",
+                "feat(ui): tweak layout\n\n"
+                "Co-Authored-By: Anthropic Claude <bot@example.com>\n",
+            )
+        ]
+        rejected_result = mod.evaluate_pr(commits=rejected_commits)
+        self.assertFalse(rejected_result.passed)
+        self.assertEqual(len(rejected_result.findings), 1)
+        self.assertEqual(rejected_result.findings[0].location, "commit `343434343`")
+
 
 class MainAndApiTests(unittest.TestCase):
     def test_fetch_pr_commits_paginates(self) -> None:

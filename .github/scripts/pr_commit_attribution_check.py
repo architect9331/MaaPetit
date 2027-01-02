@@ -20,7 +20,7 @@ FENCED_CODE_BLOCK_RE = re.compile(r"(?m)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 COAUTHOR_LINE_RE = re.compile(r"(?im)^[ \t]*co-authored-by[ \t]*:[ \t]*(?P<value>[^\r\n]+)$")
 CLAUDE_NAME_RE = re.compile(r"(?i)^claude(?:\b|[\s_-]|$)")
-CLAUDE_WORD_RE = re.compile(r"(?i)\bclaude\b")
+CLAUDE_WORD_RE = re.compile(r"(?i)(?:^|\s)claude(?:\b|[\s_-]|$)")
 ANTHROPIC_EMAIL_RE = re.compile(r"(?i)@anthropic\.com\b")
 EMAIL_BRACKET_RE = re.compile(r"<([^>]+)>")
 
@@ -39,9 +39,15 @@ class CheckResult:
     findings: tuple[AttributionFinding, ...]
 
 
+def normalize_newlines(text: str) -> str:
+    """Normalize CRLF and CR line endings to LF before multiline regex matching."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def strip_markdown_non_rendered_blocks(text: str) -> str:
     """Remove HTML comments and fenced code blocks before scanning PR body text."""
-    cleaned = HTML_COMMENT_RE.sub("", text)
+    cleaned = normalize_newlines(text)
+    cleaned = HTML_COMMENT_RE.sub("", cleaned)
     cleaned = FENCED_CODE_BLOCK_RE.sub("", cleaned)
     return cleaned
 
@@ -50,7 +56,7 @@ def is_disallowed_identity(name: str, email: str) -> bool:
     """Return True when a commit author/committer identity belongs to Claude/Anthropic."""
     normalized_name = name.strip()
     normalized_email = email.strip().lower()
-    if normalized_email == "noreply@anthropic.com" or normalized_email.endswith("@anthropic.com"):
+    if normalized_email.endswith("@anthropic.com"):
         return True
     if CLAUDE_NAME_RE.match(normalized_name):
         return True
@@ -72,7 +78,7 @@ def is_disallowed_coauthor_value(value: str) -> bool:
 
 def find_disallowed_coauthor_lines(text: str, *, strip_markdown: bool = False) -> list[str]:
     """Extract every disallowed Co-Authored-By line found in text."""
-    source = strip_markdown_non_rendered_blocks(text) if strip_markdown else text
+    source = strip_markdown_non_rendered_blocks(text) if strip_markdown else normalize_newlines(text)
     matches: list[str] = []
     for match in COAUTHOR_LINE_RE.finditer(source):
         value = match.group("value").strip()
