@@ -368,6 +368,7 @@ class Session:
     """Whether the assist was stopped, and that it goes on behind other windows."""
 
     generation = 0
+    waiting = False
     frame_failure = None
 
     def __init__(self, world: World) -> None:

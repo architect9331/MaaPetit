@@ -10,6 +10,12 @@ type Neighbor = (typeof neighbors)[number];
 /** 这一条在记录里怎么认 */
 export const giftKey = ({ name, itemId }: Pick<Gift, 'name' | 'itemId'>): GiftKey => (itemId === undefined ? `#${name}` : `${itemId}`);
 
+/** 按记录里的类别和键找回原条目。即使只列出一种物品，标签也和点名的礼物分开。 */
+export function preferenceByKey(neighbor: Neighbor, reaction: GiftReaction, key: GiftKey) {
+  const gift = neighbor.gifts[reaction].find(entry => giftKey(entry) === key);
+  return gift && { ...gift, reaction };
+}
+
 /** 这一条已经解锁、还没解锁，或者没记过 */
 export type FoundState = 'found' | 'locked' | 'unknown';
 
@@ -45,15 +51,15 @@ export function ownNeighbors<T extends { id: string }>(
 export interface MetNeighbors {
   /** 标了的和肯定结识的；还不知道标了哪些时是 null */
   readonly met: Marked;
-  /** 友邻记录里肯定结识的，不能取消；没读到记录时没有 */
+  /** 由喜好和入住记录推断、未被手动取消的友邻 */
   readonly certain: ReadonlySet<string>;
   /** 一共几位；两份有一份没读到就说不准，是 null */
   readonly count: number | null;
 }
 
-/** 这个账号标了的，加上它的友邻记录里肯定结识的。两边各存各的，只在这里合起来；没读到的那边是 null */
-export function metNeighbors(marked: Marked, record: Pick<NeighborRecord, 'found' | 'settled'> | null): MetNeighbors {
-  const certain = new Set((record ? metByRecord(record.found, record.settled) : []).filter((id) => neighborHandbook.ids.has(id)));
+/** 手动取消优先于喜好和入住记录。重新标记时由收集标记模块同时撤掉取消记录。 */
+export function metNeighbors(marked: Marked, record: Pick<NeighborRecord, 'found' | 'settled'> | null, unmarked: Marked = null): MetNeighbors {
+  const certain = new Set((record ? metByRecord(record.found, record.settled) : []).filter((id) => neighborHandbook.ids.has(id) && !unmarked?.has(id)));
   const met = marked && new Set([...marked, ...certain]);
   return { met, certain, count: met && record ? met.size : null };
 }

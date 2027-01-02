@@ -13,6 +13,7 @@ const codes: Record<string, string> = {
   'mode.coastal': 'modeCoastal',
   'mode.bazaar_bridge': 'modeBridge',
   'mode.inland_lake': 'modeLake',
+  'mode.six_ponds': 'modeSixPonds',
   'mode.assist': 'modeAssist',
   'mode.spot': 'modeSpot',
   'shadow.searching': 'shadowSearching',
@@ -73,6 +74,7 @@ export function useIslandResources(
   appTheme: string,
   scene: 'fish' | 'beachcombing' = 'fish',
   residentAssistStatus: 'enabled' | 'disabled' | 'paused' | 'pausedByTask' = 'disabled',
+  chuxi = false,
 ) {
   const { t, i18n } = useTranslation();
   const [revision, refresh] = useState(0);
@@ -100,7 +102,7 @@ export function useIslandResources(
       status: residentAssistStatus === 'pausedByTask' ? 'paused' : residentAssistStatus,
       text: t(`fishingOverlay.residentAssistStatus.${residentAssistStatus}`),
     };
-    const base = { more: t('common.more'), width: 484, height: 115, theme: resolved, opacity: 0.94, today: false,
+    const base = { chuxi, more: t('common.more'), width: 484, height: 115, theme: resolved, opacity: 0.94, today: false,
       locked: false, show_dot: false, danger: false, version: '', delta: '', progress: 0, detail: '',
       labels: ['', '', '', ''], values: ['', '', '', ''], residentAssist };
     const attempt = t('harvestIsland.attempt');
@@ -109,10 +111,10 @@ export function useIslandResources(
         t('stats.harvest.rarity.purple'), t('stats.harvest.rarity.gold'), t('stats.harvest.rarity.radiant')] };
     const settings = loadFishingProfitSettings();
     const { p1, p2, p3 } = normalizeStarWeights(settings.starWeights);
-    return { ...resources, harvestBase, attempt, residentAssist,
+    return { ...resources, chuxi, harvestBase, attempt, residentAssist,
       insect: t('stats.harvest.kinds.insect.shortLabel'), shore: t('stats.harvest.kinds.shore.shortLabel'),
       newCount: t('stats.harvest.common.newCount', { n: '{{n}}' }), scene, theme: resolved, more: t('common.more'),
       weights: [p1, p2, p3], multiplier: getEffectiveSoupMultiplier(settings),
       sellRadiant: settings.radiantPolicy === 'sell_star3', all: settings.soupScope === 'all_eligible' };
-  }, [resources, revision, theme, appTheme, scene, residentAssistStatus, t]);
+  }, [resources, revision, theme, appTheme, scene, residentAssistStatus, chuxi, t]);
 }

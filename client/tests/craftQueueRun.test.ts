@@ -477,6 +477,22 @@ it('gives a run up when the player asks again and it still cannot be read, and c
   expect(host.starts).toEqual([{ [CHAIR]: 5 }, { [CHAIR]: 3 }]);
 });
 
+it('reads the report again, and gives the run up, also when nothing is left in the queue', async () => {
+  const page = await open();
+  page.add(CHAIR, 5);
+  await page.start();
+  host.readable = false;
+  await ends('succeeded');
+  page.change(({ remove }) => remove(CHAIR));
+  await wait();
+  expect(page.run()).toMatchObject({ busy: false, last: 'craftQueue.unread' });
+  await page.start();
+  expect(page.run()).toMatchObject({ busy: false, last: 'craftQueue.lost' });
+  expect([saved().unsettled, host.starts.length]).toEqual([null, 1]);
+  await page.start(); // there is nothing to make, and nothing to settle
+  expect(host.starts).toHaveLength(1);
+});
+
 it('takes off all that was made when another tab has read it after a run was given up', async () => {
   const first = await open();
   first.add(CHAIR, 5);

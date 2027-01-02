@@ -8,6 +8,7 @@ import pytest
 
 from maapetit.agent.cooking.free.l3.free_units import FreeSlot
 from maapetit.agent.cooking.screen.l2.cooking_page import LIST_LAYOUTS, WAYS, CookingPages, Page
+from maapetit.agent.cooking.vision import ingredient_grid
 from maapetit.agent.cooking.vision.ingredient_grid import EXPLORE_LIST, FREE_LIST, SLOT_LIST, TRACK_X, thumb_step
 from maapetit.agent.cooking.vision.slots import SLOT_SWATCH_NORMAL_BGR
 from maapetit.agent.cooking.wiring import kitchen as cooking
@@ -238,9 +239,10 @@ def turned(game):
     return first
 
 
-def test_the_list_is_where_the_page_that_is_open_has_it():
+def test_the_list_is_where_the_page_that_is_open_has_it(monkeypatch):
     """The same object reads it on every page. The 探索菜肴 page draws it lower and a slot longer, and whoever goes on from there
     to free cooking finds it in its old place."""
+    monkeypatch.setattr(ingredient_grid, "_offset_icon", lambda *_: None)  # the stacks here have no icon that could be a little beside its place
     game = Game("recipes")
     kitchen = cooking.kitchen(game)
     assert kitchen.free.open_explore()

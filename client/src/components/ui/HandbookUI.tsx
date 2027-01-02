@@ -6,7 +6,7 @@ import { SelectDropdown } from './SelectDropdown';
 import { PageFrame, PageHeader } from './PageFrame';
 import { PageNotices, type PageNotice } from './PageNotices';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { ArrowLeft, Grid2X2, List, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowLeft, Grid2X2, List, SearchX, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { ModalPortal, useModalFocusTrap } from './Modal';
@@ -18,6 +18,12 @@ export type ProgressFilter = 'all' | 'missing' | 'owned';
 export const handbookControl = 'mp-btn mp-btn-sm';
 export const handbookSelected = 'mp-btn-selected text-choice';
 export const handbookGrid = 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
+
+/** 只排有数量的候选项。同数沿用原顺序，固定操作由调用方放在它们之前。 */
+export function countedOptions(items: readonly { value: string; label: string; count: number; description?: string }[]) {
+  return [...items].sort((a, b) => b.count - a.count)
+    .map(({ count, label, ...option }) => ({ ...option, label: `${label} (${count})` }));
+}
 
 export function WorkbenchBackPill({
   label,
@@ -56,7 +62,6 @@ export function HandbookProgressPill({
   label,
   current,
   total,
-  tone = 'accent',
   onClick,
   expanded,
 }: {
@@ -64,24 +69,17 @@ export function HandbookProgressPill({
   /** null when nobody knows */
   current: number | null;
   total: number;
-  tone?: 'accent' | 'ok';
   /** 传入时渲染成按钮（例如点开收集明细），expanded 表示明细是否展开 */
   onClick?: () => void;
   expanded?: boolean;
 }) {
-  const summary = (
-    <ProgressSummary
-      label={label}
-      current={current}
-      total={total}
-      tone={tone === 'ok' || (current !== null && current >= total) ? 'success' : 'accent'}
-    />
-  );
+  const summary = <ProgressSummary label={label} current={current} total={total} />;
   if (!onClick) return summary;
   return (
     <button
       type="button"
       className="mp-btn mp-btn-sm mp-btn-ghost"
+      aria-haspopup="dialog"
       aria-expanded={expanded}
       onClick={onClick}
     >
@@ -102,7 +100,6 @@ export function HandbookModal({
   variant = 'modal',
   navigation,
   context,
-  account,
   actions,
   tabKey,
   noBodyPadding = false,
@@ -118,8 +115,6 @@ export function HandbookModal({
   variant?: 'modal' | 'page';
   navigation?: ReactNode;
   context?: ReactNode;
-  /** See `PageHeader` */
-  account?: ReactNode;
   actions?: ReactNode;
   tabKey?: string;
   noBodyPadding?: boolean;
@@ -144,7 +139,6 @@ export function HandbookModal({
           title={title}
           navigation={navigation}
           context={context}
-          account={account}
           actions={actions}
         />
         <PageNotices notices={notices} />
@@ -237,6 +231,16 @@ export function HandbookFilterRow({ children, className }: { children: ReactNode
       )}
     >
       {children}
+    </div>
+  );
+}
+
+export function HandbookEmpty({ children, icon: Icon = SearchX }: { children?: ReactNode; icon?: LucideIcon }) {
+  const { t } = useTranslation();
+  return (
+    <div role="status" className="flex flex-col items-center gap-2 px-4 py-10 text-center text-body text-text-secondary">
+      <Icon aria-hidden size={28} strokeWidth={1.5} className="text-text-muted" />
+      <p>{children ?? t('handbook.noResults')}</p>
     </div>
   );
 }
@@ -340,7 +344,8 @@ export function HandbookTabLabel({ label, count = 0 }: { label: string; count?: 
 }
 
 /** 「高级筛选」：开关下面一行不常用的筛选，收起时显示有几项生效 */
-export function HandbookFilterToggle({ open, count, onToggle, ...props }: {
+export function HandbookFilterToggle({ open, count, onToggle, label, ...props }: {
+  label?: string;
   open: boolean;
   count: number;
   onToggle: () => void;
@@ -349,7 +354,7 @@ export function HandbookFilterToggle({ open, count, onToggle, ...props }: {
   return (
     <button {...props} type="button" className="mp-btn mp-btn-sm" aria-expanded={open} onClick={onToggle}>
       <SlidersHorizontal className="size-3.5" />
-      {t('handbook.filters')}
+      {label ?? t('handbook.filters')}
       {count > 0 && <span className="text-accent">{count}</span>}
     </button>
   );

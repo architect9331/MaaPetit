@@ -283,8 +283,8 @@ const RAW_RECIPES: ReadonlyArray<[FlowerFamilyId, FlowerColorId, FlowerColorId, 
   ['winter_adonis', 'white', 'sky_blue', 'frostwhite'],
 
   ['petunia', 'white', 'red', 'morning_glory'],
-  ['petunia', 'purple', 'purple', 'light_purple'],
-  ['petunia', 'morning_glory', 'light_purple', 'light_blue'],
+  ['petunia', 'white', 'purple', 'light_purple'],
+  ['petunia', 'light_purple', 'light_purple', 'light_blue'],
 ];
 
 export const FLOWER_RECIPES: readonly FlowerRecipe[] = RAW_RECIPES.map(
@@ -362,6 +362,12 @@ const FLOWER_COLOR_TIERS: Partial<Record<FlowerFamilyId, ReadonlyArray<{ color: 
     { color: 'light_blue', generation: 2 },
   ],
 };
+
+/** 对当前列出的花色按杂交代数计数，零代为基础色。 */
+export function flowerColorSummary(colors: readonly { generation: number }[]) {
+  const base = colors.filter(color => color.generation === 0).length;
+  return { base, hybrid: colors.length - base };
+}
 
 /** 获取某花系的全部颜色及其杂交代数（0=基础色，1=一代，2=二代…） */
 export function getFamilyColorTiers(

@@ -3,6 +3,13 @@ use maapetit_account::{AccountRecordError, ScanReport, ScanReportError};
 
 use super::*;
 
+pub(super) async fn get_record_accounts() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::get_record_accounts()
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 pub(super) async fn get_account_state() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::get_account_state()
         .await
@@ -196,6 +203,26 @@ pub(super) struct HarvestStatsQuery {
     kind: Option<String>,
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct NeighborUpdate {
+    edit: maapetit_account::NeighborEdit,
+}
+
+pub(super) async fn update_neighbor_stats(
+    Json(body): Json<NeighborUpdate>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::update_neighbor_stats(body.edit)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::CONFLICT, e))
+}
+
+pub(super) async fn get_neighbor_stats() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::get_neighbor_stats()
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 pub(super) async fn get_harvest_stats(
     Query(query): Query<HarvestStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
@@ -303,7 +330,7 @@ mod tests {
             let uri = format!("/scan-report?{query}").parse().unwrap();
             Query::<ScanReportQuery>::try_from_uri(&uri)
         };
-        for report in ["album-sync", "bag-scan", "craft-queue", "inventory-scan", "neighbor-scan", "recipe-scan"] {
+        for report in ["album-sync", "bag-scan", "craft-queue", "footprint-scan", "inventory-scan", "neighbor-scan", "recipe-scan"] {
             // No scan has this session, so it is refused before a file is read.
             let query = asked(&format!("report={report}&session=none")).unwrap();
             let refused = (StatusCode::BAD_REQUEST, "扫描会话无效".to_string());

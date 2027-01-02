@@ -15,6 +15,9 @@
 
   /* Derived accent interaction surfaces (full 8-accent & custom accent compatibility) */
   --mp-selected-bg: var(--color-bg-active);
+  --mp-wash: linear-gradient(112deg,
+    color-mix(in srgb, var(--color-accent) 9%, transparent), transparent 56%,
+    color-mix(in srgb, var(--color-accent-secondary) 8%, transparent));
   --mp-tint-text: color-mix(in srgb, var(--color-accent-text) 78%, var(--color-text-primary));
   --mp-choice-text: var(--mp-tint-text);
   --mp-accent-soft: color-mix(in srgb, var(--color-accent) 11%, transparent);
@@ -88,7 +91,6 @@ html.dark {
   --mp-shadow-danger-cta: 0 1px 2px rgb(0 0 0 / 0.35);
   --mp-shadow-inset: none;
   --mp-shadow-thumb: 0 1px 2px rgb(0 0 0 / 0.32);
-  --mp-thumb-bg: var(--color-bg-active);
   --mp-shadow-popover: 0 12px 32px rgb(0 0 0 / 0.48), 0 1px 0 rgb(255 255 255 / 0.05) inset;
   --mp-shadow-dialog: 0 12px 32px rgb(0 0 0 / 0.48), 0 1px 0 rgb(255 255 255 / 0.05) inset;
   --mp-medallion-ring: none;
@@ -110,8 +112,9 @@ html {
 @container mp-viewport (max-width: 959px) {
   body {
     --mp-queue-width: 260px;
-    --mp-shell-gap: 6px;
-    --mp-shell-pad: 6px;
+    /* Share the change over 48px so a narrower window never gains tab space. */
+    --mp-shell-pad: clamp(6px, calc(10px + (100cqw - 960px) / 12), 10px);
+    --mp-shell-gap: var(--mp-shell-pad);
     --mp-pane-radius: var(--radius-panel);
   }
 }
@@ -167,7 +170,7 @@ textarea.mp-input {
   height: auto;
   padding-block: 0.5rem;
 }
-.mp-input:disabled {
+.mp-input:disabled, .mp-select-trigger:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -190,7 +193,7 @@ textarea.mp-input {
   box-shadow: var(--mp-shadow-ctrl);
   transition: background-color var(--mp-motion-press) var(--mp-ease), border-color var(--mp-motion-press) var(--mp-ease), box-shadow var(--mp-motion-press) var(--mp-ease), opacity var(--mp-motion-press) var(--mp-ease), transform var(--mp-motion-press) var(--mp-ease);
 }
-/* Layer neutral hover over the control's fill, including selected and translucent controls. */
+/* Layer hover over the control's fill, including selected and translucent controls. */
 :is(
   .mp-btn:not(.mp-btn-primary, .mp-btn-ghost, .mp-btn-danger, .mp-btn-warn),
   .mp-icon-btn, .mp-select-trigger, button.mp-btn-selected, .mp-hover-overlay
@@ -305,13 +308,20 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   cursor: not-allowed;
 }
 
-/* Keep a draggable strip before the caption buttons even when every tab is occupied. */
+/* Setup screens keep their full-height caption. The workspace uses the island inset. */
 .mp-window-controls {
-  height: var(--mp-header-height);
+  top: 0;
+  right: 0;
+  height: var(--mp-header-height, 48px);
   padding-left: 48px;
+  align-items: center;
 }
 .mp-window-controls > button {
-  width: var(--mp-header-height);
+  width: var(--mp-header-height, 48px);
+  height: 100%;
+}
+.mp-window-grip {
+  display: none;
 }
 [data-window-platform='linux'] {
   --mp-header-height: max(48px, var(--gtk-controls-height, 0px));
@@ -321,25 +331,18 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   height: var(--gtk-left-height, 0px);
   flex-shrink: 0;
 }
-[data-window-platform='linux'] .mp-shell-banners:not(:empty) {
-  padding-left: var(--gtk-controls-left, 0px);
-}
 [data-window-platform='linux'] #desktop-sidebar {
   min-width: var(--gtk-controls-left, 0px);
 }
 [data-window-platform='windows'] {
   --mp-header-height: 48px;
-  --mp-caption-space: calc(48px + 3 * var(--mp-header-height));
+  --mp-caption-button: 32px;
+  --mp-caption-grip: 24px;
+  --mp-caption-inset: calc((var(--mp-header-height) - var(--mp-caption-button)) / 2);
+  --mp-caption-space: calc(3 * var(--mp-caption-button) + var(--mp-caption-grip) + 2 * var(--mp-caption-inset));
 }
 :is([data-window-platform='windows'], [data-window-platform='linux']) .mp-page-header {
   padding-right: var(--mp-caption-space) !important;
-}
-:is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) {
-  padding-right: var(--mp-caption-space);
-  min-height: var(--mp-header-height);
-}
-:is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) ~ * .mp-page-header {
-  padding-right: 16px !important;
 }
 /* Leave room for all three native macOS controls, including on the icon rail. */
 [data-window-platform='macos'] {
@@ -352,10 +355,6 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 [data-window-platform='macos'] #desktop-sidebar[data-collapsed='true'] > .mp-sidebar-content {
   padding-inline: 12px;
 }
-[data-window-platform='macos'] .mp-shell-banners:not(:empty) {
-  padding-left: 80px;
-}
-
 /* Direction B: Cozy Tactile Islands layout & elevation */
 .mp-page-title {
   margin: 0;
@@ -413,7 +412,10 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   z-index: 10;
   height: 2.75rem;
   border-bottom: 1px solid var(--color-border);
-  background: var(--mxu-bg-elevated, var(--color-bg-elevated));
+  background: var(--mp-wash), var(--mxu-bg-panel, var(--color-bg-panel));
+}
+.mp-flow-layout .mp-island-pane, .mp-flow-logs-head {
+  background-image: var(--mp-wash);
 }
 .mp-page-header {
   container: mp-header / inline-size;
@@ -427,8 +429,15 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   z-index: 30;
   flex-shrink: 0;
   /* Scrolled content passes behind this header even in wallpaper mode. */
-  background: var(--color-bg-elevated);
+  background: var(--mp-workspace-wash, var(--mp-wash)), var(--color-bg-elevated);
   border-bottom: 1px solid var(--color-border);
+}
+.mp-luka .mp-page-header {
+  background-image:
+    radial-gradient(circle at 10px 7px, var(--mp-selected-border) 1px, transparent 1.5px),
+    radial-gradient(circle at 35px 32px, var(--mp-accent-soft) 2px, transparent 2.5px),
+    var(--mp-workspace-wash, var(--mp-wash));
+  background-size: 54px 44px, 54px 44px, cover;
 }
 .mp-page-header-nav {
   display: flex;
@@ -468,6 +477,46 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
     border: 1px solid var(--color-border);
     border-radius: var(--mp-pane-radius);
     box-shadow: var(--mp-shadow-island);
+  }
+  [data-window-platform='windows'] .mp-window-controls:not(.mp-startup-screen > *) {
+    top: var(--mp-shell-pad);
+    --corner-offset: calc(var(--mp-shell-pad) + var(--mp-caption-inset));
+    right: var(--corner-offset);
+    padding-left: 0;
+
+    & > button {
+      width: var(--mp-caption-button);
+      height: var(--mp-caption-button);
+      border-radius: var(--radius-md);
+    }
+    & > .mp-window-grip {
+      display: grid;
+      place-items: center;
+      width: var(--mp-caption-grip);
+      height: 100%;
+      color: var(--color-text-secondary);
+      opacity: 0.65;
+      cursor: grab;
+    }
+    & > .mp-window-grip:hover {
+      opacity: 1;
+    }
+    & > .mp-window-grip::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      height: 18px;
+      border-left: 1px solid var(--color-border-strong);
+    }
+    /* Extend only the hit target to the maximized window corner. */
+    & > button[data-maximized='true'] {
+      position: relative;
+    }
+    & > button[data-maximized='true']::after {
+      content: '';
+      position: absolute;
+      inset: calc(-1 * var(--corner-offset)) calc(-1 * var(--corner-offset)) 0 0;
+    }
   }
   .mp-page-panes {
     gap: var(--mp-shell-gap);
@@ -516,8 +565,7 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
    页头与工具条仍保持整行，页头毛玻璃背景不受影响。内缩与统计内容区一致：
    手机（<768px）12px，md 起 24px（因此 768–1179px 比原页头 gutter 的
    16/20px 各多 4–8px，是对齐内容列带来的有意变化）；手机布局不变。
-   页头规则必须留在 @layer components 内：平台规则（窗口按钮避让 caption）与
-   顶部横幅规则都是同层 !important，未分层的 !important 反而会被它们盖掉。
+   页头规则必须留在 @layer components 内：窗口按钮避让规则使用同层 !important，未分层的 !important 反而会被它盖掉。
    Windows/Linux 的 caption 留白大于内容列对齐值时，右侧以窗口按钮避让为准，
    此时页头只保证左侧与内容列对齐。 */
 .mp-stats-layout {
@@ -537,12 +585,6 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
     padding-right: max(
       var(--mp-stats-inset),
       var(--mp-caption-space, 0px),
-      calc((100% - 1280px) / 2)
-    ) !important;
-  }
-  :is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) ~ * .mp-page.mp-stats-layout > .mp-page-header {
-    padding-right: max(
-      var(--mp-stats-inset),
       calc((100% - 1280px) / 2)
     ) !important;
   }
@@ -637,6 +679,13 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 .mp-action-warning:hover:not(:disabled) {
   filter: brightness(0.97);
   color: var(--color-warning-text);
+}
+/* A long tab strip gets the same compact actions before it starts hiding tabs. */
+.mp-page-header:is([data-compact-actions], [data-toolbar-space]) .mp-action-label-collapse {
+  @apply sr-only;
+}
+.mp-page-header:is([data-compact-actions], [data-toolbar-space]) :is(.mp-progress-summary-label, .mp-progress-summary-track) {
+  display: none;
 }
 /* Shared 1080px header breakpoint: collapse action labels below 1080px. */
 @container mp-viewport (max-width: 1079px) {
@@ -750,15 +799,18 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   background: var(--color-bg-panel);
   flex-shrink: 0;
 }
-.mp-progress-summary-fill {
+.mp-dex-prog-fill {
   display: block;
   height: 100%;
   border-radius: inherit;
   background: var(--color-accent);
   transition: width 180ms var(--mp-ease);
 }
-.mp-progress-summary-fill.is-success {
+.mp-dex-prog-fill.ok {
   background: var(--color-success);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mp-dex-prog-fill { transition: none; }
 }
 /* Shared 1080px header breakpoint: reveal progress details at 1080px and above. */
 @container mp-viewport (min-width: 1080px) {
@@ -783,6 +835,15 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   }
   .mp-page-header {
     gap: 10px;
+  }
+}
+
+/* Ease into the small gutters rather than giving the tabs back 22px at 959px.
+   The shell, header and its gaps together grow more slowly than the window. */
+@container mp-viewport (min-width: 912px) and (max-width: 959.99px) {
+  .mp-page-header {
+    --mp-page-gutter: calc(16px + (100cqw - 912px) / 12);
+    gap: calc(10px + (100cqw - 912px) / 24);
   }
 }
 
@@ -824,7 +885,7 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   color: var(--color-text-primary);
 }
 :is(.mp-seg-item, .mp-segmented-item):is(.active, .is-active) {
-  background: var(--color-bg-elevated, var(--color-bg-secondary));
+  background: var(--mp-thumb-bg, var(--color-bg-active));
   color: var(--mp-choice-text);
   font-weight: 600;
   box-shadow: var(--mp-shadow-thumb);
@@ -837,7 +898,6 @@ html.dark :is(.mp-seg-item, .mp-segmented-item) {
   color: var(--color-text-muted);
 }
 html.dark :is(.mp-seg-item, .mp-segmented-item):is(.active, .is-active) {
-  background: var(--mp-thumb-bg);
   color: var(--mp-choice-text);
 }
 
@@ -855,16 +915,13 @@ html.dark :is(.mp-seg-item, .mp-segmented-item):is(.active, .is-active) {
   border-radius: var(--radius-md);
 }
 .mp-row-selected {
-  background: var(--mp-accent-soft);
+  background: var(--mp-selected-bg);
   box-shadow: inset 0 0 0 1px var(--mp-selected-border);
 }
 .mp-selection-indicator-segmented {
   border-radius: var(--radius-sm);
-  background: var(--color-bg-elevated, var(--color-bg-secondary));
+  background: var(--mp-thumb-bg, var(--color-bg-active));
   box-shadow: var(--mp-shadow-thumb);
-}
-html.dark .mp-selection-indicator-segmented {
-  background: var(--mp-thumb-bg);
 }
 .mp-segmented.mp-has-selection-indicator :is(.mp-seg-item, .mp-segmented-item):is(.active, .is-active),
 .mp-rail-scroll.mp-has-selection-indicator > .mp-rail-tab:is(.active, .is-active) {
@@ -1099,6 +1156,9 @@ html.dark .mp-chip-miracle {
   position: absolute;
   right: -6px;
   bottom: -6px;
+}
+.mp-icon-count,
+.mp-inline-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1120,6 +1180,11 @@ html.dark .mp-chip-miracle {
 }
 
 /* Chapter 8 (.s1-rail / .s1-seg-tab) 36px segmented navigation rail */
+/* The thumb travels over a tinted track. Keep its text readable during the sweep. */
+.mp-rail, .mp-segmented {
+  --mp-thumb-bg: color-mix(in srgb, var(--color-accent-text) 18%, var(--color-bg-active));
+  --mp-choice-text: var(--color-text-primary);
+}
 .mp-rail {
   display: inline-flex;
   align-items: center;
@@ -1235,14 +1300,10 @@ html.dark .mp-chip-miracle {
   }
 }
 .mp-rail-tab:is(.active, .is-active) {
-  background: var(--color-bg-elevated, #ffffff);
+  background: var(--mp-thumb-bg, var(--color-bg-active));
   color: var(--mp-choice-text);
   font-weight: 600;
   box-shadow: var(--mp-shadow-thumb);
-}
-html.dark .mp-rail-tab:is(.active, .is-active) {
-  background: var(--mp-thumb-bg);
-  color: var(--mp-choice-text);
 }
 
 /* Chapter 8 (.p-card) Tier-3 elevated card + hairline settings rows */
@@ -1401,7 +1462,7 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   transition: transform var(--mp-motion-press) var(--mp-ease);
 }
 .mp-accent-orb:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-accent-text);
   outline-offset: 2px;
 }
 /* 悬停只是轻微放大，和 t3 的 hover:scale-105 一致——动态感来自这里，不来自旋转。 */
@@ -1530,7 +1591,7 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
   transition: transform var(--mp-motion-press) var(--mp-ease);
 }
 .mp-theme-mode:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-accent-text);
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1697,16 +1758,6 @@ html.dark .mp-accent-orb.is-selected .mp-accent-orb-orb {
   overflow: hidden;
   display: inline-block;
 }
-.mp-dex-prog-fill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--color-accent);
-  transition: width 180ms var(--mp-ease);
-}
-.mp-dex-prog-fill.ok {
-  background: var(--color-success);
-}
 .mp-dex-crumb {
   display: inline-flex;
   align-items: center;
@@ -1838,7 +1889,14 @@ html.dark .mp-conn-pill-connecting {
   container-type: inline-size;
 }
 /* 导航与底部工具共用两侧留白，滚动条出现时不挤窄导航按钮。 */
+.mp-nav-indicator {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
 .mp-sidebar-content > .mp-floating-scroll > nav > div {
+  flex-shrink: 0;
   width: calc(100cqw - 1.5rem);
 }
 
@@ -1875,7 +1933,7 @@ html.dark .mp-conn-pill-connecting {
   padding-top: 8px;
 }
 
-/* 固定的「自动流」入口展开时高 34px，收起时回到与其它入口一致的 32px 方格。 */
+/* 「自动流」入口展开时高 34px，收起时回到与其它入口一致的 32px 方格。 */
 .mp-nav-row-primary {
   height: 2.125rem;
 }
@@ -1883,21 +1941,43 @@ html.dark .mp-conn-pill-connecting {
   height: 2rem;
 }
 
-/* Readable bottom Game Connection Status Card inside Direction B sidebar island */
+/* 两行各 32px，顶部细线和留白共 6px，行间 2px。 */
 .mp-conn-card {
-  border-radius: var(--radius-panel);
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-panel);
-  padding: 6px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 5px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
+.mp-conn-context,
+.mp-conn-tools {
+  display: flex;
+  align-items: center;
+}
+.mp-conn-context {
+  gap: 3px;
+}
+.mp-conn-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--color-border-strong);
+}
+.mp-conn-tools .mp-conn-divider {
+  margin-inline: 2px;
+}
+/* 56px 导轨两边的边框也占空间。单列居中，避免两侧 12px 留白把按钮挤到 30px。 */
 .mp-nav-shell[data-nav-collapsed='true'] .mp-conn-card {
-  border-color: transparent;
-  background: transparent;
-  padding: 0;
+  align-self: center;
+  width: 2rem;
   gap: 4px;
+}
+.mp-nav-shell[data-nav-collapsed='true'] :is(.mp-conn-context, .mp-conn-tools) {
+  flex-direction: column;
+  gap: 4px;
+}
+.mp-nav-shell[data-nav-collapsed='true'] .mp-conn-divider {
+  display: none;
 }
 
 /* 展开态可见的内容（入口名称、分组标题、运行徽标、连接信息）：收起时先快速隐形，
@@ -2150,9 +2230,9 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
 /* 页头本身保持整行、毛玻璃背景仍是全宽；桌面端用左右内边距把标签栏与操作区
    推到内容组两侧，沿用页头原来的左右内缩（左 gutter、右 16px）。右侧再与
    窗口按钮避让留白取较大值，窄窗口下按钮不会盖住页头操作。
-   这条必须写在 @layer components 里：平台规则与横幅规则是同层的 !important，
+   这条必须写在 @layer components 里：平台规则是同层的 !important，
    而未分层的 !important 优先级低于任何分层的 !important（CSS 级联层反向排序），
-   放在层外会被它们盖掉，Tauri 下页头右侧就会掉回屏幕边缘。
+   放在层外会被它盖掉，Tauri 下页头右侧就会掉回屏幕边缘。
    Windows/Linux 的 caption 留白大于内容组对齐值时，右侧以窗口按钮避让为准，
    此时页头只保证左侧与内容组对齐。 */
 @layer components {
@@ -2168,14 +2248,6 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
         calc((100% - var(--mp-flow-group-width)) / 2 + 16px)
       ) !important;
     }
-  }
-  /* 顶部有横幅时页头已经下移到窗口按钮下方，不再需要为窗口按钮留出 caption 空间，
-     只做内容组对齐（沿用平台横幅规则的 16px 右内缩），否则右侧操作区会白缩进 176px。 */
-  :is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) ~ * .mp-page.mp-page-split.mp-flow-layout > .mp-page-header {
-    padding-right: max(
-      16px,
-      calc((100% - var(--mp-flow-group-width)) / 2 + 16px)
-    ) !important;
   }
 }
 /* 日志抽屉对齐整个内容组：外层背景与滚动条保持全宽，只把头部与正文的内容区
@@ -2280,7 +2352,22 @@ html.dark select:not([multiple]):not([size]) {
   vertical-align: middle;
 }
 
-[data-mp-origin] {
+/* 文字入口用颜色反馈，整卡按钮沿用卡片外框的悬停样式。 */
+.mp-detail-link {
+  transition: color var(--mp-motion-press) var(--mp-ease), background-color var(--mp-motion-press) var(--mp-ease);
+}
+.mp-detail-link:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .mp-detail-link:enabled:hover {
+    color: var(--color-accent);
+  }
+}
+
+/* Keep the real control visible when only the dialog surface moves. */
+[data-mp-origin="true"] {
   opacity: 0 !important;
 }
 
@@ -2362,7 +2449,7 @@ html.dark #logs-panel .focus-content [color] {
 
 .task-item-running { border-radius: var(--radius-lg); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-accent-text);
   outline-offset: 2px;
 }
 
@@ -2452,7 +2539,7 @@ html.dark .mp-scale-rail[popover]::before {
   border-color: color-mix(in srgb, var(--color-border-strong) 72%, var(--color-text-primary));
 }
 :is(.mp-input, .mp-select-trigger, .mp-field):focus {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-accent-text);
   outline-offset: -2px;
 }
 :is(.mp-input, .mp-select-trigger, .mp-field)[aria-invalid="true"]:focus {
@@ -2760,7 +2847,6 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     display: none;
   }
   .mp-cook-list-rows {
-    padding: 8px 8px 0 0;
     gap: 14px;
   }
   .mp-cook-list-row {
@@ -2825,7 +2911,6 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     display: none;
   }
   .mp-cook-list-rows {
-    padding: 8px 8px 0 0;
     gap: 14px;
   }
   .mp-cook-list-row {
@@ -3076,13 +3161,15 @@ html.dark .mp-fish-empty {
   }
 }
 
+/* A tiny nonzero duration starts a new color transition at every inheritance level
+   during mode changes. Disable transitions outright when motion is off. */
 html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-']),
 html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-'])::before,
 html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-'])::after {
   scroll-behavior: auto !important;
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -3091,7 +3178,7 @@ html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-'])::after {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
   }
 }
 
@@ -3123,15 +3210,22 @@ html[data-system-backdrop] [data-window-platform]:not(.has-background-image) .mp
   }
 }
 
-/* Keep text legible when macOS vibrancy and the app use opposite appearances. */
+/* Fallback only for a failed appearance sync. The normal path keeps the real system
+   material: once `setTheme` succeeds the WebView reports the app's own appearance, so the
+   app and the system agree and no tint is applied. When the sync fails the vibrancy can stay
+   on the opposite appearance, and only then do we raise the tint to keep text legible.
+
+   `nativeAppearance.ts` puts `data-mp-appearance-fallback` on `<html>`, while
+   `data-window-platform` lives on the shell root `<div>` (DesktopAppShell), so the flag has
+   to be matched on an ancestor and the platform on a descendant. */
 @media (prefers-color-scheme: light) {
-  html.dark [data-window-platform="macos"] {
+  html.dark[data-mp-appearance-fallback] [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
     --mp-backdrop-tint: 84%;
   }
 }
 @media (prefers-color-scheme: dark) {
-  html:not(.dark) [data-window-platform="macos"] {
+  html:not(.dark)[data-mp-appearance-fallback] [data-window-platform="macos"] {
     --mp-chrome-tint: 84%;
     --mp-backdrop-tint: 84%;
   }
@@ -3183,7 +3277,7 @@ html[data-system-backdrop="blur"] {
   cursor: crosshair;
   background: var(--color-bg-canvas);
 }
-.mp-wallpaper-pad:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; }
+.mp-wallpaper-pad:focus-visible { outline: 2px solid var(--color-accent-text); outline-offset: 4px; }
 .mp-wallpaper-sample, .mp-wallpaper-sample img {
   position: absolute;
   inset: 0;
@@ -3280,4 +3374,22 @@ html.dark .mp-stage-spotlight {
   box-shadow:
     0 2px 0 rgba(244, 63, 94, 0.35),
     0 0 14px rgba(244, 63, 94, 0.22);
+}
+
+.dish-quantity {
+  height: 1.65rem;
+  padding-inline: .25rem;
+  border: 1px solid transparent;
+  appearance: textfield;
+}
+.dish-quantity::-webkit-inner-spin-button { appearance: none; }
+.dish-quantity:enabled:is(:hover, :focus) {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-elevated);
+}
+
+.dish-scale {
+  width: 100%;
+  min-width: clamp(12rem, 36cqi - 5rem, 36rem);
+  padding-inline: 8px;
 }

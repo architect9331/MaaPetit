@@ -22,7 +22,7 @@ use serde_json::{json, Map, Value};
 
 use super::reading::{Found, Kept, NotKept, BAD_REPORT};
 use super::account_files::stamp;
-use super::{backpack, cooking, neighbors};
+use super::{backpack, cooking, footprints, neighbors};
 
 const MAX_SCAN_REPORT_BYTES: u64 = 4 * 1024 * 1024;
 /// How often a report is read, and its receipt written, when somebody else has the file open just then, like a virus scanner.
@@ -55,8 +55,9 @@ macro_rules! scan_reports {
 scan_reports! {
     AlbumSync => ("album-sync.json", "图鉴同步", None),
     BagScan => ("bag-scan.json", "背包扫描", Some((backpack::keep_scan, Counts::InPart))),
-    CraftQueue => ("craft-queue.json", "家具制作", None),
+    CraftQueue => ("craft-queue.json", "家具制作", Some((backpack::keep_crafts, Counts::Confirmed))),
     InventoryScan => ("inventory-scan.json", "库存扫描", Some((backpack::keep_ingredients, Counts::InPart))),
+    FootprintScan => ("footprint-scan.json", "常驻足迹扫描", Some((footprints::keep_scan, Counts::InPart))),
     NeighborScan => ("neighbor-scan.json", "友邻喜好扫描", Some((neighbors::keep_scan, Counts::Whole))),
     RecipeScan => ("recipe-scan.json", "菜谱扫描", Some((cooking::keep_recipes, Counts::InPart))),
 }
@@ -66,6 +67,8 @@ type Keep = fn(&Path, Found) -> Result<Kept, NotKept>;
 /// What a scan that failed, or whose agent went down with it, has read until then.
 #[derive(Clone, Copy, PartialEq)]
 enum Counts {
+    /// Confirmed operations still happened when the player stopped the task.
+    Confirmed,
     /// It is saved, as long as the game showed whose it was.
     InPart,
     /// It is not: nothing is, unless the scan succeeded.
@@ -103,6 +106,30 @@ pub struct Taken {
 /// Put into the record what the task found that has just ended.
 pub fn keep_scan_report(session: &str, stopped: bool) -> Taken {
     get_app_data_dir().map_or_else(|_| Taken::default(), |root| keep_in(&root, Some((session, stopped))))
+}
+
+/// Take in what a task has done so far, each time it says so (`DoneReport.did` in the agent): it goes on, and the pages would show what was true
+/// before. What is in the record already is not taken in again: that is for the record to see to. So nothing is lost when this comes late or
+/// not at all, for the end of the task takes in all of it. Two things wait for that end: what is done for an account that the game has not
+/// shown yet, since it may still show another one, and the receipt, since the agent writes the report as long as the task runs. Returns
+/// whether anything went into a record.
+pub fn keep_report_so_far(session: &str) -> bool {
+    get_app_data_dir().is_ok_and(|root| keep_so_far(&root, session))
+}
+
+fn keep_so_far(root: &Path, session: &str) -> bool {
+    ScanReport::ALL.iter().any(|report| {
+        let (file, label, Some((keep, counts @ Counts::Confirmed))) = report.source() else {
+            return false;
+        };
+        let path = root.join("cache").join(file);
+        match read_scan_report_file(&path, label) {
+            Ok(Some(written)) if waits(&written) && written["session"] == session && written["account_certain"] == true => {
+                keep_report(root, &path, written, (keep, counts), Some((session, false))).is_ok()
+            }
+            _ => false,
+        }
+    })
 }
 
 /// The same for what tasks left that had ended before the host started: the last one may have gone down before it came
@@ -183,6 +210,11 @@ impl Unwritten {
     }
 }
 
+/// Nobody has seen to it yet. A report of an earlier version, which a page has seen to, has no such field.
+fn waits(report: &Value) -> bool {
+    report.get("kept") == Some(&Value::Null)
+}
+
 impl ScanReport {
     /// `end`: only the report of this task; without one, whichever was left over. One whose receipt is among the `unwritten` gets it in any
     /// case. Of its own task the host knows by itself whether it was stopped, so that one is seen to whatever was noted of others.
@@ -191,8 +223,6 @@ impl ScanReport {
             return Taken::default();
         };
         let path = root.join("cache").join(file);
-        // A report of an earlier version, which a page has seen to, has no such field.
-        let waits = |report: &Value| report.get("kept") == Some(&Value::Null);
         let meant = |report: &Value| end.is_none_or(|(session, _)| report["session"] == session);
         let mut written = match read_scan_report_file(&path, label) {
             Ok(Some(written)) if waits(&written) => written,
@@ -202,7 +232,7 @@ impl ScanReport {
                 if let ScanReportError::Io(_) = error {
                     unwritten.needed = true;
                     // It may be the one of this task, and a host that can read it is to know then that the player stopped that.
-                    if let Some((session, true)) = end {
+                    if let Some((session, true)) = end.filter(|_| counts != Counts::Confirmed) {
                         unwritten.left.insert(session.to_string(), json!(NotKept::Stopped));
                     }
                 }
@@ -237,15 +267,16 @@ impl ScanReport {
     }
 }
 
-/// The host runs one task at a time, so no scan is under way when a report that still says so gets here: the agent went down with it.
+/// The host runs one task at a time, so no scan is under way when a report that still says so gets here: the agent went down with it. What a
+/// task has done (`Counts::Confirmed`) also gets here while it runs.
 fn keep_report(root: &Path, path: &Path, written: Value, (keep, counts): (Keep, Counts), end: Option<End>) -> Result<Kept, NotKept> {
     let mut report: Report = serde_json::from_value(written).map_err(|_| BAD_REPORT)?;
-    if end.is_some_and(|(_, stopped)| stopped) || report.status == "stopped" {
+    if counts != Counts::Confirmed && (end.is_some_and(|(_, stopped)| stopped) || report.status == "stopped") {
         return Err(NotKept::Stopped);
     }
-    let Some(account) = report.account else {
+    if report.account.is_none() && counts != Counts::Confirmed {
         return Err(NotKept::Nothing); // it ended before anything was looked at
-    };
+    }
     let broke_off = report.status != "succeeded";
     if broke_off && counts == Counts::Whole {
         return Err(NotKept::Nothing);
@@ -255,7 +286,7 @@ fn keep_report(root: &Path, path: &Path, written: Value, (keep, counts): (Keep, 
     let over_at = last_written.map_or_else(|_| report.started_at.clone(), stamp);
     keep(root, Found {
         session: report.session,
-        account,
+        account: report.account,
         certain: report.account_certain,
         since: report.started_at,
         broke_off,
@@ -489,6 +520,7 @@ mod tests {
         for (report, file, label) in [
             (ScanReport::AlbumSync, "album-sync.json", "图鉴同步"),
             (ScanReport::BagScan, "bag-scan.json", "背包扫描"),
+            (ScanReport::FootprintScan, "footprint-scan.json", "常驻足迹扫描"),
             (ScanReport::NeighborScan, "neighbor-scan.json", "友邻喜好扫描"),
             (ScanReport::CraftQueue, "craft-queue.json", "家具制作"),
             (ScanReport::InventoryScan, "inventory-scan.json", "库存扫描"),
@@ -563,11 +595,20 @@ mod tests {
             let (record, finds, undone) = match report {
                 ScanReport::BagScan => (AccountRecord::backpack, json!({ "results": backpack_scan(FIRST, 5, 6)["results"] }), json!({ "1128": [0], "41001": null })),
                 ScanReport::InventoryScan => (AccountRecord::backpack, json!({ "whole": true, "items": { "30161": [7] }, "unresolved": [] }), json!({ "30161": [1] })),
+                ScanReport::FootprintScan => (
+                    AccountRecord::footprints,
+                    json!({"cards":[{"key":"FP075","current":3,"target":20,"lit":1}],"groups":{},"whole":false,"unclear":[]}),
+                    json!({"sort":"gap"}), // observations are read-only
+                ),
                 ScanReport::NeighborScan => (
                     AccountRecord::neighbors, json!({ "results": found(json!({ "2010075": true })), "settled": {} }), json!({ "found": found(json!({ "2010075": null })) }),
                 ),
                 ScanReport::RecipeScan => (AccountRecord::cooking, json!({ "cooking_level": 5, "unlocked": { "时鱼汤": 2 }, "locked": [] }), json!({ "recipes": { "时鱼汤": null } })),
-                ScanReport::AlbumSync | ScanReport::CraftQueue => {
+                ScanReport::CraftQueue => {
+                    assert!(matches!(report.source().2, Some((_, Counts::Confirmed))));
+                    continue; // consumption is tested with a pre-existing balance below
+                }
+                ScanReport::AlbumSync => {
                     assert!(report.source().2.is_none(), "{report:?} is kept: say here what it finds");
                     continue;
                 }
@@ -598,6 +639,146 @@ mod tests {
             assert_eq!(held(ACCOUNT), changed, "{report:?}");
             std::fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn stopping_keeps_confirmed_operations_and_restarting_cannot_duplicate_them() {
+        let root = make_temp_root("stopped_crafts");
+        sign_in(&root, ACCOUNT);
+        let stock = AccountRecord::backpack;
+        stock.update(&root, ACCOUNT, json!({"50195":[15]}).as_object().unwrap()).unwrap();
+        let start = chrono::Utc::now().timestamp_micros() + 100;
+        let session = "0123456789abcdef0123456789abcdef";
+        let report = json!({
+            "session":session, "status":"stopped", "account":ACCOUNT, "account_certain":true,
+            "started_at":"2026-12-24T09:59:00Z", "kept":null, "lines":[], "crafted":[], "carried":[],
+            "queue":[{"id":"1742","name":"百合盆栽","made":1,"count":2,"state":"unknown"}],
+            "batches":[{"id":"1742","made":1,"start_us":start,"end_us":start+1,"materials":[["白百合",5]]}]
+        });
+        let path = root.join("cache/craft-queue.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for end in [Some((session, true)), None] {
+            std::fs::write(&path, report.to_string()).unwrap();
+            assert!(keep_in(&root, end).lost.unwrap().contains("重新扫描背包"));
+            let view = stock.read(&root, Some(ACCOUNT)).unwrap();
+            assert_eq!(view["inventory"]["items"]["50195"]["levels"][0]["count"], 10);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn what_a_task_has_done_is_in_the_record_while_it_goes_on_and_once_it_has_ended_not_twice() {
+        let (root, session) = (make_temp_root("crafted_so_far"), "0123456789abcdef0123456789abcdef");
+        sign_in(&root, ACCOUNT);
+        let stock = AccountRecord::backpack;
+        stock.update(&root, ACCOUNT, json!({ "50195": [30], "1742": [0] }).as_object().unwrap()).unwrap();
+        let count = |id: &str| stock.read(&root, Some(ACCOUNT)).unwrap()["inventory"]["items"][id]["levels"][0]["count"].clone();
+        let path = root.join("cache/craft-queue.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let start = chrono::Utc::now().timestamp_micros() + 100;
+        let write = |rounds: i64, status: &str, certain: bool| {
+            let batches: Vec<Value> = (0..rounds).map(|n| json!({
+                "id": "1742", "made": 1, "start_us": start + 10 * n, "end_us": start + 10 * n + 1, "materials": [["白百合", 5]]
+            })).collect();
+            let report = json!({
+                "session": session, "status": status, "account": ACCOUNT, "account_certain": certain, "started_at": "2026-12-24T09:59:00Z",
+                "kept": null, "lines": [], "crafted": [], "carried": [], "batches": batches,
+                "queue": [{ "id": "1742", "name": "百合盆栽", "made": rounds, "count": 3, "state": if rounds < 3 { "working" } else { "done" } }]
+            });
+            std::fs::write(&path, report.to_string()).unwrap();
+        };
+        write(0, "running", true);
+        assert!(!keep_so_far(&root, session), "nothing is done yet");
+        write(1, "running", false);
+        assert!(!keep_so_far(&root, session), "the game may still show another account");
+        assert_eq!(count("50195"), 30);
+        for rounds in [1, 1, 2] {
+            write(rounds, "running", true);
+            let before = std::fs::read(&path).unwrap();
+            assert!(!keep_so_far(&root, "fedcba9876543210fedcba9876543210"), "the report is of another run");
+            assert!(keep_so_far(&root, session));
+            assert_eq!((count("50195"), count("1742")), (json!(30 - 5 * rounds), json!(rounds)));
+            assert_eq!(std::fs::read(&path).unwrap(), before, "the agent still writes it");
+        }
+        // The last one was not told.
+        write(3, "succeeded", true);
+        assert_eq!(keep_in(&root, Some((session, false))), Taken { saved: true, lost: None }, "that it was under way is no reason to scan again");
+        assert_eq!((count("50195"), count("1742")), (json!(15), json!(3)));
+        assert!(!keep_so_far(&root, session), "it has its receipt");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_scan_goes_into_the_record_only_when_it_has_ended() {
+        let root = make_temp_root("scan_so_far");
+        type_in(&root, json!({ "41001": [9, 0, 0] }));
+        let mut scan = backpack_scan(FIRST, 5, 6);
+        (scan["status"], scan["started_at"]) = (json!("running"), json!("9999-12-31T00:00:00Z"));
+        write_scan(&root, &scan);
+        assert!(!keep_so_far(&root, FIRST));
+        assert_eq!(held(&root)[1], 9);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The same rule as for a scan, and no stricter: not to take off what was used makes the stock wrong as well.
+    #[test]
+    fn what_was_crafted_without_a_uid_comes_off_the_only_account_and_off_none_of_several() {
+        let (session, other) = ("0123456789abcdef0123456789abcdef", "CN:100000002");
+        let mine = Some(ACCOUNT);
+        for (whose, others, certain, left) in [(mine, false, false, 10), (mine, true, false, 15), (mine, true, true, 10), (None, true, false, 15)] {
+            let root = make_temp_root("crafted_without_uid");
+            sign_in(&root, ACCOUNT);
+            let stock = AccountRecord::backpack;
+            stock.update(&root, ACCOUNT, json!({ "50195": [15], "1742": [0] }).as_object().unwrap()).unwrap();
+            if others {
+                stock.update(&root, other, json!({ "50195": [15] }).as_object().unwrap()).unwrap();
+            }
+            let start = chrono::Utc::now().timestamp_micros() + 100;
+            let report = json!({
+                "session": session, "status": "stopped", "account": whose, "account_certain": certain,
+                "started_at": "2026-12-24T09:59:00Z", "kept": null, "lines": [], "crafted": [], "carried": [],
+                "queue": [{ "id": "1742", "name": "百合盆栽", "made": 1, "count": 2, "state": "failed" }],
+                "batches": [{ "id": "1742", "made": 1, "start_us": start, "end_us": start + 1, "materials": [["白百合", 5]] }]
+            });
+            std::fs::create_dir_all(root.join("cache")).unwrap();
+            std::fs::write(root.join("cache/craft-queue.json"), report.to_string()).unwrap();
+            let told = keep_in(&root, Some((session, true))).lost;
+            assert_eq!(told.as_deref(), (left == 15).then_some("家具制作的结果没有存下来：没有读到 UID，说不准是哪个账号的。"));
+            let view = |key| stock.read(&root, Some(key)).unwrap()["inventory"]["items"]["50195"]["levels"][0]["count"].clone();
+            assert_eq!(view(ACCOUNT), left, "{whose:?}, {others}, {certain}");
+            assert!(!others || view(other) == 15);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn what_was_crafted_after_a_scan_comes_off_what_that_read_when_both_were_left_over() {
+        let root = make_temp_root("scan_and_crafts_left_over");
+        sign_in(&root, ACCOUNT);
+        std::fs::create_dir_all(root.join("cache")).unwrap();
+        let ago = |seconds: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(seconds);
+        let us = |at: std::time::SystemTime| at.duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64;
+        let leave = |file: &str, over: std::time::SystemTime, fields: Value| {
+            let mut report = json!({
+                "session": format!("{:032x}", us(over)), "status": "succeeded", "account": ACCOUNT, "account_certain": true,
+                "started_at": "2026-12-24T09:59:00Z", "kept": null, "lines": []
+            });
+            report.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            let path = root.join("cache").join(file);
+            std::fs::write(&path, report.to_string()).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(over).unwrap();
+        };
+        let seen = json!([{ "id": 50195, "name": "白百合", "count": 15, "stars": 0 }]);
+        leave("bag-scan.json", ago(3600), json!({ "results": { "planting": { "cells": 1, "unknown": 0, "items": seen } } }));
+        leave("craft-queue.json", ago(1800), json!({
+            "queue": [{ "id": "1742", "name": "百合盆栽", "made": 1, "count": 1, "state": "done" }], "crafted": [], "carried": [],
+            "batches": [{ "id": "1742", "made": 1, "start_us": us(ago(1810)), "end_us": us(ago(1801)), "materials": [["白百合", 5, 15]] }]
+        }));
+        assert_eq!(keep_in(&root, None), Taken { saved: true, lost: None });
+        let held = AccountRecord::backpack.read(&root, Some(ACCOUNT)).unwrap()["inventory"]["items"].clone();
+        let count = |id: &str| held[id]["levels"][0]["count"].clone();
+        assert_eq!((count("50195"), count("1742")), (json!(10), json!(1)));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

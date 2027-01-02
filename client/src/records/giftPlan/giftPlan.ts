@@ -1,10 +1,10 @@
 /**
  * 今天给每位友邻送什么。几位一起算，同一样东西不会重复分。
  *
- * 先后：能发现新喜好的最多 → 有东西送的最多 → 花费最少或跑得最少（选的那个在前，另一个分平手）→ 最喜爱的优先。
+ * 先后：发现新喜好 → 有礼物可送的人数 → 降低不确定性 → 所选目标 → 点名最喜爱 → 有成品。
  *
- * 两条规则是玩家试出来的：
- * - 同时对上喜爱和反感时算反感，会被退回。所以只送喜欢的，又喜欢又不喜欢的不送（`worthGiving`）。
+ * 赠礼规则：
+ * - 先按点名最喜爱判断，其次看反感。普通喜欢与反感同时命中时仍不推荐。
  * - 每次赠送只计入一条喜好，同时符合几条时无法确定计入哪一条，见 `possibleLikes`。
  *
  * 做法：每一组友邻用二进制的一位表示一位，把所有分法都算完，得到的是确切的最优。友邻太多时算不完，分批算（`TOGETHER`）。
@@ -22,10 +22,12 @@
 import type { HeldCount } from '@/records/inventory';
 import type { GiftKey } from '@/records/neighbors';
 import type { ItemId } from '@/catalog/backpackItemIds';
+import { observedGiftCredit } from '@/catalog/handbookGiftTags';
 import { opinionOf, type Opinion } from '@/catalog/giftReactions';
 import type { GiftReaction } from '@/catalog/neighborGifts';
 
-export type GiftGoal = 'cost' | 'visits';
+export const GIFT_GOALS = ['cost', 'visits', 'bond'] as const;
+export type GiftGoal = typeof GIFT_GOALS[number];
 export type GiftSource = 'bag' | 'cook' | 'craft' | 'shop';
 
 /** 一位友邻喜欢的一条：点名的礼物或标签 */
@@ -54,6 +56,8 @@ export interface GiftDislike {
 
 export interface Receiver {
   id: string;
+  /** 同一件礼物对这位友邻的未包装估算。缺失时不计入已知总收益。 */
+  bonds?: ReadonlyMap<string, { points: number | null }>;
   likes: readonly GiftLike[];
   dislikes: readonly GiftDislike[];
   /** 点过「换一个」的 */
@@ -122,14 +126,16 @@ export interface GiftPlan {
   cost: number;
   /** 要跑几家店 */
   visits: number;
+  bond: { points: number; unknown: number };
 }
 
-// 大的先比：一位能发现新喜好 > 一位有东西送 > 不一定的 > 选的目标 > 另一个目标 > 最喜爱的 > 现成的。
-// 最多十几位、每件不到十万碎钱，小的加起来超不过大的一份。
-const FRESH = 1e13;
-const GIVEN = 1e12;
-const DOUBT = 6e10;
-const VISIT = { cost: 1e2, visits: 1e10 } as const;
+// 每批最多 12 人。12 件的成本惩罚合计最多 1.2e9，低于一个好感度点。
+// 单件最多 +5、每人最多两次不确定性惩罚。各层合计不跨上一级，整批得分低于安全整数上限。
+const FRESH = 1e14;
+const GIVEN = 6e12;
+const DOUBT = 2e11;
+const BOND = 2e9;
+const VISIT = { cost: 1e2, visits: 1e10, bond: 1e2 } as const;
 const COIN = 1e3;
 const LOVED = 4;
 const HANDY = { bag: 2, cook: 1, craft: 1, shop: 0 } as const;
@@ -137,7 +143,7 @@ const HANDY = { bag: 2, cook: 1, craft: 1, shop: 0 } as const;
 const UNKNOWN_COST = 1e5;
 
 /**
- * 赠送该物品可能计入的喜好，不符合任何一条时为空。每次赠送只计入其中一条，具体规则尚未确定：实测五次，资料页中靠前与靠后的条目、
+ * 赠送该物品可能计入的喜好，不符合任何一条时为空。每次赠送只计入其中一条，具体规则尚未确定：实测中，资料页中靠前与靠后的条目、
  * 已解锁的条目都出现过。蛮蛮收到「黑色暖绒拖鞋」，计入早已解锁的「黑色」，「拖鞋」没有解锁；绵朵莉收到「冬日雪宴裙」，
  * 没有计入早已解锁的「蓝色」，而是解锁了「连衣裙」。
  *
@@ -148,15 +154,29 @@ export function possibleLikes(likes: readonly GiftLike[], item: string): readonl
   return loved.length ? loved : likes.filter(({ items, inferred }) => items.has(item) || inferred.has(item));
 }
 
-/** 赠送该物品所针对的喜好：在可能计入的几条中，未解锁且把握较大的优先。不符合任何一条时为 null */
-function hopedFor(likes: readonly GiftLike[], item: string): Pick<GiftChoice, 'match' | 'fresh' | 'doubtful'> | null {
-  const possible = possibleLikes(likes, item);
+/** 同一位友邻收到同一件物品，且两个标签今天仍都匹配，才参考这次实测。 */
+export function observedOverlap(neighborId: string, item: string, possible: readonly GiftLike[]) {
+  if (possible.length < 2) return;
+  const seen = observedGiftCredit(neighborId, item);
+  if (!seen) return;
+  const credited = possible.find(like => like.key === `#${seen.credited}`);
+  const other = possible.find(like => like.key === `#${seen.other}`);
+  if (credited && other) return { credited, other };
+}
+
+/** 实测命中与单一匹配同档，但多重匹配仍提示「可能」，送出后不自动登记解锁。 */
+function hopedFor(receiver: Receiver, item: string) {
+  const possible = possibleLikes(receiver.likes, item);
   if (!possible.length) return null;
   // 资料中明确符合的优先于按花色推测的，已记录未解锁的优先于没有记录的
   const rank = ({ found, items, unsure }: GiftLike) => Number(found) * 4 + Number(!items.has(item)) * 2 + Number(unsure === true);
-  const match = possible.reduce((best, like) => (rank(like) < rank(best) ? like : best));
+  const seen = observedOverlap(receiver.id, item, possible);
+  const match = seen?.credited
+    ?? possible.reduce((best, like) => (rank(like) < rank(best) ? like : best));
   const fresh = !match.found;
-  return { match, fresh, doubtful: !match.items.has(item) || (fresh && (possible.length > 1 || match.unsure === true)) };
+  const uncertain = !match.items.has(item) || (fresh && match.unsure === true);
+  const overlap = fresh && possible.length > 1;
+  return { match, fresh, doubtful: uncertain || overlap, lowerPriority: uncertain || (overlap && !seen) };
 }
 
 /** 两个价格中的较低者；未知的不参与比较 */
@@ -168,27 +188,84 @@ interface Option extends GiftChoice {
   value: number;
 }
 
-/** 推荐送哪些：喜不喜欢是一回事，送不送是另一回事。又喜欢又不喜欢的会被退回，名单里没有写的不知道 */
+// Only a named favorite may override a dislike. Never infer one from a tag or sample.
+export function namedFavorite(likes: readonly GiftLike[], item: string) {
+  return likes.find(like => like.reaction === 'love' && !like.key.startsWith('#') && like.items.has(item));
+}
+
 const worthGiving = (opinion: Opinion): boolean => opinion === 'likes';
 
 /** 一位友邻对每样写到的东西怎么看；按花色推测的花算对得上 */
-function opinionsOf({ likes, dislikes }: Receiver): Map<string, Opinion> {
+export function opinionsOf({ likes, dislikes }: Receiver): Map<string, Opinion> {
   const reactions = new Map<string, GiftReaction[]>();
   const note = (names: Iterable<string>, reaction: GiftReaction) => {
     for (const name of names) reactions.set(name, [...reactions.get(name) ?? [], reaction]);
   };
   for (const { reaction, items, inferred } of likes) note([...items, ...inferred], reaction);
   for (const { items } of dislikes) note(items, 'dislike');
-  return new Map([...reactions].map(([name, all]) => [name, opinionOf(all)]));
+  return new Map([...reactions].map(([name, all]) => {
+    const opinion = opinionOf(all);
+    return [name, opinion === 'both' && namedFavorite(likes, name) ? 'likes' : opinion];
+  }));
+}
+
+export type GiftUnlockHint =
+  | { kind: 'clear' }
+  | { kind: 'inferred' }
+  | { kind: 'possible'; by: string; observed?: 'hit' | 'miss' }
+  | { kind: 'blocked'; by: string; reaction?: 'dislike' };
+
+/** 对照打开的这一条看。每次只计一条，另一条解没解锁都可能计到它。点名最喜爱优先于反感，反感优先于一般喜欢。 */
+export function giftUnlockHints(receiver: Receiver, reaction: GiftReaction, key: GiftKey): ReadonlyMap<string, GiftUnlockHint> {
+  const hints = new Map<string, GiftUnlockHint>();
+  if (reaction === 'dislike') {
+    const dislike = receiver.dislikes.find(entry => entry.key === key);
+    for (const item of dislike?.items ?? []) {
+      const favorite = namedFavorite(receiver.likes, item);
+      if (favorite) hints.set(item, { kind: 'blocked', by: favorite.name });
+    }
+    return hints;
+  }
+  const target = receiver.likes.find(like => like.reaction === reaction && like.key === key);
+  if (!target) return hints;
+  const opinions = opinionsOf(receiver);
+  for (const item of [...target.items, ...target.inferred]) {
+    if (!worthGiving(opinions.get(item) ?? 'unknown')) {
+      const refused = receiver.dislikes.find(entry => entry.items.has(item));
+      if (refused) hints.set(item, { kind: 'blocked', by: refused.name, reaction: 'dislike' });
+      continue;
+    }
+    const possible = possibleLikes(receiver.likes, item);
+    const other = possible.find(like => like !== target);
+    if (other) {
+      if (!possible.includes(target)) {
+        hints.set(item, { kind: 'blocked', by: other.name });
+        continue;
+      }
+      const seen = observedOverlap(receiver.id, item, possible);
+      if (seen?.credited === target) {
+        hints.set(item, { kind: 'possible', by: seen.other.name, observed: 'hit' });
+      } else if (seen?.other === target) {
+        hints.set(item, { kind: 'possible', by: seen.credited.name, observed: 'miss' });
+      } else {
+        hints.set(item, { kind: 'possible', by: other.name });
+      }
+    } else if (possible.includes(target)) {
+      hints.set(item, { kind: target.items.has(item) ? 'clear' : 'inferred' });
+    }
+  }
+  return hints;
 }
 
 /** 一位友邻能收的每样东西，好的在前 */
-function options(receiver: Receiver, supply: GiftSupply): Option[] {
+function options(receiver: Receiver, supply: GiftSupply, goal: GiftGoal): Option[] {
   const found: Option[] = [];
   for (const [name, opinion] of opinionsOf(receiver)) {
     if (!worthGiving(opinion) || receiver.skipped.has(name)) continue;
-    const { match, fresh, doubtful } = hopedFor(receiver.likes, name)!;
-    const base = GIVEN + (fresh ? FRESH : 0) - (doubtful ? DOUBT : 0) + (match.reaction === 'love' ? LOVED : 0);
+    const { match, fresh, doubtful, lowerPriority } = hopedFor(receiver, name)!;
+    const gain = goal === 'bond' ? receiver.bonds?.get(name)?.points ?? 0 : 0;
+    const base = GIVEN + (fresh ? FRESH : 0) - (lowerPriority ? DOUBT : 0)
+      + gain * BOND + (match.reaction === 'love' ? LOVED : 0);
     const add = (source: GiftSource, cost: number | null, count: number, untried = false, weight = cost) => {
       if (count <= 0) return;
       const value = base - (untried ? DOUBT : 0) + HANDY[source] - COIN * Math.min(UNKNOWN_COST, weight ?? UNKNOWN_COST);
@@ -410,7 +487,7 @@ export function planGifts(receivers: readonly Receiver[], supply: GiftSupply, go
   let waiting = receivers;
   if (receivers.length > TOGETHER) {
     // 分批算时不一定是最优：前一批先挑，所以能发现新喜好的排在前面
-    const best = new Map(receivers.map((receiver) => [receiver, options(receiver, supply)[0]?.value ?? -Infinity]));
+    const best = new Map(receivers.map((receiver) => [receiver, options(receiver, supply, goal)[0]?.value ?? -Infinity]));
     waiting = [...receivers].sort((a, b) => best.get(b)! - best.get(a)! || 0);
   }
   for (let left = supply; waiting.length; waiting = waiting.slice(TOGETHER)) {
@@ -419,8 +496,17 @@ export function planGifts(receivers: readonly Receiver[], supply: GiftSupply, go
     left = leftAfter([...gifts.values()], left);
   }
   const gifts = new Map(receivers.flatMap(({ id }) => (chosen.has(id) ? [[id, chosen.get(id)!] as const] : [])));
+  const bond = { points: 0, unknown: 0 };
+  for (const receiver of receivers) {
+    const gift = gifts.get(receiver.id);
+    if (!gift) continue;
+    const points = receiver.bonds?.get(gift.name)?.points;
+    if (points == null) bond.unknown++;
+    else bond.points += points;
+  }
   return {
     gifts,
+    bond,
     visits: new Set([...gifts.values()].filter(({ source }) => source === 'shop').map(({ name }) => name)).size,
     cost: [...gifts.values()].reduce((sum, { cost }) => sum + (cost ?? 0), 0),
   };
@@ -428,7 +514,7 @@ export function planGifts(receivers: readonly Receiver[], supply: GiftSupply, go
 
 /** 几位一起算，返回友邻 id → 送什么 */
 function planTogether(receivers: readonly Receiver[], supply: GiftSupply, goal: GiftGoal): Map<string, GiftChoice> {
-  let menus = receivers.map((receiver) => options(receiver, supply));
+  let menus = receivers.map((receiver) => options(receiver, supply, goal));
   let result = assign(menus, goal, supply.purchases);
   // 每一轮都从一位的名单里划掉几样，所以一定会停
   for (let short = shortage(result.gifts, supply); short; short = shortage(result.gifts, supply)) {
@@ -447,7 +533,7 @@ export function dislikeTests({ likes, dislikes }: Receiver, supply: GiftSupply):
   // 我们的资料有误时，对得上喜爱的可能会被收下：先用对不上的
   const liked = new Set(likes.flatMap(({ items, inferred }) => [...items, ...inferred]));
   return dislikes.filter(({ found }) => !found).flatMap(({ key, name, items }) => {
-    const held = [...items].filter((item) => supply.bag.has(item))
+    const held = [...items].filter((item) => supply.bag.has(item) && !namedFavorite(likes, item))
       .sort((a, b) => Number(liked.has(a)) - Number(liked.has(b)) || (supply.bag.get(a)!.value ?? UNKNOWN_COST) - (supply.bag.get(b)!.value ?? UNKNOWN_COST));
     return held.length ? [{ key, name, item: held[0] }] : [];
   });

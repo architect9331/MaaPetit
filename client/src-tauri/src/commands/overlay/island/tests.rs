@@ -77,6 +77,23 @@ fn debug_and_business_release_independently() {
 }
 
 #[test]
+fn chuxi_follows_native_preferences_without_changing_geometry() {
+    for theme in ["light", "dark", "aurora"] {
+        let mut options = fixture("fish", theme);
+        options.opacity = 0.94;
+        let normal = business::frame(&options).unwrap();
+        assert!(!normal.chuxi);
+        options.native_summary.as_mut().unwrap()["chuxi"] = json!(true);
+        let festive = business::frame(&options).unwrap();
+        assert!(festive.chuxi);
+        let pixels = native::render(&festive).unwrap();
+        let original = native::render(&normal).unwrap();
+        assert_eq!(pixels.len(), original.len());
+        assert_ne!(pixels, original);
+    }
+}
+
+#[test]
 fn paint_all_summary_surfaces() {
     for theme in ["light", "dark", "aurora"] {
         for scene in ["fish", "insect", "shore", "debug"] {
@@ -510,6 +527,7 @@ fn version_cards_ignore_clicks_but_footer_opens_menu() {
         f.width = (484 * scale + 50) / 100;
         f.height = (520 * scale + 50) / 100;
         assert_eq!(hit(&f, 300, 170), Action::Mode(1));
+        assert_eq!(hit(&f, 452, 170), Action::Mode(6));
         assert_eq!(hit(&f, 410, 263), Action::Ignore);
         assert_eq!(hit(&f, 430, 498), Action::More);
         assert_eq!(hit(&f, 398, 498), Action::Ignore);
@@ -541,6 +559,7 @@ fn comparison_hit_targets_and_render_at_multiple_scales() {
         f.width = (484 * scale + 50) / 100;
         f.height = (520 * scale + 50) / 100;
         assert_eq!(hit(&f, 300, 170), Action::Mode(1));
+        assert_eq!(hit(&f, 452, 170), Action::Mode(6));
         assert_eq!(hit(&f, 65, 263), Action::Compare(10));
         assert_eq!(hit(&f, 410, 263), Action::Ignore);
         assert_eq!(hit(&f, 420, 339), Action::Compare(33));

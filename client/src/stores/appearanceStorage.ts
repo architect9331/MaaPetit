@@ -7,6 +7,7 @@
  */
 
 import { clampBackgroundBlur, DEFAULT_BACKGROUND_BLUR } from '@/utils/wallpaper';
+import { isChuxiFestivalSeason } from '@/utils/chuxiFestival';
 import type { AccentColor, CustomAccent } from '@/themes/types';
 import type { AppSettings, WindowSize, WindowPosition } from '@/types/config';
 import { loggers } from '@/utils/logger';
@@ -20,10 +21,13 @@ const APPEARANCE_KEY = 'mxu-webui-appearance';
 export interface WebUIAppearance {
   theme: AppSettings['theme'];
   accentColor: AccentColor;
+  preSeasonalAccent?: AccentColor;
   language: AppSettings['language'];
   backgroundImage?: string;
   backgroundOpacity: number;
   winterSnowEnabled: boolean;
+  creatureRadiantEffects: boolean;
+  chuxiThemeEnabled: boolean;
   backgroundBlur: number;
   customAccents: CustomAccent[];
 }
@@ -34,6 +38,8 @@ const defaultAppearance: WebUIAppearance = {
   language: 'system',
   backgroundOpacity: 50,
   winterSnowEnabled: true,
+  creatureRadiantEffects: true,
+  chuxiThemeEnabled: true,
   backgroundBlur: DEFAULT_BACKGROUND_BLUR,
   customAccents: [],
 };
@@ -44,6 +50,13 @@ export function loadWebUIAppearance(): WebUIAppearance | null {
     if (!raw) return null;
     const appearance = { ...defaultAppearance, ...JSON.parse(raw) };
     appearance.backgroundBlur = clampBackgroundBlur(appearance.backgroundBlur);
+    appearance.creatureRadiantEffects = appearance.creatureRadiantEffects !== false;
+    if (appearance.accentColor === 'chuxi' && !isChuxiFestivalSeason()) {
+      const previous = appearance.preSeasonalAccent;
+      appearance.accentColor = previous && previous !== 'chuxi' ? previous : defaultAppearance.accentColor;
+      delete appearance.preSeasonalAccent;
+      saveWebUIAppearance(appearance);
+    }
     return appearance;
   } catch {
     log.warn('WebUI 外观设置加载失败，将使用默认值');

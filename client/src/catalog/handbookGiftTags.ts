@@ -5,11 +5,10 @@
  * - 水生生物（就是鱼）、海岸生物、鲜花、料理类、作物（辣椒）标签：直接用本地图鉴数据归类。
  * - 「含水果」「含番茄」「含海鲜」：食谱里有一格写明就是这类食材的菜。用龙虾、草莓的菜在游戏里标的是
  *   「含龙虾」「含草莓」，「水果类/鲜花」二选一的格子和什锦类都不标。结果和 BWIKI 菜肴页的标签一致。
- * - 甲虫、树生水果、肥料袋：来自 BWIKI 玩家整理的分类（neighborGiftTags.json 的 source 字段记录出处），可能不全。
+ * - 甲虫、树生水果、肥料：来自 BWIKI 玩家整理的分类（neighborGiftTags.json 的 source 字段记录出处），可能不全。
  * - 家具和服饰的颜色、材质、风格、种类：见 hasGiftTag。两份图鉴比较大，由调用方加载好了传进来。
  *   服饰只列可以赠送的友邻版；无法赠送的家具单独列在 refused 中，避免误认为遗漏。
- * 颜色标签另外按花色推测出一组花（只认白、黄、红、青、橙、蓝、绿这几种和标签同名的花色），
- * 游戏是否这样归类未经核实，所以单独放在 inferred 里，界面上分组标注「推测」。
+ * 赠礼花色按物品编号合并，可有多个颜色。不从花名、诱变方向或示例次序推断命中顺序。
  * 查不到的标签返回 null，卡片保持纯展示。
  */
 import wiki from '@/data/handbook/neighborGiftTags.json';
@@ -17,7 +16,7 @@ import { CROP_CATALOG } from './cropPlantingData';
 import { RECIPES, type CookingTag } from './recipes';
 import { creatures } from './handbookCreatures';
 import { flowerDetails } from './handbookFlowers';
-import { neighborById, neighbors } from './handbookNeighbors';
+import { neighborById, neighbors, type Gift } from './handbookNeighbors';
 import type { LivingItem } from './livingCatalog';
 import type { LivingEntries, LivingEntry } from './livingLookup';
 
@@ -39,6 +38,25 @@ export const giftTagWikiSource = wiki.source;
 
 /** 清单的总件数，包含无法赠送的家具；标签卡片与展开后的清单显示同一数字 */
 export const giftTagCount = ({ items, inferred, refused, unsure }: GiftTagItems) => items.length + inferred.length + refused.length + unsure.length;
+
+/** 赠送实测，每条只说明这一位友邻收到这一件时计入了哪一项，不推断标签之间的优先级。 */
+const observedCredits: readonly [neighbor: string, item: string, credited: string, other: string][] = [
+  ['tika', '拾穗丰收谷仓', '木制', '农牧装饰'],
+  ['tika', '白色编织挂毯', '木制', '毛线'],
+  ['manna', '黑色暖绒拖鞋', '黑色', '拖鞋'],
+  ['heyu', '蓝色拼花瓷浴缸', '白色', '浴缸'],
+  ['heyu', '沐芒浴缸', '白色', '浴缸'],
+  ['heyu', '不知寒梅浴桶', '浴缸', '白色'],
+  ['medowlyn', '冬日雪宴裙', '连衣裙', '蓝色'],
+  ['harpeno', '映央小圆桌', '木制', '彩色'],
+];
+
+export function observedGiftCredit(neighborId: string, item: string) {
+  const row = observedCredits.find(([id, name]) => id === neighborId && name === item);
+  if (!row) return;
+  const [, , credited, other] = row;
+  return { credited, other };
+}
 
 /** 标签卡片上的示例最多取这么多：只露出一行，最宽的时候（窗口窄，三栏叠成一栏）放得下 22 个 */
 const MAX_SAMPLES = 24;
@@ -73,7 +91,7 @@ const ALL_SIZES: readonly string[] = Object.keys(NEIGHBOR_SIZES);
 /** 尺码不全的部位：下装和鞋子没有大号 */
 const SIZES_BY_KIND: Readonly<Record<string, readonly string[]>> = { bottoms: ['medium', 'small'], footwear: ['medium', 'small'] };
 
-const sizesOf = (item: Pick<LivingItem, 'kind'>): readonly string[] => SIZES_BY_KIND[item.kind] ?? ALL_SIZES;
+export const sizesOf = (item: Pick<LivingItem, 'kind'>): readonly string[] => SIZES_BY_KIND[item.kind] ?? ALL_SIZES;
 const sizeOf = (neighborId: string): string => neighborById.get(neighborId)?.size ?? '';
 
 /** 这件友邻服饰有的尺码，例如「M/S」；三种都有时是空，不用写 */
@@ -118,17 +136,20 @@ const fitsTag = ({ catalog, item }: LivingEntry, tag: string): boolean =>
 export const hasGiftTag = (entry: LivingEntry, tag: string, neighborId: string): boolean => isGiftable(entry, neighborId) && fitsTag(entry, tag);
 
 /** 清单里没有家具和服饰的玩家整理的标签 */
-const OTHER_WIKI_TAGS: ReadonlySet<string> = new Set(['甲虫', '树生水果', '肥料袋']);
+const OTHER_WIKI_TAGS: ReadonlySet<string> = new Set(['甲虫', '树生水果', '肥料']);
 
-const FLOWER_COLOR_TAGS: Readonly<Record<string, string>> = {
-  白: '白色',
-  黄: '黄色',
-  红: '红色',
-  青: '青色',
-  橙: '橙色',
-  蓝: '蓝色',
-  绿: '绿色',
-};
+const colorsByFlower = new Map<number, string[]>();
+for (const [color, ids] of Object.entries(wiki.flowerColors)) {
+  for (const id of ids) colorsByFlower.set(id, [...colorsByFlower.get(id) ?? [], color]);
+}
+
+export function flowerGiftColors(id: number): readonly string[] {
+  return colorsByFlower.get(id) ?? [];
+}
+
+for (const creature of creatures) {
+  if (wiki.beetles.includes(Number(creature.id))) listed.get('甲虫')?.add(creature.names['zh-CN']);
+}
 
 const RECIPE_TAGS = new Set(['素菜', '荤菜', '甜点', '饮品', '烧烤', '炖菜']);
 const DISH_TAGS: ReadonlySet<string> = new Set([...RECIPE_TAGS, '神秘菜肴']);
@@ -175,6 +196,18 @@ function cached(lists: Map<string, GiftTagItems | null>, tag: string, make: (tag
   return lists.get(tag) ?? null;
 }
 
+/** 标签和点名礼物都能从推荐理由展开。推荐与预览用同一份可赠送清单。 */
+export function giftPreferenceItems(gift: Gift, living: LivingEntries, neighborId: string): GiftTagItems | null {
+  if (gift.kind === 'tag') return giftTagItems(gift.name, living, neighborId);
+  const entry = living.get(gift.name);
+  const giving = !entry || isGiftable(entry, neighborId) ? 'can'
+    : entry.catalog.id === 'furniture' ? furnitureGiving(entry.item) : 'refused';
+  return {
+    source: 'local', items: giving === 'can' ? [gift.name] : [], inferred: [],
+    refused: giving === 'refused' ? [gift.name] : [], unsure: giving === 'unsure' ? [gift.name] : [],
+  };
+}
+
 /**
  * `living` 是家具和服饰的资料；没传或还没加载完时，用得到它们的标签当作没有清单。
  * 传了就要说是哪位友邻：同一个标签，对方穿不上的服饰不在里面
@@ -202,8 +235,12 @@ function livingItems(key: string, living: LivingEntries, neighborId: string): Gi
   const fitting = [...living.values()].filter((entry) => fitsTag(entry, key));
   const names = (entries: readonly LivingEntry[]) => entries.map(({ item }) => item.name);
   const items = names(fitting.filter((entry) => isGiftable(entry, neighborId)));
-  if (!items.length) return null;
-  const inferred = Object.entries(flowerDetails).filter(([, detail]) => FLOWER_COLOR_TAGS[detail.color] === key).map(([name]) => name);
+  for (const [name, detail] of Object.entries(flowerDetails)) {
+    if (flowerGiftColors(detail.itemId).includes(key)) items.push(name);
+  }
   const furniture = (giving: Giving) => names(fitting.filter(({ catalog, item }) => catalog.id === 'furniture' && furnitureGiving(item) === giving));
-  return { source: listed.has(key) ? 'wiki' : 'local', items, inferred, refused: furniture('refused'), unsure: furniture('unsure') };
+  const refused = furniture('refused');
+  const unsure = furniture('unsure');
+  if (!items.length && !refused.length && !unsure.length) return null;
+  return { source: listed.has(key) ? 'wiki' : 'local', items, inferred: [], refused, unsure };
 }

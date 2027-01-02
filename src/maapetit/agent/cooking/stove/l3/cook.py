@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from maapetit.agent.cooking.stove.l2.stove import CookingStoveVision
 from maapetit.agent.cooking.text import CookingText
@@ -45,8 +45,8 @@ class CookOrder:
 
     ``max_portions`` counts dishes: each round is set to at most 5 and the last to what is left.
     ``max_rounds`` counts clicks of 开始烹饪. 0 means no limit. ``singles_after``: after that many
-    portions a round makes 1 (``cook_policy.day_cap``), for a dish cooked until 今日熟练度 is full. When the batch
-    cannot be set, the rounds go on without it, within what else limits them. None leaves them as they are.
+    portions a round makes 1 (``cook_policy.day_cap``), for a dish cooked until 今日熟练度 is full.
+    "always" cooks one at a time when the threshold is unknown. None leaves the day out of the batch limit.
 
     A dish without batch controls (below 掌握) cooks 1 a round, so N portions take N rounds;
     each round looks again, and once the controls appear the rounds go back to up to 5.
@@ -71,7 +71,7 @@ class CookOrder:
     lasts: bool = field(default=False, kw_only=True)
     max_portions: int = 0
     max_rounds: int = 0
-    singles_after: int | None = None
+    singles_after: int | Literal["always"] | None = None
     choices: Sequence[SlotChoice] = ()
     held: Sequence[ChosenSlot] = ()
     rotate: bool = False

@@ -6,10 +6,10 @@
  */
 import type { Creature } from './handbookCreatures';
 import { getFlowerDetails } from './handbookFlowers';
-import { giftTagItems, hasGiftTag, isGiftable } from './handbookGiftTags';
-import { neighborById, type neighbors } from './handbookNeighbors';
+import { flowerGiftColors, giftTagItems, hasGiftTag, isGiftable } from './handbookGiftTags';
+import { neighborById, neighbors } from './handbookNeighbors';
 import type { LivingCatalog, LivingItem } from './livingCatalog';
-import { GIFT_REACTIONS, type GiftReaction } from './neighborGifts';
+import { GIFT_REACTIONS, type GiftReaction, type ReactionTable, type GiftChoices } from './neighborGifts';
 import type { FlowerColorId, FlowerFamilyId } from './flowerHybrid';
 
 type Gift = (typeof neighbors)[number]['gifts'][GiftReaction][number];
@@ -56,8 +56,12 @@ export function livingGiftReactions(catalog: LivingCatalog, item: LivingItem, ne
 
 /** 花朵资料给每个花色列了喜欢它的友邻，和花朵详情里写的一致；这份资料只记最喜爱和喜欢，看不出谁不喜欢 */
 export function flowerGiftReactions(family: FlowerFamilyId, color: FlowerColorId, neighborId: string): GiftReaction[] {
-  const gifts = getFlowerDetails(family, color)?.uses.gifts;
-  return (['love', 'like'] as const).filter((reaction) => gifts?.[reaction]?.includes(neighborId));
+  const flower = getFlowerDetails(family, color);
+  if (!flower) return [];
+  const colors = flowerGiftColors(flower.itemId);
+  return (['love', 'like'] as const).filter((reaction) =>
+    flower.uses.gifts[reaction]?.includes(neighborId)
+    || matching(neighborId, reaction, '', (tag) => tag === '鲜花' || colors.includes(tag)).length > 0);
 }
 
 /** 清单不是官方数据的生物标签，来自 BWIKI 玩家整理，可能不全 */
@@ -67,4 +71,24 @@ const WIKI_CREATURE_TAG = '甲虫';
 export function usesWikiCreatures(neighborId: string): boolean {
   const gifts = neighborById.get(neighborId)?.gifts;
   return gifts !== undefined && Object.values(gifts).flat().some(({ kind, name }) => kind === 'tag' && name === WIKI_CREATURE_TAG);
+}
+
+/** 资料不随筛选条件变化。按图鉴条目缓存，避免每次键入都重新遍历全部喜好。 */
+const reactionsByItem = new WeakMap<object, ReactionTable>();
+export function handbookReactions(item: object, reactionsOf: (id: string) => GiftReaction[]): ReactionTable {
+  const cached = reactionsByItem.get(item);
+  if (cached) return cached;
+  const result: Record<string, GiftReaction[]> = {};
+  for (const { id } of neighbors) {
+    const values = reactionsOf(id);
+    if (values.length) result[id] = values;
+  }
+  reactionsByItem.set(item, result);
+  return result;
+}
+
+/** 所选友邻中，是否有人对这件物品同时有反感反应。 */
+export function alsoDisliked(gifts: ReactionTable, choices: GiftChoices) {
+  return Object.entries(choices).some(([id, choice]) =>
+    choice.include.length && !choice.include.includes('dislike') && gifts[id]?.includes('dislike'));
 }

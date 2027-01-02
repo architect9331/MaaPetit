@@ -11,6 +11,7 @@ import {
   stillToExplore,
 } from '@/records/cookingPlan/cookingAutoCookPlan';
 import { explorable, isUnlearned, fitsTray } from '@/records/cookingPlan/autoCookDishes';
+import proficiencyCases from '../../tests/fixtures/cooking/proficiency.json';
 import { recipeRounds } from '@/records/cookingPlan/cookingPlanStock';
 import { RECIPES } from '@/catalog/recipes';
 import type { RecipeStatusInfo } from '@/records/recipeStatus/recipeStatus';
@@ -136,6 +137,12 @@ describe('auto-explore tab', () => {
     const exact = (rounds: number) => ({ rounds, bound: 'exact' });
     expect([recipeRounds(assorted, 7), recipeRounds(assorted, 0), recipeRounds(assorted, -1), recipeRounds(RECIPES.find((r) => r.category === 'simple')!, 7, 2)])
       .toEqual([exact(7), exact(0), null, exact(2)]);
+  });
+
+  it.each(proficiencyCases)('estimates $portions portions of $dish before mastery', ({ dish, portions, rounds, bound }) => {
+    const recipe = RECIPES.find((r) => r.id === dish)!;
+    expect(recipeRounds(recipe, portions, 1)).toEqual({ rounds, bound });
+    expect(recipeRounds(recipe, portions, 2)).toEqual({ rounds: Math.ceil(portions / 5), bound: 'exact' });
   });
 
   it('counts one portion a round until the dish can be cooked in batches', () => {

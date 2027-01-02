@@ -2,6 +2,16 @@
 
 本文说明 MaaPetit 的本地开发调试入口、Windows/Linux 构建环境准备、`scripts/build.ps1` 打包动作、锁定依赖与许可证打包规则。GitHub Actions 自动发版、增量补丁生成与多线路镜像同步流程见 [测试、CI 与发布](testing-and-ci.md)。
 
+### 智能体的库存库
+
+单独运行 Python 做菜任务或库存测试前，在仓库根目录执行以下命令。每次修改库存库后重新构建。如果设置了 `CARGO_TARGET_DIR`，构建与测试使用同一个绝对路径。
+
+```sh
+cargo build --manifest-path client/src-tauri/Cargo.toml --locked -p maapetit-inventory
+```
+
+桌面和后台主机直接链接该库。Python 通过 C ABI 加载同一次构建的动态库。Windows 和 Linux 包将动态库放在可执行文件旁，macOS 包放在 `Contents/Resources/runtime`。
+
 ## 本地开发调试（Windows / Linux 通用）
 
 仓库采用标准工具链约定，**无需拷贝文件或解压便携包**：
@@ -177,6 +187,65 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 - **双轨版本号**：应用项目版本定义在根目录 `interface.json` 的 `version` 字段（如 `0.1.19-beta.1`）；桌面客户端二进制版本定义在 `client/package.json`、`client/src-tauri/Cargo.toml` 和 `client/src-tauri/tauri.conf.json` 三处（如 `2.7.1-maapetit.17`），三个客户端文件中的版本号必须完全一致。
 - **构建缓存与临时目录**：`.build/` 与 `artifacts/` 均已列入 `.gitignore`。`scripts/release.py` 强制限制所有构建输出路径必须位于 `.build/` 或 `artifacts/` 的子目录内，防止污染源码树；打包阶段的临时 staging 目录会在结束后自动清理。
 
+### Rust 构建产物（`client/src-tauri/target`）体积管理与清理
+
+长期本地开发时，`client/src-tauri/target` 会随切换分支、更新 `Cargo.lock`、交替执行 `dev` / `test` / `clippy` / `--features island-replay` 以及升级 Rust 工具链而持续增长。Cargo 内置的自动垃圾回收仅覆盖 `$CARGO_HOME` 全局下载缓存，**不会自动回收项目 `target/`**。
+
+- **关于 `deps/` 与 `.fingerprint/` 缺失**：仓库 `rust-toolchain.toml` 锁定 Rust `1.99.0`（传统 V1 目录布局，含 `deps/`、`.fingerprint/` 与 `build/<crate>-<hash>/`）。若本地看到 `build/<crate>/<hash>/out/lib*.rlib` 且缺少 `deps/` 与 `.fingerprint/`，属于 **Cargo 1.100+ 的新版 V2 `build-dir` 布局**，并非目录损坏。可用 `rustup show active-toolchain` 核对当前工具链；跨越 `1.99` 与 `1.100+` 切换工具链后建议执行一次完整 `cargo clean`，避免两套布局在 `target/` 内混存导致双重占用。
+- **不建议引入自动删除脚本**：`dev:app`、`cargo test`、`cargo clippy` 与 `rust-analyzer` 在本地合法共用多套 hash 目录，自动删除非最新目录会导致频繁全量重编并在 Windows 上引发文件锁冲突。CI 已通过 `CARGO_INCREMENTAL=0`、`CARGO_PROFILE_DEV_DEBUG=0` 与 `Swatinem/rust-cache@v2` 控制缓存体积；本地清理 `target/` 也不影响发布打包时的完整性清单与 Ed25519 签名机制。
+
+#### 分级清理命令（Cargo 原生，V1 / V2 通用）
+
+```bash
+# 1. 先预览清理范围与体积（不实际删除）
+cargo clean --manifest-path client/src-tauri/Cargo.toml --workspace --dry-run -v
+
+# 2. 日常轻量瘦身：仅清理工作区自身 crate 及其增量会话，保留第三方依赖缓存（清理 release 时加 --release）
+cargo clean --manifest-path client/src-tauri/Cargo.toml --workspace
+
+# 3. 彻底释放空间：清理全部历史依赖、跨分支/跨工具链残留或 V1/V2 混存目录
+cargo clean --manifest-path client/src-tauri/Cargo.toml
+```
+
+#### 自测体积与目录数量
+
+PowerShell（Windows）：
+
+```powershell
+# 总占用
+"{0:N2} GB" -f ((Get-ChildItem client\src-tauri\target -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB)
+
+# 增量编译会话数
+(Get-ChildItem client\src-tauri\target\debug\incremental -Directory -ErrorAction SilentlyContinue).Count
+
+# 按 crate 统计 build/ 目录数（V1 布局：1.99.0）
+Get-ChildItem client\src-tauri\target\debug\build -Directory -ErrorAction SilentlyContinue |
+  ForEach-Object { $_.Name -replace '-[0-9a-f]{16}$','' } |
+  Group-Object | Sort-Object Count -Descending | Select-Object -First 20 Count, Name
+
+# 按 crate 统计 build/ 目录数（V2 布局：1.100+）
+Get-ChildItem client\src-tauri\target\debug\build -Directory -ErrorAction SilentlyContinue |
+  ForEach-Object { [PSCustomObject]@{ Count = (Get-ChildItem $_.FullName -Directory).Count; Name = $_.Name } } |
+  Sort-Object Count -Descending | Select-Object -First 20
+```
+
+Bash（Linux / macOS）：
+
+```bash
+# 总占用与增量编译会话数
+du -sh client/src-tauri/target
+ls -1 client/src-tauri/target/debug/incremental 2>/dev/null | wc -l
+
+# 按 crate 统计 build/ 目录数（V1 布局：1.99.0）
+ls -1 client/src-tauri/target/debug/build 2>/dev/null | sed -E 's/-[0-9a-f]{16}$//' | sort | uniq -c | sort -rn | head -20
+
+# 按 crate 统计 build/ 目录数（V2 布局：1.100+）
+for c in client/src-tauri/target/debug/build/*/; do
+  [ -d "$c" ] || continue
+  echo "$(ls -1 "$c" | wc -l) $(basename "$c")"
+done | sort -rn | head -20
+```
+
 ## 运行时依赖锁与模型锁
 
 ### Python 与 MaaFramework 锁定（`build/runtime.lock.json` 与 `uv.lock`）
@@ -187,7 +256,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 
 根目录 `pyproject.toml` 与 `uv.lock` 作为全部 Python 依赖及 MaaFramework 原生动态库的单一真源（`[project].dependencies` 仅包含以下运行时依赖，`pillow` 等发版/开发辅助依赖隔离在 `[dependency-groups]` 中，不会进入运行包）：
 
-- `maafw==5.14.2`、`maaagentbinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`
+- `maafw==6.0.0`、`maaagentbinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`
 
 `scripts/release.py`（Windows）与 `scripts/package_linux.py`（Linux）在打包时执行 `uv export --frozen --no-default-groups` 并通过 `uv pip install --target --require-hashes --only-binary :all:` 安装锁定 wheel 与本地 `maapetit` 包，随后将 `site-packages/maa/bin` 与 `MaaAgentBinary` 直接移至运行包根目录的 `maafw/`（零重复下载、零重复副本）。升级 `maafw` 等依赖只需更新 `pyproject.toml` 并执行 `uv lock`；仅升级嵌入式 CPython 版本时需同步更新 `.python-version` 与 `build/runtime.lock.json`。
 

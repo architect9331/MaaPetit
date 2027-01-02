@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use super::super::run::SubmissionError;
 use super::*;
 
 pub(in super::super) struct Jobs {
@@ -11,10 +12,21 @@ pub(in super::super) struct Jobs {
     pub(in super::super) regular: bool,
     #[cfg(windows)]
     pub(in super::super) power: Option<super::super::task_power::TaskPower>,
-    pub(in super::super) ids: Box<[i64]>,
+    pub(in super::super) segment: super::super::types::SegmentTasks,
     pub(in super::super) tasker: BoundTasker,
     pub(in super::super) _resource: Resource,
     pub(in super::super) expected: usize,
+}
+
+// Called while holding the instance lock immediately before posting the segment.
+fn check_before_post(stopped: bool, same_generation: bool) -> Result<(), SubmissionError> {
+    if stopped {
+        return Err(SubmissionError::CancelledBeforePost);
+    }
+    if !same_generation {
+        return Err(SubmissionError::Failed("MXU_PRE_ACTION_CANCELLED".into()));
+    }
+    Ok(())
 }
 
 /// 启动任务的核心实现（Tauri invoke 和 HTTP handler 共享）
@@ -23,7 +35,7 @@ pub(in super::super) async fn start_tasks(
     maa_state: &Arc<MaaState>,
     harvest: std::sync::Weak<crate::harvest_events::Run>,
     start: TaskStart,
-) -> Result<Jobs, String> {
+) -> Result<Jobs, SubmissionError> {
     #[cfg(windows)]
     let mut regular = false;
     let TaskStart {
@@ -36,6 +48,8 @@ pub(in super::super) async fn start_tasks(
         reset_state,
         controller_info,
         remaining_segments,
+        has_trailing_cleanup,
+        is_cleanup_segment: _,
         extra_pending_selected_ids,
         all_task_names,
     } = start;
@@ -74,7 +88,7 @@ pub(in super::super) async fn start_tasks(
         debug!("[start_tasks] Controller acquired");
 
         if maa_state.runs.is_closed() || instance.stop.requested() {
-            return Err("MXU_PRE_ACTION_CANCELLED".into());
+            return Err(SubmissionError::CancelledBeforePost);
         }
         instance.start_generation = instance.start_generation.wrapping_add(1);
         let start_generation = instance.start_generation;
@@ -90,27 +104,42 @@ pub(in super::super) async fn start_tasks(
         if needs_new_tasker {
             if instance.tasker.is_some() {
                 warn!("[start_tasks] Existing tasker is not initialized, discarding and rebuilding...");
-                stale_tasker = instance.tasker.take();
+                stale_tasker = instance.take_tasker();
+            } else if let Some(flag) = instance.tasker_sink_active.take() {
+                flag.store(false, std::sync::atomic::Ordering::Release);
             }
 
             debug!("[start_tasks] Creating new tasker...");
             let t = Tasker::new().map_err(|e| e.to_string())?;
             debug!("[start_tasks] Tasker created");
 
+            let sink_active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+
             // 添加回调 Sink，用于接收任务状态通知并更新后端 TaskRunState
             debug!("[start_tasks] Adding tasker sink...");
             let events_for_sink = Arc::clone(&events);
             let maa_state_for_sink = Arc::clone(maa_state);
             let inst_id_for_sink = instance_id.clone();
+            let sink_active_for_task = Arc::clone(&sink_active);
             t.add_sink(move |msg, detail| {
-                // 先更新后端 TaskRunState（单一真相来源）
-                handle_task_callback(
+                if !sink_active_for_task.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                let msg = crate::commands::utils::task_message(msg, detail);
+                // 先更新后端 TaskRunState（单一真相来源）；持锁复核 sink_active 指针避免 TOCTOU
+                if !handle_task_callback_for_sink(
                     &maa_state_for_sink,
                     &events_for_sink,
                     &inst_id_for_sink,
                     msg,
                     detail,
-                );
+                    &sink_active_for_task,
+                ) {
+                    return;
+                }
+                if !sink_active_for_task.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
                 // 再转发原始回调到前端
                 emit_instance_callback(&events_for_sink, &inst_id_for_sink, msg, detail);
             })
@@ -121,9 +150,16 @@ pub(in super::super) async fn start_tasks(
             debug!("[start_tasks] Adding tasker context sink...");
             let events_for_ctx_sink = Arc::clone(&events);
             let inst_id_for_ctx_sink = instance_id.clone();
+            let sink_active_for_ctx = Arc::clone(&sink_active);
             t.add_context_sink(move |msg, detail| {
+                if !sink_active_for_ctx.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
                 // 遥测：把失败节点挂到任务 Span 下，形成失败链路
                 maapetit_telemetry::on_node_event(&inst_id_for_ctx_sink, msg, detail);
+                if !sink_active_for_ctx.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
                 emit_instance_callback(&events_for_ctx_sink, &inst_id_for_ctx_sink, msg, detail);
             })
             .map_err(|e| e.to_string())?;
@@ -134,6 +170,7 @@ pub(in super::super) async fn start_tasks(
             debug!("[start_tasks] Resource and controller bound");
 
             instance.tasker = Some(BoundTasker::new(t, ctrl.clone()));
+            instance.tasker_sink_active = Some(sink_active);
             debug!("[start_tasks] Tasker created and stored");
         } else {
             debug!("[start_tasks] Using existing initialized tasker");
@@ -162,7 +199,7 @@ pub(in super::super) async fn start_tasks(
     // 检查 Tasker 初始化状态
     if !tasker.inited() {
         error!("[start_tasks] Tasker not properly initialized");
-        return Err("Tasker not properly initialized".to_string());
+        return Err("Tasker not properly initialized".into());
     }
 
     // Keep the new agents local until all handshakes have succeeded. On any early
@@ -174,7 +211,7 @@ pub(in super::super) async fn start_tasks(
     let pi_envs = Arc::new(pi_envs.unwrap_or_default());
     for (agent_index, agent) in configs.into_iter().enumerate() {
         if stop.requested() || maa_state.runs.is_closed() {
-            return Err("MXU_PRE_ACTION_CANCELLED".into());
+            return Err(SubmissionError::CancelledBeforePost);
         }
         let started = start_single_agent(AgentLaunch {
             harvest: harvest.clone(),
@@ -194,10 +231,10 @@ pub(in super::super) async fn start_tasks(
         })
         .await
         .map_err(|error| {
-            if stop.requested() {
-                "MXU_PRE_ACTION_CANCELLED".to_string()
+            if stop.requested() && error == "MXU_PRE_ACTION_CANCELLED" {
+                SubmissionError::CancelledBeforePost
             } else {
-                format!("Agent start failed: {error}")
+                SubmissionError::Failed(format!("Agent start failed: {error}"))
             }
         })?;
         agents.push(started);
@@ -212,7 +249,7 @@ pub(in super::super) async fn start_tasks(
         })
     });
     debug!("[start_tasks] Submitting {} tasks...", tasks.len());
-    let task_ids_ret;
+    let segment;
     let mut submitted = crate::SubmittedJobs::default();
     {
         // 初始化/追加后端 TaskRunState（单一真相来源）并缓存 task_ids
@@ -224,15 +261,14 @@ pub(in super::super) async fn start_tasks(
         let instance = instances
             .get_mut(&instance_id)
             .ok_or("Instance not found")?;
-        if instance.start_generation != start_generation
-            || stop.requested()
-            || maa_state.runs.is_closed()
-        {
-            return Err("MXU_PRE_ACTION_CANCELLED".into());
-        }
+        check_before_post(
+            stop.requested() || maa_state.runs.is_closed(),
+            instance.start_generation == start_generation,
+        )?;
         instance.agents.append(&mut agents);
         instance.remaining_segments = remaining_segments;
-        instance.segment_task_ids.clear();
+        instance.has_trailing_cleanup = has_trailing_cleanup;
+        instance.segment_tasks = Default::default();
         instance.privileged_task_ids.clear();
         instance.runtime_privileged_nodes.clear();
         // A stop cannot slip between validating the generation and starting telemetry.
@@ -278,7 +314,6 @@ pub(in super::super) async fn start_tasks(
                         regular |= task.entry != "MaaPetit_Exploration";
                     }
                     submitted.accepted(job.id, idx + 1, &task.entry, task.task_name.as_deref());
-                    instance.segment_task_ids.push(job.id);
                     instance.record_submitted_task(job.id, &task.entry, &pipeline_override);
                     instance
                         .task_run_state
@@ -309,19 +344,22 @@ pub(in super::super) async fn start_tasks(
                 }
             }
         }
-        if instance.segment_task_ids.is_empty() {
+        if instance.segment_tasks.ids.is_empty() {
             drop(telemetry_posting);
             instance.remaining_segments = 0;
+            instance.has_trailing_cleanup = false;
             if reset_state {
                 instance.task_run_state.overall_status = Some("Failed".into());
                 maapetit_telemetry::on_run_start_failed(&instance_id);
             }
-            return Err("没有任务成功提交".into());
+            // Native posts failed. A stop observed during cleanup must not
+            // retroactively classify this as cancellation before posting.
+            return Err(SubmissionError::Failed("没有任务成功提交".into()));
         }
-        task_ids_ret = instance.segment_task_ids.clone();
+        segment = instance.segment_tasks.clone();
         debug!(
             "[start_tasks] All tasks submitted, total: {} task_ids",
-            task_ids_ret.len()
+            segment.ids.len()
         );
         drop(telemetry_posting);
     }
@@ -331,7 +369,7 @@ pub(in super::super) async fn start_tasks(
 
     info!(
         "[start_tasks] start_tasks completed successfully, returning {} task_ids",
-        task_ids_ret.len()
+        segment.ids.len()
     );
 
     Ok(Jobs {
@@ -342,7 +380,7 @@ pub(in super::super) async fn start_tasks(
         regular,
         #[cfg(windows)]
         power: None,
-        ids: task_ids_ret.into_boxed_slice(),
+        segment,
         tasker,
         _resource: resource,
         expected: tasks.len(),
@@ -356,6 +394,28 @@ pub fn stop_agent(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(), St
     let agents = {
         let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
+        instance.start_generation = instance.start_generation.wrapping_add(1);
+        std::mem::take(&mut instance.agents)
+    };
+    crate::agent::disconnect_agents(&maa_state.runs, agents);
+    Ok(())
+}
+
+/// 仅当指定 `run_id` 仍为实例当前活动运行时才停止其 Agent。
+/// 防止此前因超时被回收的旧后台清理任务延迟返回时误伤后续新运行的 Agent。
+pub fn stop_agent_for_run(
+    maa_state: &Arc<MaaState>,
+    instance_id: &str,
+    run_id: &str,
+) -> Result<(), String> {
+    let agents = {
+        let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
+        let Some(instance) = instances.get_mut(instance_id) else {
+            return Ok(());
+        };
+        if instance.active_run.as_ref().map(|r| r.id.as_str()) != Some(run_id) {
+            return Ok(());
+        }
         instance.start_generation = instance.start_generation.wrapping_add(1);
         std::mem::take(&mut instance.agents)
     };
@@ -380,4 +440,41 @@ pub fn terminate_agent_processes(
         agent.kill_process();
     }
     Ok(())
+}
+
+/// 仅当指定 `run_id` 仍为实例当前活动运行时才强制终止其 Agent 子进程。
+pub fn terminate_agent_processes_for_run(
+    maa_state: &Arc<MaaState>,
+    instance_id: &str,
+    run_id: &str,
+) -> Result<(), String> {
+    let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
+    let Some(instance) = instances.get_mut(instance_id) else {
+        return Ok(());
+    };
+    if instance.active_run.as_ref().map(|r| r.id.as_str()) != Some(run_id) {
+        return Ok(());
+    }
+    for agent in &mut instance.agents {
+        agent.kill_process();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod submission_tests {
+    use super::*;
+
+    #[test]
+    fn stop_at_the_locked_pre_post_check_prevents_any_native_submission() {
+        // User stop also bumps the generation, so it must take precedence.
+        for same_generation in [true, false] {
+            assert!(matches!(
+                check_before_post(true, same_generation),
+                Err(SubmissionError::CancelledBeforePost)
+            ));
+        }
+        assert!(matches!(check_before_post(false, false), Err(SubmissionError::Failed(_))));
+        assert!(check_before_post(false, true).is_ok());
+    }
 }

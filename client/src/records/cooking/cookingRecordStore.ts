@@ -1,7 +1,7 @@
 /** 按账号的料理记录怎么读和改。页面先变，再写盘；没写进去就退回原来的，原因在 `unsaved` 里 */
 import { createAccountRecordStore, lastRead, type AccountRecord } from '@/records/account';
 import { savedText, saveText } from '@/records/device';
-import { knownIds } from '@/records/marks';
+import { changedMarkIds, knownIds } from '@/records/marks';
 import { oldList } from '@/records/marks/store';
 import { loggers } from '@/utils/logger';
 import type { CookingChanges, CookingRecord } from './cookingRecord';
@@ -23,8 +23,10 @@ export function withChanges(record: CookingRecord, changes: CookingChanges): Coo
   if (changes.collected_recipes) {
     const items = new Set(record.collected_recipes?.items ?? []);
     for (const [id, collected] of Object.entries(changes.collected_recipes)) {
+      const cutoff = changes.unmark_before;
+      const since = record.collected_recipes?.since?.[id] ?? record.collected_recipes?.updated_at;
       if (collected) items.add(id);
-      else items.delete(id);
+      else if (!cutoff || (since && since < cutoff)) items.delete(id);
     }
     next.collected_recipes = { ...record.collected_recipes, items: [...items], updated_at: null };
   }
@@ -65,11 +67,14 @@ async function moveOldMarks(record: AccountRecord<CookingRecord>): Promise<void>
   }
 }
 
-/** 在页面上这个账号的记录里标上或去掉这些菜的收集标记。已经是这样的不写，所以再叫一次什么也不写；没写进去就退回，原因在 `unsaved` 里 */
-export async function markDishes(ids: Iterable<string>, collected: boolean): Promise<void> {
+/** 只返回本次实际改动的菜。未读到、切换了账号或保存失败时返回 null，不能据此提供撤销。 */
+export async function markDishes(ids: Iterable<string>, collected: boolean, accountKey?: string): Promise<string[] | null> {
   const state = useCookingRecordStore.getState();
-  const record = lastRead(state);
-  const marked = collectedRecipeIds(record);
-  const changes = Object.fromEntries([...ids].filter((id) => marked.has(id) !== collected).map((id) => [id, collected]));
-  if (record && Object.keys(changes).length) await state.change({ collected_recipes: changes });
+  const record = accountKey === undefined ? lastRead(state) : state.record;
+  if (!record || (accountKey !== undefined && accountKey !== record.accountKey)) return null;
+  const changed = changedMarkIds(collectedRecipeIds(record), ids, collected);
+  if (!changed.length) return changed;
+  const changes = Object.fromEntries(changed.map((id) => [id, collected]));
+  const saved = await state.change({ collected_recipes: changes }, record.accountKey);
+  return saved ? changed : null;
 }

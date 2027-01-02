@@ -1,3 +1,4 @@
+import { defaultAccentColor } from '@/types/config';
 import { getInterfaceLangKey, setLanguage as setI18nLanguage } from '@/i18n';
 import {
   type AccentColor,
@@ -13,7 +14,7 @@ import { patchWebUIAppearance } from '@/stores/appearanceStorage';
 import { isTauri } from '@/utils/paths';
 import { moveItem } from '@/utils/lists';
 import { changedSetting } from '../settings';
-import { isTelemetryBlockedByBuild, setTelemetryEnabled } from '../telemetrySwitch';
+import { createTelemetryConsent, isTelemetryBlockedByBuild, setTelemetryEnabled } from '../telemetrySwitch';
 import { persistRuntimeLogs } from '@/utils/runtimeLogPersistence';
 import { VALID_LOG_RETENTION_DAYS } from '@/utils/storagePolicy';
 import type { AppState } from '../types';
@@ -36,11 +37,20 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
       if (!isTauri()) patchWebUIAppearance({ theme });
     },
     setAccentColor: (accent) => {
-      set({ accentColor: accent });
+      const prev = get().accentColor;
+      const nextPreSeasonal =
+        accent === 'chuxi'
+          ? (prev !== 'chuxi' ? prev : get().preSeasonalAccent)
+          : undefined;
+      set({ accentColor: accent, preSeasonalAccent: nextPreSeasonal });
       const { theme } = get();
       const mode = resolveThemeMode(theme);
       applyTheme(mode, accent);
-      if (!isTauri()) patchWebUIAppearance({ accentColor: accent });
+      if (!isTauri()) patchWebUIAppearance({ accentColor: accent, preSeasonalAccent: nextPreSeasonal });
+    },
+    restoreNonSeasonalAccent: () => {
+      const { accentColor, preSeasonalAccent, setAccentColor } = get();
+      if (accentColor === 'chuxi') setAccentColor(preSeasonalAccent || defaultAccentColor);
     },
     setLanguage: (lang) => {
       setI18nLanguage(lang);
@@ -63,6 +73,10 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     setWinterSnowEnabled: (enabled) => {
       set({ winterSnowEnabled: enabled });
       if (!isTauri()) patchWebUIAppearance({ winterSnowEnabled: enabled });
+    },
+    setChuxiThemeEnabled: (enabled) => {
+      set({ chuxiThemeEnabled: enabled });
+      if (!isTauri()) patchWebUIAppearance({ chuxiThemeEnabled: enabled });
     },
     setBackgroundEffects: (opacity, blur) => {
       const effects = {
@@ -95,26 +109,56 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
       // 调试 / 开发版本强制关闭，忽略开启请求
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
       const next = blocked ? false : enabled;
-      set({ helpImproveSoftware: next });
+      set(
+        next
+          ? { helpImproveSoftware: true, telemetryConsent: createTelemetryConsent() }
+          : { helpImproveSoftware: false },
+      );
       setTelemetryEnabled(next, false);
     },
     setHelpImproveUsageTelemetry: (enabled) => {
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
-      set({ helpImproveUsageTelemetry: blocked ? false : enabled });
+      const next = blocked ? false : enabled;
+      set(
+        next
+          ? { helpImproveUsageTelemetry: true, telemetryConsent: createTelemetryConsent() }
+          : { helpImproveUsageTelemetry: false },
+      );
     },
     setHelpImproveCoastalSamples: (enabled) => {
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
-      set({ helpImproveCoastalSamples: blocked ? false : enabled });
-    },
-    setAllHelpImprove: (enabled) => {
-      const blocked = isTelemetryBlockedByBuild(get().projectInterface);
       const next = blocked ? false : enabled;
+      set(
+        next
+          ? { helpImproveCoastalSamples: true, telemetryConsent: createTelemetryConsent() }
+          : { helpImproveCoastalSamples: false },
+      );
+    },
+    disableAllHelpImprove: () => {
       set({
-        helpImproveSoftware: next,
-        helpImproveUsageTelemetry: next,
-        helpImproveCoastalSamples: next,
+        helpImproveSoftware: false,
+        helpImproveUsageTelemetry: false,
+        helpImproveCoastalSamples: false,
       });
-      setTelemetryEnabled(next, false);
+      setTelemetryEnabled(false, false);
+    },
+    applyTelemetryPreferences: ({
+      helpImproveSoftware,
+      helpImproveUsageTelemetry,
+      helpImproveCoastalSamples,
+    }) => {
+      const blocked = isTelemetryBlockedByBuild(get().projectInterface);
+      const software = blocked ? false : helpImproveSoftware;
+      const usage = blocked ? false : helpImproveUsageTelemetry;
+      const coastal = blocked ? false : helpImproveCoastalSamples;
+      const anyEnabled = software || usage || coastal;
+      set({
+        helpImproveSoftware: software,
+        helpImproveUsageTelemetry: usage,
+        helpImproveCoastalSamples: coastal,
+        telemetryConsent: anyEnabled ? createTelemetryConsent() : undefined,
+      });
+      setTelemetryEnabled(software, false, { immediate: true });
     },
     addCustomAccent: (accent) => {
       set((state) => ({
@@ -257,6 +301,11 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
 
     // Web 服务器端口（需重启生效）
     setWebServerPort: (port) => set({ webServerPort: port }),
+
+    // 可信公网 Origin（反向代理 / 隧道，需重启生效）
+    publicOrigin: '',
+    publicOriginConfigured: false,
+    setPublicOrigin: (origin) => set({ publicOrigin: origin, publicOriginConfigured: true }),
 
     // 后端真实 OS/架构（运行时从后端获取，不持久化；用于控制器平台过滤、更新资产匹配等）
     backendOS: '',

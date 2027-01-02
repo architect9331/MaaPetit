@@ -11,12 +11,13 @@ mod cooking;
 mod entries;
 mod fishing_report;
 mod fishing_stats;
+mod footprints;
 mod harvest_stats;
 mod ingredient_groups;
 mod ledger;
 mod lock;
 mod marks;
-mod materials;
+use maapetit_inventory::materials;
 mod neighbors;
 mod redeem_codes;
 mod report_stats;
@@ -28,6 +29,7 @@ mod wishlist;
 pub use account_records::{
     AccountRecord, AccountRecordError, get_account_record, update_account_record,
 };
+pub use account_files::get_record_accounts;
 pub use account_state::get_account_state;
 pub use bot_stats::{resolve_bot_stats_account, BotStatsAccount};
 pub use bot_today::{read_today_fishing_summary, TodayFishingSummary};
@@ -42,9 +44,9 @@ pub use harvest_stats::{
 };
 pub use redeem_codes::{get_redeem_codes_state, set_redeem_code_status};
 pub use report_stats::{FishingMetric, FishingReportStats, FishingStop};
-pub use scan_reports::{keep_reports_left_over, keep_scan_report, read_scan_report, ScanReport, ScanReportError, Taken};
+pub use scan_reports::{keep_report_so_far, keep_reports_left_over, keep_scan_report, read_scan_report, ScanReport, ScanReportError, Taken};
 pub use sessions::{FishingRun, track_fishing_run};
-pub use stats_query::delete_stats_account;
+pub use stats_query::{delete_stats_account, get_neighbor_stats, update_neighbor_stats, NeighborEdit};
 
 /// Reserve a new directory atomically even when tests share a process or a PID is reused.
 #[cfg(test)]

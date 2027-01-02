@@ -117,12 +117,12 @@ export function HandbookLink({
   const content = (
     <>
       {icon && <HandbookItemIcon name={icon} size={28} />}
-      <span className="min-w-0">{children}</span>
+      <span className="min-w-0 leading-snug">{children}</span>
     </>
   );
   const className = clsx(
     handbookControl,
-    'inline-flex min-w-0 max-w-full items-center gap-2 [overflow-wrap:anywhere] text-left',
+    'mp-btn-wrap h-auto min-h-[var(--mp-control-sm)] whitespace-normal inline-flex min-w-0 max-w-full items-center gap-2 [overflow-wrap:anywhere] text-left',
     active && handbookSelected,
   );
   return onClick ? (

@@ -1,6 +1,7 @@
 """Keep offline collection independent of the native AgentServer transport."""
 from importlib.util import find_spec
 import locale
+import os
 from unittest.mock import create_autospec
 
 import pytest
@@ -30,6 +31,14 @@ def pytest_configure(config: pytest.Config) -> None:
     for method in ("register_custom_action", "register_custom_recognition"):
         offline = create_autospec(getattr(AgentServer, method), return_value=True)
         overrides.setattr(AgentServer, method, staticmethod(offline))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def files_need_not_outlast_a_power_cut():
+    """The program waits until what it wrote is on the disk. A run of the tests writes thousands of small files, and throws them away."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "fsync", lambda descriptor: None)
+        yield
 
 
 @pytest.fixture(scope="session", autouse=True)

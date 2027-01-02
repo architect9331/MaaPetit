@@ -174,7 +174,7 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `coastal_patrol_test` | `tasks/Fishing.json` | `MaaPetit_CoastalPatrolTest` | `developer` (hidden) | `false` | None |
 | `inspect_daily_ui` | `tasks/Fishing.json` | `MaaPetit_InspectUI` | `developer` (hidden) | `false` | `Inspect_Tag` |
 | `auto_recovery` | `tasks/AutoRecovery.json` | `MaaPetit_AutoRecovery` | `experimental` | `false` | `AutoRecovery_UseStarCode` (off by default) enables `AutoRecovery_StarCode` on Windows; `AutoRecovery_CustomMovement` switch with an ordered list of steps in `AutoRecovery_Movements` |
-| `custom_movement` | `tasks/CustomMovement.json` | `MaaPetit_CustomMovement` | `experimental` | `false` | `CustomMovement_Movements` with an ordered list of movement or wait steps |
+| `custom_movement` | `tasks/CustomMovement.json` | `MaaPetit_CustomMovement` | `experimental` | `false` | `CustomMovement_Movements` with an ordered list of actions |
 | `daily_routine` | `tasks/Daily.json` | `MaaPetit_DailyRoutine` | `daily` (dev placeholder) | `false` | `Daily_Modules`, `Daily_T1_Modules`, `Daily_T2_Modules`, `Daily_BuyStarAnchors`, `Daily_CropMarketMinRatio`, `Daily_StarExpressMaxOrders`, `Daily_ReturnHome`, `Daily_SkipCompletedToday`, `Daily_LittleCornerBrowseCount`, `Daily_DeleteReadMail`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact` |
 | `crop_market_check` | `tasks/Daily.json` | `MaaPetit_CropMarket` | `daily` (dev placeholder) | `false` | `Daily_CropMarketMinRatio`, `GameKey_Map`, `GameKey_Interact` |
 | `galactic_bazaar_daily` | `tasks/Daily.json` | `MaaPetit_GalacticBazaar` | `daily` (dev placeholder) | `false` | `GameKey_Map`, `GameKey_Phone` |
@@ -186,7 +186,7 @@ Each entry in an `option` map uses one of four schema types (`select` is assumed
 | Schema `type` | Schema Fields | Stored Shape in `config/mxu-MaaPetit.json` | `pipeline_override` Mechanism |
 | --- | --- | --- | --- |
 | `select` | `default_case` (`string`), `cases[]` (`name`, `label`, optional `description` and `caution`, optional child `option[]`, `pipeline_override`) | `{"type": "select", "caseName": "<case>"}` | Applies the selected case's `pipeline_override`; the selected case's `description`, when it has one, shows below the select, in red as a caution when the case has `caution: true` |
-| `switch` | `default_case` (`"Yes"` or `"No"`), `cases[]` (`Yes` / `No` with `pipeline_override`) | `{"type": "switch", "value": true \| false}` | UI & MCP store boolean `value` and map `true -> "Yes"`, `false -> "No"` when applying case overrides |
+| `switch` | `default_case` (`"Yes"` or `"No"`), `cases[]` (`Yes` / `No` with optional `description`, `caution`, child `option[]`, and `pipeline_override`) | `{"type": "switch", "value": true \| false}` | UI & MCP store boolean `value` and map `true -> "Yes"`, `false -> "No"` when applying case overrides; when the active case defines `description`, it renders below the switch, in red as a caution when `caution: true` |
 | `checkbox` | `default_case` (`string[]`), `cases[]` (`name`, `label`, `pipeline_override`) | `{"type": "checkbox", "caseNames": ["..."]}` | Merges `pipeline_override` blocks from every checked case in order |
 | `input` | `inputs[]` (`name`, `label`, `default`, optional `pipeline_type`, regex `verify`, `pattern_msg`), optional `min_filled`, `min_filled_msg`, `pipeline_override` | `{"type": "input", "values": {"<field>": "<text>"}}` | Interpolates `{field_name}` placeholders inside the option's `pipeline_override` (`pipeline_type: "int"` falls back to `0` when empty; `verify` checks non-empty values when `min_filled > 0`) |
 
@@ -196,7 +196,7 @@ Cases on `select` and `switch` options can declare nested `option: ["ChildOption
 
 ### Global Settings Panels (`global_option` & `setting`)
 
-Runtime & Hotkeys contains the `game_keys`, `pickup_assist` and `rhythm_assist` groups, including `AssistPickupMode`, `AssistRhythmAudio` and `AssistRhythmFreePress`. They remain in `globalOptionValues`. The `game_engine` group also includes `DirectMLAcceleration` and `PlayerPositionCalibration`. The `task_behavior` group includes `NetworkReconnect` with its nested limits. The `petit_macos` controller adds the collapsed `macos_host` group for `MacOSHost`.
+Runtime & Hotkeys contains the `game_keys`, `pickup_assist` and `rhythm_assist` groups, including `AssistPickupMode`, `AssistRhythmAudio` and `AssistRhythmFreePress`. They remain in `globalOptionValues`. The `game_engine` group also includes `DirectMLAcceleration`, `PlayerPositionCalibration`, and `AllowGameCacheRead`. The `task_behavior` group includes `NetworkReconnect` with its nested limits. The `petit_macos` controller adds the collapsed `macos_host` group for `MacOSHost`.
 
 | Option Key | File & Setting Panel | Type | Allowed Values / Fields | Default | Target Override Node |
 | --- | --- | --- | --- | --- | --- |
@@ -210,6 +210,7 @@ Runtime & Hotkeys contains the `game_keys`, `pickup_assist` and `rhythm_assist` 
 | `TaskUidMaskStyle` | `options/Runtime.json` (sub-option of `TaskUidMask`, Windows only) | `select` | `black`, `white`, `custom` (sub-option `TaskUidMaskColor`), `mosaic` (its `description`, the risk of a mode other than a solid color, shows below the select in red while chosen, as `caution: true` asks) | `"black"` | — |
 | `TaskUidMaskColor` | `options/Runtime.json` (sub-option of `TaskUidMaskStyle`, Windows only) | `input` | `color` (`input_type: "color"`; `#RRGGBB` or `#RGB`, the `#` optional) | `"#808080"` | — |
 | `GameDisplayProfile` | `options/Runtime.json` (`game_engine`) | `select` | `Windowed16x9`, `Fullscreen16x10` | `"Windowed16x9"` | `MaaPetit_DisplayProfile` |
+| `AllowGameCacheRead` | `options/Runtime.json` (`game_engine`) | `switch` | `No` (default, does not read game local cache), `Yes` (with `caution: true` risk notice); hard-caps task-level tri-state options `IslandMap_UseGameCache` (`options/Gathering.json`) and `MinimapGoto_UseGameCache` (`tasks/Navigation.json`, values `inherit`/`off`/`on`, default `inherit`) | `"No"` | `MaaPetit_GameCacheRead` |
 | `MouseMotionSpeed` | `options/Runtime.json` (`task_behavior`) | `select` | `Instant`, `Brisk`, `Natural`, `Relaxed` | `"Instant"` | `MaaPetit_MouseMotion` |
 | `AssistPickupAllowPick` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"Yes"` | `MaaPetit_Assist_PickupFilter` |
 | `AssistPickupAllowHarvest` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"No"` | `MaaPetit_Assist_PickupFilter` |
@@ -229,10 +230,13 @@ Resident Assist items are `switch` options (`Yes` / `No`), each overriding its `
 | Option Key | English Label | Default | Target Override Node |
 | --- | --- | --- | --- |
 | `AssistDialogue` | Auto-Dialogue | `"Yes"` | `MaaPetit_Assist_Dialogue` |
+| `AssistPlanetGift` | Auto gift | `"No"` | `MaaPetit_Assist_PlanetGift` |
 | `AssistPickup` | Auto-Pickup | `"No"` | `MaaPetit_Assist_Pickup` |
 | `AssistFishing` | Auto-Reel Fishing | `"No"` | `MaaPetit_Assist_Fishing` |
 | `AssistAutoEat` | Auto-Eat Food | `"No"` | `MaaPetit_Assist_AutoEat` |
 | `AssistAutoJump` | Auto-Jump | `"No"` | `MaaPetit_Assist_AutoJump` |
+| `AssistItemLabels` | Item labels | `"No"` | `MaaPetit_Assist_ItemLabels` |
+| `AssistFlowerPairs` | Flower pairs | `"No"` | `MaaPetit_Assist_FlowerPairs` |
 | `AssistAutoSprint` | Auto-Sprint | `"No"` | `MaaPetit_Assist_AutoSprint` |
 | `AssistAutoCatch` | Auto-Clamming | `"No"` | `MaaPetit_Assist_AutoCatch` |
 | `AssistAutoBug` | Auto-Bug Catching | `"No"` | `MaaPetit_Assist_AutoBug` |
@@ -325,6 +329,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | --- | --- | --- | --- | --- | --- |
 | `start_game_macos` | Launch Game | `tasks/StartGame.json` | pretask | `MaaPetit_StartGame` | `StartGameProgram`, `StartGameTimeout` |
 | `npc_chat` | Auto-Chat with Neighbor | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_CustomRounds`, `NpcChat_NavMode` |
+| `npc_visit` | Neighbor visit | `tasks/Routine.json` | task | `MaaPetit_NpcVisit` | `NpcVisit_Travel`, `NpcVisit_AcceptRequests`, `NpcVisit_Unknown`, `NpcVisit_EditMatrix` |
 | `star_visit` | Visit by Star Code | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | Pond Auto-Fishing | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound`, `InlandLakeFishing_AutoAcceptVisit` |
 | `pier_bypass_test` | Wooden Pier Round-Trip Test (No Fishing) | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
@@ -333,16 +338,16 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `recipe_explore` | Recipe discovery and hints | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | Auto Tree Chopping | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
 | `tree_chopping_pickup` | Pick Up Tree Drops | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChoppingPickup` | — |
-| `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
-| `island_map_update` | Island Map Update (Automated Incremental Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_ExportDiagnostic` |
+| `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_UseGameCache`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
+| `island_map_update` | Island Map Update (Automated Incremental Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_UseGameCache`, `IslandMap_ExportDiagnostic` |
 | `map_player_locate` | Map Player Locator Test | `tasks/Navigation.json` | task | `MaaPetit_MapPlayerLocate` | `MapLocate_TargetName`, `MapLocate_CloseOnFinish` |
-| `minimap_goto` | Minimap Point-to-Point Navigation Test | `tasks/Navigation.json` | task | `MaaPetit_MinimapGoto` | — |
+| `minimap_goto` | Minimap Point-to-Point Navigation Test | `tasks/Navigation.json` | task | `MaaPetit_MinimapGoto` | `MinimapGoto_UseGameCache` |
 | `coastal_route_test` | Auto Coastal Patrol Route & Sea-Facing Walk Test | `tasks/Navigation.json` | task | `MaaPetit_CoastalRouteTest` | — |
 
 | Section | Label | Options |
 | --- | --- | --- |
 | `game_keys` | Game Keybinds & Dialogue Assist | `GameKey_Skip`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact`, `AssistDialogueChoice`, `AssistDialogueChoiceSkipNpc`, `AssistDialogueChoiceBlacklist` |
-| `game_engine` | Display & Vision Engine | `GameDisplayProfile`, `DirectMLAcceleration`, `PlayerPositionCalibration` |
+| `game_engine` | Display & Vision Engine | `GameDisplayProfile`, `DirectMLAcceleration`, `PlayerPositionCalibration`, `AllowGameCacheRead` |
 | `uid_cover` | UID cover (shown on the Overlays page) | `TaskUidMask` |
 | `task_behavior` | Task Execution Policy | `FocusLostBehavior`, `TaskKeepAwake`, `MouseMotionSpeed`, `NetworkReconnect` |
 | `macos_host` | macOS Game Host | `MacOSHost` |
@@ -357,6 +362,8 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 
 | Key | Label | Type | Default case | Cases or inputs |
 | --- | --- | --- | --- | --- |
+| `IslandMap_UseGameCache` | Use Local Game Cache (Read-Only) | select | inherit | `inherit`, `off`, `on` |
+| `MinimapGoto_UseGameCache` | Use Local Game Cache (Read-Only) | select | inherit | `inherit`, `off`, `on` |
 | `IslandMap_PreserveOverrides` | Preserve Overrides on Rebuild | switch | Yes | `Yes`, `No` |
 | `IslandMap_ExportDiagnostic` | Export Diagnostic Map | switch | Yes | `Yes`, `No` |
 
@@ -479,9 +486,23 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | --- | --- | --- | --- | --- |
 | `AutoRecovery_UseStarCode` | Use a Star Code for Auto-Recovery | switch | No | `Yes`, `No` |
 | `AutoRecovery_StarCode` | Destination Star Code | input | — | `star_code` |
-| `AutoRecovery_CustomMovement` | Custom Movement After Returning Home | switch | Yes | `Yes`, `No` |
-| `AutoRecovery_Movements` | Movement Steps | input | — | `steps` |
+| `AutoRecovery_CustomMovement` | Custom Actions After Returning Home | switch | Yes | `Yes`, `No` |
+| `AutoRecovery_Movements` | Action Steps | input | — | `steps` |
 
 | Key | Label | Type | Default case | Cases or inputs |
 | --- | --- | --- | --- | --- |
-| `CustomMovement_Movements` | Movement Steps | input | — | `steps` |
+| `CustomMovement_Movements` | Action Steps | input | — | `steps` |
+
+The client stores `steps` as a JSON string passed to `movements` at runtime. An exported steps file contains a nonempty array of pairs. Both the action and its argument are strings. See the [Custom Actions example](../manual/features/README.md#custom-actions).
+
+| Action | Argument |
+| --- | --- |
+| `forward`, `backward`, `left`, `right` | Seconds or a whole-cell count from `cells:1` to `cells:149` |
+| `wait`, `pickup_tap`, `pickup_hold`, `left_tap`, `left_hold` | 0.01–30 seconds with up to three decimal places |
+| `turn_left`, `turn_right` | 1–360 degrees with up to three decimal places |
+| `align_line`, `align_grid`, `align_player` | Fast `fast`, Standard `0` or Fine `fine` |
+| `chair_sit`, `chair_stand`, `chair_left`, `chair_right` | Fixed at `2` |
+| `enter_building`, `exit_building`, `fish_forward` | Fixed at `0`. The game screen determines completion. |
+| `neighbor_room`, `neighbor_anchor` | `any` or the neighbor's Chinese name |
+| `switch_tool` | `hand`, `rod`, `net`, `tongs`, `axe`, `shovel`, `water`, `roller` |
+| `off` | Skip this step |

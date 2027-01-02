@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
-from collections.abc import Generator
-from datetime import datetime
 import hmac
 import json
 import os
-from pathlib import Path
 import sys
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
-
 
 CLIENT_EVENT_PREFIX = "__MAAPETIT_EVENT_V1__"
 HARVEST_SESSION_EVENT_PREFIX = "__MAAPETIT_HARVEST_SESSION_V1__"
@@ -67,6 +66,12 @@ class FishingCatchWatch:
         _write_event_line("__MAAPETIT_FISHING_NO_CATCH_V2__" + json.dumps(data))
 
 
+def emit_task_progress(request: object, current: int, completed: int) -> None:
+    if isinstance(request, str) and request:
+        data = {"request": request, "current": current, "completed": completed}
+        _write_event_line("__MAAPETIT_PROGRESS_V1__" + json.dumps(data))
+
+
 def emit_fertilizer_start(started_at: int, bags: int, minutes: int) -> None:
     data = {
         "kind": "fertilizer.started", "id": uuid4().hex, "startedAt": started_at,
@@ -78,6 +83,11 @@ def emit_fertilizer_start(started_at: int, bags: int, minutes: int) -> None:
 def emit_records_written() -> None:
     """Open pages read an account's records again now, not only when the task has ended."""
     _write_event_line("__MAAPETIT_RECORDS_V1__")
+
+
+def emit_report_grown(session: str) -> None:
+    """The report of this run says of something more that it is done: the host takes it in now, not only when the task has ended."""
+    _write_event_line("__MAAPETIT_REPORT_V1__" + session)
 
 
 def emit_client_event(kind: str, data: dict[str, Any]) -> None:

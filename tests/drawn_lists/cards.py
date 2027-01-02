@@ -7,6 +7,7 @@ from maapetit.agent.cooking.vision.recipe_cards import CATALOG_COLUMNS, PADLOCK_
 from maapetit.agent.game_view import GameViewport
 from maapetit.agent.layers.l1.runtime_adapter import RuntimeOps
 from tests._stove_list import StoveList, picture_of
+from tests.blank import blank
 from tests.drawn_lists import Drawn
 
 LIST = "CardList"
@@ -39,7 +40,7 @@ class CardTable:
     def draw(self) -> np.ndarray:
         """The left side of the window without its squeeze."""
         shown, (width, height) = self.game.look(), self.size
-        frame = np.full((height, width, 3), self.scene, np.uint8)
+        frame = blank(height, width, self.scene)
         for index in range(0 if shown.empty else self.count):
             x, y = self.card_at(index, shown.at)
             if 0 < y - 64 < height:

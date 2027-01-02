@@ -658,8 +658,9 @@ def test_the_mouse_is_no_longer_watched_when_the_fertilizer_page_is_out_of_sight
 # ── how often it looks ──────────────────────────────────────────────────
 # Seconds from one look to the next when nothing is up: in front, and behind other windows. None: no picture is taken for it there.
 PACE = {
+    "ItemLabels": (0.2, None), "FlowerPairs": (0.2, None),
     "FertilizerReminder": (0.35, None), "Rhythm": (0.1, 0.4), "Dialogue": (0.2, 0.5), "AutoSprint": (0.2, None),
-    "AutoEat": (0.6, None), "Fishing": (0.1, 0.4), "HarvestStats": (0.25, None), "Pickup": (0.2, None),
+    "AutoEat": (0.6, None), "Fishing": (0.1, 0.4), "HarvestStats": (0.25, None), "Pickup": (0.2, None), "PlanetGift": (0.25, None),
     "AutoJump": (0.1, None), "AutoCatch": (0.1, None), "AutoBug": (0.1, None), "Cooking": (0.2, 0.5),
     "Crafting": (0.2, 0.5), "Footprints": (0.6, None), "Encyclopedia": (0.6, None),
 }
@@ -728,7 +729,9 @@ def test_back_from_another_window_it_helps_again_within_a_second():
 
 
 SAID = {
+    "ItemLabels": "物品名浮窗", "FlowerPairs": "花卉杂交助手",
     "Dialogue": "自动对话（推进键 F，选项：自动选第一项，避开友邻/功能菜单）",
+    "PlanetGift": "自动赠礼（友情惊喜礼盒）",
     "Pickup": "自动拾取（点按拾取，[F] 拾取）",
     "Fishing": "自动提竿（咬钩自动收线 + 红线点按防断线，支持后台收线）",
     "AutoEat": "自动吃食物（力气为 0 且已配置食物时按 Z）",
@@ -824,6 +827,30 @@ def test_nothing_is_counted_that_was_not_done():
 def test_the_log_has_a_line_for_the_first_time_and_for_every_twentieth():
     played = play("Pickup", WORLD.but(prompt="拾取"), until=5)
     assert len(played.sent) == 21 and [line[:10] for line in played.said[1:]] == ["自动拾取已触发 1 ", "自动拾取已触发 20"]
+
+
+@pytest.mark.parametrize("on, mode", [
+    ("ItemLabels", "labels"), ("FlowerPairs", "pairs"), ("ItemLabels FlowerPairs", "pairs"),
+])
+def test_labels_share_one_window_and_wait_for_reconnect(on, mode):
+    played = play(on, WORLD, until=3, closed=1.0)
+    assert [note.what for note in played.notes if note.kind == "overlay"] == [mode, "closed"]
+    assert len([note for note in played.notes if note.kind == "label frame"]) == len(played.looked) > 0
+    assert not played.sent
+    assert "等待重连" in played.said[-1]
+    assert played.notes[-1].what == "True"
+
+
+def test_labels_notice_a_close_just_after_the_window_check(monkeypatch):
+    from maapetit.agent.action.assist.kinds import labels
+    from maapetit.agent.navigation.models import GameWindowClosed
+
+    labels_window = Mock(interval=0.20)
+    labels_window.check.side_effect = GameWindowClosed("closed")
+    monkeypatch.setattr(labels, "make_labels", lambda *_: labels_window)
+    played = play("ItemLabels", WORLD, until=3)
+    assert "等待重连" in played.said[-1] and played.notes[-1].what == "True"
+    labels_window.close.assert_called_once()
 
 
 def test_when_the_game_is_closed_it_says_so_and_ends():

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { giftDay, metNeighbors } from '@/records/neighbors/neighborProgress';
+import { neighborById } from '@/catalog/handbookNeighbors';
+import { foundState, giftDay, giftKey, metNeighbors, preferenceByKey } from '@/records/neighbors/neighborProgress';
 import type { NeighborRecord } from '@/records/neighbors/neighborRecordStore';
 
 const TODAY = '2026-12-26';
@@ -12,6 +13,13 @@ describe('who the player has met', () => {
     const record = recordOf({ found: { tika: { love: { '#黄色': true } } }, settled: { isaki: true, heyu: false } });
     const { met, certain } = metNeighbors(new Set(['yunguo']), record);
     expect([ids(met!), ids(certain)]).toEqual([['isaki', 'tika', 'yunguo'], ['isaki', 'tika']]); // 还没入住 alone does not say so
+  });
+
+  it('respects a manual removal even when preferences and settlement are read again', () => {
+    const record = recordOf({ found: { tika: { love: { '#黄色': true } }, heyu: {} }, settled: { isaki: true, heyu: false } });
+    const removed = new Set(['tika', 'heyu', 'isaki']);
+    expect(metNeighbors(new Set(['yunguo']), record, removed)).toEqual({ met: new Set(['yunguo']), certain: new Set(), count: 1 });
+    expect(metNeighbors(new Set(['tika']), record, new Set(['heyu', 'isaki'])).count).toBe(1);
   });
 
   it('is nobody the handbook does not have, and there is no number as long as one of the two was not read', () => {
@@ -38,4 +46,14 @@ describe('whose turn it is today', () => {
     const record = recordOf({ found: { isaki: { love: { '#黄色': true } } }, settled: { isaki: true } }, [account('500000001'), account('500000002')]);
     expect(of(record)).toMatchObject({ housed: ['isaki'], waiting: ['isaki'] });
   });
+});
+
+it('uses the in-game fertilizer tag in progress and preference lookup', () => {
+  const neighbor = neighborById.get('yunguo')!;
+  const gift = neighbor.gifts.like.find(g => g.name === '肥料')!;
+  expect(giftKey(gift)).toBe('#肥料');
+  expect(preferenceByKey(neighbor, 'like', '#肥料')?.name).toBe('肥料');
+  expect(foundState({ like: { '#肥料': true } }, 'like', gift)).toBe('found');
+  expect(foundState({ like: { '#肥料': false } }, 'like', gift)).toBe('locked');
+  expect(foundState({}, 'like', gift)).toBe('unknown');
 });

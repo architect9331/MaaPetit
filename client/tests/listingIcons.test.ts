@@ -26,7 +26,8 @@ describe('four-stage controlled item matching', () => {
   it('preserves merged crop order and flower aliases/color normalization', () => {
     expect(listingIcons('vegetable_price', { crops: [{ crop: '辣椒' }, { crop: '水稻' }] }).map(i => i.label)).toEqual(['辣椒', '水稻']);
     expect(listingIcons('featured_flower', { flower: '绿色向日葵' })[0].label).toBe('绿向日葵');
-    for (const [flower, name] of Object.entries({ 雏菊: '黄雏菊', 月季: '粉月季', 百合: '白百合', 帝王花: '红帝王花', 向日葵: '黄向日葵', 朱顶红: '红朱顶红' })) expect(listingIcons('featured_flower', { flower })[0].label).toBe(name);
+    expect(listingIcons('featured_flower', { flower: '白色矮牵牛' })[0].label).toBe('白矮牵牛');
+    for (const [flower, name] of Object.entries({ 雏菊: '黄雏菊', 月季: '粉月季', 百合: '白百合', 帝王花: '红帝王花', 向日葵: '黄向日葵', 朱顶红: '红朱顶红', 矮牵牛: '白矮牵牛' })) expect(listingIcons('featured_flower', { flower })[0].label).toBe(name);
   });
   it.each(['互刷寄售架次数', '求好友互赞', '种子', '家具', '服饰', '围栏', '连衣裙', '连体裤', '物品', 'unknown item', 'https://evil.example/a.png'])('does not infer generic/social/unknown icons for %s', input => {
     expect(labels(input)).toEqual([]);

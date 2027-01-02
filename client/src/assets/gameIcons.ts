@@ -1,4 +1,5 @@
 import navWheat from './icons/nav-wheat.webp';
+import navChecklist from './icons/nav-checklist.webp';
 import navFlower from './icons/nav-flower.webp';
 import navDish from './icons/nav-dish.webp';
 import navStarsea from './icons/nav-starsea.webp';
@@ -14,6 +15,7 @@ import navShell from './icons/nav-shell.webp';
 import navFurniture from './icons/nav-furniture.webp';
 import navClothing from './icons/nav-clothing.webp';
 import navAlbum from './icons/nav-album.webp';
+import navLuca from './icons/nav-luca.svg';
 import footprintIcon from './icons/footprint.png';
 import fishIcon from './icons/fish-2.webp';
 import homeWorld from './icons/home-world.webp';
@@ -24,6 +26,8 @@ import applianceJuicer from './icons/appliance-juicer.webp';
 /** Bundled offline game sprites matching the Artideck Chapter 8 iconography. */
 export const GAME_ICONS = {
   footprint: footprintIcon,
+  luca: navLuca,
+  checklist: navChecklist,
   wheat: navWheat,
   flower: navFlower,
   dish: navDish,

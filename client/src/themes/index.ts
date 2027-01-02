@@ -13,6 +13,7 @@ import type {
   SemanticColors,
 } from './types';
 import { createLogger } from '@/utils/logger';
+import { systemAppearance } from '@/utils/nativeAppearance';
 import { resolveLanguagePreference, type LanguagePreference } from '@/i18n';
 
 const logger = createLogger('Theme');
@@ -36,6 +37,7 @@ import lukaPineAccent from './presets/accents/lukaPine.json';
 import lukaSkyAccent from './presets/accents/lukaSky.json';
 import lukaAzureAccent from './presets/accents/lukaAzure.json';
 import lukaBlossomAccent from './presets/accents/lukaBlossom.json';
+import chuxiAccent from './presets/accents/chuxi.json';
 
 /** 模式主题映射 */
 const modeThemes: Record<ThemeMode, ModeTheme> = {
@@ -62,7 +64,10 @@ const accentThemes: Record<AccentColor, AccentTheme> = {
   lukaSky: lukaSkyAccent as AccentTheme,
   lukaAzure: lukaAzureAccent as AccentTheme,
   lukaBlossom: lukaBlossomAccent as AccentTheme,
+  chuxi: chuxiAccent as AccentTheme,
 };
+
+const SEASONAL_ACCENTS = new Set<string>(['chuxi']);
 
 /** 默认强调色；配置中保存的旧预设已移除时也回到这里。 */
 const DEFAULT_ACCENT: AccentColor = 'quece';
@@ -99,6 +104,14 @@ export function onAccentColor(hex: string): string {
   return contrastRatio('#181818', hex) >= 4.5 ? '#181818' : '#000000';
 }
 
+function mixHex(base: string, tint: string, amount: number): string {
+  return '#' + [1, 3, 5].map(offset => {
+    const from = parseInt(base.slice(offset, offset + 2), 16);
+    const to = parseInt(tint.slice(offset, offset + 2), 16);
+    return Math.round(from + (to - from) * amount).toString(16).padStart(2, '0');
+  }).join('');
+}
+
 /** Keep the original hue when legible, otherwise blend toward the mode's primary text. */
 export function readableText(color: string, mode: ModeTheme): string {
   const surfaces = [
@@ -108,14 +121,12 @@ export function readableText(color: string, mode: ModeTheme): string {
     mode.bg.elevated ?? mode.bg.secondary,
     mode.bg.log ?? mode.bg.primary,
   ];
+  // Runtime selected rows have a solid fill. Preset overlays use alpha and are not hex RGB.
+  if (isValidHexColor(mode.bg.active)) surfaces.push(mode.bg.active);
   const primary = mode.text.primary;
   const source = sanitizeHexColor(color, primary);
   for (let step = 0; step < 20; step++) {
-    const candidate = '#' + [1, 3, 5].map(offset => {
-      const from = parseInt(source.slice(offset, offset + 2), 16);
-      const to = parseInt(primary.slice(offset, offset + 2), 16);
-      return Math.round(from + (to - from) * step / 20).toString(16).padStart(2, '0');
-    }).join('');
+    const candidate = mixHex(source, primary, step / 20);
     if (surfaces.every(bg => contrastRatio(candidate, bg) >= 4.5)) return candidate;
   }
   return primary;
@@ -250,8 +261,30 @@ let currentAccent: AccentColor = 'quece';
 /**
  * 将主题配置应用到 CSS 变量（单一运行时令牌来源）
  */
-function applyCSSVariables(mode: ModeTheme, accent: AccentTheme, isDark: boolean): void {
+function applyCSSVariables(base: ModeTheme, accent: AccentTheme, isDark: boolean): void {
   const root = document.documentElement;
+  const resolvedAccent = resolveAccentColors(accent, isDark);
+  // Derive once at the root so body portals and native dialogs share the same palette.
+  // Keep the mode presets immutable across accent changes and contrast-check the tinted fills.
+  const bg = base.bg;
+  const tint = (surface: string, amount: number) => mixHex(surface, resolvedAccent.default, amount);
+  const interaction = tint(base.text.primary, 0.66);
+  const mode: ModeTheme = {
+    ...base,
+    bg: {
+      primary: tint(bg.primary, 0.085),
+      secondary: tint(bg.secondary, 0.07),
+      tertiary: tint(bg.tertiary, 0.1),
+      panel: tint(bg.panel ?? bg.tertiary, 0.12),
+      elevated: tint(bg.elevated ?? bg.secondary, 0.045),
+      chrome: tint(bg.chrome ?? bg.primary, 0.08),
+      log: tint(bg.log ?? bg.primary, 0.08),
+      hover: interaction + '1c',
+      active: mixHex(bg.secondary, interaction, isDark ? 0.22 : 0.2),
+      switchOff: tint(bg.switchOff, 0.22),
+    },
+  };
+  root.classList.toggle('mp-luka', accent.texture === 'luka');
 
   // 背景色（保留旧 --color-bg-* 契约，并补充方向 B 三级浮岛语义表面令牌）
   const bgCanvas = mode.bg.primary;
@@ -274,9 +307,9 @@ function applyCSSVariables(mode: ModeTheme, accent: AccentTheme, isDark: boolean
 
   // 文字色
   root.style.setProperty('--color-text-primary', mode.text.primary);
-  root.style.setProperty('--color-text-secondary', mode.text.secondary);
-  root.style.setProperty('--color-text-tertiary', mode.text.tertiary);
-  root.style.setProperty('--color-text-muted', mode.text.muted);
+  root.style.setProperty('--color-text-secondary', readableText(mode.text.secondary, mode));
+  root.style.setProperty('--color-text-tertiary', readableText(mode.text.tertiary, mode));
+  root.style.setProperty('--color-text-muted', readableText(mode.text.muted, mode));
 
   // 边框色
   root.style.setProperty('--color-border', mode.border.default);
@@ -289,7 +322,6 @@ function applyCSSVariables(mode: ModeTheme, accent: AccentTheme, isDark: boolean
   root.style.setProperty('--shadow-lg', mode.shadow.lg);
 
   // 强调色（根据模式选择浅色或深色前景，并自动派生选中/CTA 表面）
-  const resolvedAccent = resolveAccentColors(accent, isDark);
   const accentText = readableText(resolvedAccent.default, mode);
   root.style.setProperty('--color-accent-text', accentText);
   root.style.setProperty('--color-accent-hover-text', readableText(resolvedAccent.hover, mode));
@@ -392,10 +424,19 @@ export function getAccentInfoList(
   lang: string,
   customAccents?: CustomAccent[],
   mode: ThemeMode = 'light',
+  options?: { includeSeasonal?: boolean },
 ): AccentInfo[] {
   const resolvedLang = resolveLanguagePreference(lang as LanguagePreference);
   const langKey = resolvedLang as keyof AccentTheme['label'];
-  const base = Object.keys(accentThemes) as AccentColor[];
+  const includeSeasonal = Boolean(options?.includeSeasonal);
+  const nonSeasonal = (Object.keys(accentThemes) as AccentColor[]).filter(
+    (name) => !SEASONAL_ACCENTS.has(String(name)),
+  );
+  const seasonal = includeSeasonal
+    ? (Object.keys(accentThemes) as AccentColor[]).filter((name) => SEASONAL_ACCENTS.has(String(name)))
+    : [];
+  // Surface active seasonal accents first so they are visible immediately without scrolling on compact windows.
+  const base = [...seasonal, ...nonSeasonal];
   const customOrdered = (customAccents ?? []).map((a) => a.name as AccentColor);
   const seen = new Set<string>();
   const all = [...base, ...customOrdered].filter((name) => {
@@ -437,13 +478,13 @@ export function getAccentInfoList(
 
 /**
  * 解析主题模式，将 'system' 解析为 'light' 或 'dark'
+ *
+ * 「跟随系统」必须问 `systemAppearance()` 而不是直接读 `matchMedia`：窗口外观被强制成
+ * 具体明暗后，WebView 的 `prefers-color-scheme` 也会跟着变，直接读会得到我们自己刚写进去
+ * 的值。
  */
 export function resolveThemeMode(theme: ThemeMode | 'system'): ThemeMode {
-  return theme === 'system'
-    ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      ? 'dark'
-      : 'light'
-    : theme;
+  return theme === 'system' ? systemAppearance() : theme;
 }
 
 // 重新导出类型

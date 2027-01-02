@@ -30,6 +30,8 @@ export interface SavedTask {
   expanded?: boolean;
   /** 各选项的子选项折叠状态（optionKey → 是否折叠）；缺省 = 展开，向后兼容 */
   collapsedOptions?: Record<string, boolean>;
+  loop?: { id: string; rounds: number };
+  loopSource?: string;
 }
 
 // 保存的设备信息
@@ -621,10 +623,14 @@ export interface AppSettings {
   explorationEnabled?: boolean;
   theme: 'light' | 'dark' | 'system';
   accentColor?: AccentColor; // 强调色
+  preSeasonalAccent?: AccentColor; // 切换至限时季节强调色前用户的原强调色，季节结束后自动恢复
   language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
   backgroundImage?: string; // 背景图片路径
   backgroundOpacity?: number; // 背景图片不透明度 (0-100)
   winterSnowEnabled?: boolean;
+  /** 生物图鉴已标焕彩的动态光效，默认开启。只影响显示，关闭仍保留焕彩标记。 */
+  creatureRadiantEffects?: boolean;
+  chuxiThemeEnabled?: boolean;
   backgroundBlur?: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete?: boolean;
@@ -659,21 +665,30 @@ export interface AppSettings {
   externalNotification?: ExternalNotificationSettings; // 外部通知设置（多渠道 + 投递条件）
   hotkeys?: HotkeySettings; // 快捷键设置
   minimap?: import('./minimap').MinimapSettings; // 独立透明悬浮小地图
+  /** 复用翻页时同一格的其他画面，额外核对不确定的识别结果。 */
+  scanMultiFrame?: boolean;
+  /** 在游戏窗口内显示扫描进度及需要核对的格子。 */
+  scanOverlay?: boolean;
   tcpCompatMode?: boolean; // 通信兼容模式，强制使用 TCP 而非 IPC
   webServerEnabled?: boolean; // Web 服务器是否启用（默认 false，重启生效）
   allowLanHttp?: boolean; // 已确认通过明文 HTTP 允许局域网访问（绑定 0.0.0.0，重启生效）
   webServerPort?: number; // Web 服务器监听端口（默认 12701，重启生效）
+  publicOrigin?: string; // 反向代理 / 隧道场景下的可信公网 Origin（如 https://maa.example.com；显式 "" 关闭且不回退环境变量，字段缺失才回退；重启生效）
   minimizeToTray?: boolean; // 关闭时最小化到托盘（默认 false）
   /** 没有任务时断开游戏窗口，开始任务时再连接（默认 true）：一直捕获画面会让游戏在显示鼠标的界面掉帧 */
   releaseWindowWhenIdle?: boolean;
+  /** Windows 连接时跳过 FramePool，规避部分设备的鼠标残影。 */
+  win32CaptureCompatibility?: boolean;
   autoStartInstanceId?: string; // 启动后自动执行的实例 ID（为空或 undefined 表示不自动执行）
   autoRunOnLaunch?: boolean; // 非开机自启动的手动启动场景下，是否也自动执行选定的实例（默认 false）
   autoStartRemovedInstanceName?: string; // 被删除的自动执行配置名称（用于提示用户）
   /** 前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改） */
   preActionConnectDelaySec?: number;
-  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 隐私政策遥测同意记录（需匹配当前政策版本且时间戳有效，遥测开关才会生效） */
+  telemetryConsent?: TelemetryConsentRecord;
+  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 false；需有效隐私政策同意记录后才生效，调试 / 开发版本强制关闭 */
   helpImproveSoftware?: boolean;
-  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 false；需有效隐私政策同意记录后才生效，调试 / 开发版本强制关闭 */
   helpImproveUsageTelemetry?: boolean;
   /** Windows HDR 画面兼容模式：自动识别 / 强制浮点采集 / 关闭（默认 auto） */
   hdrCaptureMode?: HdrCaptureMode;
@@ -685,7 +700,7 @@ export interface AppSettings {
   windowPinClickThrough?: boolean;
   /** 仅记录手动选择的不透明度，不保存自动值。 */
   windowPinOpacity?: number;
-  /** 是否开启视觉场景采样上报（钓鱼与白线路线，自动遮罩 UID），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启视觉场景采样上报（钓鱼与白线路线，自动遮罩 UID），默认 false；需有效隐私政策同意记录后才生效，调试 / 开发版本强制关闭 */
   helpImproveCoastalSamples?: boolean;
   /** 独立调试信息悬浮窗配置（默认关闭） */
   debugOverlay?: DebugOverlaySettings;
@@ -693,6 +708,13 @@ export interface AppSettings {
   aggregatorSource?: AggregatorSource;
   /** 玩的是哪个区服：游戏里的一天从什么时候开始，社区市场看哪边的数据，都跟着它 */
   gameServer?: GameServer;
+}
+
+export interface TelemetryConsentRecord {
+  /** 已确认的隐私政策版本（如 '1.0'） */
+  policyVersion: string;
+  /** 确认时间戳（Unix 毫秒正有限数） */
+  confirmedAt: number;
 }
 
 // MXU 配置文件完整结构

@@ -20,7 +20,7 @@ MaaPetit runs as a single desktop process (`MaaPetit.exe`, built from the Tauri 
                                      | C FFI + ControllerBound RAII
                                      v
 +-------------------------------------------------------------------------+
-|  MaaFramework 5.14.2 (maafw/*.dll)                                      |
+|  MaaFramework 6.0.0 (maafw/*.dll)                                      |
 |  - Win32Controller (FramePool + Seize) or CustomController (HDR BGR)    |
 |  - Resource bundle (pipeline/*.json + PP-OCRv6 small) at 720p short side|
 +------------------------------------+------------------------------------+
@@ -44,7 +44,7 @@ External setup sidecar (src/maapetit/mcp/):
 The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle between the Tauri window (WebView2 on Windows, WebKitGTK on Linux) and the embedded Axum web server:
 
 - **Queue & configuration UI**: parses `interface.json` and its imported JSON fragments at runtime, compiling user selections into `pipeline_override` payloads persisted in `config/mxu-MaaPetit.json`.
-- **Theme engine**: supports dark and light modes with 8 accent presets (`quece` default, `petit`, `starlight`, `sakura`, `terracotta`, `violet`, `twilight`, `crimson`) under `client/src/themes/presets/accents/`.
+- **Theme engine**: supports dark and light modes with 8 accent presets (`quece` default, `petit`, `starlight`, `sakura`, `terracotta`, `violet`, `twilight`, `crimson`) under `client/src/themes/presets/accents/`. On macOS the window backdrop is an `NSVisualEffectView` whose material follows `NSApplication.appearance`, not the DOM `dark` class, so `utils/nativeAppearance.ts` pushes the applied theme to the native window through `setTheme`. The follow-system theme passes `null` to hand the appearance back to the OS; forcing a concrete appearance would otherwise make the WebView report it as the preferred colour scheme and corrupt how the system appearance is resolved. Windows Mica and the Linux GTK compositor follow the theme on their own and skip this sync.
 - **Offline planning workbenches**: pure client-side calculators requiring no game connection:
   - `client/src/catalog/cropPlantingData.ts`: 17 crops, 68 radiant crop kings, 153 fruit entries, 6 mutation color tags, 5-tier `RADIANT_PITY_TABLE`, and 12 planting progression levels (`PLANTING_LEVELS`).
   - `client/src/catalog/flowerHybrid.ts` defines 14 flower families with their recipes, `flowerGarden.ts` judges a bed, `flowerYield.ts` has the distribution of what it yields, and `flowerLayout/` looks for the best one. Simulations allow up to 999 plants per color or in total for automatic splits. In `flowerLayout/`, `flowerEmpiricalEval.ts` scores by the empirical M3 and M1 models, `flowerPairSolver.ts` lays out two parents and `flowerMultiSolver.ts` several colors, and `flowerSolver.ts` provides quick layouts and the baseline search. In a Web Worker, `flowerSearch.ts` shares one deadline across the request and verifies each checkpoint before sending it. Each checkpoint binds the inputs to its verified layout. The workbench rechecks the request and yield minimums before applying results. Only quick search runs synchronously if the worker is unavailable.
@@ -87,7 +87,7 @@ Standard 8-bit window capture blows out highlights and shifts UI template colors
 | `wgc_capture.rs` | Captures `R16G16B16A16_FLOAT` (scRGB FP16, `FP16_MAX = 65504.0`) frames via Windows Graphics Capture, crops client bounds within `CROP_ROUNDING_TOLERANCE_PX = 2`, and dispatches GPU tone mapping |
 | `shader.rs` & `hdr_tonemap.hlsl` | Dynamically loads Windows' built-in `d3dcompiler_47.dll` at runtime via `libloading` to compile the embedded `hdr_tonemap.hlsl` (`cs_5_0`) D3D11 Compute Shader. Adds **zero new Cargo crates** (`Cargo.lock` unchanged) and requires **no `fxc.exe`** on build hosts |
 | `controller_proxy.rs` | Wraps the native `Win32Controller` using `MaaCustomControllerCreate`, writing tone-mapped 8-bit BGR pixels directly into MaaFramework's frame buffer with **zero PNG encode/decode round-trip** while delegating mouse/keyboard `Seize` input to the inner Win32 handle |
-| `ffi.rs` | Raw C ABI declarations for MaaFramework custom controller callbacks and buffer setters |
+| `system/hdr/src/ffi.rs` | Raw C ABI declarations for MaaFramework custom controller callbacks and buffer setters |
 | `managed.rs` | `ManagedController`, `BoundTasker`, and `BoundAgentClient` (`ControllerBound` RAII wrappers) enforcing strict teardown order so native callbacks never outlive the proxy |
 
 `hdrCaptureMode` (`auto` by default, `force`, or `off`) is desktop-only (`isTauri()`); switching between `off` and `auto`/`force` requires reconnecting, whereas `hdrBrightness` (`50%` to `150%`, step `5%`) updates an atomic multiplier live without reconnecting. On the Python side, `coastal_samples.py`, `src/maapetit/agent/telemetry.py`, and `fishing_vision.py` recognize `custom+hwnd` controller metadata and exempt Windows Graphics Capture border pixels properly.
@@ -101,6 +101,12 @@ The host records the run outcome independently of delivery. The [notification sy
 - **Port and binding** — The default is `127.0.0.1:12701`. The desktop can try the next port when busy and binds `0.0.0.0` only after the user confirms `allowLanHttp` and restarts. The daemon requires an available port and a separate `--allow-lan` flag for LAN access. Both serve unencrypted HTTP.
 - **Endpoints** under `/api` include `/ws` (WebSocket state, log, and frame stream), `/interface`, `/account-state`, `/fishing-stats`, `/logs`, `/heartbeat`, `/maa/state`, `/maa/devices`, `/maa/windows`, and `/maa/instances/:id/*` for instance queue control and live screenshots from phones or LAN browsers.
 - **The pages of the desktop app** ask at the same addresses, in the same process and with no network in between (`inside.rs`, the `api` command), and hear of changes by Tauri events. What only the desktop can do, such as windows, files and programs, has Tauri commands of its own.
+
+### Inventory calculation and storage
+
+`maapetit-inventory` owns counts, levels, certainty, ordering of observations and spending. It has no account selection, file access or desktop runtime dependency. The Rust host calls it directly. The agent loads the dynamic library from the same crate through `shared/inventory_native.py`. The C ABI accepts in-process snapshots and structured operations. The agent still reconciles multiple frames of each cell before submitting a scan.
+
+`maapetit-account` owns the host's account lock and writes. Each round of cooking uses the same file lock in the agent, reads a fresh snapshot, applies the operations and atomically saves the result. Estimates only change a private snapshot and require no host service.
 
 ## Python 3.12 Agent Core (`maapetit.agent`)
 
@@ -168,9 +174,9 @@ Pairing codes are single-use. The browser cookie has a rolling one-year lifetime
 
 Telemetry endpoints are declared in `interface.json` (`telemetry.sentry`), subject to five strict code-level boundaries:
 
-1. **Blocked in dev/debug builds**: `stores/telemetrySwitch.ts` (`isTelemetryBlockedByBuild()`) disables reporting whenever `import.meta.env.DEV` is true or the build is non-production.
+1. **Blocked in dev/debug builds**: `stores/telemetrySwitch.ts` (`isTelemetryBlockedByBuild()`, checking `import.meta.env.DEV` and non-production versions) and `crates/maapetit-config/src/telemetry.rs` (`is_telemetry_debug_version()`, checking debug and non-production versions) disable reporting on non-production builds.
 2. **No default PII**: Rust initializes Sentry (`crates/maapetit-telemetry/src/telemetry.rs`) with `send_default_pii(false)` and identifies installations solely by a one-way hashed anonymous `MACHINE_ID`.
-3. **Three user opt-out switches**: users can independently toggle `helpImproveSoftware` (error & crash diagnostics, failure logs, and UID-masked failure bundles), `helpImproveUsageTelemetry` (PII-free usage & performance JSON stats, at most 40 events/day per device), and `helpImproveCoastalSamples` (UID-masked visual scene sampling for fishing and white-line route tasks, at most 8 frames/day per device, prioritizing failure and dark-lighting scenes).
+3. **Three independent user opt-in switches (disabled by default; require explicit per-item consent under the current privacy policy)**: users can independently toggle `helpImproveSoftware` (error & crash diagnostics, failure logs, and UID-masked failure bundles), `helpImproveUsageTelemetry` (PII-free usage & performance JSON stats, at most 40 events/day per device), and `helpImproveCoastalSamples` (UID-masked visual scene sampling for fishing and white-line route tasks, at most 8 frames/day per device, prioritizing failure and dark-lighting scenes).
 4. **Free-text redaction**: `summarizeInputValue()` in `services/telemetryService.ts` collapses every free-text input (`StartGameProgram`, `Redeem_Codes`, `Nav_CustomNpc`, pickup/dialogue keywords, webhook URLs) to `'filled'` or `'empty'`, never transmitting raw strings or local paths.
 5. **Mandatory UID masking on images**: `coastal_samples.py` passes fishing and white-line route frames through `diagnostics.diagnostic_image(frame, full_frame=True)` before JPEG encoding and upload. It blacks out the two places where the player UID shows: the bottom-right corner, and the line under the name in the title of the in-game phone. A screenshot alone does not tell whether the phone is open, so both are blacked out in every one. The game can also have black bars around it, which look like the scene at night. The function therefore ignores the pixels. It works out from the size of the screenshot where the game may be (all of it, or the middle at 16:10, 16:9 or 21:9 between bars) and blacks out both places in each position. Screenshots the host uploads or exports and the client's feedback screenshots follow the same rule with the numbers in `resource/data/diagnostic_images.json`. When a task fails, the host masks the PNG and JPEG files in `on_error/` again before uploading them. It leaves out files that do not decode or do not have the size of a whole game picture and records how many in `attachment.warnings` of the event.
 

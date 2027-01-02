@@ -91,6 +91,26 @@ describe('on this device', () => {
   });
   const note = { planted: 0, reserve: 0, picked: 0, reminder: 0, zero: false };
 
+  it('typing, scanning and clearing counts leave the collection alone', async () => {
+    const writeMarks = vi.fn();
+    vi.doMock('@/records/marks/store', () => ({ tickMissing: writeMarks, markSeen: writeMarks }));
+    try {
+      const flowers = await load({});
+      const { flowersTyped, flowersScanned } = await import('@/flows/flowerCounted');
+      flowersTyped('winter_adonis', 'cream', 2);
+      expect(flowers().available[cream]).toBe(2);
+      flowersScanned({ [cream]: 4, [white]: 3 });
+      expect(flowers().inventory).toEqual({ [cream]: 4, [white]: 3 });
+      flowersTyped('winter_adonis', 'cream', 0);
+      expect(flowers().inventory).toEqual({ [white]: 3 });
+      flowers().clear();
+      expect(flowers().inventory).toEqual({});
+      expect(writeMarks).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('@/records/marks/store');
+    }
+  });
+
   it('a count goes when the player types 0, and what was noted beside it stays', async () => {
     const flowers = await load({ [cream]: 4 }, { [cream]: { ...note, reserve: 3 } });
     expect(flowers().available[cream]).toBe(1);

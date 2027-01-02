@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useCookingRecordStore } from '@/records/cooking/cookingRecordStore';
 import { useBackpack } from '@/records/inventory/backpackStore';
 import { useMarksStore } from '@/records/marks/handbookMarksStore';
+import { useFootprints } from '@/records/footprints/store';
 import { useNeighborRecord } from '@/records/neighbors/neighborRecordStore';
 import type { WorkbenchTask } from '@/runs';
 import type { TaskPage } from './cases/pages';
@@ -60,6 +61,7 @@ beforeEach(() => {
   forget(useBackpack);
   forget(useCookingRecordStore);
   forget(useMarksStore);
+  forget(useFootprints);
   forget(useNeighborRecord);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -70,7 +72,7 @@ it('has a page for every task, and a case for every page that starts one', () =>
 
 /** Started by a page of ours, and nothing holds the page and the agent to the same words. A line goes with its case */
 const WITHOUT_A_CASE = {
-  // The two runs of the dish shop (`foodScan`, `foodSelect`): another author's, and not open to players yet (#1542)
+  // The two runs of the dish shop (`foodScan`, `foodSelect`)
   MaaPetit_GlennFood: ['dishShop.ts'],
   // The visit beside a star code, which goes by itself and reports nothing. What the code looks like is in `starCode.test.ts`, as in the agent's `star_visit.py`
   MaaPetit_StarVisit: ['starVisitService.ts'],
@@ -137,7 +139,9 @@ it.each(WAYS)('$name $where', async ({ name, desktop }) => {
   for (const { report: { session, ...report }, kept, host: rest = [] } of runs) {
     submitted.length = 0;
     // The host goes by the session, the page by all else. A browser gets it as text, and there nobody can watch.
-    const forPage = kept ? { ...Object.fromEntries(SHOWN.map((field) => [field, report[field]])), kept } : report;
+    // Crafting still reconciles the device queue and handbook even though the host now settles materials.
+    const shown = name === 'craft_queue' ? [...SHOWN, 'account', 'queue', 'crafted', 'carried'] : SHOWN;
+    const forPage = kept ? { ...Object.fromEntries(shown.map((field) => [field, report[field]])), kept } : report;
     const answers = desktop ? watched(forPage) : { session, ...report, ...(kept && { kept }) };
     const played = playHost([...(read ? [{ asked: [read], answers }] : []), ...rest], desktop);
     await start(params);
