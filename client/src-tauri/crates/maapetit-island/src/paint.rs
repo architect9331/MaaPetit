@@ -3420,7 +3420,6 @@ fn draw_drawer(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer, f: &Capsule) -> Re
         solid,
         text,
         bold,
-        ink,
         surface,
         ..
     } = *ctx;
@@ -3537,8 +3536,10 @@ fn draw_drawer(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer, f: &Capsule) -> Re
     }
     if drawer.menu {
         // Sleek floating glass quick-action pill anchored at bottom-right above "更多"
-        // so the top 4-tab switcher is never obscured.
-        let menu_rect = rect(152., ctx.h - 66., 314., 32.);
+        // (or below the top "更多" header in short non-rich harvest drawers) so neither
+        // tabs nor the "更多" toggle are ever obscured.
+        let menu_top = drawer.menu_top(ctx.h.round() as i32) as f32;
+        let menu_rect = rect(152., menu_top, 314., 32.);
         fill_linear_rect(
             ctx.target,
             menu_rect,
@@ -3552,7 +3553,7 @@ fn draw_drawer(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer, f: &Capsule) -> Re
         panel(menu_rect, 10., color(0, 0.), color(sky, if ctx.light { 0.34 } else { 0.40 }));
         fill_linear_rect(
             ctx.target,
-            rect(164., ctx.h - 65.2, 290., 1.0),
+            rect(164., menu_top + 0.8, 290., 1.0),
             0.5,
             &[
                 (0., color(0xffffff, 0.)),
@@ -3561,26 +3562,12 @@ fn draw_drawer(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer, f: &Capsule) -> Re
             ],
             false,
         )?;
-        let labels = if drawer.more.chars().any(|c| ('一'..='鿿').contains(&c)) {
-            [
-                "返回顶部",
-                if f.locked { "解锁" } else { "锁定" },
-                "收起",
-                "关闭",
-            ]
-        } else {
-            [
-                "Top",
-                if f.locked { "Unlock" } else { "Lock" },
-                "Collapse",
-                "Close",
-            ]
-        };
+        let labels = drawer.resolved_menu_labels(f.locked);
         let seg_w = 314. / 4.;
         for (i, label) in labels.iter().enumerate() {
             if i > 0 {
                 panel(
-                    rect(152. + i as f32 * seg_w, ctx.h - 58., 1., 16.),
+                    rect(152. + i as f32 * seg_w, menu_top + 8., 1., 16.),
                     0.5,
                     color(muted, 0.22),
                     color(0, 0.),
@@ -3588,10 +3575,10 @@ fn draw_drawer(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer, f: &Capsule) -> Re
             }
             text(
                 label,
-                rect(152. + i as f32 * seg_w, ctx.h - 66., seg_w, 32.),
+                rect(152. + i as f32 * seg_w, menu_top, seg_w, 32.),
                 9.8,
                 bold,
-                if i == 3 { muted } else { ink },
+                crate::menu_item_color(i, ctx.light),
                 true,
             )?;
         }

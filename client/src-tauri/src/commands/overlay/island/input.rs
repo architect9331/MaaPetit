@@ -543,22 +543,29 @@ pub(super) fn desktop_drop(x: i32, y: i32, w: i32, h: i32, debug: bool) -> (f64,
 }
 
 impl Host {
-    pub(super) fn send(&mut self, app: &AppHandle, debug: bool, desktop: bool, anchor: ScreenRect) {
+    pub(super) fn take_outbound_event(
+        &mut self,
+        debug: bool,
+        desktop: bool,
+        anchor: ScreenRect,
+        enabled_gen: u64,
+    ) -> Option<(String, serde_json::Value)> {
         if self.input.pending == Some(Action::Export) && debug {
-            return;
+            return None;
         }
-        let Some(a) = self.input.pending.take() else {
-            return;
-        };
-        let Some((frame, _)) = &self.last else {
-            return;
+        let a = self.input.pending.take()?;
+        let (locked, w, h) = {
+            let (frame, _) = self.last.as_ref()?;
+            (frame.locked, frame.width as i32, frame.height as i32)
         };
         let prefix = if debug { "debug" } else { "fishing" };
         let (event, payload) = match a {
-            Action::Lock => ("lock", json!({"clickThroughLocked":!frame.locked})),
+            Action::Lock => ("lock", json!({"clickThroughLocked": !locked})),
+            Action::Close => {
+                self.begin_close(enabled_gen);
+                ("enabled", json!({"enabled": false}))
+            }
             Action::Drag(x, y) => {
-                let w = frame.width as i32;
-                let h = frame.height as i32;
                 let (cx, cy) = if desktop {
                     desktop_drop(x, y, w, h, debug)
                 } else {
@@ -567,7 +574,7 @@ impl Host {
                 if !debug {
                     let width = if desktop { w as f64 } else { w as f64 / self.scale };
                     if self.placement.drop_at((cx, cy), width) {
-                        return;
+                        return None;
                     }
                 }
                 (
@@ -575,13 +582,26 @@ impl Host {
                     json!({"desktop":desktop,"placementMode":if desktop {"desktop"}else{"game"},"position":"custom","customX":cx,"customY":cy}),
                 )
             }
-            _ => return,
+            _ => return None,
         };
-        let _ = app.emit_to(
-            "main",
-            &format!("{prefix}-overlay-{event}-changed"),
-            payload,
-        );
+        Some((format!("{prefix}-overlay-{event}-changed"), payload))
+    }
+
+    pub(super) fn send(
+        &mut self,
+        app: &AppHandle,
+        debug: bool,
+        desktop: bool,
+        anchor: ScreenRect,
+        enabled_gen: u64,
+    ) {
+        if let Some((event_name, payload)) =
+            self.take_outbound_event(debug, desktop, anchor, enabled_gen)
+        {
+            if let Err(err) = app.emit_to("main", &event_name, payload) {
+                log::warn!("island: emit {event_name} to main failed: {err}");
+            }
+        }
     }
 }
 
@@ -663,4 +683,91 @@ fn compact_only_after_idle_and_matches_beta2_collapse_modes() {
     input.offset = 10;
     input.update(Action::Start);
     assert!(!input.menu && input.offset == 0);
+}
+
+#[test]
+fn close_menu_item_emits_disable_event_latches_generation_and_unlatches_on_reenable() {
+    let anchor = ScreenRect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+
+    for (debug, expected_event) in [
+        (false, "fishing-overlay-enabled-changed"),
+        (true, "debug-overlay-enabled-changed"),
+    ] {
+        let mut host = Host::default();
+        host.input.expanded = true;
+        host.input.update(Action::More);
+        assert!(host.input.menu);
+        host.last = Some((
+            Capsule {
+                width: 484,
+                height: 542,
+                ..Default::default()
+            },
+            (100, 100),
+        ));
+
+        // Clicking item 4 dismisses the menu and queues Action::Close.
+        host.input.update(Action::Close);
+        assert!(!host.input.menu);
+        assert_eq!(host.input.pending, Some(Action::Close));
+
+        let gen1 = 7u64;
+        let outbound = host.take_outbound_event(debug, false, anchor, gen1);
+        assert_eq!(
+            outbound,
+            Some((expected_event.to_owned(), json!({"enabled": false})))
+        );
+        // Host hides immediately and latches closed for gen1: even if emit_to fails or
+        // main-window WebView2 is throttled in the tray, same generation stays closed (no zombie).
+        assert!(host.last.is_none());
+        assert!(!host.input.expanded);
+        assert!(host.input.pending.is_none());
+        assert!(host.is_closed_for(gen1));
+        assert!(host.is_closed_for(gen1));
+
+        // Fast re-enable (even if intermediate enabled=false was coalesced away and hide()
+        // never ran) advances enabled_gen and immediately unlatches with zero delay.
+        assert!(!host.is_closed_for(gen1 + 1));
+        assert!(!host.is_closed_for(gen1));
+
+        // Explicit hide() after normal enabled=false sync also resets the latch cleanly.
+        host.begin_close(gen1 + 2);
+        assert!(host.is_closed_for(gen1 + 2));
+        host.hide();
+        assert!(!host.is_closed_for(gen1 + 2));
+    }
+}
+
+#[test]
+fn dismissing_menu_with_more_action_keeps_island_open() {
+    let anchor = ScreenRect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    let mut host = Host::default();
+    host.input.expanded = true;
+    host.last = Some((
+        Capsule {
+            width: 484,
+            height: 542,
+            ..Default::default()
+        },
+        (100, 100),
+    ));
+
+    host.input.update(Action::More);
+    assert!(host.input.menu);
+    host.input.update(Action::More);
+    assert!(!host.input.menu);
+    assert!(host.input.expanded);
+    assert!(host.input.pending.is_none());
+    assert!(host.take_outbound_event(false, false, anchor, 1).is_none());
+    assert!(!host.is_closed_for(1));
 }

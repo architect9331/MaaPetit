@@ -296,6 +296,7 @@ export function overlayDragUpdate(
 
 interface FishingOverlaySyncPayload {
   enabled: boolean;
+  enabledEpoch: number;
   visible: boolean;
   placementMode: string;
   position: string;
@@ -374,6 +375,8 @@ export function useFishingOverlaySync(ready: boolean) {
   );
 
   const hasActivatedRef = useRef(false);
+  const prevEnabledRef = useRef(false);
+  const enabledEpochRef = useRef(0);
   const syncQueueRef = useRef<OverlaySyncQueue<FishingOverlaySyncPayload> | null>(null);
 
   useEffect(() => {
@@ -514,6 +517,14 @@ export function useFishingOverlaySync(ready: boolean) {
       else unlisteners.push(fn);
     });
 
+    void listen<{ enabled?: boolean }>('fishing-overlay-enabled-changed', (event) => {
+      if (disposed || typeof event.payload?.enabled !== 'boolean') return;
+      setFishingOverlay({ enabled: event.payload.enabled });
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisteners.push(fn);
+    });
+
     return () => {
       disposed = true;
       unlisteners.forEach((fn) => fn());
@@ -523,10 +534,15 @@ export function useFishingOverlaySync(ready: boolean) {
   // 同步最新配置与显示态到 Rust 悬浮窗控制器（串行合并队列 + 关闭后复位激活态）
   useEffect(() => {
     if (!isWindowsTauri) return;
+    if (fishingOverlay.enabled && !prevEnabledRef.current) {
+      enabledEpochRef.current += 1;
+    }
+    prevEnabledRef.current = fishingOverlay.enabled;
     if (!fishingOverlay.enabled && !hasActivatedRef.current) return;
 
     syncQueueRef.current?.enqueue({
       enabled: fishingOverlay.enabled,
+      enabledEpoch: enabledEpochRef.current,
       visible,
       placementMode: fishingOverlay.placementMode,
       position: fishingOverlay.position,

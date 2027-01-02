@@ -222,7 +222,25 @@ pub struct Drawer {
     pub status: String,
     pub scroll_hover: bool,
     pub menu: bool,
+    pub menu_labels: [String; 4],
     pub more: String,
+}
+
+/// Text color for each segment in the floating bottom-right quick-action menu.
+/// The 4th item ("Close Island") uses semantic rose instead of muted gray so it
+/// always reads as an active, clickable action across light, dark, aurora, and chuxi themes.
+pub fn menu_item_color(index: usize, light: bool) -> u32 {
+    if index == 3 {
+        if light {
+            0xbe123c
+        } else {
+            0xfb7185
+        }
+    } else if light {
+        0x0f172a
+    } else {
+        0xf1f5f9
+    }
 }
 
 impl Capsule {
@@ -272,6 +290,51 @@ pub struct Scrollbar {
 }
 
 impl Drawer {
+    /// Logical Y coordinate of the 32px floating bottom-right menu pill.
+    /// Shared by painting and hit-testing so the two never diverge; in short
+    /// non-rich harvest drawers the pill is pushed below the top "More" bar
+    /// (`top..top + 32`) so clicking "More" never hits segment 3 (`Action::Close`).
+    pub fn menu_top(&self, logical_height: i32) -> i32 {
+        let fish = !self.debug && self.controls.len() == 4;
+        let default_top = logical_height - 66;
+        if fish {
+            default_top
+        } else {
+            default_top.max(self.top as i32 + 34)
+        }
+    }
+
+    pub fn resolved_menu_labels(&self, locked: bool) -> [String; 4] {
+        let is_zh = self.more.chars().any(|c| ('一'..='鿿').contains(&c))
+            && !self
+                .more
+                .chars()
+                .any(|c| ('\u{3040}'..='\u{30ff}').contains(&c));
+        let fallback = if is_zh {
+            [
+                "返回顶部",
+                if locked { "解锁" } else { "锁定" },
+                "收起",
+                "关闭灵动岛",
+            ]
+        } else {
+            [
+                "Top",
+                if locked { "Unlock" } else { "Lock" },
+                "Collapse",
+                "Close Island",
+            ]
+        };
+        std::array::from_fn(|i| {
+            let custom = self.menu_labels[i].trim();
+            if custom.is_empty() {
+                fallback[i].to_owned()
+            } else {
+                custom.to_owned()
+            }
+        })
+    }
+
     pub fn scrollbar(&self) -> Option<Scrollbar> {
         let (offset, count, limit, start, height) = if let Some(v) = &self.versions {
             (v.offset, v.count, 4, 71., 298.)
@@ -569,5 +632,91 @@ mod tests {
         let pixels = crate::render(&f1).unwrap();
         assert_eq!(pixels.len(), (4 * f1.width * f1.height) as usize);
         assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 200));
+
+        // Floating menu renders cleanly across light, dark, aurora, and chuxi themes.
+        for (theme, chuxi) in [
+            ("light", false),
+            ("dark", false),
+            ("aurora", false),
+            ("dark", true),
+            ("light", true),
+        ] {
+            f1.theme = theme.into();
+            f1.chuxi = chuxi;
+            let pixels = crate::render(&f1).unwrap();
+            assert_eq!(pixels.len(), (4 * f1.width * f1.height) as usize);
+            assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 200));
+        }
+    }
+
+    #[test]
+    fn menu_close_item_uses_active_semantic_color_and_explicit_labels() {
+        // Muted gray values from paint.rs (light: 0x64748b, dark: 0x94a3b8) must never be used for item 4.
+        assert_ne!(menu_item_color(3, true), 0x64748b);
+        assert_ne!(menu_item_color(3, false), 0x94a3b8);
+        // Light mode uses WCAG-AA rose-700 (0xbe123c); dark mode uses rose-400 (0xfb7185).
+        assert_eq!(menu_item_color(3, true), 0xbe123c);
+        assert_eq!(menu_item_color(3, false), 0xfb7185);
+        for i in 0..3 {
+            assert_eq!(menu_item_color(i, true), 0x0f172a);
+            assert_eq!(menu_item_color(i, false), 0xf1f5f9);
+        }
+
+        let zh_drawer = Drawer {
+            more: "更多".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            zh_drawer.resolved_menu_labels(false),
+            ["返回顶部", "锁定", "收起", "关闭灵动岛"]
+        );
+        assert_eq!(
+            zh_drawer.resolved_menu_labels(true),
+            ["返回顶部", "解锁", "收起", "关闭灵动岛"]
+        );
+
+        let en_drawer = Drawer {
+            more: "More".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            en_drawer.resolved_menu_labels(false),
+            ["Top", "Lock", "Collapse", "Close Island"]
+        );
+
+        // Japanese "その他" contains kanji '他' alongside kana — fallback must NOT leak Simplified Chinese.
+        let ja_fallback_drawer = Drawer {
+            more: "その他".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            ja_fallback_drawer.resolved_menu_labels(false),
+            ["Top", "Lock", "Collapse", "Close Island"]
+        );
+
+        let custom_drawer = Drawer {
+            more: "その他".into(),
+            menu_labels: [
+                "先頭へ".into(),
+                "ロック".into(),
+                "折りたたむ".into(),
+                "島を閉じる".into(),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            custom_drawer.resolved_menu_labels(false),
+            ["先頭へ", "ロック", "折りたたむ", "島を閉じる"]
+        );
+
+        // Short harvest drawer keeps menu pill strictly below top "More" bar [top, top + 32).
+        let harvest = Drawer {
+            top: 82,
+            controls: vec![("本次".into(), true)],
+            ..Default::default()
+        };
+        assert_eq!(harvest.menu_top(156), 116);
+        assert_eq!(harvest.menu_top(165), 116);
+        assert_eq!(harvest.menu_top(188), 122);
     }
 }
