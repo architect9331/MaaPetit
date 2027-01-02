@@ -1,0 +1,440 @@
+"""Moonlight mouse-mode detection and switching for the game tasks.
+
+The Moonlight client (also the V+ build) has two pointer modes. ``absolute``
+(remote-desktop pointer) lets shop/cooking screens be clicked, while the 3D
+camera cannot be turned; ``relative`` locks the cursor so camera steering works
+and, on the V+ build, clicks work too. Which mode is active is switched at
+runtime by Moonlight's Ctrl+Alt+Shift+M hotkey and the V+ build persists it in
+its ini (``mouseMode``). Detection reads ``GetClipCursor``: a window-sized clip
+means absolute, a 1x1 lock means relative, and the whole desktop means no active
+capture (left unknown). Only the connected window is inspected; other streaming
+clients are left alone.
+
+Every task that uses this module leaves the client in ``relative`` mode: the
+player needs relative mouse to turn the camera once automation is done.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+import ctypes
+import time
+from typing import Any
+
+ABSOLUTE = "absolute"
+RELATIVE = "relative"
+_MODE_LABEL = {ABSOLUTE: "绝对", RELATIVE: "相对"}
+
+MOONLIGHT_TITLE = "moonlight"
+MOONLIGHT_CLASS = "SDL_app"
+
+_VK_CONTROL = 0x11
+_VK_MENU = 0x12
+_VK_SHIFT = 0x10
+_VK_M = 0x4D
+_KEYEVENTF_KEYUP = 0x0002
+
+TOGGLE_HOLD_SEC = 0.05
+MODE_CONFIRM_TIMEOUT_SEC = 2.0
+MODE_CONFIRM_POLL_SEC = 0.15
+MODE_READ_TIMEOUT_SEC = 0.5
+TOGGLE_ATTEMPTS = 2
+
+
+@dataclass
+class ModeSwitch:
+    """Outcome of one mouse-mode change.
+
+    ``changed`` says this call toggled the mode; ``before`` is the mode that was
+    detected first and the one ``restore_mode`` turns back to. ``skipped`` means the
+    connected window is not Moonlight or its mode cannot be observed here, so this
+    build leaves the mode alone (the caller may still run)."""
+
+    ok: bool
+    before: str | None = None
+    after: str | None = None
+    changed: bool = False
+    skipped: bool = False
+    detail: str = ""
+
+
+_SKIPPED = ModeSwitch(ok=True, skipped=True)
+
+
+def _log(runtime: Any, text: str) -> None:
+    log = getattr(runtime, "log", None)
+    if callable(log):
+        try:
+            log(text)
+        except Exception:
+            pass
+
+
+def classify_clip(
+    rect: tuple[int, int, int, int] | None,
+    screen: tuple[int, int] | None = None,
+) -> str | None:
+    """Absolute for a window-sized clip, relative for a 1x1 lock rect.
+
+    A clip equal to the whole desktop means no capture is active (another app is
+    in front, or the clip has not settled yet): return None instead of guessing
+    absolute.
+    """
+    if rect is None:
+        return None
+    try:
+        left, top, right, bottom = (int(v) for v in rect)
+    except (TypeError, ValueError):
+        return None
+    if screen is not None:
+        try:
+            sw, sh = (int(v) for v in screen)
+        except (TypeError, ValueError):
+            sw = sh = 0
+        if sw > 0 and sh > 0 and left <= 0 and top <= 0 and right >= sw and bottom >= sh:
+            return None
+    width, height = right - left, bottom - top
+    if width <= 1 and height <= 1:
+        return RELATIVE
+    if width >= 320 and height >= 240:
+        return ABSOLUTE
+    return None
+
+
+def _screen_size(user32: Any) -> tuple[int, int] | None:
+    try:
+        getter = getattr(user32, "GetSystemMetrics", None)
+        if getter is None:
+            return None
+        width = int(getter(0))
+        height = int(getter(1))
+    except Exception:
+        return None
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def _window_title_and_class(user32: Any, hwnd: Any) -> tuple[str, str] | None:
+    try:
+        length = int(user32.GetWindowTextLengthW(hwnd))
+        title = ""
+        if 0 < length <= 512:
+            buf = ctypes.create_unicode_buffer(length + 1)
+            if user32.GetWindowTextW(hwnd, buf, len(buf)):
+                title = str(buf.value)
+        cls = ctypes.create_unicode_buffer(257)
+        class_name = ""
+        if user32.GetClassNameW(hwnd, cls, len(cls)):
+            class_name = str(cls.value)
+    except Exception:
+        return None
+    return title, class_name
+
+
+def is_moonlight(adapter: Any) -> bool:
+    """True only for the Moonlight client window (title keyword or SDL_app class)."""
+    user32 = getattr(adapter, "user32", None)
+    hwnd = getattr(adapter, "hwnd", None)
+    if user32 is None or not hwnd:
+        return False
+    info = _window_title_and_class(user32, hwnd)
+    if info is None:
+        return False
+    title, class_name = info
+    return MOONLIGHT_TITLE in title.casefold() or class_name == MOONLIGHT_CLASS
+
+
+def _read_clip_rect(adapter: Any) -> tuple[int, int, int, int] | None:
+    user32 = getattr(adapter, "user32", None)
+    if user32 is None or not hasattr(user32, "GetClipCursor"):
+        return None
+    try:
+        from ctypes import wintypes
+
+        rect = wintypes.RECT()
+        if not user32.GetClipCursor(ctypes.byref(rect)):
+            return None
+        return (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
+    except Exception:
+        return None
+
+
+def detect_mode(adapter: Any) -> str | None:
+    """The current mouse mode by the cursor clip; None when it cannot be read."""
+    rect = _read_clip_rect(adapter)
+    if rect is None:
+        return None
+    screen = _screen_size(getattr(adapter, "user32", None))
+    return classify_clip(rect, screen)
+
+
+def _adapter(runtime: Any) -> Any | None:
+    getter = getattr(runtime, "_foreground_input", None)
+    if not callable(getter):
+        return None
+    try:
+        return getter()
+    except Exception:
+        return None
+
+
+def _ensure_foreground(runtime: Any, adapter: Any) -> bool:
+    try:
+        if adapter.foreground():
+            return True
+    except Exception:
+        return False
+    hwnd = getattr(adapter, "hwnd", None)
+    try:
+        from maapetit.agent.start_game import focus_window
+
+        if focus_window(hwnd, sleep=time.sleep):
+            return bool(adapter.foreground())
+    except Exception:
+        pass
+    try:
+        if adapter.activate() and adapter.foreground():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _send_toggle(user32: Any) -> None:
+    """Moonlight's Ctrl+Alt+Shift+M combo: modifiers down, M tap, modifiers up."""
+    for vk in (_VK_CONTROL, _VK_MENU, _VK_SHIFT):
+        user32.keybd_event(vk, 0, 0, 0)
+    time.sleep(TOGGLE_HOLD_SEC)
+    user32.keybd_event(_VK_M, 0, 0, 0)
+    time.sleep(TOGGLE_HOLD_SEC)
+    user32.keybd_event(_VK_M, 0, _KEYEVENTF_KEYUP, 0)
+    for vk in (_VK_SHIFT, _VK_MENU, _VK_CONTROL):
+        user32.keybd_event(vk, 0, _KEYEVENTF_KEYUP, 0)
+
+
+def _wait_for_mode(adapter: Any, want: str, timeout: float | None = None) -> str | None:
+    timeout = MODE_CONFIRM_TIMEOUT_SEC if timeout is None else float(timeout)
+    deadline = time.monotonic() + max(0.0, timeout)
+    seen = detect_mode(adapter)
+    while seen != want and time.monotonic() < deadline:
+        time.sleep(MODE_CONFIRM_POLL_SEC)
+        seen = detect_mode(adapter)
+    return seen
+
+
+def _is_foreground(adapter: Any) -> bool:
+    try:
+        return bool(adapter.foreground())
+    except Exception:
+        return False
+
+
+def _readable_mode(adapter: Any, timeout: float | None = None) -> str | None:
+    """Wait briefly for the cursor clip to settle after the window is foregrounded.
+
+    Right after foregrounding, Windows keeps reporting the desktop clip for a few
+    hundred milliseconds; polling until the clip classifies avoids a wrong guess.
+    """
+    timeout = MODE_READ_TIMEOUT_SEC if timeout is None else float(timeout)
+    deadline = time.monotonic() + max(0.0, timeout)
+    seen = detect_mode(adapter)
+    while seen is None and time.monotonic() < deadline:
+        time.sleep(MODE_CONFIRM_POLL_SEC)
+        seen = detect_mode(adapter)
+    return seen
+
+
+def ensure_mode(
+    runtime: Any,
+    want: str,
+    *,
+    attempts: int = TOGGLE_ATTEMPTS,
+    announce: bool = True,
+    allow_stopped: bool = False,
+    activate: bool = True,
+) -> ModeSwitch:
+    """Make the Moonlight client's mouse mode ``want``; never touch other clients.
+
+    ``activate=False`` leaves a background window alone instead of bringing it forward.
+    """
+    if want not in (ABSOLUTE, RELATIVE):
+        raise ValueError(f"unknown mouse mode {want!r}")
+    if not allow_stopped and getattr(runtime, "stopped", False):
+        return _SKIPPED
+    adapter = _adapter(runtime)
+    if adapter is None or not is_moonlight(adapter):
+        return _SKIPPED
+    # The clip read is only meaningful while Moonlight owns the cursor: in the
+    # background Windows reports the whole desktop, which looks like absolute.
+    # Bring the window forward first so the mode detection is trustworthy.
+    if activate:
+        if not _ensure_foreground(runtime, adapter):
+            return ModeSwitch(ok=False, detail="Moonlight 窗口不在前台")
+    elif not _is_foreground(adapter):
+        return ModeSwitch(ok=False, detail="Moonlight 窗口不在前台")
+    before = _readable_mode(adapter)
+    if before == want:
+        return ModeSwitch(ok=True, before=before, after=before)
+    # ``before`` may be None: with no capture active Windows reports the whole
+    # desktop and the mode cannot be read. Toggle anyway: a readable result after
+    # the toggle tells us which mode we came from, and a second attempt can undo
+    # a wrong guess.
+    after = before
+    for _ in range(max(1, int(attempts))):
+        _send_toggle(adapter.user32)
+        after = _wait_for_mode(adapter, want)
+        if after == want:
+            if announce:
+                _log(runtime, f"鼠标模式已切换为{_MODE_LABEL[want]}。")
+            return ModeSwitch(ok=True, before=before, after=after, changed=True)
+    if announce:
+        _log(runtime, f"鼠标模式未能切换为{_MODE_LABEL[want]}，请在 Moonlight 中确认。")
+    return ModeSwitch(ok=False, before=before, after=after, detail="切换后仍未确认鼠标模式")
+
+
+def leave_relative(runtime: Any, *, announce: bool = False) -> ModeSwitch:
+    """End a task in ``relative`` mode; the player then turns the camera with the mouse.
+
+    Never returns the window to a previous absolute mode on purpose. A client that
+    is not Moonlight (or whose mode cannot be read) is left untouched.
+    """
+    try:
+        return ensure_mode(runtime, RELATIVE, announce=announce, allow_stopped=True)
+    except Exception as error:  # never let the clean-up replace the task result
+        return ModeSwitch(ok=False, detail=str(error))
+
+
+def restore_mode(runtime: Any, switch: ModeSwitch | None) -> None:
+    """Retained for callers of the old API: always leave the client in relative mode."""
+    del switch
+    leave_relative(runtime, announce=True)
+
+
+# Actions whose clicks/swipes land by cursor position: they need the absolute pointer.
+# Camera actions and everything else stay relative. Names are the ``@agent_action``
+# names registered by ``registration.agent_action``. Nested helper actions (message
+# logging, settings carriers, key taps) never switch on their own: the outermost
+# action decides, and every action leaves the client in relative mode.
+ABSOLUTE_ACTIONS = frozenset(
+    {
+        "DailyRoutineAction",
+        "maapetit.claim_encyclopedia",
+        "maapetit.claim_events",
+        "maapetit.claim_footprints",
+        "maapetit.claim_mail",
+        "maapetit.click_recognized",
+        "maapetit.craft_queue",
+        "maapetit.daily_module",
+        "maapetit.exploration",
+        "maapetit.flower_placement",
+        "maapetit.footprint_scan",
+        "maapetit.glen_auto_select_daily_fish",
+        "maapetit.glenn_food",
+        "maapetit.map_player_locate",
+        "maapetit.neighbor_scan",
+        "maapetit.next.album_scan",
+        "maapetit.next.auto_cook",
+        "maapetit.next.bag_scan",
+        "maapetit.next.cooking_inventory_scan",
+        "maapetit.next.cooking_recipe_scan",
+        "maapetit.next.value_cook",
+        "maapetit.open_meteors",
+        "maapetit.recipe_explore",
+        "maapetit.redeem_codes",
+        "maapetit.shop_bulk_buy",
+        "maapetit.shop_item_scan",
+        "maapetit.star_visit",
+        "maapetit.start_game",
+    }
+)
+
+# Inert helper actions: no pointer input, or a key tap that works in either mode.
+_SKIP_ACTIONS = frozenset(
+    {
+        "InspectUIAction",
+        "LogMessageAction",
+        "PressConfiguredKeyAction",
+        "maapetit.close_game",
+        "maapetit.custom_movement",
+        "maapetit.feature_settings",
+        "maapetit.game_key",
+        "maapetit.music_play",
+        "maapetit.recipe_hint",
+    }
+)
+
+# Stack of active guarded-action scopes. True = this invocation is the outermost one
+# and therefore owns the mode switch and the restore to relative.
+_ACTION_SCOPE = ContextVar[tuple[bool, ...]]("mouse_mode_action_scope", default=())
+
+
+def action_mode(name: str) -> str:
+    """The mouse mode an action starts in; every action ends in relative."""
+    return ABSOLUTE if name in ABSOLUTE_ACTIONS else RELATIVE
+
+
+def _action_runtime(context: Any):
+    from maapetit.agent.daily.runtime import Runtime
+
+    return Runtime(context, allow_background=False)
+
+
+def begin_action_mode(context: Any, name: str, session: Any = None) -> ModeSwitch | None:
+    """Put the client in the mode ``name`` needs; never raise, never block the action.
+
+    Nested guarded actions (a task action that runs another custom action through
+    ``run_task``) share the outermost action's mode: they neither switch nor
+    restore it. Inert helper actions push a scope that does nothing, so nested
+    work under a helper keeps the mode the player chose.
+    """
+    scope = _ACTION_SCOPE.get()
+    if scope:
+        _ACTION_SCOPE.set(scope + (False,))
+        return None
+    if name in _SKIP_ACTIONS:
+        _ACTION_SCOPE.set((False,))
+        return None
+    _ACTION_SCOPE.set((True,))
+    try:
+        if session is not None:
+            try:
+                if session.stopped():
+                    return None
+            except Exception:
+                pass
+        want = action_mode(name)
+        if want == RELATIVE:
+            # Camera actions keep the mode the player left; only read it to confirm.
+            runtime = _action_runtime(context)
+            return ensure_mode(runtime, RELATIVE, announce=True)
+        runtime = _action_runtime(context)
+        return ensure_mode(runtime, ABSOLUTE, announce=True)
+    except Exception as error:  # a mode problem must never fail the action
+        return ModeSwitch(ok=False, detail=str(error))
+
+
+def end_action_mode(context: Any) -> None:
+    """Leave the client in relative mode when an action ends (success, failure or stop)."""
+    scope = _ACTION_SCOPE.get()
+    if not scope:
+        return
+    owns_mode = scope[-1]
+    _ACTION_SCOPE.set(scope[:-1])
+    if not owns_mode:
+        return
+    try:
+        runtime = _action_runtime(context)
+        leave_relative(runtime, announce=True)
+    except Exception:
+        pass
+
+
+@contextmanager
+def hold_mode(runtime: Any, want: str):
+    """A block during which the window is in ``want`` mode; relative afterwards."""
+    switch = ensure_mode(runtime, want)
+    try:
+        yield switch
+    finally:
+        leave_relative(runtime, announce=False)

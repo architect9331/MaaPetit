@@ -150,6 +150,9 @@ def agent_action(
                 try:
                     with task_session(context, task_id) as session:
                         saved = session.evidence.saved if session else 0
+                        from maapetit.agent import mouse_mode
+
+                        mouse_mode.begin_action_mode(context, name, session)
                         try:
                             result = run(self, context, argv)
                         except TaskStopped:
@@ -168,6 +171,8 @@ def agent_action(
                                     "traceback": traceback.format_exc()[-3000:]},
                                     generation=session.generation)
                             raise
+                        finally:
+                            mouse_mode.end_action_mode(context)
                         if (session and not result and not session.stopped(fresh=True)
                                 and session.evidence.saved == saved
                                 and name not in {"maapetit.daily_config", "maapetit.feature_settings"}):

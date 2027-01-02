@@ -8,6 +8,7 @@ without re-running `@agent_action`.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -2811,6 +2812,33 @@ def _close_footprints_to_main_hud(runtime: _HudClaimRuntime) -> bool:
     return False
 
 
+@contextmanager
+def _absolute_mouse_for_claim(runtime: Any):
+    """Hold the Moonlight pointer in absolute mode while coordinate clicks claim rewards.
+
+    The fishing tasks that call the HUD claim run in relative mode (camera control);
+    the 足迹手册 dialog is clicked by coordinates, so it needs the absolute pointer.
+    Only a Moonlight client is touched; anything else (tests, other streaming apps)
+    is left exactly as it is, and a mode problem never breaks the claim itself.
+    """
+    switch = None
+    try:
+        from maapetit.agent import mouse_mode
+
+        switch = mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
+    except Exception:
+        switch = None
+    try:
+        yield switch
+    finally:
+        try:
+            from maapetit.agent import mouse_mode
+
+            mouse_mode.leave_relative(runtime, announce=True)
+        except Exception:
+            pass
+
+
 def _open_and_claim_batch_footprints(
     runtime: _HudClaimRuntime,
     frame: Frame,
@@ -2827,46 +2855,47 @@ def _open_and_claim_batch_footprints(
         except Exception:
             pass
 
-    state.attempts += 1
-    opened = False
-    use_bg = bool(runtime._use_background_input())
-    if not use_bg:
-        runtime.press_key(ord("L"), post_delay=0.9)
-        opened = (
-            runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.0)
-            is not None
-        )
-    if not opened and not runtime.stopped:
-        click_pt = entry_pt if entry_pt is not None else _find_hud_footprints_entry(runtime, frame)
-        if click_pt is not None:
-            runtime.click(click_pt[0], click_pt[1], post_delay=1.0)
+    with _absolute_mouse_for_claim(runtime):
+        state.attempts += 1
+        opened = False
+        use_bg = bool(runtime._use_background_input())
+        if not use_bg:
+            runtime.press_key(ord("L"), post_delay=0.9)
             opened = (
-                runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5)
+                runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.0)
                 is not None
             )
+        if not opened and not runtime.stopped:
+            click_pt = entry_pt if entry_pt is not None else _find_hud_footprints_entry(runtime, frame)
+            if click_pt is not None:
+                runtime.click(click_pt[0], click_pt[1], post_delay=1.0)
+                opened = (
+                    runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5)
+                    is not None
+                )
 
-    if not opened:
-        returned = _close_footprints_to_main_hud(runtime) if not runtime.stopped else False
+        if not opened:
+            returned = _close_footprints_to_main_hud(runtime) if not runtime.stopped else False
+            if runtime.stopped:
+                return ("stopped", 0, 0, False)
+            return ("open_failed", 0, 0, returned)
+
+        claimed_perm, claimed_daily = claim_footprints_current_page(
+            runtime,
+            vision.badge_template,
+            resident_mode=False,
+        )
+        state.total_claimed_perm += claimed_perm
+        state.total_claimed_daily += claimed_daily
         if runtime.stopped:
-            return ("stopped", 0, 0, False)
-        return ("open_failed", 0, 0, returned)
+            return ("stopped", claimed_perm, claimed_daily, False)
 
-    claimed_perm, claimed_daily = claim_footprints_current_page(
-        runtime,
-        vision.badge_template,
-        resident_mode=False,
-    )
-    state.total_claimed_perm += claimed_perm
-    state.total_claimed_daily += claimed_daily
-    if runtime.stopped:
-        return ("stopped", claimed_perm, claimed_daily, False)
-
-    returned = _close_footprints_to_main_hud(runtime)
-    if runtime.stopped:
-        return ("stopped", claimed_perm, claimed_daily, False)
-    if not returned:
-        return ("close_failed", claimed_perm, claimed_daily, False)
-    return ("ok", claimed_perm, claimed_daily, True)
+        returned = _close_footprints_to_main_hud(runtime)
+        if runtime.stopped:
+            return ("stopped", claimed_perm, claimed_daily, False)
+        if not returned:
+            return ("close_failed", claimed_perm, claimed_daily, False)
+        return ("ok", claimed_perm, claimed_daily, True)
 
 
 def maybe_claim_hud_footprints(
@@ -3234,65 +3263,66 @@ def maybe_claim_hud_footprints(
         except Exception:
             pass
 
-    state.attempts += 1
-    opened = False
-    use_bg = bool(runtime._use_background_input())
-    if not use_bg:
-        runtime.press_key(ord("L"), post_delay=0.9)
-        opened = (
-            runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.0)
-            is not None
-        )
-    if not opened and not runtime.stopped:
-        runtime.click(entry_pt[0], entry_pt[1], post_delay=1.0)
-        opened = (
-            runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5)
-            is not None
-        )
-
-    if not opened:
-        returned = _close_footprints_to_main_hud(runtime) if not runtime.stopped else False
-        state.cooldown_until = float(now_fn()) + open_fail_cooldown_s
-        runtime.log("检测到右上角「络米足迹」角标但未能打开界面，已跳过并暂缓检测。", detail=True)
-        return HudFootprintsClaimResult(
-            triggered=True,
-            returned_to_hud=returned,
-            reason="open_failed",
-        )
-
-    claimed_perm, claimed_daily = claim_footprints_current_page(
-        runtime,
-        vision.badge_template,
-        resident_mode=False,
-    )
-    returned = _close_footprints_to_main_hud(runtime) if not runtime.stopped else False
-
-    total = claimed_perm + claimed_daily
-    state.total_claimed_perm += claimed_perm
-    state.total_claimed_daily += claimed_daily
-
-    if total > 0:
-        state.cooldown_until = float(now_fn()) + after_claim_cooldown_s
-        if claimed_daily > 0:
-            runtime.log(
-                f"检测到右上角「络米足迹」可领奖，已顺手领取 {total} 项（常驻 {claimed_perm}，每日 {claimed_daily}），继续钓鱼。"
+    with _absolute_mouse_for_claim(runtime):
+        state.attempts += 1
+        opened = False
+        use_bg = bool(runtime._use_background_input())
+        if not use_bg:
+            runtime.press_key(ord("L"), post_delay=0.9)
+            opened = (
+                runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.0)
+                is not None
             )
-        else:
-            runtime.log(f"检测到右上角「络米足迹」可领奖，已顺手领取 {total} 项奖励，继续钓鱼。")
+        if not opened and not runtime.stopped:
+            runtime.click(entry_pt[0], entry_pt[1], post_delay=1.0)
+            opened = (
+                runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5)
+                is not None
+            )
+
+        if not opened:
+            returned = _close_footprints_to_main_hud(runtime) if not runtime.stopped else False
+            state.cooldown_until = float(now_fn()) + open_fail_cooldown_s
+            runtime.log("检测到右上角「络米足迹」角标但未能打开界面，已跳过并暂缓检测。", detail=True)
+            return HudFootprintsClaimResult(
+                triggered=True,
+                returned_to_hud=returned,
+                reason="open_failed",
+            )
+
+        claimed_perm, claimed_daily = claim_footprints_current_page(
+            runtime,
+            vision.badge_template,
+            resident_mode=False,
+        )
+        returned = _close_footprints_to_main_hud(runtime) if not runtime.stopped else False
+
+        total = claimed_perm + claimed_daily
+        state.total_claimed_perm += claimed_perm
+        state.total_claimed_daily += claimed_daily
+
+        if total > 0:
+            state.cooldown_until = float(now_fn()) + after_claim_cooldown_s
+            if claimed_daily > 0:
+                runtime.log(
+                    f"检测到右上角「络米足迹」可领奖，已顺手领取 {total} 项（常驻 {claimed_perm}，每日 {claimed_daily}），继续钓鱼。"
+                )
+            else:
+                runtime.log(f"检测到右上角「络米足迹」可领奖，已顺手领取 {total} 项奖励，继续钓鱼。")
+            return HudFootprintsClaimResult(
+                triggered=True,
+                claimed_perm=claimed_perm,
+                claimed_daily=claimed_daily,
+                returned_to_hud=returned,
+                reason="claimed",
+            )
+
+        state.cooldown_until = float(now_fn()) + zero_claim_cooldown_s
+        runtime.log("打开「络米足迹」后未检测到可领奖励，5 分钟内暂停重复检测。", detail=True)
         return HudFootprintsClaimResult(
             triggered=True,
-            claimed_perm=claimed_perm,
-            claimed_daily=claimed_daily,
+            claimed_perm=0,
+            claimed_daily=0,
             returned_to_hud=returned,
-            reason="claimed",
+            reason="nothing_claimed",
         )
-
-    state.cooldown_until = float(now_fn()) + zero_claim_cooldown_s
-    runtime.log("打开「络米足迹」后未检测到可领奖励，5 分钟内暂停重复检测。", detail=True)
-    return HudFootprintsClaimResult(
-        triggered=True,
-        claimed_perm=0,
-        claimed_daily=0,
-        returned_to_hud=returned,
-        reason="nothing_claimed",
-    )
