@@ -28,6 +28,7 @@ import { DEFAULT_LOG_RETENTION_DAYS, resolveLogRetentionPolicy } from '@/utils/s
 import { clampBackgroundBlur } from '@/utils/wallpaper';
 import { normalizeSelectedWindow } from '@/utils/selectedWindow';
 import { patchWebUIAppearance, patchWebUILayout, type WebUIAppearance, type WebUILayout } from './appearanceStorage';
+import { isChuxiFestivalSeason } from '@/utils/chuxiFestival';
 import { hasValidTelemetryConsent, isTelemetryBlockedByBuild, normalizeTelemetryConsent } from './telemetrySwitch';
 
 /** Each browser keeps these itself (`appearanceStorage.ts`), as it need not look like the program on the desktop. What the host has of them stays as it is */
@@ -156,8 +157,28 @@ export const SAVED_OTHERWISE = {
   accentColor: otherwise<AccentColor, 'accentColor'>({
     keys: ['accentColor'],
     first: defaultAccentColor,
-    read: ({ saved, appearance }) => appearance?.accentColor ?? (!saved.accentColor || RETIRED_ACCENTS.has(saved.accentColor) ? defaultAccentColor : saved.accentColor),
+    read: ({ saved, appearance }) => {
+      const raw = appearance?.accentColor ?? (!saved.accentColor || RETIRED_ACCENTS.has(saved.accentColor) ? defaultAccentColor : saved.accentColor);
+      if (raw === 'chuxi' && !isChuxiFestivalSeason()) {
+        const previous = (appearance ?? saved).preSeasonalAccent;
+        if (previous && previous !== 'chuxi' && !RETIRED_ACCENTS.has(previous)) return previous;
+        return defaultAccentColor;
+      }
+      return raw;
+    },
     write: (accentColor, { hosts }) => ({ accentColor: hosts?.accentColor ?? accentColor }),
+    own: 'appearance',
+  }),
+  preSeasonalAccent: otherwise<AccentColor | undefined, 'preSeasonalAccent'>({
+    keys: ['preSeasonalAccent'],
+    first: undefined,
+    read: ({ saved, appearance }) => {
+      const rawAccent = appearance?.accentColor ?? saved.accentColor;
+      if (rawAccent !== 'chuxi' || !isChuxiFestivalSeason()) return undefined;
+      const savedPrev = (appearance ?? saved).preSeasonalAccent;
+      return savedPrev && savedPrev !== 'chuxi' && !RETIRED_ACCENTS.has(savedPrev) ? savedPrev : undefined;
+    },
+    write: (preSeasonalAccent, { hosts }) => ({ preSeasonalAccent: hosts ? hosts.preSeasonalAccent : preSeasonalAccent }),
     own: 'appearance',
   }),
   // It snows in a browser that was never here, whatever the host does
@@ -174,6 +195,13 @@ export const SAVED_OTHERWISE = {
     first: true,
     read: ({ saved, appearance, browser }) => (browser ? appearance : saved)?.creatureRadiantEffects !== false,
     write: (creatureRadiantEffects, { hosts }) => ({ creatureRadiantEffects: hosts ? hosts.creatureRadiantEffects : creatureRadiantEffects }),
+    own: 'appearance',
+  }),
+  chuxiThemeEnabled: otherwise({
+    keys: ['chuxiThemeEnabled'],
+    first: true,
+    read: ({ saved, appearance, browser }) => (browser ? appearance : saved)?.chuxiThemeEnabled ?? true,
+    write: (chuxiThemeEnabled, { hosts }) => ({ chuxiThemeEnabled: hosts ? hosts.chuxiThemeEnabled : chuxiThemeEnabled }),
     own: 'appearance',
   }),
   // The market was chosen once, and now goes by the server of the game
