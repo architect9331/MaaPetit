@@ -297,7 +297,7 @@ class Stack:
     card_size: tuple[int, int] = (80, 80)
 
 
-def _features(tiles):
+def flower_features(tiles):
     # Ignore the quantity overlay, emphasize chroma for the near-identical bud silhouettes.
     f = tiles[:, 3:26, 4:28].astype(np.float32) - np.array([75, 83, 90], np.float32)
     f += 1.2 * (f - f.mean(axis=-1, keepdims=True))
@@ -345,7 +345,7 @@ class FlowerVision:
         self.ui["collapse"] = _collapse_glyph()
         with np.load(DATA / "flower_inventory.npz") as atlas:
             self.names = atlas["names"].tolist()
-            self.icons = _features(atlas["icons"])
+            self.icons = flower_features(atlas["icons"])
             self.energy = np.square(self.icons).sum(axis=1)
 
     def button(self, frame, name: str) -> Point | None:
@@ -729,7 +729,7 @@ class FlowerVision:
         # The artwork is offset by a few pixels inside each card, differently per species.
         crops = [cv2.resize(tile[y:y+69, x:x+69], (32, 32), interpolation=cv2.INTER_AREA)
                  for y in range(2, 10) for x in range(1, 11)]
-        candidates = _features(np.stack(crops))
+        candidates = flower_features(np.stack(crops))
         dot = 2 * (candidates @ self.icons.T)
         score = (dot / (np.square(candidates).sum(1)[:, None] + self.energy)).max(axis=0)
         second, best = np.argsort(score)[-2:]

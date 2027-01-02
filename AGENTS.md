@@ -2,7 +2,7 @@
 
 写给在这个仓库里改代码的 AI 和人。动手前读完这一页就够了，别的文档照这里的指引去查，不用通读。
 
-MaaPetit 是《星布谷地》的小助手。它看游戏画面、模拟键鼠，替玩家做日常、钓鱼、做菜、扫描背包；另外有一套不开游戏也能用的图鉴和规划页面。它不读游戏内存，不注入，不改游戏文件。要靠这些才做得到的功能不做，见 `docs/zh-cn/develop/non-goals.md`。
+MaaPetit 是《星布谷地》的小助手。它看游戏画面、模拟键鼠，替玩家做日常、钓鱼、做菜、扫描背包；另外有一套不开游戏也能用的图鉴和规划页面。它不读游戏内存，不注入，不改游戏文件；默认状态也不读取任何游戏本地缓存（仅当用户在全局设置中显式开启 `AllowGameCacheRead` 后，高级建图/寻路才允许只读访问 LocalLow 下的 BTID/NVDB 地图缓存）。要靠内存读取/注入/改文件才做得到的功能不做，见 `docs/zh-cn/develop/non-goals.md`。
 
 ## 1. 代码分成三块
 
@@ -132,6 +132,7 @@ grep -n "^| 一个页面 |" docs/zh-cn/develop/layered-framework.md
 | 管什么 | 在哪里 |
 | --- | --- |
 | 桌面窗口、托盘、悬浮窗，只有桌面端才有的命令 | `src/` |
+| 背包数量、星级，盘点和消耗的先后 | `crates/maapetit-inventory`，主机直接调用，智能体由 `shared/inventory.py` 调用。账号锁和写盘归调用方 |
 | 玩家的记录、统计、兑换码 | `crates/maapetit-account`，一份记录一个模块 |
 | 页面和浏览器能问什么，配对 | `crates/maapetit-web` |
 | 任务怎么排、怎么启动和停下 | `crates/maapetit-app` 排，`crates/maapetit-maa` 跑 |
@@ -181,6 +182,8 @@ grep -n "^| 一个页面 |" docs/zh-cn/develop/layered-framework.md
 - 不提交这些：`.build/`、`artifacts/`、`config/`、`logs/`、`debug/`；密钥；本机路径；没有涂黑 UID 的图；你自己的 AI 配置，例如 `CLAUDE*.md`、`AGENTS.override.md`、`.cursor/`、`.mcp.json`。
 
 ## 5. 跑哪些检查
+
+单独运行智能体库存测试前，在仓库根目录执行 `cargo build --manifest-path client/src-tauri/Cargo.toml --locked -p maapetit-inventory`。
 
 先装环境：`uv sync --frozen`，`pnpm --dir client install --frozen-lockfile`。下面的都在仓库根目录跑。
 

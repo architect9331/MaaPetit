@@ -34,7 +34,7 @@ FakeKitchen, KitchenMacros = kitchen_tests.FakeKitchen, kitchen_tests.KitchenMac
 
 class CookRotatingTest(unittest.TestCase):
     RECIPES = Recipes({"鱼汤": "simple"}, {"鱼汤": [[BLUE, SALMON, PERCH, "金鱼"], [PERCH, SALMON, BLUE]]},
-                      quality={BLUE: 0, SALMON: 0, PERCH: 0, "金鱼": 3},
+                      quality={BLUE: 0, SALMON: 0, PERCH: 0, "金鱼": 3}, dish_quality={"鱼汤": "normal"},
                       tags={name: ("any_fish",) for name in (BLUE, SALMON, PERCH, "金鱼")})
 
     def kitchen(self, *, blue=20, salmon=7, perch=40):

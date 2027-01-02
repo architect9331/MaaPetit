@@ -1,3 +1,4 @@
+import { showAccount, useAccounts } from '@/records/account/shownAccount';
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +15,8 @@ import { freshMarks } from './stubs/marks';
 import { marksHost } from './stubs/marksHost';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }));
+vi.mock('sonner', () => ({ toast }));
 const host = vi.hoisted(() => ({
   found: {} as Record<string, Record<string, Record<string, boolean>>>,
   settled: {} as Record<string, boolean>,
@@ -40,12 +43,6 @@ const host = vi.hoisted(() => ({
   changed: {} as Record<string, (() => void)[]>,
 }));
 vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
-vi.mock('@/components/ui/SelectDropdown', async (original) => ({
-  ...await original<object>(),
-  SelectDropdown: ({ value, options, onChange }: { value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) =>
-    React.createElement('div', { 'data-selected': value }, options.map((option) =>
-      React.createElement('button', { key: option.value, type: 'button', 'data-option': option.value, onClick: () => onChange(option.value) }, option.label))),
-}));
 /** The records as the host keeps them; of these only that of the neighbors is changed here. */
 vi.mock('@/utils/hostClient', async (original) => {
   const { toldRecord, withRecords } = await import('./stubs/accountRecord');
@@ -180,6 +177,163 @@ async function show() {
 }
 
 describe('what to give today', () => {
+  it('opens a named favorite from the reason or the name card without recording a gift', async () => {
+    Object.assign(host, { settled: { yunguo: true }, found: { yunguo: allBut('yunguo', []) },
+      bag: { planting: { 30161: 3 }, furniture: {} }, ingredients: { 30161: [3] } });
+    await show();
+    const reason = marked('data-gift-reason', '苹果', card('yunguo'))!;
+    expect(reason.textContent).toContain('最喜爱 · 苹果');
+    expect(marked('data-gift-bond', '3', card('yunguo'))).toBeDefined();
+    await click(reason);
+    const peek = () => marked('data-gift-tag-peek', '苹果')!;
+    expect(peek().elements('li')).toHaveLength(1);
+    expect(marked('data-gift-bond', '3', peek())).toBeDefined();
+    await click(peek().elements('li')[0].elements('button')[0] as WorkbenchElement);
+    const detail = marked('data-gift-item-peek', '30161')!;
+    expect(marked('data-gift-for', 'yunguo', detail)).toBeDefined();
+    expect(marked('data-gift-bond', '3', detail)).toBeDefined();
+    await click(marked('aria-label', i18n.t('handbook.close'), detail)!);
+    expect(marked('data-gift-tag-found', undefined, peek())?.getAttribute('data-gift-state')).toBe('found');
+    expect(marked('data-gift-unlock', 'clear', peek())).toBeDefined();
+    expect(marked('data-testid', 'gift-preferences')).toBeUndefined();
+    await click(marked('aria-label', i18n.t('handbook.close'), peek())!);
+    expect(peek()).toBeUndefined();
+    await click(marked('data-gift-name', 'yunguo')!);
+    const named = marked('data-named-gift', '苹果', marked('data-testid', 'gift-preferences'))!;
+    expect(marked('data-gift-order')).toBeUndefined();
+    expect(marked('data-bag-count', '3', named)?.className).toContain('mp-inline-count');
+    expect(named.textContent).toContain('+3×3');
+    const bamboo = marked('data-named-gift', '竹子', marked('data-testid', 'gift-preferences'))!;
+    expect(marked('data-bag-count', undefined, bamboo)).toBeUndefined();
+    expect(bamboo.textContent).not.toContain('—');
+    await click(named.elements('button')[0] as WorkbenchElement);
+    expect(marked('data-gift-unlock', 'clear', peek())).toBeDefined();
+    expect(host.asked).toEqual([]);
+    expect(host.sent).toEqual({});
+  });
+
+  it.each([
+    ['玩偶', '拼布狗狗玩偶', '1796', '10'],
+    ['眠月睡袍', '眠月睡袍', '60515', '2'],
+  ])('shows the correct stock once in the %s detail icon', async (tag, name, id, count) => {
+    Object.assign(host, {
+      settled: { medowlyn: true }, found: { medowlyn: allBut('medowlyn', []) },
+      bag: { furniture: { 1796: 10 }, clothing: { 60515: 7, 1160515: 2 } },
+    });
+    await show();
+    await click(marked('data-gift-name', 'medowlyn')!);
+    const prefs = marked('data-testid', 'gift-preferences')!;
+    const trigger = marked('data-gift-tag', tag, prefs)
+      ?? marked('data-named-gift', tag, prefs)!.elements('button')[0] as WorkbenchElement;
+    await click(trigger);
+    const list = marked('data-gift-tag-peek', tag)!;
+    expect(list.getAttribute('data-mp-expand')).toBe('surface');
+    const choice = elements(list).find(el => el.localName === 'button' && el.textContent.includes(name))!;
+    expect(marked('data-bag-count', count, choice)?.className).toContain('mp-inline-count');
+    await click(choice);
+    const detail = marked('data-living-peek', id)!;
+    expect(detail.getAttribute('data-mp-expand')).toBe('surface');
+    const badges = elements(detail).filter(el => el.getAttribute('data-bag-count') !== null);
+    expect(badges.map(b => b.textContent)).toEqual(['×' + count]);
+    expect(badges[0].className).toContain('mp-icon-count');
+  });
+
+  it('suggests the observed bathtub for Heyu and waits for confirmation after giving it', async () => {
+    const living = await loadLivingEntries();
+    const tub = living.get('不知寒梅浴桶')!.item.id;
+    const blue = living.get('蓝色拼花瓷浴缸')!.item.id;
+    Object.assign(host, { settled: { heyu: true }, found: { heyu: allBut('heyu', ['浴缸']) },
+      bag: { furniture: { [tub]: 2, [blue]: 2 } } });
+    await show();
+    expect(gift('heyu')).toBe('不知寒梅浴桶');
+    expect(marked('data-gift-reason', '浴缸', card('heyu'))!.textContent).toContain('可能是新喜好 · 浴缸');
+    await click(marked('data-gift-give', undefined, card('heyu'))!);
+    expect(host.sent.heyu.gift).toBe(String(tub));
+    expect(host.sent.heyu.learned).toBeUndefined();
+    expect(host.found.heyu.like['#浴缸']).toBe(false);
+    expect(host.bag.furniture).toEqual({ [tub]: 1, [blue]: 2 });
+  });
+
+  it('opens the exact tag with the suggested gift highlighted and updates only its record', async () => {
+    const item = (await loadLivingEntries()).get('白色编织挂毯')!.item;
+    nothingLeft();
+    Object.assign(host, { settled: { tika: true }, found: { tika: allBut('tika', ['木制']) },
+      bag: { furniture: { [item.id]: 3 } } });
+    await show();
+    const reason = marked('data-gift-reason', '木制', card('tika'))!;
+    expect(reason.textContent).toContain('可能是新喜好 · 木制');
+    await click(reason);
+    const peek = () => marked('data-gift-tag-peek', '木制')!;
+    expect(peek().elements('li').length).toBeGreaterThan(1);
+    expect(gift('tika')).toBe('白色编织挂毯');
+    const highlighted = marked('data-gift-suggested', gift('tika')!, peek())!;
+    expect(highlighted.textContent).toContain('实测计入本条*');
+    expect(highlighted.textContent).toContain('也符合「毛线」');
+    expect(marked('data-gift-unlock')).toBeDefined();
+    expect(host.asked).toEqual([]);
+    await click(marked('data-gift-tag-found', undefined, peek())!);
+    expect(host.asked).toEqual([['default', { found: { tika: { like: { '#木制': null } } } }]]);
+    expect(host.sent).toEqual({});
+    await click(marked('aria-label', i18n.t('handbook.close'), peek())!);
+    expect(peek()).toBeUndefined();
+  });
+
+  it.each([false, undefined])('corrects just the recommended preference and restores %s on undo', async (before) => {
+    Object.assign(host, { settled: { yunguo: true }, found: { yunguo: allBut('yunguo', ['竹子']) } });
+    if (before === undefined) delete host.found.yunguo.love[30109];
+    await show();
+    expect(card('yunguo').textContent).toContain(before === undefined ? '可能是新喜好 · 竹子' : '新喜好 · 竹子');
+    const quota = usePurchases.getState().quota;
+    await click(marked('data-gift-reason', '竹子')!);
+    const peek = marked('data-gift-tag-peek', '竹子')!;
+    expect(marked('data-gift-unlock', 'clear', peek)).toBeDefined();
+    expect(Boolean(marked('data-gift-conditional', undefined, peek))).toBe(before === undefined);
+    expect(host.asked).toEqual([]);
+    await click(marked('aria-label', i18n.t('handbook.close'), peek)!);
+    await click(marked('data-gift-name', 'yunguo')!);
+    const dialog = marked('data-testid', 'gift-preferences')!;
+    const bamboo = marked('data-named-gift', '竹子', dialog)!;
+    await click(bamboo.elements('button')[0] as WorkbenchElement);
+    const fromCard = marked('data-gift-tag-peek', '竹子')!;
+    expect(marked('data-gift-unlock', 'clear', fromCard)).toBeDefined();
+    expect(Boolean(marked('data-gift-conditional', undefined, fromCard))).toBe(before === undefined);
+    await click(marked('aria-label', i18n.t('handbook.close'), fromCard)!);
+    await click(marked('aria-label', i18n.t('common.close'), dialog)!);
+    expect(host.asked).toEqual([]);
+    await click(marked('data-gift-found', undefined, card('yunguo'))!);
+    expect(host.asked).toEqual([['default', { found: { yunguo: { love: { 30109: true } } } }]]);
+    expect(marked('data-gift-found')).toBeUndefined();
+    expect(host.sent).toEqual({});
+    expect(host.bag.planting[30109]).toBe(2);
+    expect(usePurchases.getState().quota).toEqual(quota);
+    const { action } = toast.success.mock.lastCall![1];
+    await React.act(async () => { action.onClick(); });
+    expect(host.found.yunguo.love[30109]).toBe(before);
+    expect(marked('data-gift-found')).toBeDefined();
+  });
+
+  it('edits all three states in place and only refreshes recommendations after closing the card', async () => {
+    Object.assign(host, { settled: { yunguo: true }, found: { yunguo: allBut('yunguo', ['竹子']) } });
+    await show();
+    await click(marked('data-gift-name', 'yunguo')!);
+    const dialog = () => marked('data-testid', 'gift-preferences')!;
+    const bamboo = () => marked('data-gift-state', undefined, marked('data-named-gift', '竹子', dialog()))!;
+    expect(bamboo().getAttribute('data-gift-state')).toBe('locked');
+    await click(bamboo());
+    expect(bamboo().getAttribute('data-gift-state')).toBe('unknown');
+    await click(bamboo());
+    expect(bamboo().getAttribute('data-gift-state')).toBe('found');
+    expect(host.found.yunguo.love[30109]).toBe(true);
+    expect(marked('data-gift-found')).toBeDefined();
+    await click(marked('data-gift-tag', '黑色', dialog())!);
+    expect(marked('data-gift-tag-peek', '黑色')).toBeDefined();
+    const close = (within: WorkbenchElement) => click(marked('aria-label', i18n.t('common.close'), within)!);
+    await close(marked('data-gift-tag-peek', '黑色')!);
+    await close(dialog());
+    expect(dialog()).toBeUndefined();
+    expect(marked('data-gift-found')).toBeUndefined();
+  });
+
   it('has a card for whoever moved in, and only names the others', async () => {
     marksHost.mark('neighbor', ['harpeno']);
     Object.assign(host, { settled: { yunguo: true, harpeno: false }, found: { yunguo: allBut('yunguo', ['竹子', '黑色']) } });
@@ -197,6 +351,76 @@ describe('what to give today', () => {
     // Nothing is known about their preferences, so nothing is called new.
     expect(card('harpeno').textContent).toContain('还没有喜好记录');
     expect(card('harpeno').textContent).not.toContain('新喜好');
+  });
+
+  it('lets the handbook portrait override a scan without erasing preferences, settlement or sent gifts', async () => {
+    Object.assign(host, { settled: { yunguo: true }, found: { yunguo: allBut('yunguo', ['竹子']) },
+      sent: { yunguo: { day: '2020-01-01', gift: '30109' } } });
+    const before = structuredClone([host.found, host.settled, host.sent]);
+    const browse = () => click(elements().find((el) => el.localName === 'button' && el.textContent === i18n.t('giftPlan.tabs.browse'))!);
+    const portrait = () => marked('data-collect-icon', undefined, marked('data-neighbor-card', 'yunguo') ?? marked('data-neighbor-list-row', 'yunguo'))!;
+    await show();
+    expect(card('yunguo')).toBeDefined();
+    await browse();
+    expect(portrait()?.getAttribute('aria-pressed')).toBe('true');
+    await click(portrait());
+    expect(toast.mock.lastCall?.[0]).toBe(i18n.t('handbook.metChangedItem', { name: neighborById.get('yunguo')!.names['zh-CN'] }));
+    expect(portrait().getAttribute('aria-pressed')).toBe('false');
+    expect(marked('data-gifts-hint')).toBeUndefined();
+    expect(marksHost.asked).toHaveLength(1);
+    await React.act(async () => root.render(null));
+    await show();
+    expect(card('yunguo')).toBeUndefined();
+    await browse();
+    await click(marked('aria-label', i18n.t('handbook.list'))!);
+    expect(marked('data-neighbor-list-row', 'yunguo')).toBeDefined();
+    expect(portrait().getAttribute('aria-pressed')).toBe('false');
+    await click(portrait());
+    expect(toast.mock.lastCall?.[0]).toBe(i18n.t('handbook.metChangedItem', { name: neighborById.get('yunguo')!.names['zh-CN'] }));
+    expect(portrait().getAttribute('aria-pressed')).toBe('true');
+    await show();
+    expect(card('yunguo')).toBeDefined();
+    expect([host.found, host.settled, host.sent]).toEqual(before);
+    expect(host.asked).toEqual([]);
+  });
+
+  it('keeps a manual removal on its account and rolls back when the change cannot be saved', async () => {
+    const mine = 'CN:100000001';
+    const other = 'CN:100000002';
+    Object.assign(host, { account: mine, accounts: [mine, other], settled: { yunguo: true } });
+    Object.assign(marksHost, { active: mine, accounts: [mine, other] });
+    const portrait = () => marked('data-collect-icon', undefined, marked('data-neighbor-card', 'yunguo'))!;
+    await show();
+    await click(elements().find((el) => el.localName === 'button' && el.textContent === i18n.t('giftPlan.tabs.browse'))!);
+    marksHost.unwritable = 'disk full';
+    await click(portrait());
+    expect(portrait().getAttribute('aria-pressed')).toBe('true');
+    marksHost.unwritable = null;
+    await click(portrait());
+    expect(portrait().getAttribute('aria-pressed')).toBe('false');
+    await React.act(async () => showAccount(other));
+    expect(portrait().getAttribute('aria-pressed')).toBe('true');
+    await React.act(async () => showAccount(mine));
+    expect(portrait().getAttribute('aria-pressed')).toBe('false');
+    await show();
+    expect(card('yunguo')).toBeUndefined();
+    await React.act(async () => showAccount(other));
+    expect(card('yunguo')).toBeDefined();
+  });
+
+  it('follows the next scan after undo and keeps a gift given today', async () => {
+    await show();
+    await click(elements().find((el) => el.localName === 'button' && el.textContent === i18n.t('giftPlan.tabs.browse'))!);
+    await click(marked('data-collect-icon', undefined, marked('data-neighbor-card', 'yunguo'))!);
+    await React.act(async () => toast.mock.lastCall![1].action.onClick());
+    const sent = { yunguo: { day: today(), gift: '30109' } };
+    Object.assign(host, { settled: { yunguo: true }, found: { yunguo: allBut('yunguo', ['竹子']) }, sent: structuredClone(sent) });
+    await React.act(async () => { await useNeighborRecord.getState().load(); });
+    await show();
+    expect(marked('data-gift-given', 'yunguo')).toBeDefined();
+    expect(card('yunguo')).toBeUndefined();
+    expect(host.sent).toEqual(sent);
+    expect(host.asked).toEqual([]);
   });
 
   it('counts everyone the scan saw as met, moved in or not', async () => {
@@ -246,6 +470,14 @@ describe('what to give today', () => {
     const later = elements().filter((element) => element.getAttribute('data-gift-later') !== null);
     expect(later.map((element) => element.getAttribute('data-gift-later'))).toEqual(['拖鞋']);
     expect(later[0].textContent).toContain('还差「拖鞋」');
+    for (const row of [marked('data-gift-given', 'manna')!, later[0]]) {
+      for (const link of ['data-gift-preferences', 'data-gift-name']) {
+        await click(marked(link, 'manna', row)!);
+        const dialog = marked('data-testid', 'gift-preferences')!;
+        expect(marked('data-gift-tag', '拖鞋', dialog)).toBeDefined();
+        await click(marked('aria-label', i18n.t('common.close'), dialog)!);
+      }
+    }
     expect(card('yunguo').textContent).not.toContain('还差');
 
     // Whether the player has it is marked right here, in the same list the outfit handbook uses.
@@ -326,19 +558,20 @@ describe('what to give today', () => {
     expect(marked('data-gift-own', undefined, marked('data-gift-later', '浪漫'))!.getAttribute('data-gift-own')).toBe(String(own.id));
   });
 
-  it('asks for slippers that count for nothing else, though there are some that may do', async () => {
+  it('uses the black slippers as a regular gift and prepares another pair to discover slippers', async () => {
     const living = await loadLivingEntries();
     const black = living.get('黑色暖绒拖鞋')!.item.id;
     marksHost.mark('clothing', [black]);
-    // The version for Neighbors is even there, but it may count as black, which was found out.
-    host.bag.clothing = { [black + 1100000]: 1 };
+    nothingLeft();
+    host.bag = { clothing: { [black + 1100000]: 1 }, furniture: {}, planting: {} };
     Object.assign(host, { settled: { manna: true }, found: { manna: allBut('manna', ['拖鞋']) } });
     await show();
     const id = marked('data-gift-own', undefined, marked('data-gift-later', '拖鞋'))!.getAttribute('data-gift-own');
     const { colors } = [...living.values()].find(({ catalog, item }) => catalog.id === 'clothing' && String(item.id) === id)!.item;
     expect(colors).toBeDefined();
     expect(colors!.filter((color) => ['黑色', '白色'].includes(color))).toEqual([]);
-    expect(marked('data-gift', '黑色暖绒拖鞋')!.textContent).toContain('可能是新喜好 · 拖鞋');
+    expect(marked('data-gift', '黑色暖绒拖鞋')!.textContent).toContain('喜欢 · 黑色');
+    expect(marked('data-gift-found', undefined, card('manna'))).toBeUndefined();
   });
 
   it('keeps to the outfit it lists when that turns out not to be there', async () => {
@@ -364,7 +597,7 @@ describe('what to give today', () => {
     expect(host.bag.planting[30109]).toBe(1);
     const given = marked('data-gift-given', 'yunguo')!;
     expect(given.textContent).toContain('今天送了竹子');
-    await click(given.elements('button')[0] as WorkbenchElement);
+    await click(marked('data-gift-undo', undefined, given)!);
     expect(host.sent).toEqual({});
     expect(host.found.yunguo.love[30109]).toBe(false);
     expect(host.bag.planting[30109]).toBe(2);
@@ -375,7 +608,7 @@ describe('what to give today', () => {
     Object.assign(host, { settled: { yunguo: true }, found: { yunguo: allBut('yunguo', ['竹子']) } });
     await show();
     await click(marked('data-gift-give', undefined, card('yunguo'))!);
-    await click(marked('data-gift-given', 'yunguo')!.elements('button')[0] as WorkbenchElement);
+    await click(marked('data-gift-undo', undefined, marked('data-gift-given', 'yunguo')!)!);
     expect(host.asked).toEqual([
       ['default', { sent: { yunguo: { day: expect.any(String), gift: '30109', learned: { kind: 'love', key: '30109' }, uses: { 30109: 1 } } } }],
       ['default', { sent: { yunguo: null } }],
@@ -409,7 +642,7 @@ describe('what to give today', () => {
     await click(marked('data-gift-give', undefined, card(first))!);
     expect(host.bag.planting).toEqual({});
     expect(gift(second)).toBeUndefined();
-    await click(marked('data-gift-given', first)!.elements('button')[0] as WorkbenchElement);
+    await click(marked('data-gift-undo', undefined, marked('data-gift-given', first)!)!);
     expect(host.bag.planting).toEqual({ 30104: 3 });
   });
 
@@ -473,7 +706,7 @@ describe('what to give today', () => {
     expect(bought()).toHaveLength(3);
     // The wishlist sends no one out for more either, and undoing a gift frees a purchase again.
     expect(purchasesLeft(today())).toBe(3);
-    await click(marked('data-gift-given')!.elements('button')[0] as WorkbenchElement);
+    await click(marked('data-gift-undo', undefined, marked('data-gift-given')!)!);
     expect(bought()).toHaveLength(4);
   });
 
@@ -507,7 +740,7 @@ describe('what to give today', () => {
     await click(marked('data-gift-give', undefined, card(first))!);
     // Nobody knows how many there are, and nobody has seen another one.
     expect([host.bag.furniture, offered()]).toEqual([{ [fence]: null }, []]);
-    await click(marked('data-gift-given', first)!.elements('button')[0] as WorkbenchElement);
+    await click(marked('data-gift-undo', undefined, marked('data-gift-given', first)!)!);
     expect(offered()).toHaveLength(1);
   });
 
@@ -579,16 +812,16 @@ describe('what to give today', () => {
     expect(host.asked.map(([account]) => account)).toEqual(['CN:100000002']);
   });
 
-  it('keeps to the account chosen on the page, also after a task, and goes by the backpack of that one', async () => {
+  it('keeps to the account chosen in the sidebar, also after a task, and goes by the backpack of that one', async () => {
     const [mine, other] = ['CN:100000001', 'CN:100000002'];
     Object.assign(host, { account: mine, accounts: [mine, other], settled: { yunguo: true }, found: { yunguo: allBut('yunguo', ['竹子']) } });
     Object.assign(marksHost, { active: mine, accounts: [mine, other] });
     host.otherBag = { furniture: { [String((await loadLivingEntries()).get('深绿街心栅栏')!.item.id)]: 1 } };
     await show();
-    expect([marked('data-selected')!.getAttribute('data-selected'), gift('yunguo')]).toEqual([mine, '竹子']);
-    await click(marked('data-option', other)!);
+    expect([useAccounts.getState().shown, gift('yunguo')]).toEqual([mine, '竹子']);
+    await React.act(async () => showAccount(other));
     await React.act(async () => { for (const refresh of host.changed['records-written']) refresh(); await new Promise((done) => setTimeout(done, 0)); });
-    expect(marked('data-selected')!.getAttribute('data-selected')).toBe(other);
+    expect(useAccounts.getState().shown).toBe(other);
     expect([gift('yunguo'), marked('data-gift-from', undefined, card('yunguo'))!.getAttribute('data-gift-from')]).toEqual(['深绿街心栅栏', 'bag']);
     await click(marked('data-gift-sent', undefined, card('yunguo'))!);
     expect(host.asked.map(([account]) => account)).toEqual([other]);
@@ -606,7 +839,7 @@ describe('what to give today', () => {
     await click(marked('data-gift-away')!.elements('button')[0] as WorkbenchElement);
     const taken = () => [marked('data-gift-not-settled', undefined, card('harpeno')) !== undefined, marked('data-gift-from', 'shop') !== undefined];
     expect(taken()).toEqual([true, false]);
-    await click(marked('data-option', other)!);
+    await React.act(async () => showAccount(other));
     expect(taken()).toEqual([false, true]);
   });
 
@@ -619,11 +852,11 @@ describe('what to give today', () => {
     await click(marked('data-gift-another', undefined, card('tika'))!);
     const second = gift('tika');
     expect([first, second]).toEqual([expect.any(String), expect.not.stringMatching(`^${first}$`)]);
-    await click(marked('data-option', other)!);
+    await React.act(async () => showAccount(other));
     expect(gift('tika')).toBe(first);
     await click(marked('data-gift-another', undefined, card('tika'))!);
     await click(marked('data-gift-another', undefined, card('tika'))!);
-    await click(marked('data-option', mine)!);
+    await React.act(async () => showAccount(mine));
     expect(gift('tika')).toBe(second);
   });
 
@@ -682,6 +915,9 @@ describe('what to give today', () => {
     await show();
     const chosen = () => [marked('data-gift-goal', 'visits')!, marked('data-gift-last')!].map((button) => button.getAttribute('aria-pressed'));
     expect(chosen()).toEqual(['true', 'true']);
+    await click(marked('data-gift-goal', 'bond')!);
+    expect(marked('data-gift-goal', 'bond')?.getAttribute('aria-pressed')).toBe('true');
+    expect(localStorage.getItem('maapetit-gift-plan-v1')).toBe('{"goal":"bond","giveLast":true}');
     await click(marked('data-gift-goal', 'cost')!);
     await click(marked('data-gift-last')!);
     expect(chosen()).toEqual(['false', 'false']);

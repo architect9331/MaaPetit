@@ -1,4 +1,5 @@
 import { availableChannels } from '@/features/settings/notification/channelLabels';
+import { useChuxiSeason } from '@/utils/chuxiFestival';
 import { useWinterSnowSeason } from '@/utils/winterSnow';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,7 +15,7 @@ import { filterSettings, searchable, type Entry, type SettingsIndex } from './se
 
 // Index labels without mounting every settings section
 // (several of them start native requests or subscriptions on mount).
-function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Record<string, string[]> {
+function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean, inChuxiSeason: boolean): Record<string, string[]> {
   const { fishingOverlay, devMode, projectInterface } = useAppStore.getState();
   const debugBuild = import.meta.env.DEV || isDebugVersion(projectInterface?.version);
   const island = fishingOverlay.uiMode === 'dynamic-island';
@@ -22,7 +23,8 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
     appearance: [
       'settings.theme', 'settings.accentColor', 'settings.backgroundImage',
       ...(inSeason ? ['settings.winterSnow'] : []),
-      'settings.interfaceMotionEnabled',
+      ...(inChuxiSeason ? ['settings.chuxiTheme'] : []),
+      'settings.interfaceMotionEnabled', 'settings.creatureRadiantEffects',
       ...(desktop ? ['settings.uiScale'] : []),
     ],
     startup: [
@@ -44,8 +46,8 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
       ] : []),
     ],
     'game-engine': [
-      'settings.cards.displayAndCapture', 'settings.cards.engineAndCompat', 'debug.tcpCompatMode',
-      ...(windows ? ['settings.hdrCapture', 'settings.hdrBrightness', 'settings.releaseWindowWhenIdle'] : []),
+      'settings.cards.displayAndCapture', 'settings.cards.engineAndCompat', 'settings.scanMultiFrame', 'settings.scanOverlay', 'debug.tcpCompatMode',
+      ...(windows ? ['settings.hdrCapture', 'settings.hdrBrightness', 'settings.win32CaptureCompatibility', 'settings.releaseWindowWhenIdle'] : []),
     ],
     'task-runtime': [],
     hotkeys: [
@@ -61,7 +63,7 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
     ],
     remote: [
       'webserver.devices', 'notification.botRemoteCardTitle', 'notification.botCommands', 'notification.botControl',
-      ...(desktop ? ['webserver.enabled', 'webserver.allowLanAccess', 'webserver.port', 'webserver.address'] : []),
+      ...(desktop ? ['webserver.enabled', 'webserver.allowLanAccess', 'webserver.port', 'webserver.publicOrigin', 'webserver.address'] : []),
     ],
     'ai-assistant': [
       ...(desktop ? ['aiAssistantSection.title', 'aiAssistantSection.allowWrite'] : []),
@@ -69,8 +71,14 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
     privacy: [
       ...(windows ? ['settings.cards.screenPrivacy'] : []),
       ...(desktop && windows ? ['settings.overlayAntiCapture', 'settings.debugOverlayAntiCapture'] : []),
-      'settings.helpImproveSoftware',
-      'settings.helpImproveDiagnostics', 'settings.helpImproveUsageTelemetry', 'settings.helpImproveCoastalSamples',
+      ...(desktop
+        ? [
+            'settings.helpImproveSoftware',
+            'settings.helpImproveDiagnostics',
+            'settings.helpImproveUsageTelemetry',
+            'settings.helpImproveCoastalSamples',
+          ]
+        : []),
     ],
     logs: [
       'settings.cards.logsManagement', 'settings.cards.cacheCleanup', 'debug.storageLogs', 'debug.storageCache', 'debug.exportLogs',
@@ -107,11 +115,11 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
   };
 }
 
-function buildIndex(pages: TocItem[], t: (key: string) => string, inSeason: boolean) {
+function buildIndex(pages: TocItem[], t: (key: string) => string, inSeason: boolean, inChuxiSeason: boolean) {
   const { backendOS, projectInterface, language, resolveI18nText, instances, activeInstanceId } = useAppStore.getState();
   const windows = isWindowsOS(backendOS);
   const desktop = isTauri();
-  const labels = settingsKeys(desktop, windows, inSeason);
+  const labels = settingsKeys(desktop, windows, inSeason, inChuxiSeason);
   const index: SettingsIndex = new Map();
   const controller = instances.find(i => i.id === activeInstanceId)?.controllerName ?? projectInterface?.controller[0]?.name;
   for (const { id: section, labelKey } of pages) {
@@ -165,7 +173,8 @@ export function useSettingsSearch(pages: TocItem[], query: string) {
     s.fishingOverlay, s.instances.find(i => i.id === s.activeInstanceId)?.controllerName,
   ]));
   const inSeason = useWinterSnowSeason();
-  const index = useMemo(() => buildIndex(pages, t, inSeason), [pages, t, dependencies, inSeason]);
+  const inChuxiSeason = useChuxiSeason();
+  const index = useMemo(() => buildIndex(pages, t, inSeason, inChuxiSeason), [pages, t, dependencies, inSeason, inChuxiSeason]);
   return useMemo(() => query.trim() ? filterSettings(index, query) : null, [index, query]);
 }
 

@@ -1,5 +1,5 @@
 /**
- * 家具图鉴和服饰图鉴共用的资料读取和名字翻译。列出哪些、怎么排在 `records/living/livingFilters.ts`。
+ * 家具图鉴和服饰图鉴共用的资料读取和名字翻译。列出哪些、怎么排在 `records/living/handbook.ts`。
  *
  * 资料由 scripts/sync_living_catalog.py 生成（furniture.json、clothing.json），里面的分类、颜色、套组、
  * 来源都是中文，其他语言的说法在 locales/living.json。两边各自的入口见 furnitureCatalog.ts、
@@ -73,6 +73,13 @@ export interface LivingCatalog {
 /** 怎么获得：自己做、格连商店，其余是资料里的来源原文；都没有时是「来源未知」 */
 export const CRAFT_WAY = 'craft';
 export const GLENN_WAY = 'glenn';
+export const TV_BOX = '络米电视购盲盒';
+export const TV_BOX_PRICE = 3000;
+
+/** 礼盒标价只说明抽一次的费用，不能作为指定款的单价。 */
+export function fromTvBox(item: LivingItem): boolean {
+  return item.sources?.includes(TV_BOX) ?? false;
+}
 export const UNKNOWN_WAY = 'unknown';
 
 export function livingWays(item: LivingItem): string[] {
@@ -82,6 +89,28 @@ export function livingWays(item: LivingItem): string[] {
     ...(item.sources ?? []),
   ];
   return ways.length ? ways : [UNKNOWN_WAY];
+}
+
+export const LIVING_CHANNELS = ['络米电视购', '星海唤舟', '星空街市'] as const;
+
+/** 只按图鉴确定制作、格连商店以外的来源。多个来源按首项归类，常用渠道、标价的商店和来源未知各自单列。 */
+export function livingSourceGroups(catalog: LivingCatalog) {
+  const channel = (item: LivingItem) => {
+    const [first] = livingWays(item);
+    return LIVING_CHANNELS.find(name => first.startsWith(name)) ?? first;
+  };
+  const items = catalog.items.filter(item => !item.craft && item.glenn === undefined);
+  const separate = new Set<string>([...LIVING_CHANNELS, UNKNOWN_WAY]);
+  for (const item of items) {
+    if (item.currency && item.price !== undefined) separate.add(channel(item));
+  }
+  for (const [source, count] of countLiving(items, item => [channel(item)])) {
+    if (count >= 5) separate.add(source);
+  }
+  return (item: LivingItem) => {
+    const source = channel(item);
+    return separate.has(source) ? source : 'other';
+  };
 }
 
 /** 玩家整理、还没经官方核实的创想礼盒来源：名字就是游戏里的礼盒名，可以拿去聚合站搜 */

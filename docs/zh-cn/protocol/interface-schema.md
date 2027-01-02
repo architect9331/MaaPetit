@@ -32,7 +32,7 @@ MaaPetit 采用 MaaFramework ProjectInterface v2 规范（`interface_version: 2`
 | `tasks/Navigation.json` | `option`, `task` | 自动寻路相关任务及选项 |
 | `tasks/Presets.json` | `preset` | 新建配置页时可选的 6 套内置任务预设 |
 | `tasks/AutoRecovery.json` | `option`, `task` | 独立自动复位任务，通过友呼或指定星空码拜访星球，确认回家加载完成后按配置移动或等待 |
-| `tasks/CustomMovement.json` | `option`, `task` | 独立自定义移动任务，按配置顺序模拟移动或等待按键 |
+| `tasks/CustomMovement.json` | `option`, `task` | 独立自定义行动任务，按配置顺序执行行动 |
 
 ## interface.json 顶层字段
 
@@ -136,8 +136,8 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `close_game` | 关闭游戏 | `tasks/CloseGame.json` | `game_control` | `false` | 否 | `MaaPetit_CloseGame` | `CloseGame_Mode` |
 | `coastal_patrol_test` | 海岸巡逻跑图测试（不钓鱼） | `tasks/Fishing.json` | `developer` | `false` | 是 | `MaaPetit_CoastalPatrolTest` | 无 |
 | `inspect_daily_ui` | 一键采图与 OCR 校准导出 | `tasks/Fishing.json` | `developer` | `false` | 是 | `MaaPetit_InspectUI` | `Inspect_Tag` |
-| `auto_recovery` | 自动复位 | `tasks/AutoRecovery.json` | `experimental` | `false` | 否 | `MaaPetit_AutoRecovery` | `AutoRecovery_UseStarCode` 默认关闭，开启后使用 `AutoRecovery_StarCode`（仅 Windows）；`AutoRecovery_CustomMovement` 开关，子选项 `AutoRecovery_Movements` 保存按顺序排列的移动步骤 |
-| `custom_movement` | 自定义移动 | `tasks/CustomMovement.json` | `experimental` | `false` | 否 | `MaaPetit_CustomMovement` | `CustomMovement_Movements` 保存按顺序排列的移动或等待步骤 |
+| `auto_recovery` | 自动复位 | `tasks/AutoRecovery.json` | `experimental` | `false` | 否 | `MaaPetit_AutoRecovery` | `AutoRecovery_UseStarCode` 默认关闭，开启后使用 `AutoRecovery_StarCode`（仅 Windows）；`AutoRecovery_CustomMovement` 开关，子选项 `AutoRecovery_Movements` 保存按顺序排列的行动步骤 |
+| `custom_movement` | 自定义行动 | `tasks/CustomMovement.json` | `experimental` | `false` | 否 | `MaaPetit_CustomMovement` | `CustomMovement_Movements` 保存按顺序排列的行动步骤 |
 | `daily_routine` | 日常一条龙（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_DailyRoutine` | `Daily_Modules`, `Daily_T1_Modules`, `Daily_T2_Modules`, `Daily_BuyStarAnchors`, `Daily_CropMarketMinRatio`, `Daily_StarExpressMaxOrders`, `Daily_ReturnHome`, `Daily_SkipCompletedToday`, `Daily_LittleCornerBrowseCount`, `Daily_DeleteReadMail`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact` |
 | `crop_market_check` | 今日菜市查价与出货（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_CropMarket` | `Daily_CropMarketMinRatio`, `GameKey_Map`, `GameKey_Interact` |
 | `galactic_bazaar_daily` | 星空街市每日交游（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_GalacticBazaar` | `GameKey_Map`, `GameKey_Phone` |
@@ -164,7 +164,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | 类型 `type` | 清单定义关键字段 | `pipeline_override` 生效方式 | MCP 调用传参示例 | `mxu-MaaPetit.json` 存储形态 |
 | --- | --- | --- | --- | --- |
 | `select` | `cases: [{name, label, description?, caution?, pipeline_override, option?}]`, `default_case: "<name>"` | 命中单个 `case.name` 后注入其 `pipeline_override`；若该 `case` 含嵌套 `option` 数组则激活子选项；选中的 `case` 有 `description` 时显示在下拉框下面，`caution: true` 时用红字，作为风险提示 | `"gold_priority"` | `{"type": "select", "caseName": "gold_priority"}` |
-| `switch` | `cases: [{name: "Yes", ...}, {name: "No", ...}]`, `default_case: "Yes" \| "No"` | 清单层面采用 `Yes` / `No` 二元 `cases` 声明各自的 `pipeline_override`；界面渲染为布尔开关 | `true` 或 `false` | `{"type": "switch", "value": true}`（运行时由客户端映射回 `"Yes"` / `"No"` 分支） |
+| `switch` | `cases: [{name: "Yes" \| "No", description?, caution?, pipeline_override, option?}]`, `default_case: "Yes" \| "No"` | 清单层面采用 `Yes` / `No` 二元 `cases` 声明各自的 `pipeline_override`；界面渲染为布尔开关；当前激活分支若含 `description` 则显示在开关下方，`caution: true` 时以红字风险提示呈现 | `true` 或 `false` | `{"type": "switch", "value": true}`（运行时由客户端映射回 `"Yes"` / `"No"` 分支） |
 | `checkbox` | `cases: [{name, label, pipeline_override}]`, `default_case: ["..."]` | 按勾选的多个 `case.name` 依次深度合并各自的 `pipeline_override`（常用于拼接 `modules` 布尔字典） | `["vip_card", "letter_box"]` | `{"type": "checkbox", "caseNames": ["vip_card", "letter_box"]}` |
 | `input` | `inputs: [{name, label?, default, input_type?, pipeline_type?, verify?, pattern_msg?}]`, `min_filled?`, `min_filled_msg?`, `pipeline_override` | 将 `pipeline_override` 中的 `"{field_name}"` 占位符替换为用户输入文本；若声明 `pipeline_type: "int"` 则转为整数（空值回退 `0`）；`verify` 校验非空值，`min_filled` 要求至少填写指定数量字段 | `{"seconds": "600"}` | `{"type": "input", "values": {"seconds": "600"}}` |
 
@@ -177,7 +177,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `game_keys` | 游戏键位与对话辅助 | `true` | `GameKey_Skip`, `AssistDialogueChoice`, `AssistDialogueChoiceSkipNpc`, `AssistDialogueChoiceBlacklist` |
 | `pickup_assist` | 自动拾取过滤 | `false` | `AssistPickupMode`, `AssistPickupAllowPick`, `AssistPickupAllowHarvest`, `AssistPickupAllowSnowball`, `AssistPickupAllowOpen`, `AssistPickupWhitelist`, `AssistPickupBlacklist` |
 | `rhythm_assist` | 自动节奏挑战 | `false` | `AssistRhythmAudio`, `AssistRhythmFreePress` |
-| `game_engine` | 画面与识别引擎 | `true` | `GameDisplayProfile`, `DirectMLAcceleration`, `PlayerPositionCalibration` |
+| `game_engine` | 画面与识别引擎 | `true` | `GameDisplayProfile`, `DirectMLAcceleration`, `PlayerPositionCalibration`, `AllowGameCacheRead` |
 | `uid_cover` | UID 遮挡（显示在「悬浮窗」页） | `true` | `TaskUidMask` |
 | `task_behavior` | 任务运行策略 | `true` | `FocusLostBehavior`, `TaskKeepAwake`, `MouseMotionSpeed`, `NetworkReconnect` |
 | `macos_host` | macOS 宿主 | `false` | `MacOSHost` |
@@ -194,6 +194,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `TaskUidMaskStyle` | 遮挡样式（Windows） | `select` | `"black"` | `black`（纯色：黑）、`white`（纯色：白）、`custom`（纯色：自定义颜色，子选项 `TaskUidMaskColor`）、`mosaic`（马赛克，带 `description` 和 `caution: true`：选中时在下拉框下面用红字显示非纯色模式的风险提示） |
 | `TaskUidMaskColor` | 遮挡颜色（Windows） | `input` | `"#808080"` | 字段 `color`（`input_type: "color"`），`verify`：`#RRGGBB` 或 `#RGB`，`#` 可省 |
 | `GameDisplayProfile` | 游戏画面配置 | `select` | `"Windowed16x9"` | `Windowed16x9`（16:9 窗口模式）、`Fullscreen16x10`（16:10 全屏模式） |
+| `AllowGameCacheRead` | 允许读取游戏本地缓存（只读，高级） | `switch` | `"No"` | `No`（默认关闭，不读取游戏本地缓存）、`Yes`（带 `caution: true` 风险提示，覆盖 `MaaPetit_GameCacheRead.custom_action_param.enabled`）；关联任务级三态选项 `IslandMap_UseGameCache`（`options/Gathering.json`）与 `MinimapGoto_UseGameCache`（`tasks/Navigation.json`），取值 `inherit`（默认）/ `off` / `on`，受此全局开关硬上限约束 |
 | `MouseMotionSpeed` | 鼠标/镜头移动风格 | `select` | `"Instant"` | `Instant`（瞬时，默认，原始速度不做平滑）、`Brisk`（轻快）、`Natural`（自然）、`Relaxed`（舒缓） |
 | `GameKey_Skip` | 自动对话推进键 | `select` | `"f"` | `f`, `space`, `mouse_left`（对应 `MouseLeft`） |
 | `GameKey_Phone` | 手机键 | `select` | `"esc"` | `esc`, `tab`, `p`, `f1` |
@@ -268,10 +269,13 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` 或 `inputs` 字段 |
 | --- | --- | --- | --- | --- |
 | `AssistDialogue` | 自动对话 | `switch` | `"Yes"` | `Yes`, `No` |
+| `AssistPlanetGift` | 自动赠礼 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistPickup` | 自动拾取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistFishing` | 自动提竿 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistAutoEat` | 自动吃食物 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistAutoJump` | 自动跳跃 | `switch` | `"No"` | `Yes`, `No` |
+| `AssistItemLabels` | 物品名浮窗 | `switch` | `"No"` | `Yes`, `No` |
+| `AssistFlowerPairs` | 花卉杂交助手 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistAutoSprint` | 自动疾跑 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistAutoCatch` | 自动赶海 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistAutoBug` | 自动捕虫 | `switch` | `"No"` | `Yes`, `No` |
@@ -314,6 +318,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | --- | --- | --- | --- | --- | --- |
 | `start_game_macos` | 启动游戏 | `tasks/StartGame.json` | pretask | `MaaPetit_StartGame` | `StartGameProgram`, `StartGameTimeout` |
 | `npc_chat` | 自动找友邻聊天 | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_CustomRounds`, `NpcChat_NavMode` |
+| `npc_visit` | 友邻任务 | `tasks/Routine.json` | task | `MaaPetit_NpcVisit` | `NpcVisit_Travel`, `NpcVisit_AcceptRequests`, `NpcVisit_Unknown`, `NpcVisit_EditMatrix` |
 | `star_visit` | 星空码拜访 | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | 鱼塘自动钓鱼 | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound`, `InlandLakeFishing_AutoAcceptVisit` |
 | `pier_bypass_test` | 木码头往返绕行测试（不钓鱼） | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
@@ -322,14 +327,16 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `recipe_explore` | 菜谱探索与配方提示 | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | 自动砍树 | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
 | `tree_chopping_pickup` | 拾取砍树掉落物 | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChoppingPickup` | — |
-| `island_map_init` | 岛屿地图初始化 / 重建（自动化扫图） | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
-| `island_map_update` | 岛屿地图更新（自动化增量扫图） | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_ExportDiagnostic` |
+| `island_map_init` | 岛屿地图初始化 / 重建（自动化扫图） | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_UseGameCache`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
+| `island_map_update` | 岛屿地图更新（自动化增量扫图） | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_UseGameCache`, `IslandMap_ExportDiagnostic` |
 | `map_player_locate` | 大地图角色定位测试 | `tasks/Navigation.json` | task | `MaaPetit_MapPlayerLocate` | `MapLocate_TargetName`, `MapLocate_CloseOnFinish` |
-| `minimap_goto` | 小地图定点寻路测试 | `tasks/Navigation.json` | task | `MaaPetit_MinimapGoto` | — |
+| `minimap_goto` | 小地图定点寻路测试 | `tasks/Navigation.json` | task | `MaaPetit_MinimapGoto` | `MinimapGoto_UseGameCache` |
 | `coastal_route_test` | 自动巡海路线与朝海走线测试 | `tasks/Navigation.json` | task | `MaaPetit_CoastalRouteTest` | — |
 
 | 键 | 标签 | 类型 | 默认分支 | 分支或输入字段 |
 | --- | --- | --- | --- | --- |
+| `IslandMap_UseGameCache` | 使用游戏本地缓存（只读） | select | inherit | `inherit`, `off`, `on` |
+| `MinimapGoto_UseGameCache` | 使用游戏本地缓存（只读） | select | inherit | `inherit`, `off`, `on` |
 | `IslandMap_PreserveOverrides` | 重建时保留排除与框选 | switch | Yes | `Yes`, `No` |
 | `IslandMap_ExportDiagnostic` | 导出标注诊断图 | switch | Yes | `Yes`, `No` |
 
@@ -452,9 +459,23 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | --- | --- | --- | --- | --- |
 | `AutoRecovery_UseStarCode` | 使用指定星空码复位 | switch | No | `Yes`, `No` |
 | `AutoRecovery_StarCode` | 目标星空码 | input | — | `star_code` |
-| `AutoRecovery_CustomMovement` | 回家后自定义移动 | switch | Yes | `Yes`, `No` |
-| `AutoRecovery_Movements` | 移动步骤 | input | — | `steps` |
+| `AutoRecovery_CustomMovement` | 回家后自定义行动 | switch | Yes | `Yes`, `No` |
+| `AutoRecovery_Movements` | 行动步骤 | input | — | `steps` |
 
 | 键 | 标签 | 类型 | 默认分支 | 分支或输入字段 |
 | --- | --- | --- | --- | --- |
-| `CustomMovement_Movements` | 移动步骤 | input | — | `steps` |
+| `CustomMovement_Movements` | 行动步骤 | input | — | `steps` |
+
+客户端把 `steps` 保存为 JSON 字符串，运行时传给 `movements`。导出的步骤文件直接使用非空二维数组，每项包含动作名和参数两个字符串。示例见[自定义行动](../manual/features/README.md#自定义行动)。
+
+| 动作名 | 参数 |
+| --- | --- |
+| `forward`、`backward`、`left`、`right` | 秒数，或 `cells:1` 到 `cells:149` 的整格数 |
+| `wait`、`pickup_tap`、`pickup_hold`、`left_tap`、`left_hold` | 0.01 至 30 秒，最多三位小数 |
+| `turn_left`、`turn_right` | 1 至 360 度，最多三位小数 |
+| `align_line`、`align_grid`、`align_player` | 快速 `fast`、标准 `0` 或精细 `fine` |
+| `chair_sit`、`chair_stand`、`chair_left`、`chair_right` | 固定 `2` |
+| `enter_building`、`exit_building`、`fish_forward` | 固定 `0`，由画面判定结束 |
+| `neighbor_room`、`neighbor_anchor` | `any` 或友邻中文名 |
+| `switch_tool` | `hand`、`rod`、`net`、`tongs`、`axe`、`shovel`、`water`、`roller` |
+| `off` | 跳过该步 |

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from maapetit.agent.cooking.recipe_facts import Recipes
 from maapetit.agent.cooking.stock.allowance import Allowances
 from maapetit.agent.cooking.stove.l3.cook import CookOrder, CookRun
-from maapetit.agent.cooking.stove.l3.cook_policy import DAILY_PORTIONS, QUALITY_DESC
+from maapetit.agent.cooking.stove.l3.cook_policy import MAKE_UP_PORTIONS, QUALITY_DESC
 
 from maapetit.agent.cooking.stove.l4.stove import Stove, fills_day, made_text
 
@@ -23,6 +23,9 @@ def run_single(stove: Stove, show: Callable[[str], None], limits: Allowances, *,
     t, rules = stove.text, stove.rules
     rounds = 0 if portions else rounds
     fill = fills_day(rules, bool(portions or rounds))
+    recipes = Recipes.load() if fill or limits.kept else None
+    name = (stove.macros.selected_dish(recipes.category) or "") if recipes else ""
+    daily = recipes.daily_portions(name) if recipes and fill else None
     if portions:
         limit = f"做 {portions} 份"
         batch = "每轮按剩下的份数调量，最多 5 份，没有数量条时每轮 1 份"
@@ -30,11 +33,10 @@ def run_single(stove: Stove, show: Callable[[str], None], limits: Allowances, *,
         limit = f"最多 {rounds} 轮" if rounds else "不限份数"
         batch = "每轮自动拉满数量" if rules.auto_max else "保持当前数量"
         if fill:
-            batch = f"先做 {DAILY_PORTIONS} 份，之后每轮 1 份，做到今日熟练度已满"
+            batch = f"先做 {daily} 份，之后每轮 1 份，最多补做 {MAKE_UP_PORTIONS} 份" if daily else "未确认每日有效份数，每轮只做 1 份"
     stove.task.log(f"自动做菜已启动（{limit}；{batch}；{QUALITY_DESC[limits.max_rank]}）。")
     title = t("自动做菜") + " · " + t("当前选中的菜")
     show(title)
-    slots = Recipes.load().slots if limits.kept else {}
-    order = CookOrder(portions, rounds, singles_after=DAILY_PORTIONS if fill else None, max_rank=limits.max_rank, keep=limits.kept,
-                      slot_names=slots.get(stove.macros.selected_dish(slots) or "") if slots else None)
+    order = CookOrder(portions, rounds, singles_after=(daily or "always") if fill else None,
+                      max_rank=limits.max_rank, keep=limits.kept, slot_names=recipes.slots.get(name) if recipes and limits.kept else None)
     return stove.cook(order, lambda run: show(f"{title}\n{made_text(run, portions, rounds, t)}"))

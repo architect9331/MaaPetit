@@ -4,6 +4,14 @@ The **Petit Planet · Quick Assist** panel on the right provides eight handbook 
 
 Handbook data and planning calculations work offline without a connected game window. Item icons reuse the existing icon cache; uncached icons may require a network connection, and unavailable images fall back to text or a symbol while the data remains readable. Switch between grid and list cards and click a card for its detail view. Press `Escape` in a detail view to return to the list, then press it again to close the workbench. Related entries can open the matching detail in another workbench, with only one workbench visible at a time.
 
+Select the count or bar in the page header to open progress details. The crop handbook groups fruit forms by crop, the flower handbook groups colors by family, recipes are grouped by appliance and category, and islets by region. The Neighbor handbook shows how many preferences you have discovered for each Neighbor. Creatures, furniture and clothing show the same collection by category and by set. Search and filters do not change the totals.
+
+Bars and rings use the theme accent until a collection is complete, then turn green. On narrow screens, select the count to open details. A question mark in the page header means the account record is unavailable and details cannot be opened yet. Closing the dialog preserves your filters.
+
+In the progress dialog, use a group row or **All entries** at the top right. Left-click to select all or right-click to clear immediately. When the undo arrow appears, click the same control to reverse the change. Separate groups keep their own undo actions. Closing the dialog or switching accounts clears the undo history and keeps the saved changes. A later edit to the same item through another group replaces the previous undo. **All entries** includes items hidden by filters. Flower counts and islet chest records stay intact.
+
+Below the filters, the left side summarizes the current results and the right side explains the icons. Crops count completed sets of forms, flowers distinguish base colors from hybrids, dishes show unlocked and perfect counts, and creatures show the filtered pool. Only listed Neighbors you have met contribute to the locked and unrecorded preference counts. Starsea counts islets with chests. A missing mark does not prove the chest is still closed. Header progress covers the entire handbook.
+
 ## Crop & Compost Workbench
 
 [Crop & Compost Workbench](crops.md): crop index, formations and Radiant Kings, compost N-P-K and the fertilizer timer, and market profit.
@@ -19,6 +27,10 @@ Handbook data and planning calculations work offline without a connected game wi
 ## Neighbor Handbook
 
 [Neighbor Handbook](neighbors.md): profiles, gift preferences and gift tag lists, **Scan preferences**, and [gift ideas](neighbors.md#gift-ideas).
+
+The **Preferences unlocked** total in the header includes **Loves**, **Likes**, and **Dislikes** for every Neighbor, including those you have yet to meet. The filters still count Neighbors by met status. In the dialog, a Neighbor you have met with no preferences recorded shows **? / total**. A Neighbor you have yet to meet shows **0 / total**.
+
+Use a row for one Neighbor or **All entries** for everyone. Left-click to mark all preferences as **Discovered** and the selected Neighbors as **Met**. Right-click to mark all preferences as **Not discovered**, keeping each Neighbor’s met status unchanged. Click the same control again to restore the previous met status and each preference’s original state, including **Not recorded**.
 
 ## Creature Handbook
 
@@ -55,3 +67,13 @@ The marks in the handbooks are kept for each game account in `config/marks/CN/<U
 When a record that is kept for each account is still being read, cannot be read or could not be saved, a line under the page header says which one. As long as it is not known what is collected, the number is **?**, and the icons are pale and cannot be clicked.
 
 If saving fails, the page says so. A mark that could not be saved is taken back. What is stored locally remains visible but may not survive closing or refreshing: check that local storage is allowed in the client or browser, and do not take what you still see for saved.
+
+## Footprints
+
+Open Footprints under Handbooks. Browse all entries and stage rewards before scanning. Hidden entries that have not appeared are collapsed by default. The game names in this catalog are in Simplified Chinese. Search by pinyin or pick a path. Toggle the hidden achievement filter after the divider to narrow the results. All paths only clears the path filter. Pick one status in the second row, such as Locked. Collapsed entries still count toward filter totals. Open more filters for groups. Switch between grid, list and group views. Cards and list rows show next-stage rewards for entries in progress and “No next stage” for stamped entries. Select In progress to filter by the next stage and select it again to clear the filter. Select the header progress to see the breakdown.
+
+With the game set to Simplified Chinese, start in the world, phone or journal. Choose Scan footprints and start. Keep the window visible and do not touch the controls. The scanner opens the permanent tab, returns to the top and reads the list. It does not claim rewards or change pins. Wait for other tasks to finish first.
+
+Use Ready to claim for pending rewards. Rank entries in progress by progress, amount left or Luca in the next stage. Gold stars indicate Footprints and blue bottles indicate Luca. Open a card to see each stage and the total rewards in the last row. Rescan after claiming. Records belong to each account and survive the daily reset. Removing furniture can lower the current counter without losing earlier stages.
+
+Visible totals exclude unseen entries. A partial scan leaves earlier readings out of recommendations. Stopping discards this run. If the account cannot be verified, retry from the world.

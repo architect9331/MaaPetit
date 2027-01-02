@@ -130,6 +130,20 @@ describe('typing in the inventory tab', () => {
     expect(saved).toEqual([['41001', [4, null, null]]]);
   });
 
+  it('keeps the level that is being typed when another one changes, and shows the change', async () => {
+    await edit([1, 2, 3]);
+    await type(field(3), '5');
+    await React.act(async () => field(2).input('7'));
+    await edit([4, 2, 5]); // the 5 was saved, and another page has made it four of the first
+    expect([1, 2, 3].map((stars) => field(stars).value)).toEqual(['4', '7', '5']);
+    await React.act(async () => {
+      field(2).dispatchEvent(new WorkbenchEvent('focusout'));
+    });
+    expect(saved).toEqual([['41001', [null, null, 5]], ['41001', [null, 7, null]]]);
+    await edit([4, 8, 5]); // once it was handed in it is shown as it was saved
+    expect(field(2).value).toBe('8');
+  });
+
   it('forgets what was half typed when the page shows another account, also one with the same number', async () => {
     const show = (account: string) => React.act(async () => root!.render(createElement(CookingInventoryPanel, { account, inventory: inventoryOf({ 41001: [3, 0, 0] }) })));
     await show('CN:500000001');

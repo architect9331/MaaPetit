@@ -8,11 +8,14 @@ from itertools import chain
 
 from maapetit.agent.cooking.recipes.l2.recipe_list import LIST_TABS, PENDING, RecipeCard, RecipePage, RecipeListVision
 from maapetit.agent.cooking.vision.recipe_cards import CardRow
+from maapetit.agent.img_types import Frame
 from maapetit.agent.layers.l2 import Observation
 from maapetit.agent.layers.l2.closed_loop import DetectionFailed
 from maapetit.agent.layers.l3.coverage import Coverage, Covered, ListReader, Walk, Whole
 from maapetit.agent.layers.l3.failure import MacroFailed
 from maapetit.agent.task_control import TaskStopped
+from maapetit.agent.shared.readings import Agreement
+from maapetit.agent.shared.scan_views import record
 
 from maapetit.agent.cooking.screen.l2.cooking_page import CookingPages, Page
 from maapetit.agent.cooking.screen.l3.cooking_page import STALE_FAILURE, NotOpened, go_to
@@ -34,10 +37,11 @@ class TabReading:
     proficiencies: dict[str, int | str | None] = field(default_factory=dict)  # name → proficiency (1-4, PENDING, None)
     missed: int = 0  # unlocked cards whose name could not be read
     padlocks: bool = False  # level-locked cards were seen
+    unclear: dict[tuple[int, int], Frame] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def mastered(self) -> int:
-        return sum(1 for proficiency in self.proficiencies.values() if proficiency != PENDING)
+        return sum(1 for proficiency in self.proficiencies.values() if isinstance(proficiency, int))
 
     @property
     def unread(self) -> str | None:
@@ -47,6 +51,8 @@ class TabReading:
 
         The Secret tab has no count, but it lists only the secret recipes already learned (no
         locked cards): with every name read, none is missing there either."""
+        if None in self.proficiencies.values():
+            return "有菜谱的熟练度没读清"
         if self.counts is None:
             whole = self.category == "secret" and not self.padlocks and not self.missed
             return None if whole else "没有显示收集数"
@@ -140,14 +146,17 @@ class TabWalk:
     Iterate it for (card, dish, whether the card is selected now). ``reading`` has what the walk has
     seen so far, and ``of`` says afterwards whether that is all there is."""
 
-    def __init__(self, recipe_list: RecipeListVision, cards: CardNames, index: int, names: Collection[str]):
+    def __init__(self, recipe_list: RecipeListVision, cards: CardNames, index: int, names: Collection[str],
+                 progress: Callable[[TabReading], None] | None = None):
         label, category, _, _ = LIST_TABS[index]
         self.reading = TabReading(index, label, category, None)
+        self._progress = progress
         self._recipe_list = recipe_list
         self._cards = cards
         self._names = names
         self._reader: ListReader[CardRow] | None = None
-        self._named: dict[tuple[int, int], bool] = {}  # by row and column of the list, whether the card's name was read
+        self._named: dict[tuple[int, int], str | None] = {}
+        self._grades: dict[tuple[int, int], Agreement[int | str]] = {}
 
     def of[T](self, read: T) -> Covered[T]:
         """What was made of the cards, as of all those of the tab that are not level-locked or as of a part of them."""
@@ -161,6 +170,29 @@ class TabWalk:
             page = recipe_list.page(reader.seen)
             reading.padlocks = reading.padlocks or page.padlocks > 0
             yield from self._name_cards(reader, page)
+        # Only reconcile when the final join proves both pages showed the same card.
+        for place, grades in self._grades.items():
+            name = self._named.get(place)
+            joined = grades.repeated and place[0] not in reader.rows.loose
+            if name and joined:
+                reading.proficiencies[name] = grades.value
+            grade = grades.value if joined else grades.initial
+            if self._progress and joined and (grade is None) != (grades.initial is None):
+                self._mark(reader, place, grade is None)
+                self._progress(reading)
+            record("recipe.grade", initial=grades.initial is not None, resolved=grade is not None,
+                   conflict=joined and grades.conflict, rechecked=joined)
+
+    def _mark(self, reader: ListReader[CardRow], place: tuple[int, int], unclear: bool) -> None:
+        """Reuse the card crop from the joined row. A later successful reading clears the preview."""
+        if not unclear:
+            self.reading.unclear.pop(place, None)
+            return
+        row, column = place
+        for view in reversed(reader.rows.views[row]):
+            if (picture := view.cards.get(column)) is not None:
+                self.reading.unclear[place] = picture
+                return
 
     def _name_cards(self, reader: ListReader[CardRow], page: RecipePage) -> Iterator[tuple[RecipeCard, str, bool]]:
         """The cards of ``page`` whose names were not read on a page before."""
@@ -169,17 +201,27 @@ class TabWalk:
             y, column = self._recipe_list.spot(reader.seen, card)
             if (row := reader.rows.at(y)) is None:
                 self.reading.missed += 1  # it stands in no row, so nobody knows whether it was read before
-            elif not self._named.get((row, column)):
-                places[card] = row, column
+            else:
+                place = row, column
+                if self._named.get(place):
+                    self._grades[place].add(card.proficiency)
+                else:
+                    places[card] = place
         pictured = self._cards.turn_to(reader.seen, tuple(places), self._names)
         for card, place in places.items():
             # Once a picture proved wrong, the rest of the page is clicked too.
             name, selected = self._cards.name(card, pictured.get(card.center) if self._cards.trust_pictures else None)
-            missed, self._named[place] = self._named.get(place) is False, name is not None
+            missed = place in self._named and self._named[place] is None
+            self._named[place] = name
             self.reading.missed += (name is None) - missed
+            if self._progress:
+                self._mark(reader, place, name is None or card.proficiency is None)
+                if name is None:
+                    self._progress(self.reading)
             if name is None:
                 self._recipe_list.task.log(f"「{self.reading.label}」有一张卡片没读出菜名。")
                 continue
+            self._grades[place] = Agreement(card.proficiency)
             self.reading.proficiencies.setdefault(name, card.proficiency)
             yield card, name, selected
 
@@ -222,7 +264,7 @@ class RecipeListMacros:
         and named from the title. Cards read on the page before are known by their place in the
         list. Level-locked cards are not clicked.
         """
-        walk = TabWalk(self._recipe_list, self.cards, index, names)
+        walk = TabWalk(self._recipe_list, self.cards, index, names, progress)
         reading, told = walk.reading, 0
         try:
             for _ in walk:

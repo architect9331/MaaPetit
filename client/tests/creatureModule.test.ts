@@ -3,6 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
 import i18n, { setLanguage } from '@/i18n';
+import { useAppStore } from '@/stores/appStore';
 import { creatureCollection } from '@/records/creaturePlan';
 import { areaForCreature } from '@/features/creatures/useCreatureBrowser';
 import { creatureAreas, creatureById, creatureHandbook, creatures, isCreatureAvailableInSeason } from '@/catalog/handbookCreatures';
@@ -11,7 +12,9 @@ import { freshMarks } from './stubs/marks';
 import { marksHost } from './stubs/marksHost';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
-vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/handbookIcons', () => ({
+  resolveHandbookIcon: (name: string) => ({ label: name, url: '/icon/' + name, fallbackUrl: '' }),
+}));
 vi.mock('@/utils/hostClient', async (original) => (await import('./stubs/marksHost')).withMarks(await original<object>()));
 vi.mock('@/components/ui/SelectDropdown', async (original) => ({
   ...await original<typeof import('@/components/ui/SelectDropdown')>(),
@@ -75,23 +78,34 @@ describe('creature module helpers', () => {
     expect(areaForCreature(null)).toBeUndefined();
   });
 
-  it('computes full set progress independent of season filter', () => {
-    const target = creatures.find((item) => item.set)!;
+  it('computes set progress from seasonal members before filtering', () => {
+    const target = creatures.find(item => item.set && isCreatureAvailableInSeason(item, 'winter'))!;
     const summary = creatureCollection(target, new Set([target.id]), false, 'winter');
     expect(summary.set?.id).toBe(target.set);
     expect(summary.collected).toBe(1);
-    expect(summary.total).toBeGreaterThanOrEqual(summary.linkedMembers.length);
+    expect(summary.total).toBe(summary.linkedMembers.length);
   });
 });
 
 describe('creature workbench pagination, batch scope and deep-link navigation', () => {
+  it('ignores a link to an off-season creature without narrowing the catalog to its area', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+    marksHost.mark(creatureHandbook.id, ['41058']);
+    await render(React.createElement(CreatureWorkbenchModal, {
+      open: true, variant: 'page', onClose: vi.fn(), initialCreatureId: '41058', jumpSeq: 1,
+    }));
+    expect(dom.document.body.textContent).not.toContain(creatureById.get('41058')!.names['zh-CN']);
+    expect(dom.document.body.textContent).toContain('当前池子共 255 种');
+    expect(elements().some(el => el.getAttribute('aria-label')?.endsWith(' 1/317'))).toBe(true);
+  });
+
   it('applies batch mark to the entire filtered set across pages rather than only page 1', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
     await render(React.createElement(CreatureWorkbenchModal, { open: true, variant: 'page', onClose: vi.fn() }));
     const cards = elements().filter((el) => el.getAttribute('data-creature-card') !== null);
     expect(cards).toHaveLength(36);
 
-    const winterIds = creatures.filter((item) => isCreatureAvailableInSeason(item, 'winter')).map((item) => item.id);
+    const winterIds = creatures.filter(item => isCreatureAvailableInSeason(item, 'winter')).map(item => item.id);
     expect(winterIds.length).toBeGreaterThan(36);
 
     await click(elements().find((el) => el.getAttribute('data-testid') === 'handbook-batch-mark-btn')!);
@@ -100,7 +114,7 @@ describe('creature workbench pagination, batch scope and deep-link navigation', 
 
   it('locates a creature from stats via jumpSeq and forwards starsea jumps with highlight ID', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
-    const target = creatures.find((item) => isletsForCreature(item.id).length > 0)!;
+    const target = creatures.find((item) => isCreatureAvailableInSeason(item, 'winter') && isletsForCreature(item.id).length > 0)!;
     const firstIslet = isletsForCreature(target.id)[0];
     const onJumpToStarsea = vi.fn();
 
@@ -118,4 +132,44 @@ describe('creature workbench pagination, batch scope and deep-link navigation', 
     await click(isletBtn);
     expect(onJumpToStarsea).toHaveBeenCalledWith(firstIslet.id, target.id);
   });
+});
+
+it('marks a radiant catch separately in the grid, filters the same descriptor and protects collection', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15).getTime());
+  await render(React.createElement(CreatureWorkbenchModal, { open: true, variant: 'page', onClose: vi.fn() }));
+  const first = elements().find(el => el.getAttribute('data-creature-radiant') !== null)!;
+  const id = first.getAttribute('data-creature-radiant')!;
+  const spark = () => buttons().find(el => el.getAttribute('data-creature-radiant') === id)!;
+  const collect = () => elements().find(el => el.getAttribute('data-creature-card') === id)!
+    .elements('button').find(el => el.getAttribute('data-collect-icon') !== null)!;
+  const filter = (v: string) => buttons().find(el => el.getAttribute('data-facet') === 'spark' && el.getAttribute('data-value') === v)!;
+  const overlays = () => elements().filter(el => el.getAttribute('data-radiant-light') !== null);
+  expect(spark().getAttribute('aria-pressed')).toBe('false');
+  expect(spark().className).toContain('bg-transparent');
+  expect(overlays()).toHaveLength(0);
+  await click(spark());
+  expect(overlays()).toHaveLength(1);
+  await React.act(async () => useAppStore.setState({ creatureRadiantEffects: false }));
+  expect(overlays()).toHaveLength(0);
+  expect(spark().getAttribute('aria-pressed')).toBe('true');
+  await React.act(async () => useAppStore.setState({ creatureRadiantEffects: true, interfaceMotionEnabled: false }));
+  expect(overlays()).toHaveLength(0);
+  await React.act(async () => useAppStore.setState({ interfaceMotionEnabled: true }));
+  expect(overlays()).toHaveLength(1);
+  expect(spark().getAttribute('aria-pressed')).toBe('true');
+  expect(collect().getAttribute('data-collect-icon')).toBe('yes');
+  await click(collect());
+  expect(collect().getAttribute('data-collect-icon')).toBe('yes');
+  await click(filter('no'));
+  expect(overlays()).toHaveLength(0);
+  expect(spark()).toBeUndefined();
+  await click(filter('yes'));
+  expect(spark()).toBeDefined();
+  expect(buttons().filter(el => el.getAttribute('data-creature-radiant') !== null)).toHaveLength(1);
+  await click(spark());
+  expect(spark()).toBeUndefined();
+  await click(filter('no'));
+  expect(collect().getAttribute('data-collect-icon')).toBe('yes');
+  await click(collect());
+  expect(collect().getAttribute('data-collect-icon')).toBe('no');
 });

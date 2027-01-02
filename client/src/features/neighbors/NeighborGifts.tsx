@@ -2,7 +2,15 @@
  * 友邻详情里的「送礼偏好」：最喜爱、喜欢、不喜欢三栏。每条右边的小按钮写着解锁了没有，点一下切换；
  * 确定没解锁的图标变灰。
  */
+import { useEffect } from 'react';
+import { loadBackpack, useBackpack } from '@/records/inventory/store';
+import type { Entry } from '@/records/inventory';
+import { BackpackCount } from '@/components/items/BackpackControls';
+import { giftBonds, orderLovedGifts } from '@/records/giftPlan';
+import type { GiftBond } from '@/catalog/giftBond';
+import { BondBadge } from './GiftBond';
 import clsx from 'clsx';
+import { useDetailTrigger } from '@/hooks/useDetailTrigger';
 import { useTranslation } from 'react-i18next';
 import { Check } from 'lucide-react';
 import type { FoundGifts } from '@/records/neighbors';
@@ -16,6 +24,7 @@ import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 type Neighbor = (typeof neighbors)[number];
 
 interface Props {
+  compact?: boolean;
   neighbor: Neighbor;
   /** 家具和服饰的资料，按中文名 */
   living: LivingEntries;
@@ -34,17 +43,24 @@ interface Props {
 /** 没解锁的图标，和图鉴里没收集的一样是灰的 */
 const LOCKED = 'grayscale opacity-40';
 
-export function NeighborGifts({ neighbor, living, found, tagLabel, itemLabel, onOpenTag, opener, onToggle }: Props) {
+export function NeighborGifts({ compact, neighbor, living, found, tagLabel, itemLabel, onOpenTag, opener, onToggle }: Props) {
   const { t } = useTranslation();
+  const inventory = useBackpack(state => state.record?.inventory ?? null);
+  useEffect(() => { void loadBackpack(); }, []);
+  const bonds = giftBonds(neighbor.id, living);
+  const loved = orderLovedGifts(neighbor.gifts.love, bonds, inventory);
   return (
-    <div className="grid gap-3 md:grid-cols-3">
+    <div className={clsx('grid gap-3', compact ? 'sm:grid-cols-2' : 'md:grid-cols-3')}>
       {GIFT_REACTIONS.map((reaction) => (
         <div
           key={reaction}
-          className="grid min-w-0 grid-cols-1 content-start gap-2 rounded-md border border-border bg-bg-canvas p-3"
+          className={clsx('grid min-w-0 grid-cols-1 content-start gap-2 rounded-md border border-border bg-bg-canvas p-3',
+            compact && reaction === 'like' && 'sm:col-start-2 sm:row-span-2 sm:row-start-1')}
         >
-          <h4 className="text-sm font-semibold">{t(`handbook.${reaction}`)}</h4>
-          {neighbor.gifts[reaction].map((gift) => gift.kind === 'tag' ? (
+          <h4 className="text-sm font-semibold" data-mp-tooltip={reaction === 'love' ? t('handbook.bondOrder') : undefined}>
+            {t(`handbook.${reaction}`)}
+          </h4>
+          {(reaction === 'love' ? loved : neighbor.gifts[reaction].map(gift => ({ gift, entry: undefined }))).map(({ gift, entry }) => gift.kind === 'tag' ? (
             <TagGift
               key={gift.name}
               tag={gift}
@@ -57,11 +73,13 @@ export function NeighborGifts({ neighbor, living, found, tagLabel, itemLabel, on
             />
           ) : (
             <ItemGift
+              entry={entry}
+              bond={bonds.get(gift.name)}
               key={gift.name}
               name={gift.name}
               label={itemLabel(gift.name)}
               state={foundState(found, reaction, gift)}
-              onOpen={opener(gift.name)}
+              onOpen={compact ? () => onOpenTag(reaction, gift) : opener(gift.name)}
               onToggle={onToggle && (() => onToggle(reaction, gift))}
             />
           ))}
@@ -112,7 +130,9 @@ const CARD = 'relative w-full rounded-sm border border-border bg-bg-elevated p-2
 const NAME = 'min-w-min flex-1 basis-16 text-left break-words';
 const OPEN = `${NAME} after:absolute after:inset-0 after:rounded-sm`;
 
-function ItemGift({ name, label, state, onOpen, onToggle }: {
+function ItemGift({ name, label, state, onOpen, onToggle, bond, entry }: {
+  entry?: Entry | null;
+  bond?: GiftBond;
   name: string;
   label: string;
   state: FoundState;
@@ -122,7 +142,15 @@ function ItemGift({ name, label, state, onOpen, onToggle }: {
   return (
     <div className={clsx(CARD, 'flex flex-wrap items-center gap-2', onOpen && 'transition-colors hover:border-accent/60')} data-named-gift={name}>
       <span className={clsx('shrink-0', state === 'locked' && LOCKED)}><HandbookItemIcon name={name} size={28} /></span>
-      {onOpen ? <button type="button" onClick={onOpen} className={OPEN}><strong>{label}</strong> ›</button> : <strong className={NAME}>{label}</strong>}
+      <div className="min-w-0 flex-1 basis-20">
+        {onOpen ? <button type="button" aria-haspopup="dialog" onClick={onOpen} className={OPEN}><strong>{label}</strong> ›</button> : <strong>{label}</strong>}
+        {(bond || entry) && (
+          <div className="mt-0.5 flex flex-wrap items-center gap-1">
+            <BondBadge bond={bond} />
+            {entry && <BackpackCount entry={entry} compact />}
+          </div>
+        )}
+      </div>
       {onToggle && <FoundToggle state={state} label={label} onToggle={onToggle} />}
     </div>
   );
@@ -139,6 +167,7 @@ function TagGift({ tag, list, state, label, itemLabel, onOpen, onToggle }: {
   onToggle: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
+  const { trigger, openFromContent } = useDetailTrigger();
   const count = list && giftTagCount(list);
   const title = (
     <>
@@ -150,7 +179,7 @@ function TagGift({ tag, list, state, label, itemLabel, onOpen, onToggle }: {
     <div className={clsx(CARD, list && 'transition-colors hover:border-accent/60')} data-gift-tag-card={tag.name}>
       <div className="flex flex-wrap items-start gap-2">
         {list ? (
-          <button type="button" data-gift-tag={tag.name} data-mp-tooltip={t('handbook.giftTagShowAll')} onClick={onOpen} className={OPEN}>
+          <button ref={trigger} type="button" aria-haspopup="dialog" data-gift-tag={tag.name} data-mp-tooltip={t('handbook.giftTagShowAll')} onClick={onOpen} className={OPEN}>
             {title}<span className="text-text-secondary"> ›</span>
           </button>
         ) : <span className={NAME}>{title}</span>}
@@ -162,7 +191,7 @@ function TagGift({ tag, list, state, label, itemLabel, onOpen, onToggle }: {
       */}
       <span
         className={clsx('relative z-10 mt-1 flex h-6 flex-wrap gap-1 overflow-hidden', list && 'cursor-pointer', state === 'locked' && LOCKED)}
-        onClick={list ? onOpen : undefined}
+        onClick={list ? openFromContent : undefined}
         data-gift-tag-samples
       >
         {giftTagSamples(tag.preview, list).map((itemName) => (

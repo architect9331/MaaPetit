@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dislikeTests, giftPieces, planGifts, possibleLikes, spareCount, type GiftGoal, type GiftLike, type GiftSupply, type MadeGift, type Receiver } from '@/records/giftPlan/giftPlan';
+import { dislikeTests, giftPieces, giftUnlockHints, planGifts, takenBy, possibleLikes, spareCount, type GiftGoal, type GiftLike, type GiftSupply, type MadeGift, type Receiver } from '@/records/giftPlan/giftPlan';
 
 const like = (name: string, items: string[], more: Partial<GiftLike> = {}): GiftLike =>
   ({ reaction: 'like', key: `#${name}`, name, found: false, items: new Set(items), inferred: new Set(), ...more });
@@ -18,10 +18,91 @@ const names = (receivers: Receiver[], have: GiftSupply, goal: GiftGoal = 'cost')
 /** The same numbers every time, each below what is asked for. */
 const randoms = (seed: number) => (n: number) => (seed = (seed * 48271) % 2147483647) % n;
 
+it('uses a finished gift instead of charging its recipe again after the backpack refreshes', () => {
+  const name = '手工图桌';
+  const who = person('a', [like('桌子', [name])]);
+  const recipe = new Map([['30104', 5]]);
+  const have = supply({ made: new Map([[name, { source: 'craft', materials: recipe, value: 10 }]]), materials: new Map([['30104', 20]]) });
+  const cost = (stock: GiftSupply) => takenBy(planGifts([who], stock, 'cost').gifts.get('a')!, stock);
+  expect(cost(have)).toEqual(recipe);
+  const stocked = { ...have, bag: new Map([[name, { id: '1101', known: 2, possible: Infinity, value: 10, keepLast: true }]]) };
+  expect(cost(stocked)).toEqual(new Map([['1101', 1]]));
+});
+
+describe('what can unlock one preference', () => {
+  it('does not transfer observations to another neighbor or override a refusal', () => {
+    const item = '沐芒浴缸';
+    const likes = [like('浴缸', [item]), like('白色', [item])];
+    const missed = person('heyu', likes, { dislikes: [{ key: '#荤菜', name: '荤菜', items: new Set([item]), found: false }] });
+    expect(giftUnlockHints(missed, 'like', '#浴缸').get(item)).toEqual({ kind: 'blocked', by: '荤菜', reaction: 'dislike' });
+    expect(giftUnlockHints(person('a', likes), 'like', '#浴缸').get(item)).toEqual({ kind: 'possible', by: '白色' });
+    expect(giftUnlockHints(person('heyu', [likes[0]]), 'like', '#浴缸').get(item)).toEqual({ kind: 'clear' });
+  });
+
+  it('keeps an overlap possible even for an already unlocked tag, but never a returned or named favorite', () => {
+    const green = like('绿色', ['椅子', '竹椅', '台灯', '牛油果'], { inferred: new Set(['绿花']) });
+    const bamboo = like('竹制', ['竹椅', '台灯'], { found: true });
+    const favorite = like('牛油果', ['牛油果'], { reaction: 'love', key: '123' });
+    const receiver = person('a', [green, bamboo, favorite], {
+      dislikes: [{ key: '#塑料', name: '塑料', items: new Set(['台灯']), found: false }],
+    });
+    expect(Object.fromEntries(giftUnlockHints(receiver, 'like', '#绿色'))).toEqual({
+      椅子: { kind: 'clear' }, 竹椅: { kind: 'possible', by: '竹制' }, 台灯: { kind: 'blocked', by: '塑料', reaction: 'dislike' },
+      牛油果: { kind: 'blocked', by: '牛油果' }, 绿花: { kind: 'inferred' },
+    });
+    expect(giftUnlockHints(receiver, 'dislike', '#塑料').size).toBe(0);
+    expect(giftUnlockHints(receiver, 'love', '#绿色').size).toBe(0);
+    expect(giftUnlockHints(receiver, 'love', '123').get('牛油果')).toEqual({ kind: 'clear' });
+  });
+});
+
 describe('what to give the neighbors today', () => {
   it('puts something new before something cheap', () => {
     const heyu = person('heyu', [like('白色', ['石头'], { found: true }), like('水景', ['水缸'])]);
     expect(names([heyu], supply({ bag: { 石头: [9, 1], 水缸: [1, 76] } }))).toEqual({ heyu: '水缸', 花费: 76, 家数: 0 });
+  });
+
+  it.each(['蓝色拼花瓷浴缸', '沐芒浴缸'])('counts %s toward white for Heyu even when only bathtubs are new', (item) => {
+    const have = supply({ bag: { [item]: [1, 10] } });
+    const gift = (whiteFound: boolean) => planGifts([person('heyu', [
+      like('浴缸', [item], { found: !whiteFound }), like('白色', [item], { found: whiteFound }),
+    ])], have, 'cost').gifts.get('heyu');
+    expect(gift(true)).toMatchObject({ name: item, match: { name: '白色' }, fresh: false, doubtful: false });
+    expect(gift(false)).toMatchObject({ name: item, match: { name: '白色' }, fresh: true, doubtful: true });
+  });
+
+  it('prefers the costlier bath that counted as a bathtub without promising a discovery', () => {
+    const baths = ['蓝色拼花瓷浴缸', '沐芒浴缸', '不知寒梅浴桶'];
+    const heyu = person('heyu', [like('白色', baths, { found: true }), like('浴缸', baths)]);
+    const have = supply({ bag: { 蓝色拼花瓷浴缸: [1, 10], 沐芒浴缸: [1, 20], 不知寒梅浴桶: [1, 90] } });
+    expect(planGifts([heyu], have, 'cost').gifts.get('heyu')).toMatchObject({
+      name: '不知寒梅浴桶', match: { name: '浴缸' }, fresh: true, doubtful: true,
+    });
+  });
+
+  it.each(['cost', 'visits'] as const)('ranks observed hits with clear matches before optimizing %s', goal => {
+    const tub = '不知寒梅浴桶';
+    const untested = '未实测浴缸';
+    const heyu = (unsure = false) => person('heyu', [
+      like('白色', [tub, untested], { found: true }), like('浴缸', [tub, untested], { unsure }), like('水景', ['水缸']),
+    ]);
+    const pick = (price: number, unsure = false) => planGifts([heyu(unsure)], supply({
+      bag: { [tub]: [1, 114], 水缸: [1, price], [untested]: [1, 1] },
+    }), goal).gifts.get('heyu');
+    expect(pick(150)).toMatchObject({ name: tub, fresh: true, doubtful: true });
+    expect(pick(75)).toMatchObject({ name: '水缸', fresh: true, doubtful: false });
+    expect(pick(150, true)?.name).toBe('水缸');
+  });
+
+  it('uses a credit observation only for the same neighbor, item and matching pair of tags', () => {
+    const gift = (id: string, item: string, other: string) => {
+      const receiver = person(id, [like('浴缸', [item]), like(other, [item], { found: true })]);
+      return planGifts([receiver], supply({ bag: { [item]: [1, 10] } }), 'cost').gifts.get(id);
+    };
+    const possible = { match: { name: '浴缸' }, fresh: true, doubtful: true };
+    expect(gift('a', '沐芒浴缸', '白色')).toMatchObject(possible);
+    expect(gift('heyu', '未实测浴缸', '白色')).toMatchObject(possible);
+    expect(gift('heyu', '沐芒浴缸', '水景')).toMatchObject(possible);
   });
 
   it('does not promise something new when nobody noted whether it was found out', () => {
@@ -41,7 +122,22 @@ describe('what to give the neighbors today', () => {
     expect(names([fresh, known], have)).toEqual({ a: '睡袍', b: '石头', 花费: 800, 家数: 0 });
   });
 
-  it('never gives what is disliked, even when it is loved too', () => {
+  it('gives a named favorite over a disliked tag and never tries it for a refusal', () => {
+    const name = '果果乐实验箱';
+    const friend = person('tika', [
+      like(name, [name], { key: '2244', reaction: 'love' }), like('木制', [name]),
+    ], { dislikes: [{ key: '#学术用品', name: '学术用品', found: false, items: new Set([name]) }] });
+    const have = supply({ bag: { [name]: [1, 108] } });
+    expect(planGifts([friend], have, 'cost').gifts.get('tika')).toMatchObject({
+      name, fresh: true, match: { key: '2244' },
+    });
+    expect(dislikeTests(friend, have)).toEqual([]);
+    expect(giftUnlockHints(friend, 'love', '2244').get(name)).toEqual({ kind: 'clear' });
+    expect(giftUnlockHints(friend, 'dislike', '#学术用品').get(name)).toEqual({ kind: 'blocked', by: name });
+    expect(giftUnlockHints(friend, 'like', '#木制').get(name)).toEqual({ kind: 'blocked', by: name });
+  });
+
+  it('does not let a broad tag override a dislike', () => {
     const heyu = person('heyu', [like('绿色', ['斗笠', '盆栽'], { reaction: 'love' })], { dislikes: [{ key: '#古典', name: '古典', found: false, items: new Set(['斗笠']) }] });
     expect(names([heyu], supply({ bag: { 斗笠: [1, 1], 盆栽: [1, 50] } }))).toMatchObject({ heyu: '盆栽' });
     expect(planGifts([heyu], supply({ bag: { 斗笠: [1, 1] } }), 'cost').gifts.size).toBe(0);
@@ -118,7 +214,7 @@ describe('what to give the neighbors today', () => {
   });
 
   it.each([
-    // In the game it was one of the two each time: black slippers counted as black, a blue dress counted as a dress.
+    // These examples have no recorded result for the particular item.
     ['the one found out before is further up on the page', [like('黑色', ['黑拖鞋', '黑板'], { found: true }), like('拖鞋', ['黑拖鞋', '黄拖鞋'])]],
     ['the one found out before is further down', [like('拖鞋', ['黑拖鞋', '黄拖鞋']), like('黑色', ['黑拖鞋', '黑板'], { found: true })]],
     ['neither was found out', [like('拖鞋', ['黑拖鞋', '黄拖鞋']), like('黑色', ['黑拖鞋'])]],
@@ -338,4 +434,54 @@ it('tries a dislike with something held that is not liked as well, if there is o
     { key: '#塑料', name: '塑料', found: false, items: new Set(['时钟']) }] });
   expect(dislikeTests(heyu, supply({ bag: { 斗笠: [1, 1], 屏风: [1, 42], 烤肉: [1, 5] } }))).toEqual([{ key: '#古典', name: '古典', item: '屏风' }]);
   expect(dislikeTests(heyu, supply({ bag: { 斗笠: [1, 1] } }))).toEqual([{ key: '#古典', name: '古典', item: '斗笠' }]);
+});
+
+describe('Bond as a planning goal', () => {
+  const points = (values: Record<string, number | null>) =>
+    new Map(Object.entries(values).map(([name, points]) => [name, { points }]));
+  const known = (items: string[]) => like('木制', items, { found: true });
+
+  it.each(['cost', 'visits', 'bond'] as const)('keeps a new preference ahead of serving another person for %s', goal => {
+    const a = person('a', [like('红色', ['苹果']), known(['梨'])], { bonds: points({ 苹果: 2, 梨: 4 }) });
+    const b = person('b', [known(['苹果'])], { bonds: points({ 苹果: 3 }) });
+    const result = planGifts([a, b], supply({ bag: { 苹果: [1, 1], 梨: [1, 1] } }), goal);
+    expect(result.gifts.size).toBe(1);
+    expect(result.gifts.get('a')).toMatchObject({ name: '苹果', fresh: true });
+  });
+
+  it('distinguishes all three goals with the same inventory and estimates', () => {
+    const a = person('a', [known(['杯子', '架子', '桌子'])], { bonds: points({ 杯子: 2, 架子: 3, 桌子: 4 }) });
+    const have = supply({ bag: { 架子: [1, 40] }, shop: { 杯子: 5, 桌子: 100 } });
+    expect(names([a], have, 'cost')).toMatchObject({ a: '杯子' });
+    expect(names([a], have, 'visits')).toMatchObject({ a: '架子' });
+    expect(names([a], have, 'bond')).toMatchObject({ a: '桌子' });
+    expect(names([a], { ...have, purchases: 0 }, 'bond')).toMatchObject({ a: '架子' });
+  });
+
+  it('shares the scarce item with the recipient who gains most from it, counting unknowns separately', () => {
+    const a = person('a', [known(['甲', '乙'])], { bonds: points({ 甲: 4, 乙: 3 }) });
+    const b = person('b', [known(['甲', '乙'])], { bonds: points({ 甲: 4, 乙: 2 }) });
+    const c = person('c', [known(['丙'])], { bonds: points({ 丙: null }) });
+    const result = planGifts([a, b, c], supply({ bag: { 甲: [1, 99], 乙: [1, 2], 丙: [1, 2] } }), 'bond');
+    expect(result.gifts.get('a')?.name).toBe('乙');
+    expect(result.gifts.get('b')?.name).toBe('甲');
+    expect(result.bond).toEqual({ points: 7, unknown: 1 });
+  });
+
+  it('prefers more recipients and a clear unlock before a higher score', () => {
+    const a = person('a', [known(['甲', '乙'])], { bonds: points({ 甲: 4, 乙: 2 }) });
+    const b = person('b', [known(['甲'])], { bonds: points({ 甲: null }) });
+    expect(names([a, b], supply({ bag: { 甲: [1, 99], 乙: [1, 2] } }), 'bond')).toMatchObject({ a: '乙', b: '甲' });
+    const c = person('c', [like('新', ['甲', '乙']), known(['甲'])], { bonds: a.bonds });
+    expect(names([c], supply({ bag: { 甲: [1, 1], 乙: [1, 10000] } }), 'bond')).toMatchObject({ c: '乙' });
+  });
+
+  it('breaks equal Bond by cost and does not prioritize unconfirmed crafting over a sure option', () => {
+    const a = person('a', [known(['桌子', '架子', '凳子'])], { bonds: points({ 桌子: 3, 架子: 3, 凳子: 4 }) });
+    const have = supply({
+      bag: { 桌子: [1, 20], 架子: [1, 60] }, materials: new Map([['木头', 1]]),
+      made: new Map([['凳子', { source: 'craft', value: 1, materials: new Map([['木头', 1]]), untried: true }]]),
+    });
+    expect(names([a], have, 'bond')).toMatchObject({ a: '桌子' });
+  });
 });

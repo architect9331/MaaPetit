@@ -2,20 +2,13 @@ import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { ChefHat, ChevronDown, Loader2, Lock, Square } from 'lucide-react';
-import { AccountPicker } from '@/components/ui/AccountPicker';
-import { MultiChipGroup, type ChipOption } from '@/components/ui/MultiChipGroup';
 import { SelectDropdown, type SelectDropdownOption } from '@/components/ui/SelectDropdown';
-import { HandbookFilterRow } from '@/components/ui/HandbookUI';
-import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useProficiencyLabel } from '@/components/items/useProficiencyLabel';
 import type { ProficiencyLevel, RecipeStateChange } from '@/records/cooking';
-import { lastRead } from '@/records/account';
-import { useAccountChoice } from '@/records/account/store';
 import { useCookingRecordStore } from '@/records/cooking/store';
 import { cookingRunAvailable, stopCookingRun, useCookingRun } from '@/flows/cookingRun';
 import { startRecipeScan } from '@/flows/cookingScan';
-import type { ProficiencyFilter } from '@/records/recipeFilters';
-import { PROFICIENCY_LEVELS, isCookableNow, isInferred, type RecipeStatusInfo, type UncookedReason, type UnlockStatus } from '@/records/recipeStatus';
+import { PROFICIENCY_LEVELS, isCookableNow, isInferred, type RecipeStatusInfo } from '@/records/recipeStatus';
 
 type StatusValue = 'auto' | 'locked' | 'unlocked' | 'p0' | 'p1' | 'p2' | 'p3' | 'p4';
 
@@ -31,40 +24,22 @@ function changeFor(value: StatusValue): RecipeStateChange | null {
   return { state: 'unlocked', proficiency: Number(value.slice(1)) as ProficiencyLevel };
 }
 
-/** 「未烹饪」小标记；悬停说明是按待掌握还是按图鉴判断的 */
-function UncookedTag({ reason, compact }: { reason: UncookedReason; compact: boolean }) {
-  const { t } = useTranslation();
-  const tooltip = {
-    pending: 'cookingWorkbench.statusUncookedPendingTooltip',
-    album: 'cookingWorkbench.statusUncookedAlbumTooltip',
-    both: 'cookingWorkbench.statusUncookedBothTooltip',
-  }[reason];
-  return (
-    <span className={clsx('mp-pill mp-pill-danger shrink-0', compact && 'mp-pill-sm')} data-mp-tooltip={t(tooltip)} data-cooking-uncooked={reason}>
-      {t('cookingWorkbench.statusUncooked')}
-    </span>
-  );
-}
-
 /** 卡片和详情上的状态标签；点击后改状态 */
 export function RecipeStatusControl({
   recipeId,
   info,
   cookable,
-  uncooked = null,
   compact = false,
 }: {
   recipeId: string;
   info: RecipeStatusInfo;
   cookable: boolean | null;
-  /** 未烹饪的依据，null 表示不标 */
-  uncooked?: UncookedReason | null;
   compact?: boolean;
 }) {
   const { t } = useTranslation();
   const tierLabel = useProficiencyLabel();
   const change = useCookingRecordStore((state) => state.change);
-  const ready = useCookingRecordStore((state) => lastRead(state) !== null);
+  const ready = useCookingRecordStore((state) => state.record !== null);
 
   // 卡片上位置窄：有熟练度时只显示档位名（标签颜色表示已解锁），完整文字放在提示里
   const label =
@@ -107,7 +82,6 @@ export function RecipeStatusControl({
         <span className={clsx('mp-pill mp-pill-neutral opacity-75 shrink-0', compact && 'mp-pill-sm')} data-mp-tooltip={t('cookingWorkbench.statusNotApplicableTooltip')}>
           {t('cookingWorkbench.statusNotApplicable')}
         </span>
-        {uncooked && <UncookedTag reason={uncooked} compact={compact} />}
         {isCookableNow(info, cookable) && (
           <span className={clsx('mp-pill mp-pill-warn shrink-0', compact && 'mp-pill-sm')} data-mp-tooltip={t('cookingWorkbench.statusCookableTooltip')}>
             {compact ? t('cookingWorkbench.statusCookableShort') : t('cookingWorkbench.statusCookable')}
@@ -122,7 +96,7 @@ export function RecipeStatusControl({
       className={clsx(
         'mp-pill mp-cook-status shrink-0',
         compact && 'mp-pill-sm',
-        // 未解锁中性色，已解锁强调色；入门到熟练绿色，完美金色。待掌握（0）和没记熟练度的已解锁一样，旁边的「未烹饪」标记会标出它
+        // 未解锁中性色，已解锁强调色；入门到熟练绿色，完美金色。待掌握和未记录熟练度的已解锁菜谱使用同一底色
         info.status === 'locked'
           ? 'mp-pill-neutral'
           : info.status === 'unknown'
@@ -157,7 +131,6 @@ export function RecipeStatusControl({
       ) : (
         pill
       )}
-      {uncooked && <UncookedTag reason={uncooked} compact={compact} />}
       {isCookableNow(info, cookable) && (
         <span className={clsx('mp-pill mp-pill-warn shrink-0', compact && 'mp-pill-sm')} data-mp-tooltip={t('cookingWorkbench.statusCookableTooltip')}>
           {compact ? t('cookingWorkbench.statusCookableShort') : t('cookingWorkbench.statusCookable')}
@@ -167,17 +140,16 @@ export function RecipeStatusControl({
   );
 }
 
-/** 账号选择和烹饪等级 */
-export function CookingAccountBar() {
+export function CookingLevelInput() {
   const { t } = useTranslation();
   const change = useCookingRecordStore((state) => state.change);
-  const record = useCookingRecordStore(lastRead);
-  const accountChoice = useAccountChoice(record?.accounts);
+  const record = useCookingRecordStore(state => state.record);
   const level = record?.cooking_level ?? null;
   const [draft, setDraft] = useState(level === null ? '' : String(level));
-  useEffect(() => setDraft(level === null ? '' : String(level)), [level]);
+  useEffect(() => setDraft(level === null ? '' : String(level)), [level, record?.accountKey]);
 
   const commitLevel = () => {
+    if (!record || record.accountKey !== useCookingRecordStore.getState().record?.accountKey) return;
     const trimmed = draft.trim();
     const next = trimmed === '' ? null : Number(trimmed);
     if (next !== null && (!Number.isInteger(next) || next < 1 || next > 99)) {
@@ -188,173 +160,24 @@ export function CookingAccountBar() {
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-text-secondary">
-      {accountChoice && <AccountPicker {...accountChoice} />}
-      <label className="inline-flex items-center gap-1.5">
-        <span className="font-semibold">{t('cookingWorkbench.cookingLevel')}</span>
-        <input
-          type="number"
-          inputMode="numeric"
-          min={1}
-          max={99}
-          value={draft}
-          disabled={!record}
-          placeholder={record ? t('cookingWorkbench.cookingLevelPlaceholder') : undefined}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commitLevel}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') commitLevel();
-          }}
-          className="mp-input mp-control-xs w-16 tabular-nums"
-        />
-      </label>
-    </div>
-  );
-}
-
-/** 状态筛选行：解锁和熟练度两组，各自多选 */
-export function StatusFilterRow({
-  unlock,
-  proficiency,
-  unlockOptions,
-  proficiencyOptions,
-  onUnlockChange,
-  onProficiencyChange,
-}: {
-  unlock: UnlockStatus[];
-  proficiency: ProficiencyFilter[];
-  unlockOptions: ChipOption<UnlockStatus>[];
-  proficiencyOptions: ChipOption<ProficiencyFilter>[];
-  onUnlockChange: (next: UnlockStatus[]) => void;
-  onProficiencyChange: (next: ProficiencyFilter[]) => void;
-}) {
-  const { t } = useTranslation();
-  const tierLabel = useProficiencyLabel();
-  const unlockLabels: Record<UnlockStatus, string> = {
-    locked: t('cookingWorkbench.statusLocked'),
-    unlocked: t('cookingWorkbench.statusUnlocked'),
-    unknown: t('cookingWorkbench.statusUnknown'),
-    na: t('cookingWorkbench.statusNotApplicable'),
-  };
-  return (
-    <HandbookFilterRow className="gap-x-4 border-t border-border pt-2 text-xs">
-      <MultiChipGroup
-        title={t('cookingWorkbench.unlockFilter')}
-        allLabel={t('cookingWorkbench.all')}
-        options={unlockOptions}
-        selected={unlock}
-        label={(id) => unlockLabels[id]}
-        onChange={onUnlockChange}
+    <label className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
+      <span className="font-semibold">{t('cookingWorkbench.cookingLevel')}</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={99}
+        value={draft}
+        disabled={!record}
+        placeholder={record ? t('cookingWorkbench.cookingLevelPlaceholder') : undefined}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commitLevel}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commitLevel();
+        }}
+        className="mp-input mp-control-xs w-16 tabular-nums"
       />
-      <MultiChipGroup
-        title={t('cookingWorkbench.proficiencyFilter')}
-        allLabel={t('cookingWorkbench.all')}
-        options={proficiencyOptions}
-        selected={proficiency}
-        label={(id) => (id === 'none' ? t('cookingWorkbench.proficiencyNone') : tierLabel(id))}
-        onChange={onProficiencyChange}
-      />
-    </HandbookFilterRow>
-  );
-}
-
-export interface ProgressStat {
-  id: string;
-  label: string;
-  owned: number;
-  total: number;
-}
-
-/** 图鉴收集明细（原「图鉴收集」页签）：从顶栏的「食谱收集」打开，按厨具和分类看进度、批量标记 */
-export function CookingCollectionPanel({
-  owned,
-  total,
-  appliances,
-  categories,
-  onMarkZeroRare,
-  onClearOwned,
-  onToggleCategory,
-  onClose,
-}: {
-  owned: number;
-  total: number;
-  appliances: ProgressStat[];
-  categories: ProgressStat[];
-  onMarkZeroRare: () => void;
-  onClearOwned: () => void;
-  onToggleCategory: (id: string, selectAll: boolean) => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const percent = Math.round((owned / Math.max(1, total)) * 100);
-  const bar = (value: number, max: number) => (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-tertiary">
-      <div
-        className={clsx('h-full rounded-full transition-all duration-200', value === max ? 'bg-success' : 'bg-accent')}
-        style={{ width: `${Math.round((value / Math.max(1, max)) * 100)}%` }}
-      />
-    </div>
-  );
-  return (
-    <section className="mp-card p-3 space-y-3" data-cooking-collection>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="text-sm font-bold text-text-primary">
-            {t('cookingWorkbench.collectionTitle')}{' '}
-            <span className="tabular-nums text-text-secondary font-semibold">
-              {owned} / {total} ({percent}%)
-            </span>
-          </h3>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={onMarkZeroRare} className="mp-btn mp-btn-sm mp-btn-ghost">
-            {t('cookingWorkbench.selectZeroRare')}
-          </button>
-          <button type="button" onClick={onClearOwned} disabled={owned === 0} className="mp-btn mp-btn-sm mp-btn-ghost">
-            {t('cookingWorkbench.clearProgress')}
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="mp-btn mp-btn-sm mp-btn-ghost"
-            aria-label={t('cookingWorkbench.progressCollapse')}
-          >
-            <DisclosureChevron expanded />
-            {t('cookingWorkbench.progressCollapse')}
-          </button>
-        </div>
-      </div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        {appliances.map((stat) => (
-          <div key={stat.id} className="p-2.5 space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-text-primary">{stat.label}</span>
-              <span className="tabular-nums text-text-secondary">{stat.owned} / {stat.total}</span>
-            </div>
-            {bar(stat.owned, stat.total)}
-          </div>
-        ))}
-      </div>
-      <div className="grid grid-cols-1 gap-x-6 gap-y-2 md:grid-cols-2">
-        {categories.map((stat) => {
-          const all = stat.owned === stat.total;
-          return (
-            <div key={stat.id} className="flex items-center gap-3 text-xs">
-              <span className="w-20 shrink-0 font-semibold text-text-primary">{stat.label}</span>
-              <span className="w-14 shrink-0 tabular-nums text-text-secondary">{stat.owned} / {stat.total}</span>
-              <span className="flex-1">{bar(stat.owned, stat.total)}</span>
-              <button
-                type="button"
-                onClick={() => onToggleCategory(stat.id, !all)}
-                className="mp-btn mp-btn-xs mp-btn-ghost shrink-0"
-              >
-                {all ? t('cookingWorkbench.unselectAll') : t('cookingWorkbench.selectAllCategory')}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </section>
+    </label>
   );
 }
 
@@ -385,6 +208,7 @@ export function SyncCookingStationButton() {
           type="button"
           onClick={() => void startRecipeScan()}
           disabled={!available || kind !== null}
+          aria-label={t('cookingWorkbench.syncStation')}
           data-mp-tooltip={t('cookingWorkbench.syncStationTooltip')}
           className="mp-btn mp-btn-sm shrink-0"
           data-cooking-sync-station

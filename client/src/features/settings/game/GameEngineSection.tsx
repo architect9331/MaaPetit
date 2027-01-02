@@ -13,27 +13,33 @@ import { Segmented } from '@/components/ui/Segmented';
 export function GameEngineSection() {
   const show = useSettingMatch();
   const sections = useAppStore(state => state.projectInterface?.setting);
-  const showEngine = show('settings.cards.engineAndCompat', 'debug.tcpCompatMode') ||
+  const showEngine = show('settings.cards.engineAndCompat', 'settings.scanMultiFrame', 'settings.scanOverlay', 'debug.tcpCompatMode') ||
     sections?.some(group => group.name === 'game_engine' &&
       group.option?.some(key => key !== 'GameDisplayProfile' && show(key)));
   const { t } = useTranslation();
   const {
+    win32CaptureCompatibility,
     releaseWindowWhenIdle,
     hdrCaptureMode,
     hdrBrightness,
     setHdrCaptureMode,
     setHdrBrightness,
     backendOS,
+    scanMultiFrame,
+    scanOverlay,
     tcpCompatMode,
     changeSetting,
   } = useAppStore(
     useShallow((state) => ({
+      win32CaptureCompatibility: state.win32CaptureCompatibility,
       releaseWindowWhenIdle: state.releaseWindowWhenIdle,
       hdrCaptureMode: state.hdrCaptureMode,
       hdrBrightness: state.hdrBrightness,
       setHdrCaptureMode: state.setHdrCaptureMode,
       setHdrBrightness: state.setHdrBrightness,
       backendOS: state.backendOS,
+      scanMultiFrame: state.scanMultiFrame,
+      scanOverlay: state.scanOverlay,
       tcpCompatMode: state.tcpCompatMode,
       changeSetting: state.changeSetting,
     })),
@@ -41,7 +47,7 @@ export function GameEngineSection() {
   return (
     <section id="section-game-engine" className="@container space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.gameEngine')}</h2>
-      <div hidden={!show('settings.cards.displayAndCapture', 'settings.hdrCapture', 'settings.hdrBrightness', 'settings.releaseWindowWhenIdle', 'GameDisplayProfile')} className="mp-card">
+      <div hidden={!show('settings.cards.displayAndCapture', 'settings.hdrCapture', 'settings.hdrBrightness', 'settings.win32CaptureCompatibility', 'settings.releaseWindowWhenIdle', 'GameDisplayProfile')} className="mp-card">
         <div className="mp-card-head">
           <h3 className="mp-card-title">{t('settings.cards.displayAndCapture')}</h3>
         </div>
@@ -55,6 +61,21 @@ export function GameEngineSection() {
               非 Windows 平台显示这两个开关只会让人以为打开了什么。 */}
         {isWindowsOS(backendOS) && (
           <>
+            <div hidden={!show('settings.win32CaptureCompatibility', 'settings.cards.displayAndCapture')} className="mp-set-row">
+              <div className="mp-set-row-left">
+                <div className="mp-set-row-label">
+                  <span>{t('settings.win32CaptureCompatibility')}</span>
+                  <HelpTip alwaysVisible content={t('settings.win32CaptureCompatibilityHint')} />
+                </div>
+              </div>
+              <div className="mp-set-row-right">
+                <SwitchButton
+                  ariaLabel={t('settings.win32CaptureCompatibility')}
+                  value={win32CaptureCompatibility}
+                  onChange={(v) => changeSetting('win32CaptureCompatibility', v)}
+                />
+              </div>
+            </div>
             <div hidden={!show('settings.hdrCapture', 'settings.cards.displayAndCapture')} className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="mp-set-row-label">
@@ -144,6 +165,20 @@ export function GameEngineSection() {
           embedded
           cardKey="settings.cards.engineAndCompat"
         />
+        {(['scanMultiFrame', 'scanOverlay'] as const).map(key => (
+          <div key={key} hidden={!show(`settings.${key}`, 'settings.cards.engineAndCompat')} className="mp-set-row">
+            <div className="mp-set-row-left">
+              <div className="mp-set-row-label">
+                <span>{t(`settings.${key}`)}</span>
+                <HelpTip alwaysVisible content={t(`settings.${key}Hint`)} />
+              </div>
+            </div>
+            <div className="mp-set-row-right">
+              <SwitchButton ariaLabel={t(`settings.${key}`)} value={key === 'scanOverlay' ? scanOverlay : scanMultiFrame}
+                onChange={v => changeSetting(key, v)} />
+            </div>
+          </div>
+        ))}
         <div hidden={!show('debug.tcpCompatMode', 'settings.cards.engineAndCompat')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">

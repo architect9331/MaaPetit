@@ -4,6 +4,7 @@ members = [
     "crates/maapetit-app",
     "crates/maapetit-assets",
     "crates/maapetit-account",
+    "crates/maapetit-inventory",
     "crates/maapetit-aggregator",
     "crates/maapetit-config",
     "crates/maapetit-core",
@@ -28,6 +29,7 @@ resolver = "2"
 maapetit-app = { path = "crates/maapetit-app" }
 maapetit-assets = { path = "crates/maapetit-assets" }
 maapetit-account = { path = "crates/maapetit-account" }
+maapetit-inventory = { path = "crates/maapetit-inventory" }
 maapetit-aggregator = { path = "crates/maapetit-aggregator" }
 maapetit-config = { path = "crates/maapetit-config" }
 maapetit-core = { path = "crates/maapetit-core" }
@@ -52,7 +54,7 @@ flate2 = "1"
 futures-util = "0.3"
 libc = "0.2.180"
 log = "0.4"
-maa-framework = { version = "1.22.0", features = ["dynamic"] }
+maa-framework = { version = "2.0.0", features = ["dynamic"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 regex = "1.10"
 reqwest = "0.12"
@@ -70,7 +72,7 @@ winsafe = "0.0.28"
 zip = "7.2.0"
 
 [workspace.package]
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 
 [package]
 name = "mxu"

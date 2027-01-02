@@ -22,7 +22,8 @@ import {
 import type { AppState } from '@/stores/types';
 import { generateId } from '@/utils/generateId';
 import { loggers } from '@/utils/logger';
-import { isTauri } from '@/utils/paths';
+import { exportTextFile, importTextFile } from '@/services/textFiles';
+import { validLoopGroups } from '@/utils/taskLoop';
 import { toast } from 'sonner';
 
 const PROTOCOL_SEGMENT = 'tab-sharing';
@@ -54,6 +55,7 @@ type WireOptionValue =
 
 interface WireTask {
   i: string; // id
+  l?: [string, number]; // loop ID and total rounds
   tn: string; // taskName
   cn?: string; // customName
   e: boolean; // enabled
@@ -107,6 +109,7 @@ function encodeTask(task: SavedTask): WireTask {
       Object.entries(task.optionValues).map(([k, v]) => [k, encodeOptionValue(v)]),
     ),
   };
+  if (task.loop) wire.l = [task.loop.id, task.loop.rounds];
   if (task.customName !== undefined) wire.cn = task.customName;
   if (task.enabledByController !== undefined) wire.ec = task.enabledByController;
   return wire;
@@ -159,8 +162,12 @@ function decodeOptionValue(w: WireOptionValue): OptionValue {
 }
 
 function decodeTask(w: WireTask): SavedTask {
+  if (w.l !== undefined && (!Array.isArray(w.l) || w.l.length !== 2 || typeof w.l[0] !== 'string')) {
+    throw createImportError('invalid_format');
+  }
   return migrateAutoCookTask({
     id: w.i,
+    ...(w.l && { loop: { id: w.l[0], rounds: w.l[1] } }),
     taskName: normalizeLegacyTaskName(w.tn),
     customName: w.cn,
     enabled: w.e,
@@ -185,10 +192,12 @@ function decodeAction(w: WireAction): ActionConfig {
 }
 
 function decodePayload(wire: WirePayload): TabExportPayload {
+  const selectedTasks = wire.t.map(decodeTask);
+  if (!validLoopGroups(selectedTasks)) throw createImportError('invalid_format');
   return {
     controllerName: wire.cn,
     resourceName: wire.rn,
-    selectedTasks: wire.t.map(decodeTask),
+    selectedTasks,
     preActions: wire.pa?.map(decodeAction),
   };
 }
@@ -263,6 +272,9 @@ function fromBase64Url(str: string): Uint8Array {
 
 const NON_SHAREABLE_INPUT_TYPES = new Set(['file', 'directory', 'folder']);
 
+// A shared task describes how to scan. Only its recipient can opt into reporting.
+const STITCH_REPORTING = 'IslandMap_ShareStitchQuality';
+
 // 不随配置分享链接外泄的个人身份、兑换码与本机路径/参数字段。
 const NON_SHAREABLE_INPUT_FIELDS: Record<string, ReadonlySet<string>> = {
   __MXU_WEBHOOK_OPTION__: new Set(['url']),
@@ -280,6 +292,7 @@ function shareableOptions(
 ): Record<string, OptionValue> {
   const result: Record<string, OptionValue> = {};
   for (const [key, option] of Object.entries(options)) {
+    if (key === STITCH_REPORTING) continue;
     if (option.type !== 'input') {
       result[key] = option;
       continue;
@@ -326,6 +339,7 @@ export async function buildTabConfigExportText(
     selectedTasks: instance.selectedTasks.map((t) => ({
       id: t.id,
       taskName: t.taskName,
+      loop: t.loop,
       customName: t.customName,
       enabled: t.enabled,
       enabledByController: cacheTaskEnabledForController(
@@ -369,16 +383,6 @@ function sanitizeFileName(name: string): string {
   );
 }
 
-function downloadTextFile(fileName: string, content: string): void {
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
 export async function exportTabConfigToFile(
   instance: Instance,
   projectName: string,
@@ -387,23 +391,9 @@ export async function exportTabConfigToFile(
   allOptions?: Record<string, OptionDefinition>,
 ): Promise<boolean> {
   const content = await buildTabConfigExportText(instance, projectName, hint, footer, allOptions);
-  const fileName = `${sanitizeFileName(projectName)}-${sanitizeFileName(instance.name)}.txt`;
+  const fileName = `${sanitizeFileName(projectName)}-${sanitizeFileName(instance.name)}`;
 
-  if (isTauri()) {
-    const { save } = await import('@tauri-apps/plugin-dialog');
-    const selected = await save({
-      defaultPath: fileName,
-      filters: [{ name: 'Text', extensions: ['txt'] }],
-    });
-    if (!selected) return false;
-
-    const { writeTextFile } = await import('@tauri-apps/plugin-fs');
-    await writeTextFile(selected, content);
-    return true;
-  }
-
-  downloadTextFile(fileName, content);
-  return true;
+  return exportTextFile(fileName, content, 'txt');
 }
 
 /**
@@ -482,6 +472,7 @@ export function materializeImportedTabTasks(
     ...specialTaskOptions,
   };
 
+  const loops = new Map<string, string>();
   const materialized = tasks
     .map((task) => {
       const normalizedTaskName = normalizeLegacyTaskName(task.taskName);
@@ -498,12 +489,16 @@ export function materializeImportedTabTasks(
         mergedOptions,
         projectName,
       );
+      delete cleanedValues[STITCH_REPORTING];
       const mergedValues = taskDef.option
         ? initializeAllOptionValues(taskDef.option, mergedOptions, { ...cleanedValues })
         : cleanedValues;
 
+      const loop = task.loop;
+      if (loop && !loops.has(loop.id)) loops.set(loop.id, generateId());
       return {
         ...task,
+        ...(loop && { loop: { id: loops.get(loop.id)!, rounds: loop.rounds } }),
         taskName: normalizedTaskName,
         id: generateId(),
         optionValues: mergedValues,
@@ -520,42 +515,10 @@ export async function importTabConfigFromClipboard(projectName: string): Promise
   return importTabConfigFromText(projectName, rawText);
 }
 
-function readTextFileFromBrowser(): Promise<string | null> {
-  return new Promise((resolve, reject) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.txt,text/plain';
-    input.onchange = () => {
-      const file = input.files?.[0];
-      if (!file) {
-        resolve(null);
-        return;
-      }
-      file.text().then(resolve, reject);
-    };
-    input.click();
-  });
-}
-
 export async function importTabConfigFromFile(
   projectName: string,
 ): Promise<TabImportResult | null> {
-  let content: string | null = null;
-
-  if (isTauri()) {
-    const { open } = await import('@tauri-apps/plugin-dialog');
-    const selected = await open({
-      multiple: false,
-      filters: [{ name: 'Text', extensions: ['txt'] }],
-    });
-    if (!selected || Array.isArray(selected)) return null;
-
-    const { readTextFile } = await import('@tauri-apps/plugin-fs');
-    content = await readTextFile(selected);
-  } else {
-    content = await readTextFileFromBrowser();
-  }
-
+  const content = await importTextFile('txt');
   if (content === null) return null;
   return importTabConfigFromText(projectName, content);
 }

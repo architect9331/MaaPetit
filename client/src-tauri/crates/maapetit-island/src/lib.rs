@@ -6,6 +6,12 @@ pub mod comparison;
 pub mod data;
 pub mod harvest;
 pub mod input;
+
+// Keep the chips in the 210px strip to the right of the extra metrics button.
+// Painting and hit testing must agree, including the three-mode beach view.
+fn mode_chip_step(count: i32) -> i32 {
+    (210 / count.max(1)).clamp(1, 35)
+}
 #[cfg(windows)]
 mod renderer;
 pub mod strategy;
@@ -39,6 +45,8 @@ pub struct Capsule {
     pub width: u32,
     pub height: u32,
     pub theme: String,
+    #[serde(default)]
+    pub chuxi: bool,
     pub opacity: f32,
     pub today: bool,
     pub locked: bool,
@@ -310,6 +318,7 @@ mod tests {
             width: 484,
             height: 115,
             theme: "dark".into(),
+            chuxi: false,
             opacity: 0.94,
             locked: false,
             today: false,

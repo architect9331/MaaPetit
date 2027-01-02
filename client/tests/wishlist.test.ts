@@ -3,6 +3,10 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
 import type { Wish, WishChanges } from '@/records/wishlist/wishlist';
+import { useCraftQueueStore } from '@/records/craftQueue/store';
+import { useBackpack } from '@/records/inventory/store';
+import { afterScans, inventoryOf } from './stubs/inventory';
+import { readRecord } from './stubs/accountRecord';
 import { freshMarks } from './stubs/marks';
 import { marksHost } from './stubs/marksHost';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
@@ -60,7 +64,8 @@ import { FurnitureWorkbenchModal } from '@/features/furniture-clothing/Furniture
 import { removeWishes, useWishlistStore } from '@/records/wishlist/wishlistStore';
 import { furnitureCatalog } from '@/catalog/furnitureCatalog';
 import { clothingCatalog } from '@/catalog/clothingCatalog';
-import { groupWishes, wishMaterials, wishPrices } from '@/records/wishlist/wishlist';
+import { groupWishes, wishGroups, wishMaterials, wishPrices } from '@/records/wishlist';
+import { livingNeed } from '@/records/living';
 
 const byName = (name: string) => furnitureCatalog.items.find((item) => item.name === name)!;
 const id = (name: string) => String(byName(name).id);
@@ -93,12 +98,56 @@ describe('the sums of the wishlist', () => {
     expect([bought.craft.length, bought.glenn.length]).toEqual([0, 1]);
   });
 
+  it('names each source and keeps variants, rewards, multiple sources and unknowns without duplicating rows', () => {
+    for (const catalog of [furnitureCatalog, clothingCatalog]) {
+      const all = Object.fromEntries(catalog.items.map(item => [item.id, { count: 1 }]));
+      const sections = wishGroups(catalog, groupWishes(catalog, all));
+      expect(sections.map(s => s.source)).toEqual(expect.arrayContaining(['glenn', '络米电视购', '星海唤舟', '星空街市', 'unknown']));
+      expect(sections.map(s => s.source)).toContain('万象收藏奖励');
+      if (catalog.id === 'clothing') {
+        expect(sections.find(s => s.source === '季卡')?.rows).toHaveLength(8);
+        expect(sections.find(s => s.source === '星空街市')?.rows).toHaveLength(16);
+        expect(sections.find(s => s.source === 'other')!.rows.some(row => row.item.sources?.includes('挚友礼物'))).toBe(true);
+      }
+      expect(sections.flatMap(s => s.rows.map(row => row.id)).sort()).toEqual(Object.keys(all).sort());
+      for (const source of ['络米电视购', '星海唤舟']) {
+        expect(sections.find(s => s.source === source)!.rows.every(row => row.item.sources?.[0].startsWith(source))).toBe(true);
+      }
+    }
+  });
+
+  it('counts unpriced pieces separately and never treats a random box as a unit price', () => {
+    const boxes = clothingCatalog.items.filter(item => item.sources?.includes('络米电视购盲盒'));
+    expect(boxes).toHaveLength(29);
+    const priced = clothingCatalog.items.find(item => item.sources?.[0] === '络米电视购' && item.price)!;
+    const wishes = { [boxes[0].id]: { count: 3 }, [boxes[1].id]: { count: 2 }, [priced.id]: { count: 2 } };
+    const groups = groupWishes(clothingCatalog, wishes);
+    const tv = wishGroups(clothingCatalog, groups).find(group => group.source === '络米电视购')!;
+    expect(tv.unpriced).toBe(5);
+    expect(tv.subtotals).toEqual([{ currency: priced.currency, amount: priced.price! * 2 }]);
+    const box = { ...boxes[0], price: 3000, currency: '络米足迹' };
+    expect(wishPrices('other', [{ id: String(box.id), item: box, count: 3 }])).toEqual([]);
+  });
+
+  it('counts only current, readable finished pieces', () => {
+    const row = { id: id(POST), count: 3 };
+    expect(livingNeed(inventoryOf({ [row.id]: [4] }), row)).toEqual({ need: 0, exact: true });
+    expect(livingNeed(inventoryOf({ [row.id]: [1] }), row)).toEqual({ need: 2, exact: true });
+    for (const bag of [inventoryOf({ [row.id]: [{ old: 9 }] }), inventoryOf({ [row.id]: [null] }), null]) {
+      expect(livingNeed(bag, row)).toEqual({ need: 3, exact: false });
+    }
+    const lower = inventoryOf({ [row.id]: [2] });
+    lower.items[row.id].levels[0].sure = false;
+    expect(livingNeed(lower, row)).toEqual({ need: 1, exact: false });
+    expect(livingNeed(lower, { ...row, count: 2 })).toEqual({ need: 0, exact: true });
+  });
+
   it('adds up what is bought elsewhere by currency', () => {
     const priced = (currency: string) => clothingCatalog.items.find((item) => item.currency === currency)!;
     const [footprints, stars] = [priced('络米足迹'), priced('小星线')];
-    const { other } = groupWishes(clothingCatalog, { [footprints.id]: { count: 2 }, [stars.id]: { count: 1 } });
-    expect(wishPrices('other', other)).toHaveLength(2);
-    expect(wishPrices('other', other)).toEqual(expect.arrayContaining([
+    const groups = groupWishes(clothingCatalog, { [footprints.id]: { count: 2 }, [stars.id]: { count: 1 } });
+    expect(wishPrices('other', groups.other)).toHaveLength(2);
+    expect(wishPrices('other', groups.other)).toEqual(expect.arrayContaining([
       { currency: '络米足迹', amount: footprints.price! * 2 }, { currency: '小星线', amount: stars.price! },
     ]));
   });
@@ -149,7 +198,10 @@ describe('the furniture and clothing pages', () => {
   beforeEach(async () => {
     dom = makeWorkbenchDom();
     onSearchAggregator.mockClear();
-    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    const memory = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => memory.set(key, value), removeItem: (key: string) => memory.delete(key) });
+    useCraftQueueStore.getState().clear();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('document', dom.document);
     vi.stubGlobal('window', dom.document.defaultView);
@@ -221,6 +273,58 @@ describe('the furniture and clothing pages', () => {
     await vi.waitFor(() => expect(says()).toEqual([false, true]));
   });
 
+  it('adds shop and craft items by pinyin and name, keeping the same search box and excluding existing wishes', async () => {
+    await show(FurnitureWorkbenchModal);
+    await click(at('data-tab', 'wishlist'));
+    const input = at('data-wish-search');
+    expect(at('data-wish-empty')).toBeDefined();
+    await React.act(async () => input.input('gongyuanchangdeng'));
+    await click(at('data-wish-result', id(BENCH)));
+    expect(disk.wishes).toEqual({ [id(BENCH)]: { count: 1 } });
+    expect(at('data-wish-search')).toBe(input);
+    expect(input.value).toBe('');
+    await React.act(async () => input.input(BENCH));
+    expect(at('data-wish-result', id(BENCH))).toBeUndefined();
+    await React.act(async () => input.input(POST));
+    await click(at('data-wish-result', id(POST)));
+    expect(disk.wishes).toEqual({ [id(BENCH)]: { count: 1 }, [id(POST)]: { count: 1 } });
+  });
+
+  it('adds clothing outside the shop and keeps the furniture wishes', async () => {
+    const coat = clothingCatalog.items.find((item) => item.currency === '络米足迹')!;
+    disk.wishes = { [id(BENCH)]: { count: 2 } };
+    await show(ClothingWorkbenchModal);
+    await click(at('data-tab', 'wishlist'));
+    await React.act(async () => at('data-wish-search').input(coat.name));
+    await click(at('data-wish-result', String(coat.id)));
+    expect(disk.wishes).toEqual({ [id(BENCH)]: { count: 2 }, [coat.id]: { count: 1 } });
+  });
+
+  it('separates costs by source even when two shops both take coins after a pinyin search', async () => {
+    const shop = clothingCatalog.items.find(item => item.glenn !== undefined)!;
+    const coins = clothingCatalog.items.find(item => item.currency === '碎钱')!;
+    const boots = clothingCatalog.items.find(item => item.name === '新雨短靴')!;
+    disk.wishes = { [id(BENCH)]: { count: 4 }, [shop.id]: { count: 2 }, [coins.id]: { count: 3 } };
+    await show(ClothingWorkbenchModal);
+    await click(at('data-tab', 'wishlist'));
+    const input = at('data-wish-search');
+    await React.act(async () => input.input('xinyuduanxue'));
+    await click(at('data-wish-result', String(boots.id)));
+    expect(input.value).toBe('');
+    expect(at('data-wish-total')).toBeUndefined();
+    const cost = () => at('data-wish-subtotal', '络米电视购').textContent;
+    expect(cost()).toContain(boots.price + ' 络米足迹');
+    expect(cost()).not.toContain('price=');
+    expect(at('data-wish-section', '络米电视购')).toBeDefined();
+    expect(at('data-wish-subtotal', 'glenn').textContent).toContain('price=' + shop.glenn! * 2);
+    expect(at('data-wish-subtotal', '新春节碎钱小铺').textContent).toContain('price=' + coins.price! * 3);
+    expect(at('data-wish-subtotal', 'glenn').textContent).not.toContain('络米足迹');
+    const increase = at('data-wish-row', String(boots.id)).elements('button')
+      .find(el => el.getAttribute('aria-label')?.startsWith('cropWorkbench.increaseCount'))!;
+    await click(increase);
+    expect(cost()).toContain(boots.price! * 2 + ' 络米足迹');
+  });
+
   it('gives clothing a wishlist of its own, saved together with the furniture', async () => {
     const coat = clothingCatalog.items.find((item) => item.currency === '络米足迹')!;
     disk.wishes = { [id(BENCH)]: { count: 2 }, [coat.id]: { count: 1 } };
@@ -230,7 +334,7 @@ describe('the furniture and clothing pages', () => {
     await click(at('data-tab', 'wishlist'));
     expect(at('data-wish-row', String(coat.id))).toBeDefined();
     expect(at('data-wish-row', id(BENCH))).toBeUndefined();
-    expect(at('data-wish-total', 'other').textContent).toContain(`${coat.price} 络米足迹`);
+    expect(at('data-wish-subtotal', '络米电视购').textContent).toContain(`${coat.price} 络米足迹`);
     await click(at('data-tab', 'browse'));
     await click(at('data-wish', '0'));
     expect(Object.keys(disk.wishes)).toHaveLength(3);
@@ -241,18 +345,69 @@ describe('the furniture and clothing pages', () => {
     disk.wishes = { [id(BENCH)]: { count: 2 }, [id(POST)]: { count: 1 }, [id(BOTH)]: { count: 1 } };
     await show(FurnitureWorkbenchModal);
     await click(at('data-tab', 'wishlist'));
-    expect(at('data-wish-total', 'glenn').textContent).toContain('price=600');
+    expect(at('data-wish-subtotal', 'glenn').textContent).toContain('price=600');
     expect(at('data-wish-materials').textContent).toContain('碎木');
+    const numbers = (section: string) => at('data-wish-section', section).elements('span')
+      .filter(el => el.getAttribute('data-wish-index') !== null).map(el => el.textContent);
+    expect(numbers('craft')).toEqual(['1', '2']);
+    expect(numbers('glenn')).toEqual(['1']);
+    expect((at('data-wish-section', 'craft').parentNode as WorkbenchElement).elements('ul')).toContain(at('data-wish-materials'));
     expect(at('data-wish-section', 'other')).toBeUndefined();
     await click(at('data-option', 'glenn'));
     expect(disk.wishes[id(BOTH)]).toEqual({ count: 1, way: 'glenn' });
+    expect(numbers('craft')).toEqual(['1']);
+    expect(numbers('glenn')).toEqual(['1', '2']);
+    expect(at('data-wish-subtotal', 'glenn').textContent).toContain('price=' + (600 + byName(BOTH).glenn!));
     const row = () => at('data-wish-row', id(BOTH));
     const labelled = (text: string) => row().elements('button').find((button) => button.getAttribute('aria-label')?.startsWith(text))!;
     await click(labelled('cropWorkbench.increaseCount'));
     expect(disk.wishes[id(BOTH)]).toEqual({ count: 2, way: 'glenn' });
+    expect(at('data-wish-subtotal', 'glenn').textContent).toContain('price=' + (600 + 2 * byName(BOTH).glenn!));
     await click(labelled('handbook.living.wishRemove'));
+    expect(at('data-wish-subtotal', 'glenn').textContent).toContain('price=600');
     expect(row()).toBeUndefined();
     expect(Object.keys(disk.wishes).sort()).toEqual([id(BENCH), id(POST)].sort());
+  });
+
+  it('keeps the target after crafting, giving and undoing, and sizes materials and queue by the gap', async () => {
+    const key = id(POST);
+    disk.wishes = { [key]: { count: 5 } };
+    await show(FurnitureWorkbenchModal);
+    await click(at('data-tab', 'wishlist'));
+    for (const [held, gap] of [[1, 4], [3, 2], [5, 0], [4, 1], [5, 0], [3, 2]]) {
+      const record = readRecord({ inventory: afterScans({ furniture: { [key]: held } }) });
+      await React.act(async () => useBackpack.setState({ record: { ...record, accountKey: 'CN:1' } }));
+      expect(at('data-wish-need')?.getAttribute('data-wish-need')).toBe(gap ? String(gap) : undefined);
+      expect(Boolean(at('data-wish-enough'))).toBe(!gap);
+      expect(Boolean(at('data-wish-materials'))).toBe(Boolean(gap));
+      if (gap) expect(at('data-wish-materials').textContent).toContain('×' + Object.values(byName(POST).craft!)[0] * gap);
+      expect(disk.wishes[key]).toEqual({ count: 5 });
+    }
+    await click(at('data-craft-toggle'));
+    expect(useCraftQueueStore.getState().entries).toEqual([{ id: key, count: 2 }]);
+  });
+
+  it('only imports DIY pieces, opens the queue and leaves the wishlist intact', async () => {
+    const original = { [id(BENCH)]: { count: 2 }, [id(POST)]: { count: 3 }, [id(BOTH)]: { count: 2, way: 'glenn' as const } };
+    disk.wishes = structuredClone(original);
+    await show(FurnitureWorkbenchModal);
+    await click(at('data-tab', 'wishlist'));
+    const record = readRecord({ inventory: afterScans({ furniture: { [id(POST)]: 3 } }) });
+    await React.act(async () => useBackpack.setState({ record: { ...record, accountKey: 'CN:1' } }));
+    expect(at('data-wish-enough')).toBeDefined();
+    await React.act(async () => useBackpack.setState({ record: { ...record, accountKey: 'CN:2' } }));
+    expect(at('data-wish-enough')).toBeUndefined();
+    await click(at('data-craft-from-wishes'));
+    expect(at('data-craft-pick', id(POST))).toBeDefined();
+    expect(at('data-craft-pick', id(BOTH))).toBeUndefined();
+    expect(at('data-craft-deduct')).toBeUndefined();
+    await React.act(async () => at('data-craft-import-row', id(POST)).elements('input')[0].input('2'));
+    await click(at('data-craft-merge'));
+    expect(at('data-craft-queue')).toBeDefined();
+    expect(useCraftQueueStore.getState().entries).toEqual([{ id: id(POST), count: 2 }]);
+    await React.act(async () => useCraftQueueStore.getState().setCount(id(POST), 1));
+    expect(disk.wishes).toEqual(original);
+    expect(disk.writes).toHaveLength(0);
   });
 
   it('removes what is already collected in one go', async () => {

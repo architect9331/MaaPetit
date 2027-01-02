@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 import {
   atLeastCrafts,
+  fitsCraftQueue,
   CRAFT_QUEUE_KEY,
   CRAFT_RUN_KEY,
   moveCraft,
@@ -12,7 +13,7 @@ import {
   sanitizePieces,
   setCraftCount,
   takeCrafted,
-  type CraftEntry,
+  type CraftBatch,
   type CraftLine,
   type NotedCraft,
   type Pieces,
@@ -24,7 +25,7 @@ type Made = Pick<CraftLine, 'id' | 'made'>;
 
 /** 每样改动都马上照着用；没存到这台设备上时玩家会看到提示，关掉以后就没有了 */
 interface CraftQueueStore {
-  entries: readonly CraftEntry[];
+  entries: CraftBatch;
   /** 从来一共减了几件。只增不减，做完、移出以后也留着 */
   made: Pieces;
   /** 交给宿主以后还没有收尾的那次制作 */
@@ -35,11 +36,13 @@ interface CraftQueueStore {
    * 记下要交给宿主的这一次，`planned` 是按哪份队列做。记下了才能交给宿主，不然刷新以后没有人记得做过，会再做一遍。`changed`
    * 是存着的已经不是那份队列，或者别的页面还有一次没收尾；`notSaved` 是没存下，或者等不到别的页面改完
    */
-  begin: (session: string, run: string, planned: readonly CraftEntry[]) => Promise<'noted' | 'changed' | 'notSaved'>;
+  begin: (session: string, run: string, planned: CraftBatch) => Promise<'noted' | 'changed' | 'notSaved'>;
   /** 这一次收尾了，可以开始新的。最后读到的 `lines` 里还没减的一起减掉；现在记着的不是这一次时不动 */
   finish: (session: string, lines?: readonly Made[]) => Promise<void>;
   /** 每种至少排这么多件：不到的补足，没有的加在最后，满了就加不进；够了的不动，所以再叫一次什么也不变 */
-  atLeast: (wanted: readonly CraftEntry[]) => void;
+  atLeast: (wanted: CraftBatch) => void;
+  /** 导入时核对用户确认过的队列，防止覆盖其他窗口的改动。 */
+  importBatch: (seen: CraftBatch, batch: CraftBatch, replace: boolean) => Promise<boolean>;
   move: (id: string, offset: -1 | 1) => void;
   setCount: (id: string, count: number) => void;
   /** 这次制作到现在一共做好了这些：还没减过的从队列里减掉 */
@@ -114,7 +117,7 @@ function takeOff(now: SavedQueue, session: string, lines: readonly Made[]): Save
 
 export const useCraftQueueStore = create<CraftQueueStore>((set, get) => {
   const queue = createWorkingCopyInTurn(saved, (now) => set(now));
-  const edit = (change: (entries: readonly CraftEntry[]) => readonly CraftEntry[]) => queue.change((now) => ({ ...now, entries: change(now.entries) }));
+  const edit = (change: (entries: CraftBatch) => CraftBatch) => queue.change((now) => ({ ...now, entries: change(now.entries) }));
   return {
     ...queue.read(),
     begin: async (session, run, planned) => {
@@ -130,6 +133,16 @@ export const useCraftQueueStore = create<CraftQueueStore>((set, get) => {
       return rest.unsettled?.session === session ? { ...rest, unsettled: null, settled: rest.unsettled } : rest;
     }),
     atLeast: (wanted) => edit((entries) => atLeastCrafts(entries, wanted)),
+    importBatch: async (seen, batch, replace) => {
+      if (!batch.length || !fitsCraftQueue(replace ? [] : seen, batch)) return false;
+      let applied = false;
+      await queue.change((now) => {
+        applied = !now.unsettled && sameCrafts(seen, now.entries);
+        if (!applied) return now;
+        return { ...now, entries: replace ? sanitizeCraftQueue(batch) : atLeastCrafts(now.entries, batch) };
+      });
+      return applied;
+    },
     move: (id, offset) => edit((entries) => moveCraft(entries, id, offset)),
     setCount: (id, count) => edit((entries) => setCraftCount(entries, id, count)),
     take: (session, lines) => queue.change((now) => takeOff(now, session, lines)),

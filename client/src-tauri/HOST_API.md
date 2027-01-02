@@ -48,9 +48,13 @@
 
 ### 账号与统计
 
-- `GET /fertilizer-timer`、`POST /fertilizer-timer/clear`、`GET /account-state`、`GET /redeem-codes`、`POST /redeem-codes/status`、`GET /fishing-stats`、`POST /fishing-stats/clear`、`GET /harvest-stats`、`POST /harvest-stats/clear`、`POST /stats-accounts/delete`、`POST /fishing/flick-calibration/reset`、`POST /fishing/cast-aim-calibration/reset`、`GET /scan-report`、`GET /album-sync`、`GET /bag-scan`、`GET /living-icons`、`POST /living-icons/download`、`POST /living-icons/stop`、`GET /account-record`、`POST /account-record`
+- `GET /fertilizer-timer`、`POST /fertilizer-timer/clear`、`GET /account-state`、`GET /record-accounts`、`GET /redeem-codes`、`POST /redeem-codes/status`、`GET /fishing-stats`、`POST /fishing-stats/clear`、`GET /harvest-stats`、`POST /harvest-stats/clear`、`GET /neighbor-stats`、`POST /neighbor-stats/update`、`POST /stats-accounts/delete`、`POST /fishing/flick-calibration/reset`、`POST /fishing/cast-aim-calibration/reset`、`GET /scan-report`、`GET /album-sync`、`GET /bag-scan`、`GET /living-icons`、`POST /living-icons/download`、`POST /living-icons/stop`、`GET /account-record`、`POST /account-record`
+
+友邻日报查询返回当前账号按日期归档的 `days` 和版本号 `revision`。手动修改时在 `edit` 中传入 `revision`、`day`、`name`、`task` 和 `status`，成功后返回更新的日报。切换账号或记录已变化时，更新请求返回 409，客户端应重新读取后再修改。
 
 配肥计时查询返回当前记录或 `null`。`hostNow`、`startedAt` 和 `dueAt` 均为 Unix 毫秒时间戳。客户端按宿主时间显示倒计时，收到 `fertilizer-timer-changed` 后重新查询，只有 `handled` 为真时才直接清除完成记录。取消计时或清除记录均需传入对应的 `id`。
+
+`GET /record-accounts` 返回游戏当前的 `account_key` 和可切换的 `accounts`，由侧栏使用。只列出主机端已知的账号和可用的默认记录，不打开记录文件，也不认领存档。
 
 `GET /account-record` 返回一份按账号存的记录，`record` 是它的名字；有哪些记录见 `maapetit-account/src/account_records.rs`，每种存什么、能改什么写在同名的模块开头，一问一答的样子见 `tests/fixtures/records/`。`accountKey` 省略时是当前账号的，点名的账号这里还没有时也可能是；不是账号时 HTTP 返回 400。要给一个账号存东西、先看它现在有什么时，带上 `toChange=true`：返回的是存的时候从哪一份改起，这个账号这里还没有也答得出。只是问，什么也不改，存下东西以后它才进 `accounts`。返回里 `account_key` 是实际读的账号，`accounts` 是能选的账号，`left_out` 是读不出来、没有给出的条数，其余是记录里的内容。几个账号共用一份的记录，`account_key` 是 `default`，`accounts` 是空的。`POST /account-record` 照 `changes` 逐项修改，返回同样的内容，并发出 `account-record-changed`：收到的客户端照原来的账号重读。智能体自己写了记录，或者它的一个任务结束了，发出 `records-written`：游戏里可能换了账号，没有挑过账号的客户端要重新问当前账号的。
 
@@ -68,7 +72,11 @@
 
 扫描背包、扫描喜好、扫描料理库存和扫描料理菜谱读到的没有接口可存：任务一结束，主机端就从报告里存进扫描时登录的账号，再通知各个页面（`maapetit-account` 的 `scan_reports.rs`）。主机端上次没来得及存的，启动时看一次：记录在那以后没有改过才补存。同一次扫描只存一遍，记录里的 `last_scan` 是最近存进去的那一次的编号；扫描开始以后手动改的不会被盖掉。每份记录一次写入，写不了时保持原样。
 
-`GET /scan-report` 返回一次扫描的进度和结果。`report` 是 `album-sync`、`bag-scan`、`craft-queue`、`inventory-scan`、`neighbor-scan` 或 `recipe-scan`，`session` 是发起扫描时给的编号，还没有这一次的报告时返回 `null`；不写时是最近一次的，可能是更早的那一次。没有发起扫描的页面要接着显示，就用 `GET /maa/state` 里这个实例的 `session`：它是正在跑的这一次的编号，还在找游戏窗口、还在连接时是 `null`。由主机端存的报告里有 `kept`：存好以前是 `null`，之后的 `outcome` 是 `saved`（另有存给谁的 `account`，和页面现在显示的是不是它 `in_use`；`unsaved` 是没存下的部分，例如 `ingredients`）、`mismatch`（是别人的游戏）、`unsure`（没读到 UID，说不准是谁的）、`outdated`（主机端没赶上，记录在那以后改过）、`nothing`（什么都没读到，或者没有成功，而这种扫描只有成功才存）、`stopped`，或 `failed`（另有原因 `reason`）。`GET /album-sync` 和 `GET /bag-scan` 是早先发布的名字，读的是同一份报告；新的报告不再另起。
+`GET /scan-report` 返回一次扫描的进度和结果。`report` 是 `album-sync`、`bag-scan`、`craft-queue`、`footprint-scan`、`inventory-scan`、`neighbor-scan` 或 `recipe-scan`，`session` 是发起扫描时给的编号，还没有这一次的报告时返回 `null`；不写时是最近一次的，可能是更早的那一次。没有发起扫描的页面要接着显示，就用 `GET /maa/state` 里这个实例的 `session`：它是正在跑的这一次的编号，还在找游戏窗口、还在连接时是 `null`。由主机端存的报告里有 `kept`：存好以前是 `null`，之后的 `outcome` 是 `saved`（另有存给谁的 `account`，和页面现在显示的是不是它 `in_use`；`unsaved` 是没存下的部分，例如 `ingredients`）、`mismatch`（是别人的游戏）、`unsure`（没读到 UID，说不准是谁的）、`outdated`（主机端没赶上，记录在那以后改过）、`nothing`（什么都没读到，或者没有成功，而这种扫描只有成功才存）、`stopped`，或 `failed`（另有原因 `reason`）。`GET /album-sync` 和 `GET /bag-scan` 是早先发布的名字，读的是同一份报告；新的报告不再另起。
+
+`footprint-scan` 只读常驻页。主机按会话保存到 `footprints` 账号记录，`cards` 按固定编号保存已过档位、当前量和待领或盖章状态，`scan` 给出分组、覆盖范围和最近一次完整扫描时间。未知值为 null。页面仅可修改 `sort`，不能提交成就进度。主动停止不保存，异常中断只保存明确账号已读的部分。
+
+`craft-queue` 报告的 `batches` 按顺序累计已确认批次，含家具 `id`、本批 `made`、`materials`（每项为 [材料名, 单件用量, 制作前持有量]）、`start_us` 和 `end_us`（UTC 微秒）。中止后仍结算已确认的批次。持有量来自详情页连续一致的读数。库存库用它校准单一余量，缺少可靠读数时按原记录扣料。分星级的材料不能用总数覆盖。主机端在账号锁内一次保存材料余量、成品数量和已处理批次位置。背包的成品 `levels[0].count` 在 `sure` 为 false 时仅表示已确认的下限。`kept.unsaved` 包含 `materials` 时，请重扫背包核对余量。已处理的批次不重复结算。
 
 ### 项目与媒体
 

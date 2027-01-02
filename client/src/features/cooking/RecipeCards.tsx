@@ -1,10 +1,13 @@
 import { type ReactNode } from 'react';
+import { useDetailTrigger } from '@/hooks/useDetailTrigger';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { uiLanguage } from '@/i18n';
 import type { TFunction } from 'i18next';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
+import { CollectIcon } from '@/components/items/CollectIcon';
+import { isMarked, type Marked } from '@/records/marks';
 import { qualityClass } from '@/components/items/qualityClass';
 import {
   getApplianceLabel,
@@ -22,7 +25,7 @@ import { cookingMaterialName } from '@/catalog/cookingMaterialName';
 import { cookingProfit, recipeValue, staminaPerCoin, type RecipeValue } from '@/catalog/recipeValue';
 import { signed } from '@/utils/signed';
 
-const APPLIANCE_ICON_MAP: Partial<Record<CookingApplianceId, string>> = {
+export const APPLIANCE_ICON_MAP: Partial<Record<CookingApplianceId, string>> = {
   pot: GAME_ICONS.appliancePot,
   oven: GAME_ICONS.applianceOven,
   juicer: GAME_ICONS.applianceJuicer,
@@ -223,10 +226,11 @@ function ValueReadout({ recipe, highlight = null, onOpen, className }: {
 interface RecipeCardProps {
   recipe: Recipe;
   onOpen: () => void;
-  /** 当前账号下还没解锁：菜品图标变灰 */
-  locked?: boolean;
+  collection?: { owned: Marked; onToggle: (id: string) => void };
   /** 当前账号下的菜谱状态（解锁、熟练度），可点击修改 */
   statusSlot?: ReactNode;
+  /** 同时看多位友邻的反应时独占一行，避免挤掉解锁和库存标签。 */
+  giftSlot?: ReactNode;
   highlight?: HighlightedValue;
   /** 网格卡片右下角的按钮（如「+自动探索」） */
   actionSlot?: ReactNode;
@@ -236,19 +240,37 @@ interface RecipeCardProps {
 const dishQualityClass = ({ quality, category }: Recipe) =>
   qualityClass(quality === 'gold' ? 4 : quality === 'purple' ? 3 : category === 'mysterious' ? 1 : 2);
 
-/** 未解锁的菜图标是灰的，和其他图鉴里还没收集的图标一个样子；只表示状态，不能点 */
-const LOCKED_ICON = 'grayscale opacity-40';
+/** 底色表示品质，图标明暗表示图鉴收集。解锁和熟练度由状态标签单独显示。 */
+function RecipeIcon({ recipe, collection, list = false }: Pick<RecipeCardProps, 'recipe' | 'collection'> & { list?: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <CollectIcon
+      checked={isMarked(collection?.owned ?? null, recipe.id)}
+      label={`${t('handbook.markOwned')} · ${getRecipeName(recipe)}`}
+      onToggle={() => collection?.onToggle(recipe.id)}
+      className={clsx(
+        'border inline-flex items-center justify-center shrink-0 overflow-hidden',
+        list ? 'mp-cook-row-thumb' : 'w-[72px] h-[72px] rounded-panel p-1',
+        dishQualityClass(recipe),
+      )}
+    >
+      <HandbookItemIcon name={recipe.name} size={64} className={clsx('!bg-transparent !p-0 !rounded-none', list && '!w-full !h-full')} />
+    </CollectIcon>
+  );
+}
 
 /** Artideck 定稿网格卡 */
 export function RecipeGridCard({
   recipe,
   onOpen,
-  locked = false,
+  collection,
   statusSlot,
+  giftSlot,
   actionSlot,
   highlight,
 }: RecipeCardProps) {
   const displayName = getRecipeName(recipe);
+  const { trigger, openFromContent } = useDetailTrigger();
 
   return (
     <article
@@ -257,24 +279,14 @@ export function RecipeGridCard({
     >
       {/* Header: 72×72 品质图框 + 固定 3 行头部 */}
       <div className="flex items-start gap-[clamp(16px,5.5cqi,20px)] min-w-0">
-        <div
-          className={clsx(
-            'w-[72px] h-[72px] rounded-panel border p-1 inline-flex items-center justify-center shrink-0 overflow-hidden',
-            dishQualityClass(recipe),
-          )}
-        >
-          <HandbookItemIcon
-            name={recipe.name}
-            size={64}
-            className={clsx('!bg-transparent !p-0 !rounded-none', locked && LOCKED_ICON)}
-          />
-        </div>
+        <RecipeIcon recipe={recipe} collection={collection} />
 
         <div className="flex-1 min-w-0 min-h-[72px] pt-[1px] flex flex-col gap-[5px]">
           <button
+            ref={trigger} data-mp-title-trigger=""
             type="button"
             onClick={onOpen}
-            className="text-left pr-[14px] text-heading font-bold text-text-primary truncate hover:underline after:absolute after:inset-0 after:rounded-panel"
+            className="self-start max-w-[calc(100%-14px)] text-left text-heading font-bold text-text-primary truncate after:absolute after:inset-0 after:rounded-panel"
           >
             {displayName}
           </button>
@@ -291,11 +303,13 @@ export function RecipeGridCard({
         </div>
       </div>
 
+      {giftSlot}
+
       {/* Keep both rows aligned when a localized label exceeds the thumbnail width. */}
       <div className="grid grid-cols-[minmax(80px,max-content)_minmax(0,1fr)] items-start gap-y-3 gap-x-2">
         <CookingApplianceCell appliance={recipe.appliance} size="card" />
         <div className="flex min-w-0 flex-wrap items-center gap-[5px]">
-          <StaticIngredientChips recipe={recipe} onOpen={onOpen} />
+          <StaticIngredientChips recipe={recipe} onOpen={openFromContent} />
         </div>
         <StaminaReadout stamina={recipe.stamina} className="h-[24px]" />
         <div className="flex min-w-0 items-center gap-2">
@@ -304,7 +318,7 @@ export function RecipeGridCard({
         </div>
       </div>
 
-      <ValueReadout recipe={recipe} highlight={highlight} onOpen={onOpen} className="mt-auto justify-between border-t border-border/60 pt-2" />
+      <ValueReadout recipe={recipe} highlight={highlight} onOpen={openFromContent} className="mt-auto justify-between border-t border-border/60 pt-2" />
     </article>
   );
 }
@@ -313,11 +327,12 @@ export function RecipeGridCard({
 function RecipeListRow({
   recipe,
   onOpen,
-  locked = false,
+  collection,
   statusSlot,
   highlight,
 }: RecipeCardProps) {
   const displayName = getRecipeName(recipe);
+  const { trigger, openFromContent } = useDetailTrigger();
 
   return (
     <article
@@ -326,24 +341,14 @@ function RecipeListRow({
     >
       {/* 1. 菜品图框 + 标题与标签 */}
       <div className="mp-cook-row-dish">
-        <div
-          className={clsx(
-            'mp-cook-row-thumb border inline-flex items-center justify-center shrink-0 overflow-hidden',
-            dishQualityClass(recipe),
-          )}
-        >
-          <HandbookItemIcon
-            name={recipe.name}
-            size={64}
-            className={clsx('!w-full !h-full !bg-transparent !p-0 !rounded-none', locked && LOCKED_ICON)}
-          />
-        </div>
+        <RecipeIcon recipe={recipe} collection={collection} list />
         <div className="mp-cook-row-info">
           <div className="mp-cook-row-title-line">
             <button
+              ref={trigger} data-mp-title-trigger=""
               type="button"
               onClick={onOpen}
-              className="mp-cook-row-name text-left font-bold text-text-primary truncate hover:underline after:absolute after:inset-0 after:rounded-panel"
+              className="mp-cook-row-name text-left font-bold text-text-primary truncate after:absolute after:inset-0 after:rounded-panel"
             >
               {displayName}
             </button>
@@ -362,7 +367,7 @@ function RecipeListRow({
 
       {/* 3. 静态食材芯片 */}
       <div className="mp-cook-row-ings">
-        <StaticIngredientChips recipe={recipe} onOpen={onOpen} />
+        <StaticIngredientChips recipe={recipe} onOpen={openFromContent} />
       </div>
 
       {/* 4–6. 力气 / Buff / 材料价与收益（L1 下 display:contents 直入网格，L2 组成底栏，手机各占一行） */}
@@ -375,7 +380,7 @@ function RecipeListRow({
             <CatalogBuffBadge recipe={recipe} />
           </div>
         </div>
-        <ValueReadout recipe={recipe} highlight={highlight} onOpen={onOpen} className="mp-cook-row-value" />
+        <ValueReadout recipe={recipe} highlight={highlight} onOpen={openFromContent} className="mp-cook-row-value" />
       </div>
     </article>
   );
@@ -384,13 +389,13 @@ function RecipeListRow({
 export function RecipeList({
   recipes,
   onOpen,
-  isLocked,
+  collection,
   renderStatus,
   highlight,
 }: {
   recipes: readonly Recipe[];
   onOpen: (recipeId: string) => void;
-  isLocked?: (recipeId: string) => boolean;
+  collection?: RecipeCardProps['collection'];
   renderStatus?: (recipeId: string) => ReactNode;
   highlight?: HighlightedValue;
 }) {
@@ -413,7 +418,7 @@ export function RecipeList({
               key={recipe.id}
               recipe={recipe}
               onOpen={() => onOpen(recipe.id)}
-              locked={isLocked?.(recipe.id)}
+              collection={collection}
               statusSlot={renderStatus?.(recipe.id)}
               highlight={highlight}
             />

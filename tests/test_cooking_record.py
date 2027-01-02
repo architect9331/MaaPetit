@@ -2,8 +2,8 @@
 
 ``fixtures/records/cooking.json`` and ``backpack.json`` are played on the real host (``maapetit-web/src/cases.rs``) and by the pages
 (``client/tests/recordCases.test.ts``). ``found`` in them is a file as the agent leaves it for the host, ``stored`` one as the host
-leaves it for the agent. A word or a level that only one of the two knows is not shown, and it stays in the file: the last
-exchange has some that neither knows. What a scan read the host puts into it (``fixtures/tasks/recipe_scan.json`` and
+leaves it for the agent. A word or a level that only one of the two knows is not shown, and it stays in the file: the example with a later
+version has some that neither knows. What a scan read the host puts into it (``fixtures/tasks/recipe_scan.json`` and
 ``inventory_scan.json``), and the next task of the queue goes by that.
 """
 
@@ -32,8 +32,14 @@ def files(record_name: str, side: str) -> list[list]:
     return [exchange[side] for exchange in case if side in exchange]
 
 
-SCANNED, EXPLORED, LATER = files("cooking", "found")
-SAVED, KEPT = files("cooking", "stored")
+# Select the examples by their contents. Additional host exchanges need not be in any particular order.
+FOUND = files("cooking", "found")
+STORED = files("cooking", "stored")
+[SCANNED] = [file for file in FOUND if "collected" in file[1] and "collected_recipes" not in file[1]]
+[EXPLORED] = [file for file in FOUND if "touched" in file[1]]
+[LATER] = [file for file in FOUND if "later" in file[1]]
+[SAVED] = [file for file in STORED if "touched" in file[1] and "later" not in file[1]]
+[KEPT] = [file for file in STORED if "later" in file[1]]
 [COUNTED] = files("backpack", "found")
 
 
@@ -108,8 +114,19 @@ def test_a_dish_that_was_explored_is_added_and_the_rest_stays_as_it_was_saved(fo
     assert written(folder, path) == content
 
 
+def test_another_dish_does_not_change_the_times_used_by_album_removal(folder):
+    """A dish added by the agent while a confirmation is pending must not redate earlier marks."""
+    [example] = [file for file in FOUND if not file[1]["recipes"] and "since" in file[1].get("collected_recipes", {})]
+    original = save(folder, example)["collected_recipes"]
+    assert record.mark_collected(KEY, ["烤米布丁"])
+    since = written(folder, example[0])["collected_recipes"]["since"]
+    assert since == {**original["since"], "烤米布丁": "2026-12-25T00:00:00Z"}
+
+
 def test_the_host_finds_in_the_backpack_what_was_counted_at_the_stove(folder):
-    record.merge_inventory_levels(KEY, {"41002": {1: 5, 3: 2}})
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("maapetit.agent.shared.backpack_record.stock_time", lambda: 123)
+        record.merge_inventory_levels(KEY, {"41002": {1: 5, 3: 2}})
     path, content = COUNTED
     assert written(folder, path) == content
 
@@ -199,7 +216,7 @@ def test_ingredients_come_off_once_although_their_earlier_place_cannot_be_cleare
     path, content = earlier(folder)
     held_open.add(path)
     said = []
-    assert cooking([5, 1], Account(SimpleNamespace(account_key=lambda: KEY)), said) == [(["草鱼"], 4), (["草鱼"], 3)]  # type: ignore[arg-type]
+    assert cooking([5, 1], Account(SimpleNamespace(account_key=lambda: KEY)), said) == [({"草鱼": 5}, 4), ({"草鱼": 1}, 3)]  # type: ignore[arg-type]
     assert (said, json.loads(path.read_text(encoding="utf-8"))) == ([], content)
     with pytest.raises(record.CookingRecordError):
         record.mark_unlocked(KEY, ["菌菇汤"])  # a dish is in that file itself, so it is not saved
@@ -214,10 +231,10 @@ def test_what_cannot_be_saved_waits_and_comes_off_with_the_next(folder, held_ope
     held_open.add(backpack_path(KEY))
     said = []
     with Account(SimpleNamespace(account_key=lambda: KEY, log=said.append)) as account:  # type: ignore[arg-type]
-        assert cooking([5, 1], account, said) == [([], 9), ([], 9)]
+        assert cooking([5, 1], account, said) == [({}, 9), ({}, 9)]
         assert (len(said), json.loads(path.read_text(encoding="utf-8"))) == (1, content)
         held_open.clear()
-        assert cooking([1], account, said) == [(["草鱼"], 2)]
+        assert cooking([1], account, said) == [({"草鱼": 1}, 2)]
         assert said[1:] == ["库存记录已扣掉前面用掉的：草鱼 6 个。"]
         held_open.add(backpack_path(KEY))
         cooking([1], account, said)

@@ -143,7 +143,7 @@ export function getItemDisplayPrice(item: AggregatorItem): number | null {
 }
 
 /** The kinds of flowers that a colour of the day can be posted for */
-export const FEATURED_FLOWER_TYPES = ['雏菊', '月季', '百合', '向日葵', '帝王花', '朱顶红'] as const;
+export const FEATURED_FLOWER_TYPES = ['雏菊', '月季', '百合', '向日葵', '帝王花', '朱顶红', '矮牵牛'] as const;
 
 /** In which list somebody else has what a player wants: the site says it with what it found for him. Null when it does not */
 export function getWantedMatchChannel(item: AggregatorItem): 'shop' | 'consignment' | null {

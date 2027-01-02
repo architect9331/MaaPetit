@@ -2855,6 +2855,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-encoder"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b454d911ac55068f53495488d8ccd0646eaa540c033a28ee15b07838afafb01f"
+
+[[package]]
 name = "js-sys"
 version = "0.3.85"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3045,9 +3051,9 @@ dependencies = [
 
 [[package]]
 name = "maa-framework"
-version = "1.22.0"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4eb8616f05df177f499ac03b00b1c57df896d57987feccef86deabdd7941c4c0"
+checksum = "8c6c95b1018b5c8de9792f581e6f98fdd0bd0b9ab800ef44129a364b727ada0f"
 dependencies = [
  "bitflags 2.10.0",
  "maa-framework-sys",
@@ -3058,9 +3064,9 @@ dependencies = [
 
 [[package]]
 name = "maa-framework-sys"
-version = "5.13.0-beta.3"
+version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3f4abfb3a086a33e8a8f504400aea8de345109751005dfe7b75d5f9b36bfc97"
+checksum = "9f5e47395bfa7534036ede3823ff2fc2539cb7e5ab3f98a94d5608964c8f6543"
 dependencies = [
  "libloading 0.8.9",
  "once_cell",
@@ -3068,10 +3074,11 @@ dependencies = [
 
 [[package]]
 name = "maapetit-account"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "chrono",
  "log",
+ "maapetit-inventory",
  "maapetit-storage",
  "reqwest 0.12.28",
  "serde",
@@ -3081,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-aggregator"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "axum",
  "chrono",
@@ -3098,7 +3105,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-app"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "axum",
  "chrono",
@@ -3123,7 +3130,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-assets"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "image",
  "sha2",
@@ -3131,7 +3138,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-config"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3142,6 +3149,7 @@ dependencies = [
  "log",
  "maapetit-credentials",
  "maapetit-storage",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -3152,7 +3160,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-core"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3181,7 +3189,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-credentials"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "security-framework 3.5.1",
  "windows 0.61.3",
@@ -3190,7 +3198,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-daemon"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "chrono",
  "clap",
@@ -3211,15 +3219,16 @@ dependencies = [
 
 [[package]]
 name = "maapetit-game-time"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
 name = "maapetit-hdr"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
+ "jpeg-encoder",
  "libloading 0.8.9",
  "log",
  "maa-framework",
@@ -3229,8 +3238,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-inventory"
+version = "2.7.1-maapetit.37"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "maapetit-island"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "chrono",
  "maapetit-game-time",
@@ -3241,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-maa"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3272,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-notification"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3293,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-platform"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "log",
  "winsafe",
@@ -3301,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-routes"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "maapetit-storage",
  "serde_json",
@@ -3309,14 +3327,14 @@ dependencies = [
 
 [[package]]
 name = "maapetit-storage"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "maapetit-telemetry"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "image",
  "log",
@@ -3325,7 +3343,6 @@ dependencies = [
  "machine-uid",
  "reqwest 0.12.28",
  "reqwest 0.13.4",
- "semver",
  "sentry",
  "serde",
  "serde_json",
@@ -3339,7 +3356,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-update"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "bytes",
  "flate2",
@@ -3363,7 +3380,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-web"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3558,7 +3575,7 @@ dependencies = [
 
 [[package]]
 name = "mxu"
-version = "2.7.1-maapetit.36"
+version = "2.7.1-maapetit.37"
 dependencies = [
  "base64 0.22.1",
  "chrono",

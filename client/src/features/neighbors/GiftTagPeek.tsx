@@ -1,22 +1,26 @@
 /**
- * 友邻礼物 #标签的物品清单浮层。
+ * 友邻礼物标签及点名礼物的偏好清单。
  *
- * 和 RecipePeekCard 一样原地弹出，不销毁友邻手册上下文。清单来自 giftTagItems：
+ * 和 RecipePeekCard 一样原地弹出，不销毁友邻手册上下文。清单来自 giftPreferenceItems：
  * 本地图鉴能归类的直接列出；用到 BWIKI 玩家整理的，浮层里写明出处和「可能不全」。
- * 颜色标签按花色推测的花单独成组，标注「推测」。无法赠送的家具与尚未确认的各成一组，列于末尾并淡化图标，与游戏内的送礼界面一致。
- * 扫描过背包时，标出每样有几件，有的排在前面；服饰数的是友邻版。
+ * 有解锁提示时，推测项一起排序。无法赠送的家具与尚未确认的各成一组，列于末尾并淡化图标，与游戏内的送礼界面一致。
+ * 扫描过背包时，标出每样有几件，同等解锁条件下成品在前；服饰数的是友邻版。
  */
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 
 import { loadBackpack, useBackpack } from '@/records/inventory/store';
-import { entryOf, type Entry } from '@/records/inventory';
-import { giftTagCount, giftTagItems } from '@/catalog/handbookGiftTags';
+import { giftTagCount, giftPreferenceItems } from '@/catalog/handbookGiftTags';
 import type { LivingEntries } from '@/catalog/livingLookup';
-import type { FoundState } from '@/records/neighbors';
-import { givenId } from '@/catalog/neighborVersion';
+import { giftKey, type FoundState } from '@/records/neighbors';
+import { BondBadge, UnlockHint } from './GiftBond';
+import { giftBonds, giftReceiver, giftUnlockHints, orderPreferenceItems, type GiftUnlockHint, type PreferenceStock } from '@/records/giftPlan';
+import { neighborById, type Gift } from '@/catalog/handbookNeighbors';
+import { handbookName, matchesHandbookQuery } from '@/catalog/gameNames';
+import type { GiftReaction } from '@/catalog/neighborGifts';
 import { BackpackCount } from '@/components/items/BackpackControls';
+import { HandbookSearch } from '@/components/ui/HandbookUI';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
 import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import { FoundToggle } from './NeighborGifts';
@@ -29,29 +33,50 @@ const SOURCE_NOTES = {
 } as const;
 
 interface Props {
-  /** 要展开的标签；传 null 表示不显示 */
-  tag: { name: string } | null;
+  /** 要展开的偏好；传 null 表示不显示 */
+  tag: (Gift & { reaction: GiftReaction }) | null;
+  /** 从推荐理由直接打开时，高亮本次推荐的物品。 */
+  suggested?: string;
   /** 是哪位友邻的标签 */
   neighborId: string;
   /** 把中文名转成当前界面语言 */
   label: (zhText: string) => string;
+  /** 标签名的翻译；不传时与物品名共用 label */
+  tagLabel?: (zhText: string) => string;
   onClose: () => void;
   /** 家具和服饰的资料，按中文名 */
   living: LivingEntries;
   /** 点开一样东西；没有资料可看的返回 undefined */
-  opener: (name: string) => (() => void) | undefined;
+  opener: (name: string, hint?: GiftUnlockHint) => (() => void) | undefined;
   /** 能跳转聚合站 */
   market?: boolean;
-  /** 这个标签解锁了没有，和点按钮切换；还没读到记录时不能切换 */
+  /** 这条偏好解锁了没有，和点按钮切换；还没读到记录时不能切换 */
   found: FoundState;
   onToggleFound: (() => void) | undefined;
 }
 
-export function GiftTagPeek({ tag, neighborId, label, onClose, living, opener, market = false, found, onToggleFound }: Props) {
-  const { t } = useTranslation();
+export function GiftTagPeek({ tag, suggested, neighborId, label, tagLabel = label, onClose, living, opener, market = false, found, onToggleFound }: Props) {
+  const { t, i18n } = useTranslation();
+  const neighbor = neighborById.get(neighborId);
+  const hints = useMemo(() => {
+    if (!tag || !neighbor) return;
+    // 清单只看会计入哪一条，其他条目的解锁记录不影响匹配。
+    const receiver = giftReceiver(neighbor, undefined, living);
+    const matches = giftUnlockHints(receiver, tag.reaction, giftKey(tag));
+    return matches.size ? matches : undefined;
+  }, [neighbor, tag, living]);
   const dialog = useRef<HTMLDivElement>(null);
   // 没有清单的标签不弹浮层，焦点也不该被困住
-  const list = tag ? giftTagItems(tag.name, living, neighborId) : null;
+  const [query, setQuery] = useState('');
+  const all = tag ? giftPreferenceItems(tag, living, neighborId) : null;
+  const list = useMemo(() => {
+    if (!all || !query.trim()) return all;
+    const match = (name: string) => matchesHandbookQuery(query.trim(), name, label(name));
+    return {
+      ...all, items: all.items.filter(match), inferred: all.inferred.filter(match),
+      refused: all.refused.filter(match), unsure: all.unsure.filter(match),
+    };
+  }, [all, label, query]);
   const open = Boolean(list);
   useModalFocusTrap({ active: open, containerRef: dialog, onEscape: onClose });
   const inventory = useBackpack((state) => state.record?.inventory ?? null);
@@ -59,17 +84,16 @@ export function GiftTagPeek({ tag, neighborId, label, onClose, living, opener, m
   useEffect(() => {
     if (open) void loadBackpack();
   }, [open]);
-  if (!tag || !list) return null;
-  const inBag = new Map<string, Entry>();
-  for (const name of [...list.items, ...list.inferred, ...list.unsure, ...list.refused]) {
-    const id = ids?.get(name);
-    if (id === undefined) continue;
-    const entry = entryOf(inventory, givenId(id, living.get(name)));
-    if (entry) inBag.set(name, entry);
-  }
+  if (!tag || !list || !all) return null;
+  const starred = [...list.items, ...list.inferred].map(item => hints?.get(item)).filter(hint => hint?.kind === 'possible');
+  const hasObservations = starred.some(hint => hint.observed);
+  const stock = { inventory, living, ids };
+  const bonds = giftBonds(neighborId, living);
   // 格连商店有售的家具和服饰，点开后能去聚合站搜；服饰买到的是普通款，不能直接送，小卡里写明
-  const sold = list.items.some((name) => living.get(name)?.item.glenn !== undefined);
-  const title = `#${label(tag.name.replace(/^#/, ''))}`;
+  const sold = all.items.some((name) => living.get(name)?.item.glenn !== undefined);
+  const named = tag.kind !== 'tag';
+  const title = named ? `${t(`handbook.${tag.reaction}`)} · ${label(tag.name)}` : `#${tagLabel(tag.name.replace(/^#/, ''))}`;
+  const marketTip = market && sold;
 
   return (
     <ModalPortal>
@@ -84,6 +108,7 @@ export function GiftTagPeek({ tag, neighborId, label, onClose, living, opener, m
         <div
           ref={dialog}
           role="dialog"
+          data-mp-expand="surface"
           aria-modal="true"
           aria-label={title}
           tabIndex={-1}
@@ -91,12 +116,17 @@ export function GiftTagPeek({ tag, neighborId, label, onClose, living, opener, m
           className="mxu-overlay-surface flex max-h-[80vh] w-full max-w-xl flex-col gap-3 rounded-xl border border-border bg-bg-elevated p-4 text-text-primary shadow-[var(--mp-shadow-dialog)] outline-none"
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="truncate font-bold">{title}</p>
-              <p className="text-xs text-text-secondary" data-gift-tag-source={list.source}>
-                {t(SOURCE_NOTES[list.source], { count: giftTagCount(list) })}
-                {market && sold && <span data-gift-tag-market> · {t('handbook.giftTagMarket')}</span>}
+            {neighbor && <HandbookItemIcon name={neighbor.names['zh-CN']} rounded size={38} />}
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-bold">
+                {neighbor && `${handbookName(neighbor.names, i18n.resolvedLanguage ?? i18n.language)} · `}{title}
               </p>
+              {(!named || marketTip) && (
+                <p className="text-xs text-text-secondary" data-gift-tag-source={list.source}>
+                  {!named && t(SOURCE_NOTES[list.source], { count: giftTagCount(all) })}
+                  {marketTip && <span data-gift-tag-market>{!named && ' · '}{t('handbook.giftTagMarket')}</span>}
+                </p>
+              )}
             </div>
             {onToggleFound && <FoundToggle state={found} label={title} onToggle={onToggleFound} data-gift-tag-found />}
             <button
@@ -108,14 +138,25 @@ export function GiftTagPeek({ tag, neighborId, label, onClose, living, opener, m
               <X size={16} />
             </button>
           </div>
+          {giftTagCount(all) > 8 && (
+            <div className="flex items-center gap-2">
+              <HandbookSearch placeholder={t('handbook.giftSearch')} value={query} onChange={setQuery} />
+              {query.trim() && <span className="text-xs tabular-nums text-text-secondary">{giftTagCount(list)} / {giftTagCount(all)}</span>}
+            </div>
+          )}
+          {found === 'unknown' && hints && (
+            <p className="text-xs text-text-secondary" data-gift-conditional>{t('handbook.giftIfLocked')}</p>
+          )}
           <div className="min-h-0 space-y-2 overflow-y-auto pr-1">
-            <ItemGrid items={list.items} label={label} opener={opener} inBag={inBag} />
-            {list.inferred.length > 0 && (
+            {!giftTagCount(list) && <p className="text-sm text-text-secondary">{t('handbook.noResults')}</p>}
+            <ItemGrid bonds={bonds} items={hints ? [...list.items, ...list.inferred] : list.items}
+              label={label} tagLabel={tagLabel} opener={opener} stock={stock} hints={hints} suggested={suggested} />
+            {!hints && list.inferred.length > 0 && (
               <>
                 <p className="text-xs font-semibold text-text-secondary" data-gift-tag-inferred>
                   {t('handbook.giftTagInferred', { count: list.inferred.length })}
                 </p>
-                <ItemGrid items={list.inferred} label={label} opener={opener} inBag={inBag} />
+                <ItemGrid items={list.inferred} label={label} opener={opener} stock={stock} />
               </>
             )}
             {(['unsure', 'refused'] as const).map((giving) => list[giving].length > 0 && (
@@ -123,44 +164,64 @@ export function GiftTagPeek({ tag, neighborId, label, onClose, living, opener, m
                 <p className="text-xs font-semibold text-text-secondary" data-gift-tag-giving={giving}>
                   {t(`handbook.giving.${giving}`)} · {t('handbook.itemCount', { count: list[giving].length })}
                 </p>
-                <ItemGrid items={list[giving]} label={label} opener={opener} inBag={inBag} faded />
+                <ItemGrid items={list[giving]} label={label} opener={opener} stock={stock} faded />
               </Fragment>
             ))}
           </div>
+          {hints && list.inferred.length > 0 && (
+            <p className="text-xs text-text-secondary" data-gift-tag-inferred>
+              {t('handbook.giftInferredMerged', { count: list.inferred.length })}
+            </p>
+          )}
+          {starred.length > 0 && (
+            <p className="text-xs text-text-secondary" data-gift-unlock-note>
+              * {t(hasObservations ? 'handbook.giftObservedNote' : 'handbook.giftMayUnlock')}
+            </p>
+          )}
         </div>
       </div>
     </ModalPortal>
   );
 }
 
-function ItemGrid({ items, label, opener, inBag, faded = false }: Pick<Props, 'label' | 'opener'> & {
+function ItemGrid({ bonds, items, label, tagLabel = label, opener, stock, hints, suggested, faded = false }: Pick<Props, 'label' | 'tagLabel' | 'opener' | 'suggested'> & {
   items: readonly string[];
-  inBag: ReadonlyMap<string, Entry>;
+  stock: PreferenceStock;
+  bonds?: ReturnType<typeof giftBonds>;
+  hints?: ReadonlyMap<string, GiftUnlockHint>;
   /** 淡化图标 */
   faded?: boolean;
 }) {
-  const box = 'flex w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-bg-elevated px-2 py-1 text-left text-xs';
-  const sorted = [...items.filter((item) => inBag.has(item)), ...items.filter((item) => !inBag.has(item))];
+  const box = 'flex h-full w-full min-w-0 items-center gap-2 rounded-md border bg-bg-elevated p-2 text-left text-sm';
+  if (!items.length) return null;
+  const sorted = orderPreferenceItems(items, stock, hints, suggested);
   return (
-    <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-      {sorted.map((item) => {
+    <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      {sorted.map(({ name: item, entry, hint }) => {
+        const highlight = item === suggested && items.length > 1 ? ' border-accent/70' : ' border-border';
         const content = (
           <>
-            <HandbookItemIcon name={item} size={24} className={faded ? 'opacity-40' : undefined} />
-            <span className="min-w-0 flex-1 truncate" data-mp-tooltip={label(item)}>{label(item)}</span>
-            <BackpackCount entry={inBag.get(item) ?? null} compact />
+            <HandbookItemIcon name={item} size={38} className={faded ? 'opacity-40' : undefined} />
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-1">
+                <span className="min-w-0 truncate font-semibold" data-mp-tooltip={label(item)}>{label(item)}</span>
+                <BondBadge bond={bonds?.get(item)} />
+              </span>
+              {hint && <UnlockHint hint={hint} label={label} tagLabel={tagLabel} />}
+            </span>
+            <BackpackCount entry={entry} compact />
           </>
         );
-        const open = opener(item);
+        const open = opener(item, hint);
         return (
-          <li key={item} className="min-w-0">
+          <li key={item} className="min-w-0 only:col-span-full" data-gift-suggested={item === suggested ? item : undefined}>
             {open ? (
-              <button type="button" onClick={open} className={`${box} transition-colors hover:border-accent/60`}>
+              <button type="button" aria-haspopup="dialog" onClick={open} className={`${box}${highlight} transition-colors hover:border-accent/60`}>
                 {content}
                 <span aria-hidden="true" className="ml-auto shrink-0 text-text-secondary">›</span>
               </button>
             ) : (
-              <span className={box}>{content}</span>
+              <span className={box + highlight}>{content}</span>
             )}
           </li>
         );
