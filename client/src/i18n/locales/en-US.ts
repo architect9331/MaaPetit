@@ -3058,6 +3058,7 @@ export default {
     privacyUpgradeBanner:
       'Under Privacy Policy v{{version}}, optional telemetry and sampling switches from previous versions have been reset to off. Enable individual items if you wish, or keep all off to continue.',
     privacyScreenshotBadge: 'Screenshots · UID masked',
+    privacyContributionNote: 'MaaPetit improves because of the telemetry data our users choose to share. Either way, we respect your decision.',
     privacyFooterNote:
       'Declining or turning off any option later in Settings › Privacy & Protection does not affect local automation features.',
     privacyPolicyLink: 'View full privacy policy',

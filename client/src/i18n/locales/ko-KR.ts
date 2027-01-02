@@ -3042,6 +3042,7 @@ export default {
     privacyUpgradeBanner:
       '개인정보 처리방침 v{{version}}에 따라 이전 버전의 선택적 원격 측정 스위치가 기본 꺼짐으로 초기화되었습니다. 필요에 따라 항목별로 켜거나 모두 꺼진 상태로 계속할 수 있습니다.',
     privacyScreenshotBadge: '스크린샷 포함 · UID 자동 마스킹',
+    privacyContributionNote: 'MaaPetit의 발전은 사용자들이 제공하는 원격 측정 데이터 덕분입니다. 어떤 결정을 하시든 존중합니다.',
     privacyFooterNote:
       '거부하거나 나중에「설정 › 개인정보 및 보호」에서 꺼도 로컬 자동화 기능에는 영향을 주지 않습니다.',
     privacyPolicyLink: '개인정보 처리방침 전문 보기',

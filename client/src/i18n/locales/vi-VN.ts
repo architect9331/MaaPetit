@@ -2934,6 +2934,7 @@ export default {
     privacyUpgradeBanner:
       'Theo Chính sách quyền riêng tư v{{version}}, các tùy chọn đo lường từ phiên bản trước đã được đặt lại thành tắt. Bạn có thể bật từng mục hoặc giữ tắt tất cả để tiếp tục.',
     privacyScreenshotBadge: 'Có ảnh chụp · Tự động che UID',
+    privacyContributionNote: 'Sự tiến bộ của MaaPetit đến từ dữ liệu đo từ xa do người dùng đóng góp. Dù quyết định thế nào, chúng tôi luôn tôn trọng bạn.',
     privacyFooterNote:
       'Từ chối hoặc tắt bất kỳ lúc nào trong Cài đặt › Quyền riêng tư & Bảo vệ không ảnh hưởng đến tính năng tự động hóa cục bộ.',
     privacyPolicyLink: 'Xem toàn bộ chính sách quyền riêng tư',

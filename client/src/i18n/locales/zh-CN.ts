@@ -3012,7 +3012,8 @@ export default {
     privacyUpgradeBanner:
       '根据隐私政策 v{{version}}，旧版本的可选遥测与采样开关已重置为默认关闭。你可以按需逐项开启，或全部保持关闭直接继续。',
     privacyScreenshotBadge: '含截图 · 自动遮挡 UID',
-    privacyFooterNote: '拒绝或随时在「设置 › 隐私与保护」中关闭不影响任何本地自动化功能。',
+    privacyContributionNote: 'MaaPetit 的进步离不开用户的遥测数据贡献。无论如何，我们尊重您的决定。',
+    privacyFooterNote: '拒绝遥测或随时在「设置 › 隐私与保护」中关闭不影响任何本地自动化功能。',
     privacyPolicyLink: '查看完整隐私政策',
     privacyConfirmContinue: '确认并继续',
     privacyChangeLaterHint: '可在「设置 › 隐私与保护」中随时更改',

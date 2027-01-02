@@ -3011,6 +3011,7 @@ export default {
     privacyUpgradeBanner:
       '依據隱私政策 v{{version}}，舊版本的可選遙測與採樣開關已重設為預設關閉。你可以依需求逐項開啟，或全部保持關閉直接繼續。',
     privacyScreenshotBadge: '含截圖 · 自動遮擋 UID',
+    privacyContributionNote: 'MaaPetit 的進步離不開使用者的遙測資料貢獻。無論如何，我們尊重你的決定。',
     privacyFooterNote: '拒絕或隨時在「設定 › 隱私與保護」中關閉不影響任何本機自動化功能。',
     privacyPolicyLink: '檢視完整隱私政策',
     privacyConfirmContinue: '確認並繼續',

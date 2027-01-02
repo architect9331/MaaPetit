@@ -673,6 +673,12 @@ export function FirstRunSetup() {
                   </div>
                 </div>
 
+                <p className="text-sm font-semibold text-text-secondary">
+                  {t(
+                    'firstRun.privacyContributionNote',
+                    'MaaPetit 的进步离不开用户的遥测数据贡献。无论如何，我们尊重您的决定。',
+                  )}
+                </p>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
                   <span>
                     {t(

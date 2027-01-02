@@ -3054,6 +3054,7 @@ export default {
     privacyUpgradeBanner:
       'プライバシーポリシー v{{version}} に従い、旧バージョンの任意テレメトリ設定は既定でオフにリセットされました。必要に応じて個別にオンにするか、すべてオフのまま続行できます。',
     privacyScreenshotBadge: 'スクショ含む · UID 自動マスク',
+    privacyContributionNote: 'MaaPetit の進歩は、ユーザーのテレメトリデータの提供に支えられています。いずれにせよ、あなたの判断を尊重します。',
     privacyFooterNote:
       '拒否しても、後から「設定 › プライバシーと保護」でオフにしても、ローカルの自動化機能には影響しません。',
     privacyPolicyLink: 'プライバシーポリシー全文を見る',
