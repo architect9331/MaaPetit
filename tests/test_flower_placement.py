@@ -15,7 +15,8 @@ from maapetit.agent.action.flower_placement import (
 )
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.flower_vision import (
-    DATA, FlowerVision, Grid, Stack, camera_moved, drop_visible, grid_near, preview_center,
+    DATA, FlowerVision, Grid, Stack, camera_moved, diff_preview_center, drop_visible, grid_near,
+    preview_center,
 )
 from maapetit.agent.game_view import REFERENCE_VIEWPORT, GameViewport, parse_game_frame
 from maapetit.agent.navigation.controller import Win32ForegroundInput, swipe_controller
@@ -3525,3 +3526,272 @@ def test_prepare_camera_initial_bright_yellow_check_skips_only_on_ten(already_te
         assert run.rt.swipe.call_args_list[0].kwargs.get("contact", 0) == 0
     run.rt.scroll_in_place.assert_called_once()
     run.rt.diagnostic.assert_not_called()
+
+
+def _draw_diff_tile(
+    base: np.ndarray,
+    center: tuple[int, int],
+    pitch: int = 41,
+    *,
+    border_bgr: tuple[int, int, int],
+    fill_bgr: tuple[int, int, int] | None = None,
+    sprite_bgr: tuple[int, int, int] | None = None,
+    white_grid: bool = True,
+) -> np.ndarray:
+    frame = base.copy()
+    cx, cy = center
+    half = pitch // 2
+    if white_grid:
+        for step in (-1, 0, 1):
+            gx = cx + step * pitch - half
+            gy = cy + step * pitch - half
+            if 0 <= gx < frame.shape[1]:
+                frame[max(0, cy - pitch) : min(frame.shape[0], cy + pitch + 1), gx] = (235, 235, 235)
+            if 0 <= gy < frame.shape[0]:
+                frame[gy, max(0, cx - pitch) : min(frame.shape[1], cx + pitch + 1)] = (235, 235, 235)
+    y0, y1 = max(0, cy - half), min(frame.shape[0], cy + half + 1)
+    x0, x1 = max(0, cx - half), min(frame.shape[1], cx + half + 1)
+    if fill_bgr is not None:
+        frame[y0:y1, x0:x1] = fill_bgr
+    cv2.rectangle(frame, (x0, y0), (x1 - 1, y1 - 1), border_bgr, thickness=3)
+    if sprite_bgr is not None:
+        inner = max(4, pitch // 4)
+        frame[cy - inner : cy + inner + 1, cx - inner : cx + inner + 1] = sprite_bgr
+    return frame
+
+
+def test_diff_preview_detects_pale_gray_paving_with_bright_green_fill():
+    base = np.full((720, 1280, 3), (132, 139, 133), np.uint8)
+    # Bright cyan plot border touching the right edge of the target tile.
+    base[:, 556:562] = (225, 164, 101)
+    grid = Grid((535, 259), (40.5, 0.0), (0.0, 40.5))
+    held = _draw_diff_tile(
+        base,
+        (535, 259),
+        41,
+        border_bgr=(85, 222, 132),
+        fill_bgr=(115, 188, 128),
+        sprite_bgr=(95, 200, 118),
+    )
+    assert preview_center(held, (535, 259), grid, blocked=False) is None
+    assert diff_preview_center(held, base, (535, 259), grid, blocked=True) is None
+    assert diff_preview_center(held, base, (535, 259), grid, blocked=False) == (535, 259)
+
+
+def test_diff_preview_detects_green_on_pure_white_snow():
+    base = np.full((720, 1280, 3), (245, 248, 245), np.uint8)
+    grid = Grid((640, 300), (42.0, 0.0), (0.0, 42.0))
+    # Translucent green over pure white lowers G slightly (dg < 0) while dg-dr & dg-db jump.
+    held = _draw_diff_tile(
+        base,
+        (640, 300),
+        42,
+        border_bgr=(110, 232, 145),
+        fill_bgr=(152, 234, 172),
+    )
+    assert diff_preview_center(held, base, (640, 300), grid, blocked=True) is None
+    assert diff_preview_center(held, base, (640, 300), grid, blocked=False) == (640, 300)
+
+
+def test_diff_preview_separates_flower_petal_color_from_box_color():
+    base = np.full((720, 1280, 3), (125, 132, 128), np.uint8)
+    grid = Grid((640, 320), (42.0, 0.0), (0.0, 42.0))
+    # Red rose inside a valid green preview box must NOT be misclassified as blocked.
+    red_in_green = _draw_diff_tile(
+        base,
+        (640, 320),
+        42,
+        border_bgr=(80, 222, 125),
+        fill_bgr=(110, 185, 125),
+        sprite_bgr=(60, 65, 220),
+    )
+    assert diff_preview_center(red_in_green, base, (640, 320), grid, blocked=True) is None
+    assert diff_preview_center(red_in_green, base, (640, 320), grid, blocked=False) == (640, 320)
+
+    # Green lily inside a blocked red square must be classified as blocked, not valid.
+    green_in_red = _draw_diff_tile(
+        base,
+        (640, 320),
+        42,
+        border_bgr=(65, 70, 225),
+        fill_bgr=(85, 92, 195),
+        sprite_bgr=(70, 200, 100),
+    )
+    assert diff_preview_center(green_in_red, base, (640, 320), grid, blocked=True) == (640, 320)
+    assert diff_preview_center(green_in_red, base, (640, 320), grid, blocked=False) is None
+
+    # A hollow red outline without solid fill must NOT be classified as blocked.
+    hollow_red = _draw_diff_tile(
+        base,
+        (640, 320),
+        42,
+        border_bgr=(65, 70, 225),
+        fill_bgr=None,
+    )
+    assert diff_preview_center(hollow_red, base, (640, 320), grid, blocked=True) is None
+
+
+def test_diff_preview_absolute_hue_guard_rejects_neutral_overlays():
+    grid = Grid((640, 320), (42.0, 0.0), (0.0, 42.0))
+    # Neutral white square over saturated blue background raises R more than G/B,
+    # but is NOT reddish in `frame`.
+    blue_base = np.full((720, 1280, 3), (230, 170, 100), np.uint8)
+    white_on_blue = _draw_diff_tile(
+        blue_base,
+        (640, 320),
+        42,
+        border_bgr=(240, 240, 240),
+        fill_bgr=(238, 238, 238),
+        white_grid=False,
+    )
+    assert diff_preview_center(white_on_blue, blue_base, (640, 320), grid, blocked=True) is None
+
+    # Neutral gray over purple background raises G more than R/B,
+    # but is NOT greenish in `frame`.
+    purple_base = np.full((720, 1280, 3), (190, 80, 190), np.uint8)
+    gray_on_purple = _draw_diff_tile(
+        purple_base,
+        (640, 320),
+        42,
+        border_bgr=(140, 140, 140),
+        fill_bgr=(140, 140, 140),
+        white_grid=False,
+    )
+    assert diff_preview_center(gray_on_purple, purple_base, (640, 320), grid, blocked=False) is None
+
+
+def test_diff_preview_outer_ring_guard_and_top_edge_clamp():
+    base = np.full((720, 1280, 3), (132, 139, 133), np.uint8)
+    # Corrupted outer ring (e.g. HUD change / shifted base) must be rejected.
+    grid = Grid((640, 320), (42.0, 0.0), (0.0, 42.0))
+    held = _draw_diff_tile(
+        base,
+        (640, 320),
+        42,
+        border_bgr=(80, 222, 125),
+        fill_bgr=(110, 185, 125),
+    )
+    stale_base = base.copy()
+    stale_base[280:360, 600:680] = (200, 120, 90)
+    assert diff_preview_center(held, stale_base, (640, 320), grid, blocked=False) is None
+
+    # Top-edge tile near y=24 (where y0 - 3 would be negative without clamping) still succeeds.
+    top_grid = Grid((640, 26), (42.0, 0.0), (0.0, 42.0))
+    top_held = _draw_diff_tile(
+        base,
+        (640, 26),
+        42,
+        border_bgr=(80, 222, 125),
+        fill_bgr=(110, 185, 125),
+        white_grid=False,
+    )
+    assert diff_preview_center(top_held, base, (640, 26), top_grid, blocked=False) == (640, 26)
+
+
+def test_preview_tile_diff_first_and_rolling_drag_ref_covers_bottom_row():
+    clean_ground = np.full((720, 1280, 3), (132, 139, 133), np.uint8)
+    map_frame = clean_ground.copy()
+    # Simulate bottom inventory bar covering y >= 472 in map_frame.
+    map_frame[472:, :] = (40, 42, 48)
+
+    upper = (535, 259)
+    bottom = (535, 560)
+    held_upper = _draw_diff_tile(
+        clean_ground,
+        upper,
+        41,
+        border_bgr=(85, 222, 132),
+        fill_bgr=(115, 188, 128),
+        sprite_bgr=(95, 200, 118),
+    )
+    held_bottom = _draw_diff_tile(
+        clean_ground,
+        bottom,
+        41,
+        border_bgr=(85, 222, 132),
+        fill_bgr=(115, 188, 128),
+        sprite_bgr=(95, 200, 118),
+    )
+
+    run = FlowerPlacement(Mock(stopped=False))
+    run.preview_grid = Grid((640, 360), (41.0, 0.0), (0.0, 41.0))
+    run.map_frame = map_frame
+    run.move = Mock()
+    run.grid = Mock(return_value=None)
+
+    # 1) Upper HUD-free tile uses map_frame via Pass 1 diff (single-frame returns None here)
+    #    and records `held_upper` into rolling `_drag_refs`.
+    assert preview_center(held_upper, upper, run.preview_grid, blocked=False) is None
+    run.held_frame = Mock(return_value=(held_upper, upper))
+    got_upper = run.preview_tile(upper)
+    assert got_upper == TilePreview(upper, False)
+    assert len(run._drag_refs) == 1
+
+    # 2) Bottom HUD-covered tile cannot use `map_frame` (y >= 472); it automatically uses
+    #    the rolling `_drag_refs` frame (`held_upper`, > 2.2 * pitch away) via Pass 1 diff.
+    assert preview_center(held_bottom, bottom, run.preview_grid, blocked=False) is None
+    run.held_frame = Mock(return_value=(held_bottom, bottom))
+    got_bottom = run.preview_tile(bottom)
+    assert got_bottom == TilePreview(bottom, False)
+
+    # 3) On reddish ground with a valid green preview box, Pass 1 diff detects green
+    #    before Pass 2 single-frame can misclassify the reddish ground as blocked.
+    red_ground = np.full((720, 1280, 3), (75, 85, 190), np.uint8)
+    green_on_red = _draw_diff_tile(
+        red_ground,
+        upper,
+        41,
+        border_bgr=(70, 215, 130),
+        fill_bgr=(90, 185, 145),
+    )
+    run.map_frame = red_ground
+    run.held_frame = Mock(return_value=(green_on_red, upper))
+    assert run.preview_tile(upper) == TilePreview(upper, False)
+
+
+def test_diff_preview_rejects_circular_blobs_and_handles_bottom_shade_and_invalid_refs():
+    base = np.full((720, 1280, 3), (125, 132, 128), np.uint8)
+    # 1) Circular green/red blobs centered at grid.center must NOT bypass corner check via _edge_preview.
+    for cy in (320, 620):
+        grid = Grid((640, cy), (42.0, 0.0), (0.0, 42.0))
+        for blocked, color in ((False, (75, 220, 120)), (True, (65, 70, 225))):
+            blob = base.copy()
+            cv2.circle(blob, (640, cy), 21, color, -1)
+            assert diff_preview_center(blob, base, (640, cy), grid, blocked=blocked) is None
+
+    # 2) Dimmed bottom-shade (y >= 600) green & red tiles and occluded load-meter corner still succeed.
+    bottom_base = np.full((720, 1280, 3), (78, 82, 80), np.uint8)
+    bottom_grid = Grid((640, 620), (42.0, 0.0), (0.0, 42.0))
+    bottom_green = _draw_diff_tile(
+        bottom_base, (640, 620), 42, border_bgr=(50, 125, 75), fill_bgr=(64, 108, 76), white_grid=False,
+    )
+    assert diff_preview_center(bottom_green, bottom_base, (640, 620), bottom_grid, blocked=False) == (640, 620)
+    bottom_red = _draw_diff_tile(
+        bottom_base, (640, 620), 42, border_bgr=(45, 50, 120), fill_bgr=(55, 60, 110), white_grid=False,
+    )
+    assert diff_preview_center(bottom_red, bottom_base, (640, 620), bottom_grid, blocked=True) == (640, 620)
+
+    meter_grid = Grid((960, 50), (42.0, 0.0), (0.0, 42.0))
+    meter_green = _draw_diff_tile(
+        base, (960, 50), 42, border_bgr=(80, 222, 125), fill_bgr=(110, 185, 125), white_grid=False,
+    )
+    # Hide top-right corner under the load meter badge.
+    meter_green[28:42, 968:985] = base[28:42, 968:985]
+    assert diff_preview_center(meter_green, base, (960, 50), meter_grid, blocked=False) == (960, 50)
+
+    # 3) Non-ndarray, 4-channel, and mismatched-shape inputs return None cleanly.
+    g = Grid((640, 320), (42.0, 0.0), (0.0, 42.0))
+    assert diff_preview_center(base, "not_an_array", (640, 320), g) is None
+    assert diff_preview_center(np.zeros((720, 1280, 4), np.uint8), np.zeros((720, 1280, 4), np.uint8), (640, 320), g) is None
+    assert diff_preview_center(base, np.zeros((360, 640, 3), np.uint8), (640, 320), g) is None
+
+    # 4) `_preview_ref` skips near `_drag_refs` (< 2.2 * max(pitch, |down_y|)) and falls back to `_site_drag_ref`.
+    run = FlowerPlacement(Mock(stopped=False))
+    run.map_frame = base
+    wide_grid = Grid((640, 360), (32.0, 0.0), (0.0, 44.0))
+    near_ref = np.zeros_like(base)
+    site_ref = np.ones_like(base)
+    run._drag_refs.append((near_ref, (535, 510)))
+    run._site_drag_ref = (site_ref, (640, 360))
+    ref, source = run._preview_ref((535, 560), wide_grid)
+    assert ref is site_ref and source == "site_drag_ref"

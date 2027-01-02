@@ -154,8 +154,7 @@ def camera_moved(before, current) -> bool:
     return len(shifts) >= 3 and bool(np.abs(np.median(shifts, axis=0)).max() >= 4)
 
 
-def _preview_span(mask, width: float, height: float, left: int, top: int, *,
-                  require_outline=False) -> Point | None:
+def _preview_bounds(mask, width: float, height: float) -> tuple[int, int, int, int] | None:
     # Require both pairs of opposing edges to span a full coarse square.
     bounds: list[tuple[int, int]] = []
     for axis, length, span in ((0, width, height), (1, height, width)):
@@ -164,6 +163,15 @@ def _preview_span(mask, width: float, height: float, left: int, top: int, *,
             return None
         bounds.append((int(edges[0]), int(edges[-1])))
     (x0, x1), (y0, y1) = bounds
+    return x0, x1, y0, y1
+
+
+def _preview_span(mask, width: float, height: float, left: int, top: int, *,
+                  require_outline=False) -> Point | None:
+    bounds = _preview_bounds(mask, width, height)
+    if bounds is None:
+        return None
+    x0, x1, y0, y1 = bounds
     if require_outline:
         # The relaxed green mask can also match foliage. Require a hollow
         # square with at least one edge's worth of pixels in each corner.
@@ -173,6 +181,86 @@ def _preview_span(mask, width: float, height: float, left: int, top: int, *,
         if tile.mean() > .5 or any(tile[y, x].sum() < size for x in ends for y in ends):
             return None
     return left+(x0+x1+1)//2, top+(y0+y1+1)//2
+
+
+def _corner_count(tile) -> int:
+    size = max(3, round(min(tile.shape) / 8))
+    ends = (slice(size), slice(-size, None))
+    return sum(int(tile[sy, sx].sum()) >= size for sx in ends for sy in ends)
+
+
+def _diff_outer_clean(mask, dg, dr, db, x0: int, x1: int, y0: int, y1: int) -> bool:
+    """Confirm the ring outside the candidate tile is stable against `base`."""
+    exclude = np.zeros(mask.shape, dtype=bool)
+    exclude[max(0, y0-3):y1+4, max(0, x0-3):x1+4] = True
+    outside = ~exclude
+    if not outside.any() or float(mask[outside].mean()) > .08:
+        return False
+    changed = ((np.abs(dg - dr) >= 22) | (np.abs(dg - db) >= 22) | (np.abs(dr - db) >= 22)).astype(np.uint8)
+    eroded = cv2.erode(changed, np.ones((3, 3), np.uint8))
+    return float((eroded > 0)[outside].mean()) <= .12
+
+
+def diff_preview_center(frame, base, expected: Point, grid: Grid, *, blocked: bool = False) -> Point | None:
+    """Locate the green or red preview square by chromatic differencing against a clean reference frame."""
+    if (not isinstance(frame, np.ndarray) or not isinstance(base, np.ndarray)
+            or frame.ndim != 3 or frame.shape[2] != 3 or base.shape != frame.shape):
+        return None
+    x, y = expected
+    width, height = grid.right[0], grid.down[1]
+    radius = round(max(width, height) * .9)
+    left, top = max(0, x-radius), max(0, y-radius)
+    crop = frame[top:y+radius+1, left:x+radius+1]
+    ref = base[top:y+radius+1, left:x+radius+1]
+    if crop.size == 0 or crop.shape != ref.shape:
+        return None
+    b, g, r = crop.astype(np.int16).transpose(2, 0, 1)
+    rb, rg, rr = ref.astype(np.int16).transpose(2, 0, 1)
+    db, dg, dr = b - rb, g - rg, r - rr
+    at_bottom = y >= BOTTOM_SHADE_Y
+    if blocked:
+        chroma, min_r = (16, 80) if at_bottom else (22, 108)
+        mask = (dr - dg >= chroma) & (dr - db >= chroma) & (r >= min_r) & (r >= g + 12) & (r >= b + 8)
+    else:
+        chroma, min_g = (14, 70) if at_bottom else (18, 96)
+        mask = (dg - dr >= chroma) & (dg - db >= chroma) & (g >= min_g) & (g >= r + 8) & (g >= b + 8)
+
+    occluded = at_bottom or over_load_meter(expected) or (x <= 275 and y < 100)
+    min_corners = 3 if occluded else 4
+    bounds = _preview_bounds(mask, width, height)
+    if bounds is not None:
+        x0, x1, y0, y1 = bounds
+        cx, cy = left + (x0 + x1 + 1) // 2, top + (y0 + y1 + 1) // 2
+        if (not (y < 100 and abs(cy - y) > .20 * height)
+                and abs(cx - x) <= .32 * width and abs(cy - y) <= .32 * height):
+            tile = mask[y0:y1+1, x0:x1+1]
+            if not blocked or float(tile.mean()) >= .40:
+                border = max(3, round(min(tile.shape) * .16))
+                edges = sorted((
+                    float(tile[:border, :].any(axis=0).mean()),
+                    float(tile[-border:, :].any(axis=0).mean()),
+                    float(tile[:, :border].any(axis=1).mean()),
+                    float(tile[:, -border:].any(axis=1).mean()),
+                ))
+                edges_ok = (edges[0] >= .25 and edges[1] >= .55) if occluded else edges[0] >= .45
+                if (_corner_count(tile) >= min_corners and edges_ok
+                        and _diff_outer_clean(mask, dg, dr, db, x0, x1, y0, y1)):
+                    return cx, cy
+            if not occluded:
+                return None
+
+    if abs(grid.center[0] - x) > .32 * width or abs(grid.center[1] - y) > .32 * height:
+        return None
+    if not _edge_preview(mask, grid, left, top):
+        return None
+    w, h = round(width / 2), round(height / 2)
+    gx, gy = grid.center[0] - left, grid.center[1] - top
+    edge_tile = mask[gy - h : gy + h + 1, gx - w : gx + w + 1]
+    if _corner_count(edge_tile) < min_corners:
+        return None
+    if not _diff_outer_clean(mask, dg, dr, db, gx - w, gx + w, gy - h, gy + h):
+        return None
+    return grid.center
 
 
 def _edge_preview(mask, grid: Grid, left: int, top: int) -> bool:
