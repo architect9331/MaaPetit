@@ -45,6 +45,7 @@ function Harness({ channel, initialNames, initialIdentity }: {
       <MarketImageImport channel={channel} generation={0} onNames={fill.onNames} onRows={fill.onRows} />
       <span data-testid="names">{names}</span>
       <span data-testid="identity">{JSON.stringify(identity)}</span>
+      <span data-testid="vegetables">{JSON.stringify(vegetables)}</span>
     </div>
   );
 }
@@ -126,6 +127,26 @@ describe('F4/F2/F1 完整链', () => {
     expect(lines).toEqual(['旧物0', '红衣', '蓝裤', '第二件左', '右侧一品', '右侧二品']);
   });
 
+  it('F4: 总长 >15 字的合法合并商品名整链拆分通过，超长单项仅计一次 rejected', async () => {
+    const boxes = [
+      { text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.99 },
+      { text: 'uid:100000001', x: 357, y: 308, w: 390, h: 50, score: 0.99 },
+      shopBox('塔法创想礼盒·二,白色蝴蝶结发箍', 375, 900),
+      shopBox('一二三四五六七八九十一二三四五六,蓝伶恐龙睡衣', 375, 1250),
+      shopBox('右侧一品', 984, 900), shopBox('右侧二品', 984, 1250),
+    ];
+    mocks.marketImageOcr
+      .mockResolvedValueOnce({ width: 1500, height: 4770, boxes, slots: [] })
+      .mockResolvedValueOnce({ width: 1500, height: 4770, boxes: [], slots: [] });
+    render('shop', '旧物0');
+    await paste(pasteImage());
+    const lines = host.querySelector<HTMLElement>('[data-testid="names"]')!.textContent!.split('\n');
+    expect(lines).toEqual(['旧物0', '塔法创想礼盒·二', '白色蝴蝶结发箍', '蓝伶恐龙睡衣', '右侧一品', '右侧二品']);
+    const rejectedToasts = mocks.toast.warning.mock.calls.filter(([msg]) => String(msg).includes('rejected'));
+    expect(rejectedToasts).toHaveLength(1);
+    expect(tCalls).toContainEqual(['aggregator.marketImage.copiedShop', { count: 5 }]);
+  });
+
   it('F2: 单列宣传图整链拒收——names 状态原样，目录核对无从发起', async () => {
     const boxes = [
       { text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.99 },
@@ -139,7 +160,46 @@ describe('F4/F2/F1 完整链', () => {
     expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining('not_market_image'));
   });
 
-  it('F1: 乙的分享图进甲身份表单——身份整体保留并 conflict 提示，菜价仍回填', async () => {
+  it('F1: 商店通道——空身份整链补全三字段', async () => {
+    const boxes = [
+      { text: '示例昵称', x: 357, y: 240, w: 220, h: 50, score: 0.99 },
+      { text: 'uid:100000001', x: 357, y: 308, w: 390, h: 50, score: 0.99 },
+      { text: '星空码:AB12CD34', x: 357, y: 368, w: 390, h: 50, score: 0.99 },
+      { text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.99 },
+      shopBox('左侧一品', 375, 900), shopBox('左侧二品', 375, 1250),
+      shopBox('右侧一品', 984, 900), shopBox('右侧二品', 984, 1250),
+    ];
+    mocks.marketImageOcr
+      .mockResolvedValueOnce({ width: 1500, height: 4770, boxes, slots: [] })
+      .mockResolvedValueOnce({ width: 1500, height: 4770, boxes: [], slots: [] });
+    render('shop', '', identityOf());
+    await paste(pasteImage());
+    expect(JSON.parse(host.querySelector<HTMLElement>('[data-testid="identity"]')!.textContent!)).toEqual({
+      starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001',
+    });
+  });
+
+  it('F1: 商店通道——空星空码但已有甲昵称时导入乙分享图，保留原身份并提示 conflict', async () => {
+    const partialPlayerA = identityOf({ authorName: '甲' });
+    const boxes = [
+      { text: '示例昵称', x: 357, y: 240, w: 220, h: 50, score: 0.99 },
+      { text: 'uid:100000001', x: 357, y: 308, w: 390, h: 50, score: 0.99 },
+      { text: '星空码:AB12CD34', x: 357, y: 368, w: 390, h: 50, score: 0.99 },
+      { text: '格连商店', x: 333, y: 481, w: 286, h: 85, score: 0.99 },
+      shopBox('左侧一品', 375, 900), shopBox('左侧二品', 375, 1250),
+      shopBox('右侧一品', 984, 900), shopBox('右侧二品', 984, 1250),
+    ];
+    mocks.marketImageOcr
+      .mockResolvedValueOnce({ width: 1500, height: 4770, boxes, slots: [] })
+      .mockResolvedValueOnce({ width: 1500, height: 4770, boxes: [], slots: [] });
+    render('shop', '', partialPlayerA);
+    await paste(pasteImage());
+    expect(JSON.parse(host.querySelector<HTMLElement>('[data-testid="identity"]')!.textContent!)).toEqual(partialPlayerA);
+    expect(mocks.toast.warning).toHaveBeenCalledWith(expect.stringContaining('identity_conflict'));
+    expect(tCalls).toContainEqual(['aggregator.marketImage.copiedShop', { count: 4 }]);
+  });
+
+  it('F1: 菜价通道——导入好友菜价仅回填新增行 owner，不改顶层身份也不误弹 identity_conflict', async () => {
     const otherPlayer = identityOf({ starCode: 'AAAAAAAA1', authorName: '甲', authorUid: '111111111' });
     mocks.marketImageOcr
       .mockResolvedValueOnce({ width: veg.shape[1], height: veg.shape[0], boxes: future(veg.boxes as never), slots: [] })
@@ -147,16 +207,14 @@ describe('F4/F2/F1 完整链', () => {
     render('vegetable_price', '', otherPlayer);
     await paste(pasteImage());
     expect(JSON.parse(host.querySelector<HTMLElement>('[data-testid="identity"]')!.textContent!)).toEqual(otherPlayer);
-    expect(mocks.toast.warning).toHaveBeenCalledWith(expect.stringContaining('identity_conflict'));
+    expect(mocks.toast.warning).not.toHaveBeenCalledWith(expect.stringContaining('identity_conflict'));
+    const filledRows = JSON.parse(host.querySelector<HTMLElement>('[data-testid="vegetables"]')!.textContent!) as KeyedVegetableRow[];
+    expect(filledRows).toHaveLength(3);
+    for (const row of filledRows) {
+      expect({ starCode: row.starCode, authorName: row.authorName, gameUid: row.gameUid }).toEqual({
+        starCode: 'AB12CD34', authorName: '示例昵称', gameUid: '100000001',
+      });
+    }
     expect(tCalls).toContainEqual(['aggregator.marketImage.copiedVegetable', { count: 3 }]);
-  });
-
-  it('F1: 空身份 + 本图 → 三字段整体补全', async () => {
-    mocks.marketImageOcr
-      .mockResolvedValueOnce({ width: veg.shape[1], height: veg.shape[0], boxes: future(veg.boxes as never), slots: [] })
-      .mockResolvedValueOnce({ width: veg.shape[1], height: veg.shape[0], boxes: [], slots: (vegSlots.slots as never[]).map((s: { text: string; box: [number, number, number, number]; score: number }[]) => s.map(b => ({ text: b.text, x: b.box[0], y: b.box[1], w: b.box[2], h: b.box[3], score: b.score }))) });
-    render('vegetable_price', '', identityOf());
-    await paste(pasteImage());
-    expect(JSON.parse(host.querySelector<HTMLElement>('[data-testid="identity"]')!.textContent!)).toEqual({ starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001' });
   });
 });

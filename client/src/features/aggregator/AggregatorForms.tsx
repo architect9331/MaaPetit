@@ -271,7 +271,6 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const [flowers, setFlowers] = useState<KeyedFlowerRow[]>(() => initialDraft?.channel === 'featured_flower' ? initialDraft.flowers.map(withRowId) : [withRowId({ flower: FEATURED_FLOWER_TYPES[0] as string, starCode: savedIdentityRef.current.starCode })]);
   const [consignments, setConsignments] = useState<KeyedConsignmentRow[]>(() => initialDraft?.channel === 'consignment' ? initialDraft.consignments.map(withRowId) : [withRowId({ itemName: '', itemCount: '1' })]);
   const [restoredFromDraft, setRestoredFromDraft] = useState(initialDraft !== null);
-  const [uidDraftReview, setUidDraftReview] = useState(initialDraft?.uidNeedsReview === true);
   const [catalogChecks, setCatalogChecks] = useState<CatalogItemCheckResult[]>([]);
   const [catalogChecking, setCatalogChecking] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
@@ -317,7 +316,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   }, [t]);
 
   useEffect(() => {
-    if (channel !== 'shop' || !isTauri()) return;
+    if ((channel !== 'shop' && channel !== 'vegetable_price') || !isTauri()) return;
     return () => {
       void releaseShopOcrSession().catch(() => {});
     };
@@ -464,7 +463,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
     setIdentity(latestIdentity); setNames(''); setVegetables([withRowId({ starCode: latestIdentity.starCode, authorName: latestIdentity.authorName, gameUid: latestIdentity.authorUid, cropName: '小麦', price: '', note: '' })]);
     setFlowers([withRowId({ flower: FEATURED_FLOWER_TYPES[0], starCode: latestIdentity.starCode })]); setConsignments([withRowId({ itemName: '', itemCount: '1' })]);
     setItemName(''); setItemCount('1'); setPost(''); setError(''); setCatalogChecks([]); setCatalogChecking(false); setRestoredFromDraft(false); keepPublishDraft(channel, null);
-    marketImport.bump(); setUidDraftReview(false);
+    marketImport.bump();
   };
   const changeVegetable = (rowId: string, patch: Partial<VegetableRowInput>) => setVegetables(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
   const changeFlower = (rowId: string, patch: Partial<{ flower: string; starCode: string }>) => setFlowers(rows => rows.map(row => row.rowId === rowId ? { ...row, ...patch } : row));
@@ -578,7 +577,6 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
     <form id={id} onSubmit={event => { event.preventDefault(); void publish(); }}>
       <fieldset disabled={busy || marketImport.importing} className="@container space-y-4 min-w-0">
         {restoredFromDraft && <p role="status" className="text-xs text-accent">{t('aggregator.draftRestored')}</p>}
-        {uidDraftReview && <p role="alert" className="text-xs text-warning">{t('aggregator.uidDraftDropped')}</p>}
         {channel === 'shop' && <div className="space-y-2">
           <div className="flex items-center gap-2 text-xs text-text-secondary">
             <label htmlFor={id + '-names'} className="font-medium">{t('aggregator.batchNames')}</label>

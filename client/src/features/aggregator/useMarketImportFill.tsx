@@ -1,8 +1,7 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { toast } from 'sonner';
 import type { TFunction } from 'i18next';
-import { splitShopItemNames } from '@/utils/shopItemNames';
-import { mergeShopNames, MARKET_IMPORT_MAX_NAME_LENGTH, type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
+import { mergeShopNames, normalizeShopCandidates, type MarketImportIdentity, type MarketImportVegRow } from '@/services/marketImport';
 import { isValidStarCode, normalizeStarCode } from '@/catalog/starCode';
 import { sourceForServer } from '@/catalog/aggregatorSource';
 import { useAppStore } from '@/stores/appStore';
@@ -25,12 +24,12 @@ export function planShopFill(existingRaw: string, incoming: readonly string[]): 
   next: string; added: number; duplicates: number; dropped: number; rejected: number; capacityFull: boolean;
 } {
   // Publish order of operations: split on the publish separators ("A,B" is two
-  // candidates) → dedupe (inside splitShopItemNames/mergeShopNames) → per-item
-  // 15-character rule (counted as rejected) → remaining-capacity truncation.
-  const parts = splitShopItemNames(incoming.join('\n'));
-  const rejected = parts.filter(n => Array.from(n).length > MARKET_IMPORT_MAX_NAME_LENGTH).length;
-  const candidates = parts.filter(n => Array.from(n).length <= MARKET_IMPORT_MAX_NAME_LENGTH);
-  const res = mergeShopNames(existingRaw, candidates);
+  // candidates) → dedupe → per-item 15-character rule (counted as rejected) →
+  // remaining-capacity truncation. Reuses the same normalizer as upstream
+  // shopNamesFromPayload so already-normalized input reports rejected = 0.
+  const normalized = normalizeShopCandidates(incoming);
+  const rejected = normalized.rejected.length;
+  const res = mergeShopNames(existingRaw, normalized.names);
   const lines = res.next.split('\n');
   const beforeCount = lines.length - res.added;
   if (beforeCount >= 50) return { next: existingRaw, added: 0, duplicates: res.duplicates, dropped: 0, rejected, capacityFull: true };
@@ -83,19 +82,34 @@ export function planVegetableFill(prev: readonly KeyedVegetableRow[], rows: read
  */
 /**
  * Identity card fill as one unit: an invalid payload star code changes
- * nothing; a different star code than the form already holds is treated as
- * another player's picture — keep the original and ask the user to verify.
+ * nothing. Empty fields are completed only when the form identity is entirely
+ * empty, or when at least one non-empty field matches and no non-empty field
+ * conflicts (confirmed same player); otherwise keep the original and ask the
+ * user to verify.
  */
 export function resolveIdentityFill(current: AggregatorIdentity, id: MarketImportIdentity): { next: AggregatorIdentity; changed: boolean; conflict: boolean } {
   const star = normalizeStarCode(id.starCode);
   if (!isValidStarCode(star)) return { next: current, changed: false, conflict: false };
-  const mine = normalizeStarCode(current.starCode);
-  if (mine && mine !== star) return { next: current, changed: false, conflict: true };
   const nickname = Array.from(id.nickname.trim()).slice(0, 15).join('');
+  const uid = id.uid.trim();
+  const curStar = normalizeStarCode(current.starCode);
+  const curName = current.authorName.trim();
+  const curUid = current.authorUid.trim();
+  const allEmpty = !curStar && !curName && !curUid;
+  if (!allEmpty) {
+    const pairs: ReadonlyArray<readonly [string, string]> = [
+      [curStar, star],
+      [curName, nickname],
+      [curUid, uid],
+    ];
+    const hasMismatch = pairs.some(([cur, inc]) => cur !== '' && inc !== '' && cur !== inc);
+    const hasMatch = pairs.some(([cur, inc]) => cur !== '' && inc !== '' && cur === inc);
+    if (hasMismatch || !hasMatch) return { next: current, changed: false, conflict: true };
+  }
   const next = {
-    starCode: current.starCode || star,
-    authorName: current.authorName || nickname,
-    authorUid: current.authorUid || id.uid.trim(),
+    starCode: curStar ? current.starCode : star,
+    authorName: curName ? current.authorName : nickname,
+    authorUid: curUid ? current.authorUid : uid,
   };
   return { next, changed: next.starCode !== current.starCode || next.authorName !== current.authorName || next.authorUid !== current.authorUid, conflict: false };
 }
@@ -152,10 +166,9 @@ export function useMarketImportFill({ t, identity, setIdentity, setNames, namesR
       note: '',
     }));
     commitVegetables([...plan.base, ...filled]);
-    applyIdentity(id);
     if (plan.dropped) toast.warning(t('aggregator.marketImage.capacityTruncated', { count: plan.dropped }));
     toast.success(t('aggregator.marketImage.copiedVegetable', { count: plan.added }));
-  }, [starterIdentity, commitVegetables, applyIdentity, t]);
+  }, [starterIdentity, commitVegetables, t]);
 
   return { onNames, onRows };
 }

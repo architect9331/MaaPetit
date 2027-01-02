@@ -4,7 +4,6 @@
  */
 import { AGGREGATOR_CHANNELS, DEFAULT_VEGETABLE_CROPS, FEATURED_FLOWER_TYPES, type AggregatorChannel } from '@/catalog/listing';
 import { normalizeStarCode } from '@/catalog/starCode';
-import { keepValidUid } from '@/utils/uid';
 import type { AggregatorIdentity } from './identities';
 
 /** A row of the form for 今日菜价, as it is typed */
@@ -18,12 +17,11 @@ export interface VegetableRowInput {
 }
 
 export type PublishDraft =
-  ({ channel: 'shop'; names: string; identity?: AggregatorIdentity }
+  | { channel: 'shop'; names: string; identity?: AggregatorIdentity }
   | { channel: 'vegetable_price'; vegetables: VegetableRowInput[] }
   | { channel: 'featured_flower'; flowers: { flower: string; starCode: string }[] }
   | { channel: 'consignment'; consignments: { itemName: string; itemCount: string }[]; identity?: AggregatorIdentity }
-  | { channel: 'wanted'; itemName: string; itemCount: string; post: string; identity?: AggregatorIdentity })
-  & { /** historical raw draft held a UID longer than nine digits; it is left empty on restore */ uidNeedsReview?: boolean };
+  | { channel: 'wanted'; itemName: string; itemCount: string; post: string; identity?: AggregatorIdentity };
 
 export type PublishDrafts = Partial<Record<AggregatorChannel, PublishDraft>>;
 
@@ -34,9 +32,10 @@ const forbiddenKey = (value: unknown): boolean => {
   return Object.entries(value).some(([key, child]) => ['__proto__', 'constructor', 'prototype'].includes(key) || forbiddenKey(child));
 };
 const clipped = (value: unknown, max: number): string => typeof value === 'string' ? Array.from(value).slice(0, max).join('') : '';
+const MAX_DRAFT_UID_LENGTH = 32;
 const identityOf = (value: unknown): AggregatorIdentity | null => {
   if (!ownObject(value)) return null;
-  return { starCode: normalizeStarCode(clipped(value.starCode, 64)), authorName: clipped(value.authorName, 30), authorUid: keepValidUid(value.authorUid ?? value.gameUid) };
+  return { starCode: normalizeStarCode(clipped(value.starCode, 64)), authorName: clipped(value.authorName, 30), authorUid: clipped(value.authorUid ?? value.gameUid, MAX_DRAFT_UID_LENGTH) };
 };
 const sameIdentity = (a: AggregatorIdentity, b: AggregatorIdentity) =>
   a.starCode === b.starCode && a.authorName === b.authorName && a.authorUid === b.authorUid;
@@ -48,22 +47,7 @@ const crop = (value: unknown): string => typeof value === 'string' && DEFAULT_VE
 const flower = (value: unknown): string => typeof value === 'string' && (FEATURED_FLOWER_TYPES as readonly string[]).includes(value) ? value : FEATURED_FLOWER_TYPES[0];
 const nonEmpty = (draft: PublishDraft): boolean => hasUnsavedPublishDraft(draft.channel, draft as unknown as Record<string, unknown>, { starCode: '', authorName: '', authorUid: '' });
 
-const uidTooLong = (v: unknown) => typeof v === 'string' && v.trim().length > 9;
-const rawOversizeUid = (value: unknown): boolean => {
-  if (!ownObject(value)) return false;
-  const ident = ownObject(value.identity) ? value.identity : null;
-  if (ident && (uidTooLong(ident.authorUid) || uidTooLong(ident.gameUid))) return true;
-  return Array.isArray(value.vegetables) && value.vegetables.some(row => ownObject(row) && (uidTooLong(row.gameUid) || uidTooLong(row.authorUid)));
-};
-
 export function readPublishDraft(channel: AggregatorChannel, value: unknown): PublishDraft | null {
-  const draft = readPublishDraftRaw(channel, value);
-  // The flag survives re-reads of already-normalized storage via its own key.
-  const oversize = ownObject(value) && value.uidNeedsReview === true;
-  return draft && (rawOversizeUid(value) || oversize) ? { ...draft, uidNeedsReview: true } : draft;
-}
-
-function readPublishDraftRaw(channel: AggregatorChannel, value: unknown): PublishDraft | null {
   if (!ownObject(value) || forbiddenKey(value)) return null;
   const fresh = identityOf(value.identity);
   switch (channel) {
@@ -78,7 +62,7 @@ function readPublishDraftRaw(channel: AggregatorChannel, value: unknown): Publis
         return [{
           starCode: normalizeStarCode(clipped(row.starCode, 64)),
           authorName: clipped(row.authorName, 30),
-          gameUid: keepValidUid(row.gameUid ?? row.authorUid),
+          gameUid: clipped(row.gameUid ?? row.authorUid, MAX_DRAFT_UID_LENGTH),
           cropName: crop(row.cropName),
           price: clipped(row.price, 32),
           note: clipped(row.note, 500),
@@ -141,7 +125,7 @@ export function buildPublishDraftIfDirty(channel: AggregatorChannel, form: unkno
         return {
           starCode: normalizeStarCode(clipped(row.starCode, 64)),
           authorName: clipped(row.authorName, 30),
-          gameUid: keepValidUid(row.gameUid ?? row.authorUid),
+          gameUid: clipped(row.gameUid ?? row.authorUid, MAX_DRAFT_UID_LENGTH),
           cropName: crop(row.cropName),
           price: clipped(row.price, 32),
           note: clipped(row.note, 500),

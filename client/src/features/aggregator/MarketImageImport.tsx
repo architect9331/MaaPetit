@@ -16,6 +16,7 @@ import { isTauri } from '@/utils/paths';
 // swallows DOM drops, so the button only opens the market page and the picture
 // arrives via native onDragDropEvent / paste onto the input area.
 const MARKET_CN_URL = 'https://act.mihoyo.com/planet/event/e20261204market-r3pqf8/index.html?game_biz=hyg_cn';
+const FATAL_MESSAGE_KEYS = new Set(['not_market_image', 'no_data', 'expired']);
 
 function toBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
@@ -82,7 +83,8 @@ export function MarketImageImport({ channel, disabled, generation, onBusyChange,
         if (fatal?.code === 'type_mismatch') {
           toast.error(t('aggregator.marketImage.type_mismatch', { expected: t(`aggregator.channels.${channel}`) }));
         } else {
-          toast.error(t(`aggregator.marketImage.${fatal?.code ?? 'no_data'}`));
+          const key = fatal && FATAL_MESSAGE_KEYS.has(fatal.code) ? fatal.code : 'no_data';
+          toast.error(t(`aggregator.marketImage.${key}`));
         }
         return;
       }

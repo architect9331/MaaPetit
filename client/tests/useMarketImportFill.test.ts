@@ -135,8 +135,51 @@ describe('F1 身份整体化与跨玩家保护', () => {
     expect(r.changed).toBe(false);
     expect(r.next).toBe(cur);
   });
-  it('同玩家空位补全', () => {
+  it('空星空码但已有甲昵称 + 乙分享图 → 报 conflict，不跨玩家混拼', () => {
+    const onlyName = { starCode: '', authorName: '甲', authorUid: '' };
+    const r = resolveIdentityFill(onlyName, { starCode: 'BBBB2222', uid: '222222222', nickname: '乙' });
+    expect(r.conflict).toBe(true);
+    expect(r.changed).toBe(false);
+    expect(r.next).toBe(onlyName);
+  });
+  it('空星空码但已有甲 UID + 乙分享图 → 报 conflict，不跨玩家混拼', () => {
+    const onlyUid = { starCode: '', authorName: '', authorUid: '111111111' };
+    const r = resolveIdentityFill(onlyUid, { starCode: 'BBBB2222', uid: '222222222', nickname: '乙' });
+    expect(r.conflict).toBe(true);
+    expect(r.changed).toBe(false);
+    expect(r.next).toBe(onlyUid);
+  });
+  it('空星空码且仅有甲昵称，分享图缺昵称无法确认同一玩家 → 报 conflict', () => {
+    const onlyName = { starCode: '', authorName: '甲', authorUid: '' };
+    const r = resolveIdentityFill(onlyName, { starCode: 'BBBB2222', uid: '222222222', nickname: '' });
+    expect(r.conflict).toBe(true);
+    expect(r.changed).toBe(false);
+    expect(r.next).toBe(onlyName);
+  });
+  it('同星空码但存在不同非空 UID → 报 conflict，不改写', () => {
+    const sameCodeDiffUid = { starCode: 'AB12CD34', authorName: '', authorUid: '111111111' };
+    const r = resolveIdentityFill(sameCodeDiffUid, { starCode: 'AB12CD34', uid: '222222222', nickname: '乙' });
+    expect(r.conflict).toBe(true);
+    expect(r.changed).toBe(false);
+    expect(r.next).toBe(sameCodeDiffUid);
+  });
+  it('同星空码但存在不同非空昵称 → 报 conflict，不改写', () => {
+    const sameCodeDiffName = { starCode: 'AB12CD34', authorName: '甲', authorUid: '' };
+    const r = resolveIdentityFill(sameCodeDiffName, { starCode: 'AB12CD34', uid: '100000001', nickname: '乙' });
+    expect(r.conflict).toBe(true);
+    expect(r.changed).toBe(false);
+    expect(r.next).toBe(sameCodeDiffName);
+  });
+  it('三字段全空 → 整体补全', () => {
     const r = resolveIdentityFill({ starCode: '', authorName: '', authorUid: '' }, { starCode: 'ab12cd34', uid: '100000001', nickname: '示例昵称' });
+    expect(r).toEqual({ next: { starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001' }, changed: true, conflict: false });
+  });
+  it('同星空码空位补全（无冲突）', () => {
+    const r = resolveIdentityFill({ starCode: 'AB12CD34', authorName: '', authorUid: '' }, { starCode: 'ab12cd34', uid: '100000001', nickname: '示例昵称' });
+    expect(r).toEqual({ next: { starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001' }, changed: true, conflict: false });
+  });
+  it('空星空码但 UID 一致且无冲突 → 确认同玩家并补全空位', () => {
+    const r = resolveIdentityFill({ starCode: '', authorName: '', authorUid: '100000001' }, { starCode: 'ab12cd34', uid: '100000001', nickname: '示例昵称' });
     expect(r).toEqual({ next: { starCode: 'AB12CD34', authorName: '示例昵称', authorUid: '100000001' }, changed: true, conflict: false });
   });
   it('payload 星空码无效 → 整体不动', () => {

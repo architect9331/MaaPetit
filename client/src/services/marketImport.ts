@@ -94,14 +94,18 @@ export function parseMarketImportPayload(raw: string): MarketImportParseResult {
   return { payload, issues };
 }
 
-export function shopNamesFromPayload(payload: MarketImportPayload): { names: string[]; rejected: string[] } {
+export function normalizeShopCandidates(rawNames: readonly string[]): { names: string[]; rejected: string[] } {
   const names: string[] = [];
   const rejected: string[] = [];
-  for (const item of payload.shop.items) {
-    if (Array.from(item.name).length > MARKET_IMPORT_MAX_NAME_LENGTH) { rejected.push(item.name); continue; }
-    if (!names.includes(item.name)) names.push(item.name);
+  for (const name of splitShopItemNames(rawNames.join('\n'))) {
+    if (Array.from(name).length > MARKET_IMPORT_MAX_NAME_LENGTH) { rejected.push(name); continue; }
+    names.push(name);
   }
   return { names, rejected };
+}
+
+export function shopNamesFromPayload(payload: MarketImportPayload): { names: string[]; rejected: string[] } {
+  return normalizeShopCandidates(payload.shop.items.map(item => item.name));
 }
 
 export function vegetableRowsFromPayload(payload: MarketImportPayload): {

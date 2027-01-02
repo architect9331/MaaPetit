@@ -25,6 +25,15 @@ describe('shopNamesFromPayload', () => {
     expect(r.names).toEqual(['蓝伶恐龙睡衣', '塔法创想礼盒·二']);
     expect(r.rejected).toEqual(['一二三四五六七八九十一二三四五六']);
   });
+  it('合并商品名总长超过 15 字时先拆分去重再逐件校验长度', () => {
+    const p = makePayload({ shop: { refresh_end_at: 0, next_refresh_at: 0, items: [
+      { id: '', name: '塔法创想礼盒·二,白色蝴蝶结发箍' },
+      { id: '', name: '白色蝴蝶结发箍，一二三四五六七八九十一二三四五六' },
+    ] } });
+    const r = shopNamesFromPayload(p);
+    expect(r.names).toEqual(['塔法创想礼盒·二', '白色蝴蝶结发箍']);
+    expect(r.rejected).toEqual(['一二三四五六七八九十一二三四五六']);
+  });
 });
 
 describe('vegetableRowsFromPayload', () => {

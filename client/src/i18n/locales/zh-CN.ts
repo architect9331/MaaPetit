@@ -853,7 +853,6 @@ export default {
     "addShoppingItem": "加入购物清单",
     "removeShoppingItem": "移出购物清单",
     "draftRestored": "已恢复本机保存的草稿。",
-      "uidDraftDropped": "草稿中的 UID 超过 9 位，已留空，请重新填写",
     "clearDraft": "清空草稿",
     "backdropCloseHint": "草稿尚未发布，点击“取消”或右上角关闭可保留内容。",
     "cardView": "卡片视图",
