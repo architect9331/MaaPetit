@@ -353,7 +353,7 @@ def _click_cancel_track_btn(runtime: Runtime, frame: Frame) -> bool:
     return True
 
 
-def start_map_tracking(
+def _start_map_tracking_impl(
     runtime: Runtime,
     target_name: str,
     *,
@@ -457,7 +457,28 @@ def start_map_tracking(
     return True
 
 
-def cancel_map_tracking(
+def start_map_tracking(
+    runtime: Runtime,
+    target_name: str,
+    *,
+    category: str = "友邻",
+    map_already_open: bool = False,
+    aliases: tuple[str, ...] = (),
+) -> bool:
+    """Select a map target in absolute mode, then leave relative after closing the map."""
+    from maapetit.agent import mouse_mode
+
+    with mouse_mode.absolute_for_map(runtime):
+        return _start_map_tracking_impl(
+            runtime,
+            target_name,
+            category=category,
+            map_already_open=map_already_open,
+            aliases=aliases,
+        )
+
+
+def _cancel_map_tracking_impl(
     runtime: Runtime,
     *,
     target_name: str | None = None,
@@ -504,6 +525,27 @@ def cancel_map_tracking(
         if not runtime.stopped:
             _close_map_safe(runtime)
     return canceled
+
+
+def cancel_map_tracking(
+    runtime: Runtime,
+    *,
+    target_name: str | None = None,
+    category: str = "友邻",
+    map_already_open: bool = False,
+    aliases: tuple[str, ...] = (),
+) -> bool:
+    """Cancel a map beacon in absolute mode, then leave relative after closing the map."""
+    from maapetit.agent import mouse_mode
+
+    with mouse_mode.absolute_for_map(runtime):
+        return _cancel_map_tracking_impl(
+            runtime,
+            target_name=target_name,
+            category=category,
+            map_already_open=map_already_open,
+            aliases=aliases,
+        )
 
 
 def _is_sprinting(

@@ -169,6 +169,13 @@ def _read_clip_rect(adapter: Any) -> tuple[int, int, int, int] | None:
         return None
 
 
+def _desktop_clip(adapter: Any) -> bool:
+    rect = _read_clip_rect(adapter)
+    if rect is None:
+        return False
+    return _clip_covers_screen(rect, _screen_size(getattr(adapter, "user32", None)))
+
+
 def detect_mode(adapter: Any, *, desktop_is_absolute: bool = False) -> str | None:
     """The current mouse mode by the cursor clip; None when it cannot be read.
 
@@ -299,7 +306,17 @@ def ensure_mode(
     elif not _is_foreground(adapter):
         return ModeSwitch(ok=False, detail="Moonlight 窗口不在前台")
     before = _readable_mode(adapter)
+    if (
+        before is None
+        and want == ABSOLUTE
+        and _KNOWN_MODE.get() == ABSOLUTE
+        and bool(_ACTION_SCOPE.get())
+        and _is_foreground(adapter)
+        and _desktop_clip(adapter)
+    ):
+        return ModeSwitch(ok=True, before=ABSOLUTE, after=ABSOLUTE)
     if before == want:
+        _KNOWN_MODE.set(want)
         return ModeSwitch(ok=True, before=before, after=before)
     # ``before`` may be None: windowed V+ absolute mode can leave the desktop-wide
     # clip, and relative mode before capture settles reports the same thing. Toggle
@@ -310,9 +327,11 @@ def ensure_mode(
         _send_toggle(adapter.user32)
         after = _wait_for_mode(adapter, want, desktop_is_absolute=want == ABSOLUTE)
         if after == want:
+            _KNOWN_MODE.set(want)
             if announce:
                 _log(runtime, f"鼠标模式已切换为{_MODE_LABEL[want]}。")
             return ModeSwitch(ok=True, before=before, after=after, changed=True)
+    _KNOWN_MODE.set(None)
     if announce:
         _log(runtime, f"鼠标模式未能切换为{_MODE_LABEL[want]}，请在 Moonlight 中确认。")
     return ModeSwitch(ok=False, before=before, after=after, detail="切换后仍未确认鼠标模式")
@@ -359,6 +378,8 @@ ABSOLUTE_ACTIONS = frozenset(
         "maapetit.glenn_food",
         "maapetit.map_player_locate",
         "maapetit.neighbor_scan",
+        "maapetit.npc_chat",
+        "maapetit.npc_visit",
         "maapetit.next.album_scan",
         "maapetit.next.auto_cook",
         "maapetit.next.bag_scan",
@@ -393,6 +414,7 @@ _SKIP_ACTIONS = frozenset(
 # Stack of active guarded-action scopes. True = this invocation is the outermost one
 # and therefore owns the mode switch and the restore to relative.
 _ACTION_SCOPE = ContextVar[tuple[bool, ...]]("mouse_mode_action_scope", default=())
+_KNOWN_MODE = ContextVar[str | None]("mouse_mode_known_mode", default=None)
 
 
 def action_mode(name: str) -> str:
@@ -419,8 +441,10 @@ def begin_action_mode(context: Any, name: str, session: Any = None) -> ModeSwitc
         _ACTION_SCOPE.set(scope + (False,))
         return None
     if name in _SKIP_ACTIONS:
+        _KNOWN_MODE.set(None)
         _ACTION_SCOPE.set((False,))
         return None
+    _KNOWN_MODE.set(None)
     _ACTION_SCOPE.set((True,))
     try:
         if session is not None:
@@ -454,6 +478,8 @@ def end_action_mode(context: Any) -> None:
         leave_relative(runtime, announce=True)
     except Exception:
         pass
+    finally:
+        _KNOWN_MODE.set(None)
 
 
 @contextmanager

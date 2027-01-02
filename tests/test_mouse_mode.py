@@ -112,8 +112,6 @@ CAMERA_ACTIONS = {
     "maapetit.island_map_init",
     "maapetit.island_map_update",
     "maapetit.minimap_goto",
-    "maapetit.npc_chat",
-    "maapetit.npc_visit",
     "maapetit.pond_route",
     "maapetit.tree_chopping",
     "maapetit.tree_chopping_pickup",
@@ -136,6 +134,8 @@ ABSOLUTE_ACTION_NAMES = {
     "maapetit.glenn_food",
     "maapetit.map_player_locate",
     "maapetit.neighbor_scan",
+    "maapetit.npc_chat",
+    "maapetit.npc_visit",
     "maapetit.next.album_scan",
     "maapetit.next.auto_cook",
     "maapetit.next.bag_scan",
@@ -167,8 +167,8 @@ SKIP_ACTION_NAMES = {
 def test_action_mode_classification_covers_every_registered_action():
     all_actions = CAMERA_ACTIONS | ABSOLUTE_ACTION_NAMES | SKIP_ACTION_NAMES
     assert len(all_actions) == 54
-    assert len(CAMERA_ACTIONS) == 16
-    assert len(ABSOLUTE_ACTION_NAMES) == 29
+    assert len(CAMERA_ACTIONS) == 14
+    assert len(ABSOLUTE_ACTION_NAMES) == 31
     assert len(SKIP_ACTION_NAMES) == 9
 
     assert mouse_mode.ABSOLUTE_ACTIONS == ABSOLUTE_ACTION_NAMES
@@ -297,6 +297,98 @@ def test_travel_to_bazaar_switches_relative_after_map_before_navigation(monkeypa
         ("leave", True),
         ("navigate", "艾莎莎尼"),
     ]
+
+
+def test_confirmed_absolute_action_skips_redundant_desktop_clip_toggle(monkeypatch):
+    desktop_clip = (-2560, 0, 3440, 1440)
+    adapter = _Adapter(desktop_clip)
+    adapter.user32.screen = (3440, 1440)
+    rt = _Runtime(adapter)
+    toggles = []
+
+    def fake_toggle(user32):
+        toggles.append(1)
+        adapter.clip = (961, 520, 962, 521) if adapter.clip == desktop_clip else desktop_clip
+
+    monkeypatch.setattr(mouse_mode, "_send_toggle", fake_toggle)
+    scope_token = mouse_mode._ACTION_SCOPE.set((True,))
+    mode_token = mouse_mode._KNOWN_MODE.set(ABSOLUTE)
+    try:
+        result = ensure_mode(rt, ABSOLUTE)
+        assert result.ok and not result.changed and result.after == ABSOLUTE
+        assert toggles == []
+
+        with mouse_mode.absolute_for_map(rt):
+            assert toggles == []
+        assert toggles == [1]
+        assert adapter.clip == (961, 520, 962, 521)
+    finally:
+        mouse_mode._ACTION_SCOPE.reset(scope_token)
+        mouse_mode._KNOWN_MODE.reset(mode_token)
+
+
+def test_beacon_map_tracking_and_cancel_wrap_absolute_then_relative(monkeypatch):
+    from maapetit.agent.navigation import beacon_nav
+
+    events = []
+
+    class StubRuntime:
+        stopped = False
+
+    monkeypatch.setattr(
+        mouse_mode, "ensure_mode",
+        lambda _rt, want, **_kw: events.append(("mode", want)) or mouse_mode.ModeSwitch(ok=True),
+    )
+    monkeypatch.setattr(
+        mouse_mode, "leave_relative",
+        lambda _rt, **kw: events.append(("leave", kw.get("announce"))) or mouse_mode.ModeSwitch(ok=True),
+    )
+    monkeypatch.setattr(
+        beacon_nav, "_start_map_tracking_impl",
+        lambda _rt, *_a, **_kw: events.append(("map",)) or True,
+    )
+    monkeypatch.setattr(
+        beacon_nav, "_cancel_map_tracking_impl",
+        lambda _rt, *_a, **_kw: events.append(("cancel",)) or True,
+    )
+
+    assert beacon_nav.start_map_tracking(StubRuntime(), "艾莎莎尼") is True
+    assert events == [("mode", ABSOLUTE), ("map",), ("leave", True)]
+    events.clear()
+    assert beacon_nav.cancel_map_tracking(StubRuntime()) is True
+    assert events == [("mode", ABSOLUTE), ("cancel",), ("leave", True)]
+
+
+def test_neighbor_scan_tracking_and_visit_map_modes(monkeypatch):
+    from maapetit.agent.action import npc_visit, visit_navigation
+
+    events = []
+
+    class StubRuntime:
+        stopped = False
+
+    monkeypatch.setattr(
+        mouse_mode, "ensure_mode",
+        lambda _rt, want, **_kw: events.append(("mode", want)) or mouse_mode.ModeSwitch(ok=True),
+    )
+    monkeypatch.setattr(
+        mouse_mode, "leave_relative",
+        lambda _rt, **kw: events.append(("leave", kw.get("announce"))) or mouse_mode.ModeSwitch(ok=True),
+    )
+    monkeypatch.setattr(
+        visit_navigation, "_scan_neighbors_impl",
+        lambda _rt, _ledger=None, **_kw: events.append(("scan",)) or ["云果"],
+    )
+    monkeypatch.setattr(
+        npc_visit, "track_neighbor",
+        lambda *_a, **_kw: events.append(("track",)) or True,
+    )
+
+    assert visit_navigation._scan_neighbors(StubRuntime()) == ["云果"]
+    assert events == [("mode", ABSOLUTE), ("scan",), ("leave", True)]
+    events.clear()
+    assert npc_visit._track_neighbor(StubRuntime(), SimpleNamespace(), SimpleNamespace()) is True
+    assert events == [("mode", ABSOLUTE), ("track",), ("leave", True)]
 
 
 def test_relative_action_in_absolute_mode_toggles_to_relative():
