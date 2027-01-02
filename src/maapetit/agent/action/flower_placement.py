@@ -1,7 +1,7 @@
 """Fill empty map squares from a snapshot of the workbench layout."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from math import ceil, dist, remainder
@@ -13,8 +13,8 @@ from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.flower_vision import (
-    BOTTOM_SHADE_Y, HEADER_BOTTOM, Grid, Point, Stack, camera_moved, drop_visible, grid_near,
-    over_load_meter, preview_center, vision_for,
+    BOTTOM_SHADE_Y, HEADER_BOTTOM, Grid, Point, Stack, camera_moved, diff_preview_center,
+    drop_visible, grid_near, over_load_meter, preview_center, vision_for,
 )
 from maapetit.agent.game_view import REFERENCE_VIEWPORT, DisplayProfile, GameViewport
 from maapetit.agent.navigation.models import NavigationError
@@ -171,6 +171,16 @@ def clear_of_controls(point: Point, pitch: float) -> bool:
     return 45 <= x <= 1160 and top <= y <= 488
 
 
+def _crop_clear_of_hud(point: Point, grid: Grid) -> bool:
+    """True when the entire diff crop around `point` stays clear of HUD chrome in `map_frame` and `held`."""
+    x, y = point
+    radius = round(max(grid.right[0], grid.down[1]) * .9)
+    left, right = x - radius, x + radius
+    top, bottom = y - radius, y + radius
+    min_top = 24 if left >= 390 and right <= 890 else 130
+    return left >= 45 and right <= 1135 and top >= min_top and bottom <= 472
+
+
 def layout_points(grid: Grid, rows: int, cols: int, drag_top: int = DRAG_TOP, drag_bottom: int = DRAG_BOTTOM) -> list[Point]:
     """Fit the layout as close as possible to the center of the drag view."""
     pitch = grid.pitch
@@ -254,6 +264,8 @@ class FlowerPlacement:
         self.drag_bottom = DRAG_BOTTOM
         self.occupied: Point | None = None
         self.map_frame = None
+        self._site_drag_ref: tuple[object, Point] | None = None
+        self._drag_refs: deque[tuple[object, Point]] = deque(maxlen=6)
         self.stack_positions: dict[tuple[str, bool], float] = {}
 
     def log(self, message):
@@ -546,6 +558,7 @@ class FlowerPlacement:
             frame, _ = self.held_frame(point)
             grid = self.grid(frame, point)
             if grid:
+                self._site_drag_ref = frame, grid.center
                 return grid
         raise PlacementError("拖花时未识别到俯视粗网格，请检查镜头和物品栏。")
 
@@ -574,6 +587,19 @@ class FlowerPlacement:
         return self.rt.drag_with_preview((start_x, start_y), lift_and_preview,
                                          cancel_key="stow_tool", confirm_cancel=self.confirm_cancel)
 
+    def _preview_ref(self, point: Point, grid: Grid) -> tuple[object | None, str]:
+        if self.map_frame is not None and _crop_clear_of_hud(point, grid):
+            return self.map_frame, "map_frame"
+        min_dist = 2.2 * max(grid.pitch, abs(grid.down[1]))
+        for ref, ref_pos in reversed(self._drag_refs):
+            if dist(point, ref_pos) >= min_dist:
+                return ref, "drag_ref"
+        if self._site_drag_ref is not None:
+            ref, ref_pos = self._site_drag_ref
+            if dist(point, ref_pos) >= min_dist:
+                return ref, "site_drag_ref"
+        return None, "none"
+
     def preview_tile(self, point: Point, *, extra_frames: int = 0) -> TilePreview | None:
         assert self.preview_grid is not None
         self._unreadable_preview = None
@@ -594,23 +620,31 @@ class FlowerPlacement:
             recheck = (local is not None and grid.center != point
                        and abs(grid.pitch-self.preview_grid.pitch) <= .10*self.preview_grid.pitch
                        and same_tile(grid.center, point, self.preview_grid))
-            for blocked in (True, False):
-                center = preview_center(frame, point, grid, blocked=blocked)
-                if center is None and recheck:
-                    candidate = preview_center(frame, grid.center, grid, blocked=blocked)
-                    if (candidate and dist(candidate, grid.center) <= 2
-                            and same_tile(candidate, point, self.preview_grid)):
-                        center = candidate
-                if center and reachable(center, pointer, self.preview_grid):
-                    if blocked:
-                        self.occupied = cursor
-                    return TilePreview(center, blocked)
+            ref, ref_source = self._preview_ref(point, grid)
+            recheck_ref = self._preview_ref(grid.center, grid)[0] if recheck else None
+            use_diff_passes = (True, False) if (ref is not None or recheck_ref is not None) else (False,)
+            for use_diff in use_diff_passes:
+                for blocked in (True, False):
+                    center = (diff_preview_center(frame, ref, point, grid, blocked=blocked)
+                              if use_diff else preview_center(frame, point, grid, blocked=blocked))
+                    if center is None and recheck:
+                        candidate = (diff_preview_center(frame, recheck_ref, grid.center, grid, blocked=blocked)
+                                     if use_diff else preview_center(frame, grid.center, grid, blocked=blocked))
+                        if (candidate and dist(candidate, grid.center) <= 2
+                                and same_tile(candidate, point, self.preview_grid)):
+                            center = candidate
+                    if center and reachable(center, pointer, self.preview_grid):
+                        self._drag_refs.append((frame, center))
+                        if blocked:
+                            self.occupied = cursor
+                        return TilePreview(center, blocked)
             # Keep the held frame until recall finishes. The inventory hides
             # the outline in later screenshots. Never write while dragging.
             if attempt == frames + extra_frames - 1:
                 self._unreadable_preview = frame, {
                     "target": point, "cursor": pointer, "pitch": grid.pitch,
                     "local_center": local.center if local else None,
+                    "diff_ref": ref_source,
                 }
         return None
 
@@ -674,6 +708,8 @@ class FlowerPlacement:
         base = self.park(clear_grid=True)
         self.check_bar(base)
         self.map_frame = base
+        self._site_drag_ref = None
+        self._drag_refs.clear()
         corners = [i for i in corner_indices(rows, cols) if not obstacles or not obstacles[i]]
         site: list[Point] = []
         measured: dict[int, Point] = {}
