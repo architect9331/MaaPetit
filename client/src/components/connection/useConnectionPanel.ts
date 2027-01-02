@@ -592,6 +592,8 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
     }
     const target = useAppStore.getState().instances.find((item) => item.id === instanceId);
     if (!isConnected) {
+      // 正在连接旧窗口时先等连接结束，随后再释放它并让下次任务重连。
+      if (isConnecting) return;
       connectedManualWindowRef.current = manualWindow;
       return;
     }
@@ -603,12 +605,17 @@ export function useConnectionPanel(headless: boolean, portalTarget?: HTMLElement
       previous?.windowName !== manualWindow?.windowName ||
       previous?.className !== manualWindow?.className;
     if (!selectionChanged) return;
-    void releaseWindow().catch((err) => {
-      if (isActiveInstance(instanceId)) {
-        setDeviceError(err instanceof Error ? err.message : String(err));
-      }
-    });
-  }, [manualWindow, controllerType, instanceId, isConnected, releaseWindow]);
+    void releaseWindow()
+      .then((released) => {
+        if (!released) connectedManualWindowRef.current = previous;
+      })
+      .catch((err) => {
+        connectedManualWindowRef.current = previous;
+        if (isActiveInstance(instanceId)) {
+          setDeviceError(err instanceof Error ? err.message : String(err));
+        }
+      });
+  }, [manualWindow, controllerType, instanceId, isConnected, isConnecting, releaseWindow]);
 
   // 手动断开：任务没在跑时才显示按钮
   const handleDisconnect = async () => {
