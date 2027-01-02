@@ -1393,8 +1393,7 @@ def travel_to_bazaar(runtime: Runtime, *, timeout_s: float = 70.0) -> bool:
         return True
 
     runtime.log("开始自动寻路前往星空街市（地图追踪 → 艾莎莎尼 → 对话传送）……")
-    with mouse_mode.absolute_for_map(runtime):
-        tracked = start_map_tracking(runtime, "艾莎莎尼", category="友邻")
+    tracked = start_map_tracking(runtime, "艾莎莎尼", category="友邻")
     if not tracked:
         return False
 
@@ -1402,6 +1401,7 @@ def travel_to_bazaar(runtime: Runtime, *, timeout_s: float = 70.0) -> bool:
     if not nav.navigate_to("艾莎莎尼", timeout_s=timeout_s):
         runtime.log("自动寻路未能靠近艾莎莎尼，请检查是否被复杂地形阻挡。")
         return False
+    mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
 
     # Interact with 艾莎莎尼 and choose option 1 ("去星空街市，逛街！"), then advance dialogue to depart.
     runtime.press_key(VK_F, post_delay=0.95)

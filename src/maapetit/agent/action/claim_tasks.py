@@ -563,6 +563,7 @@ class ClaimBazaarDailyAction(CustomAction):
     """Claim completed 每日交游 rewards inside 星空街市 -> 街市导览."""
 
     def run(self, context, argv):
+        from maapetit.agent import mouse_mode
         runtime = Runtime(context, allow_background=True)
         runtime.log("开始执行【星空街市 · 每日交游领奖】……")
 
@@ -596,6 +597,10 @@ class ClaimBazaarDailyAction(CustomAction):
         if not in_guide:
             runtime.log("未能进入星空街市或打开「街市导览」界面，已安全返回。")
             return False
+
+        # Claim tab/reward/close controls use coordinate clicks; the travel path
+        # may start from relative mode when the player is already in the bazaar.
+        mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
 
         # Ensure first tab (每日交游) is active
         if runtime.find_text("每日交游", roi=(170, 130, 260, 100), frame=frame) is None:
@@ -1207,7 +1212,6 @@ class AutoNavigateAction(CustomAction):
     """3D beacon auto-navigation: travel to 星空街市 via 艾莎莎尼 or find any villager on the map."""
 
     def run(self, context, argv):
-        from maapetit.agent import mouse_mode
         from maapetit.agent.navigation.beacon_nav import BeaconNavigator, start_map_tracking, travel_to_bazaar
         from maapetit.agent.telemetry import emit_event, record_task_metrics
 
@@ -1232,8 +1236,7 @@ class AutoNavigateAction(CustomAction):
 
         target_name = "艾莎莎尼" if mode == "aisashani" else (custom_npc or "艾莎莎尼")
         runtime.log(f"开始自动寻路寻找友邻「{target_name}」……")
-        with mouse_mode.absolute_for_map(runtime):
-            tracked = start_map_tracking(runtime, target_name, category="友邻")
+        tracked = start_map_tracking(runtime, target_name, category="友邻")
         if not tracked:
             record_task_metrics(mode=mode, stage="map_track_failed")
             emit_event(

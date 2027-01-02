@@ -105,7 +105,7 @@ def startup_step(record, stage):
         timer.cancel()
 
 
-def focus_window(hwnd, *, sleep=time.sleep, timeout=3.0, settle=0.15):
+def focus_window(hwnd, *, sleep=time.sleep, timeout=3.0, settle=0.15, stopped=None):
     """Activate once at startup, then verify without repeatedly stealing focus."""
     if sys.platform == "darwin":
         from maapetit.agent.mac.window import focus_window as mac_focus
@@ -158,6 +158,8 @@ def focus_window(hwnd, *, sleep=time.sleep, timeout=3.0, settle=0.15):
     settle = max(0.0, float(settle))
     deadline, stable_since = time.monotonic()+timeout, None
     while time.monotonic() < deadline:
+        if stopped is not None and stopped():
+            return False
         if not user32.IsWindow(hwnd):
             return False
         now = time.monotonic()

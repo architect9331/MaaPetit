@@ -10,8 +10,9 @@ means absolute, a 1x1 lock means relative, and the whole desktop means no active
 capture (left unknown). Only the connected window is inspected; other streaming
 clients are left alone.
 
-Every task that uses this module leaves the client in ``relative`` mode: the
-player needs relative mouse to turn the camera once automation is done.
+Normal task completion leaves the client in ``relative`` mode: the player
+needs relative mouse to turn the camera once automation is done. On user
+cancellation, a brief best-effort restore is attempted so stopping stays responsive.
 """
 
 from __future__ import annotations
@@ -223,10 +224,12 @@ def _ensure_foreground(runtime: Any, adapter: Any) -> bool:
     try:
         from maapetit.agent.start_game import focus_window
 
-        if focus_window(hwnd, sleep=time.sleep):
+        if focus_window(hwnd, sleep=time.sleep, stopped=lambda: _runtime_stopped(runtime)):
             return bool(adapter.foreground())
     except Exception:
         pass
+    if _runtime_stopped(runtime):
+        return False
     try:
         if adapter.activate() and adapter.foreground():
             return True
@@ -280,7 +283,11 @@ def _restore_relative_after_stop(
         if before == RELATIVE:
             _KNOWN_MODE.set(RELATIVE)
             return ModeSwitch(ok=True, before=RELATIVE, after=RELATIVE)
-        if before == ABSOLUTE or (before is None and _KNOWN_MODE.get() == ABSOLUTE):
+        if before == ABSOLUTE or (
+            before is None
+            and _is_foreground(adapter)
+            and (_KNOWN_MODE.get() == ABSOLUTE or _desktop_clip(adapter))
+        ):
             _send_toggle(adapter.user32)
             _KNOWN_MODE.set(RELATIVE)
             if announce:
@@ -386,6 +393,14 @@ def ensure_mode(
 
     if allow_stopped and stop_requested():
         return _restore_relative_after_stop(runtime, adapter, want, announce=announce)
+    if (
+        want == ABSOLUTE
+        and _KNOWN_MODE.get() == ABSOLUTE
+        and bool(_ACTION_SCOPE.get())
+        and _is_foreground(adapter)
+        and _desktop_clip(adapter)
+    ):
+        return ModeSwitch(ok=True, before=ABSOLUTE, after=ABSOLUTE)
     # The clip read is only meaningful while Moonlight owns the cursor: in the
     # background Windows reports the whole desktop, which looks like absolute.
     # Bring the window forward first so the mode detection is trustworthy.
@@ -402,15 +417,6 @@ def ensure_mode(
             _KNOWN_MODE.set(want)
             return ModeSwitch(ok=True, before=before, after=before)
         return ModeSwitch(ok=False, before=before, detail="任务已停止")
-    if (
-        before is None
-        and want == ABSOLUTE
-        and _KNOWN_MODE.get() == ABSOLUTE
-        and bool(_ACTION_SCOPE.get())
-        and _is_foreground(adapter)
-        and _desktop_clip(adapter)
-    ):
-        return ModeSwitch(ok=True, before=ABSOLUTE, after=ABSOLUTE)
     if before == want:
         _KNOWN_MODE.set(want)
         return ModeSwitch(ok=True, before=before, after=before)
@@ -422,6 +428,8 @@ def ensure_mode(
     for _ in range(max(1, int(attempts))):
         if stop_requested():
             return ModeSwitch(ok=False, before=before, after=after, detail="任务已停止")
+        if not _is_foreground(adapter):
+            break
         _send_toggle(adapter.user32)
         after = _wait_for_mode(
             adapter,
@@ -560,7 +568,7 @@ def begin_action_mode(context: Any, name: str, session: Any = None) -> ModeSwitc
                 pass
         want = action_mode(name)
         if want == RELATIVE:
-            # Camera actions keep the mode the player left; only read it to confirm.
+            # Camera and 3D tasks always start in relative mode.
             runtime = _action_runtime(context)
             return ensure_mode(runtime, RELATIVE, announce=True)
         runtime = _action_runtime(context)
@@ -601,10 +609,10 @@ def hold_mode(runtime: Any, want: str):
 def absolute_for_map(runtime: Any):
     """Hold absolute mode for map UI, then restore relative before 3D navigation."""
     try:
-        ensure_mode(runtime, ABSOLUTE, announce=True)
+        switch = ensure_mode(runtime, ABSOLUTE, announce=True)
     except Exception:
-        pass
+        switch = None
     try:
-        yield
+        yield switch
     finally:
         leave_relative(runtime, announce=True)

@@ -2821,22 +2821,10 @@ def _absolute_mouse_for_claim(runtime: Any):
     Only a Moonlight client is touched; anything else (tests, other streaming apps)
     is left exactly as it is, and a mode problem never breaks the claim itself.
     """
-    switch = None
-    try:
-        from maapetit.agent import mouse_mode
+    from maapetit.agent import mouse_mode
 
-        switch = mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
-    except Exception:
-        switch = None
-    try:
+    with mouse_mode.absolute_for_map(runtime) as switch:
         yield switch
-    finally:
-        try:
-            from maapetit.agent import mouse_mode
-
-            mouse_mode.leave_relative(runtime, announce=True)
-        except Exception:
-            pass
 
 
 def _open_and_claim_batch_footprints(

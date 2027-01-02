@@ -165,7 +165,17 @@ SKIP_ACTION_NAMES = {
 
 
 def test_action_mode_classification_covers_every_registered_action():
+    import re
+    from pathlib import Path
+
+    source_root = Path(__file__).resolve().parents[1] / "src"
+    registered = {
+        match.group(1)
+        for path in source_root.rglob("*.py")
+        for match in re.finditer(r'@agent_action\("([^"]+)"', path.read_text(encoding="utf-8"))
+    }
     all_actions = CAMERA_ACTIONS | ABSOLUTE_ACTION_NAMES | SKIP_ACTION_NAMES
+    assert registered == all_actions
     assert len(all_actions) == 54
     assert len(CAMERA_ACTIONS) == 14
     assert len(ABSOLUTE_ACTION_NAMES) == 31
@@ -211,7 +221,8 @@ def test_auto_navigate_uses_absolute_for_map_then_relative_before_3d_nav(monkeyp
     monkeypatch.setattr(mouse_mode, "leave_relative", fake_leave)
 
     def fake_track(_runtime, target_name, **_kwargs):
-        events.append(("map", target_name))
+        with mouse_mode.absolute_for_map(_runtime):
+            events.append(("map", target_name))
         return True
 
     monkeypatch.setattr(beacon_nav, "start_map_tracking", fake_track)
@@ -275,10 +286,12 @@ def test_travel_to_bazaar_switches_relative_after_map_before_navigation(monkeypa
         return len(checks) >= 2
 
     monkeypatch.setattr(beacon_nav, "is_in_bazaar", fake_in_bazaar)
-    monkeypatch.setattr(
-        beacon_nav, "start_map_tracking",
-        lambda _runtime, *_a, **_k: events.append(("map",)) or True,
-    )
+    def fake_track(_runtime, *_a, **_k):
+        with mouse_mode.absolute_for_map(_runtime):
+            events.append(("map",))
+        return True
+
+    monkeypatch.setattr(beacon_nav, "start_map_tracking", fake_track)
 
     class FakeNav:
         def __init__(self, _runtime):
@@ -297,6 +310,49 @@ def test_travel_to_bazaar_switches_relative_after_map_before_navigation(monkeypa
         ("leave", True),
         ("navigate", "艾莎莎尼"),
     ]
+    assert events[4] == ("mode", ABSOLUTE)
+
+
+def test_chat_navigation_reasserts_absolute_for_post_nav_ui(monkeypatch):
+    from maapetit.agent.action import npc_chat
+
+    events = []
+
+    class StubRuntime:
+        stopped = False
+
+    class FakeNav:
+        def navigate_to(self, target_name, **_kwargs):
+            events.append(("navigate", target_name))
+            return True
+
+    monkeypatch.setattr(
+        npc_chat.mouse_mode, "ensure_mode",
+        lambda _rt, want, **_kw: events.append(("mode", want)) or mouse_mode.ModeSwitch(ok=True),
+    )
+    cfg = SimpleNamespace(target_candidates=["云果"], nav_timeout_s=1.0)
+    res = npc_chat._track_and_navigate_detail(
+        StubRuntime(),
+        FakeNav(),
+        lambda _rt, _name, **_kw: events.append(("track",)) or True,
+        cfg,
+    )
+    assert res.arrived is True
+    assert events == [("track",), ("navigate", "云果"), ("mode", ABSOLUTE)]
+
+
+def test_visit_click_reasserts_absolute(monkeypatch):
+    from maapetit.agent.action import visit_controls
+
+    events = []
+    monkeypatch.setattr(visit_controls.visit_menu, "_stale_frame", lambda _rt: False)
+    monkeypatch.setattr(
+        visit_controls.mouse_mode, "ensure_mode",
+        lambda _rt, want, **_kw: events.append(want) or mouse_mode.ModeSwitch(ok=True),
+    )
+    rt = SimpleNamespace(click_box=lambda _box, post_delay: events.append("click") or True)
+    assert visit_controls.click_verified(rt, (1, 2, 3, 4), post_delay=0.1) is True
+    assert events == [ABSOLUTE, "click"]
 
 
 def test_confirmed_absolute_action_skips_redundant_desktop_clip_toggle(monkeypatch):
@@ -484,7 +540,7 @@ def test_desktop_clip_is_not_absolute_when_moonlight_lost_foreground_after_toggl
     monkeypatch.setattr(mouse_mode, "MODE_CONFIRM_TIMEOUT_SEC", 0.05)
     result = ensure_mode(rt, ABSOLUTE)
     assert not result.ok
-    assert len(toggles) == 2
+    assert len(toggles) == 1
     assert rt.logs[-1].startswith("鼠标模式未能切换为绝对")
 
 
@@ -566,6 +622,43 @@ def test_stopped_cleanup_gives_up_quickly_when_brief_focus_fails(monkeypatch):
         result = mouse_mode.leave_relative(rt, announce=True)
         assert result.ok is False and result.detail == "任务已停止"
         assert adapter.user32.toggles == 0 and rt.logs == []
+    finally:
+        mouse_mode._ACTION_SCOPE.reset(scope_token)
+        mouse_mode._KNOWN_MODE.reset(mode_token)
+
+
+def test_repeated_stop_cleanup_sends_only_one_toggle(monkeypatch):
+    desktop_clip = (-2560, 0, 3440, 1440)
+    adapter = _Adapter(desktop_clip)
+    adapter.user32.screen = (3440, 1440)
+    adapter.foreground_ok = False
+    rt = _Runtime(adapter)
+    rt.stopped = True
+    focus_calls = []
+
+    monkeypatch.setattr(mouse_mode, "_foreground_hwnd", lambda _adapter: 1234)
+
+    def fake_brief_focus(hwnd, *, timeout):
+        focus_calls.append(int(hwnd))
+        if int(hwnd) == adapter.hwnd:
+            adapter.foreground_ok = True
+        return True
+
+    def fake_toggle(user32):
+        user32.toggles += 1
+        adapter.clip = (961, 520, 962, 521)
+
+    monkeypatch.setattr(mouse_mode, "_brief_focus", fake_brief_focus)
+    monkeypatch.setattr(mouse_mode, "_send_toggle", fake_toggle)
+    scope_token = mouse_mode._ACTION_SCOPE.set((True,))
+    mode_token = mouse_mode._KNOWN_MODE.set(ABSOLUTE)
+    try:
+        first = mouse_mode.leave_relative(rt, announce=True)
+        second = mouse_mode.leave_relative(rt, announce=True)
+        assert first.ok and first.changed
+        assert second.ok and not second.changed
+        assert adapter.user32.toggles == 1
+        assert focus_calls == [adapter.hwnd, 1234]
     finally:
         mouse_mode._ACTION_SCOPE.reset(scope_token)
         mouse_mode._KNOWN_MODE.reset(mode_token)

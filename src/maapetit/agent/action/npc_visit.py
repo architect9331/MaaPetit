@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from maa.custom_action import CustomAction
 
 from maapetit.agent.action import npc_chat as chat
+from maapetit.agent import mouse_mode
 from maapetit.agent.action import visit_abilities as abilities
 from maapetit.agent.action import visit_matrix as matrix
 from maapetit.agent.action import visit_gifts as gifts
@@ -135,6 +136,7 @@ def _visit(runtime, detector, navigator, visit, ledger, tasks):
                 navigated = arrived
                 return ActivityResult(None)
             if arrived:
+                mouse_mode.ensure_mode(runtime, mouse_mode.ABSOLUTE, announce=True)
                 status = nearby(seeking_chat=key == "chat")
         if runtime.stopped or not ledger.valid():
             return None
