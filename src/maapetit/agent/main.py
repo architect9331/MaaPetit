@@ -51,6 +51,7 @@ def _register_other_actions() -> None:
     import maapetit.agent.action.open_meteors
     import maapetit.agent.action.recipe_explore
     import maapetit.agent.action.recipe_hint
+    import maapetit.agent.action.rhythm_challenge
     import maapetit.agent.action.shop_bulk_buy
     import maapetit.agent.action.shop_item_scan
     import maapetit.agent.action.star_visit
